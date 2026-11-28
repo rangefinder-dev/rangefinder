@@ -3,6 +3,7 @@ import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES } from '@rangefinder-dev/core';
 import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
+import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
@@ -18,7 +19,13 @@ type Body = any;
 const FULL_BUILD = { countBy: 'slice', limits: { ready: null, 'in-build': 1 } };
 
 function make(
-  over: { modules?: Record<string, boolean>; board?: unknown; tracker?: Record<string, unknown> } = {},
+  over: {
+    modules?: Record<string, boolean>;
+    board?: unknown;
+    tracker?: Record<string, unknown>;
+    /** A clock that stands still. */
+    clock?: Date;
+  } = {},
   wrap: (moves: TrackerMoves) => TrackerMoves = (moves) => moves,
 ) {
   const config = RangefinderConfigSchema.parse({
@@ -46,7 +53,15 @@ function make(
       }) as TrackerMoves)
     : null;
   const moves = bound ? wrap(bound) : null;
-  const live: Live = { ...composed, deps: () => ({ ...composed.deps(), trackerMoves: moves }) };
+  const at = over.clock;
+  const live: Live = {
+    ...composed,
+    deps: () => ({
+      ...composed.deps(),
+      trackerMoves: moves,
+      ...(at ? { clock: { now: () => at } } : {}),
+    }),
+  };
   const app = createApp(live.deps(), { live });
   const move = async (
     key: string,
@@ -482,6 +497,11 @@ describe('never prevented', () => {
           expect(res.status).toBe(200);
         },
       },
+      'health-signals-before-release': {
+        over: { modules: { specify: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'QUOTE-3',
+        to: 'released',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -495,6 +515,42 @@ describe('never prevented', () => {
       expect(done.status).toBe(200);
       expect(await stageOf(key)).toBe(to);
     }
+  });
+
+  test('a move into In build that breaks every gate there names them all in one ask, in the registry’s order, and one comment answers them', async () => {
+    // In build is full (limit one, one slice in it), the team's number of active slices is one,
+    // and the slice is marked too big: the column limit and the two gates of slicing, together.
+    const { move, stageOf, app, log } = make({ board: { ...FULL_BUILD, activeSlicesLimit: 1 } });
+    const card = await app.request('/api/slices/CLAIM-2/card', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ size: 'too-big' }),
+    });
+    expect(card.status).toBe(200);
+    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    // Only the gates of this stage: none of those that guard Ready, Released or Closed.
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual([
+      'column-limit',
+      'two-active-slices',
+      'too-big',
+    ]);
+    expect(await stageOf('CLAIM-2')).toBe('ready');
+    // Answering only some of them asks again; answering all of them moves.
+    const some = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(some.status).toBe(409);
+    const done = await move('CLAIM-2', {
+      toStage: 'in-build',
+      comment: WHY,
+      gates: ['column-limit', 'two-active-slices', 'too-big'],
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-2')).toBe('in-build');
+    const lines = (await log('CLAIM-2')).map((entry) => entry.what);
+    for (const id of ['column-limit', 'two-active-slices', 'too-big'])
+      expect(lines.some((line) => line.startsWith(`Gate comment [${id}] on the move to In build`))).toBe(
+        true,
+      );
   });
 
   test('a gate has no way to refuse, and no setting names a gate', () => {
@@ -758,6 +814,7 @@ describe('the report', () => {
       { id: 'column-limit', name: 'Column limit' },
       { id: 'two-active-slices', name: 'More than two active slices' },
       { id: 'too-big', name: 'Too big to start' },
+      { id: 'health-signals-before-release', name: 'Released without health signals' },
     ]);
     const total: Record<string, number> = {};
     for (const week of said.body.weeks) {
@@ -794,6 +851,7 @@ describe('the report', () => {
       'column-limit',
       'two-active-slices',
       'too-big',
+      'health-signals-before-release',
     ]);
     const total = counts.weeks.reduce(
       (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
@@ -1216,5 +1274,201 @@ describe('a person with no connection of their own, at a flag step', () => {
       ),
     ).toBe(false);
     expect(logged.some((one) => one instanceof PortUnavailableError)).toBe(true);
+  });
+});
+
+describe('released without health signals', () => {
+  const ID = 'health-signals-before-release';
+  const SPECIFY = { modules: { specify: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const post = async (app: ReturnType<typeof make>['app'], path: string, body: unknown) => {
+    const res = await app.request(path, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+  /** One act on a slice's specification, against what is kept now. */
+  const act = async (app: ReturnType<typeof make>['app'], key: string, operation: unknown) => {
+    const path = `/api/slices/${key}/specify`;
+    const { revision } = (await (await app.request(path)).json()) as Body;
+    const done = await post(app, path, { revision, operation });
+    expect(done.status).toBe(200);
+  };
+  const SIGNAL = {
+    type: 'add-health-signal',
+    healthy: 'Quotes are sent in under a minute',
+    where: 'Quotes board',
+  };
+
+  test('the gate is in the registry, guards Released only, and only with Specify on', async () => {
+    const gate = GATES.find((one) => one.id === ID);
+    expect(gate?.name).toBe('Released without health signals');
+    const on = make(SPECIFY).live.deps().config;
+    const off = make().live.deps().config;
+    expect(gate?.guards(on, 'released')).toBe(true);
+    expect(gate?.guards(on, 'ready-for-release')).toBe(false);
+    expect(gate?.guards(on, 'closed')).toBe(false);
+    expect(gate?.guards(off, 'released')).toBe(false);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+  });
+
+  test('a move to Released with no health signal asks for a comment and then moves; with one written it moves at once', async () => {
+    const { move, stageOf, log, app } = make(SPECIFY);
+    const asked = await move('QUOTE-3', { toStage: 'released' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.gates).toEqual([
+      {
+        id: ID,
+        name: 'Released without health signals',
+        reason:
+          'This slice has no specification, so no health signal is written: nobody has said what healthy looks like once it is released, or where to look.',
+      },
+    ]);
+    expect(await stageOf('QUOTE-3')).toBe('ready-for-release');
+    const done = await move('QUOTE-3', { toStage: 'released', comment: WHY, gates: [ID] });
+    expect(done.status).toBe(200);
+    expect(await stageOf('QUOTE-3')).toBe('released');
+    expect((await log('QUOTE-3')).map((entry) => entry.what)).toContainEqual(
+      expect.stringMatching(
+        /^Gate comment \[health-signals-before-release\] on the move to Released: .* Comment: The customer call/,
+      ),
+    );
+    // A specification with none: asked, with its own reason. With one: not asked.
+    await act(app, 'QUOTE-4', { type: 'add-out-of-scope', text: 'Refunds' });
+    const none = await move('QUOTE-4', { toStage: 'released' });
+    expect(none.body.gates?.[0]?.reason).toBe(
+      'No health signal is written on this slice: nobody has said what healthy looks like once it is released, or where to look.',
+    );
+    await act(app, 'QUOTE-4', SIGNAL);
+    expect((await move('QUOTE-4', { toStage: 'released' })).status).toBe(200);
+  });
+
+  test('with Specify off the same move asks nothing, and no report names the gate', async () => {
+    const { move, get } = make({ modules: { reporting: true }, board: SPECIFY.board });
+    expect((await move('QUOTE-3', { toStage: 'released' })).status).toBe(200);
+    expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).not.toContain(ID);
+    const on = make({ modules: { reporting: true, specify: true }, board: SPECIFY.board });
+    expect((await on.get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toContain(ID);
+  });
+
+  test('a spike or enabling work is not asked: it moves, and one line of its gate log says so', async () => {
+    const { move, log, stageOf, live } = make(SPECIFY);
+    // The sample spike is committed and the enabling work proposed: put where a board can release them.
+    const deps = live.deps();
+    if (!deps.trackerMoves || !deps.configuredAccount) throw new Error('no moves');
+    for (const key of ['CLAIM-15', 'CLAIM-16']) {
+      await deps.trackerMoves.moveToStage(key, { stage: 'ready-for-release' }, deps.configuredAccount);
+    }
+    deps.tracker.forget?.();
+    const spike = await move('CLAIM-15', { toStage: 'released' });
+    expect([spike.status, spike.body.gates]).toEqual([200, undefined]);
+    expect(await stageOf('CLAIM-15')).toBe('released');
+    expect((await log('CLAIM-15')).map((entry) => entry.what)).toContain(
+      'Health signals not asked on the move to Released: this is a spike, and a spike is not held to them.',
+    );
+    await move('CLAIM-16', { toStage: 'released' });
+    expect((await log('CLAIM-16')).map((entry) => entry.what)).toContain(
+      'Health signals not asked on the move to Released: this is enabling work, and enabling work is not held to them.',
+    );
+  });
+
+  test('the walk lists a slice sitting in Released with no health signal and no comment, until one is written', async () => {
+    // The walk reads the slices released lately only with the release module on.
+    const { get, app } = make({ ...SPECIFY, modules: { specify: true, release: true } });
+    const listed = async () =>
+      ((await get('/api/board?team=sales')).body.gates.sitting as Body[])
+        .filter((one) => one.gate.id === ID)
+        .map((one) => [one.key, one.stage]);
+    expect(await listed()).toEqual([['QUOTE-6', 'released']]);
+    await act(app, 'QUOTE-6', SIGNAL);
+    expect(await listed()).toEqual([]);
+  });
+});
+
+describe('a gate comment at a flag step is kept whole, in a note of its own kind', () => {
+  const RELEASE_ON = { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const LONG = `${'The expectation is written on Monday, once the numbers are agreed. '.repeat(14)}END`;
+  /** A flag step as main (58bf54a) keeps it: these fields, in this order, and no other. */
+  const MAIN_STEP_FIELDS = [
+    'rung',
+    'audience',
+    'at',
+    'by',
+    'note',
+    'rehearsed',
+    'rehearsalNote',
+    'advice',
+    'reason',
+  ];
+  const step = (comment: string) => ({
+    rung: 'everyone',
+    audience: null,
+    note: '',
+    rehearsed: true,
+    rehearsalNote: '',
+    reason: 'Go.',
+    comment,
+    gates: ['expectation-before-on'],
+  });
+  const record = async (w: ReturnType<typeof make>, comment: string) => {
+    const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(step(comment)),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Body;
+  };
+
+  test('the step is kept as main keeps it; the gate answer note beside it holds every word, with the step it answers; the page shows it with the step', async () => {
+    const w = make(RELEASE_ON);
+    expect(LONG.length).toBeGreaterThan(900);
+    const page = await record(w, LONG);
+    const last = page.flag.steps.at(-1);
+    expect(Object.keys(last)).toEqual(MAIN_STEP_FIELDS);
+    expect(last.reason).toBe('Go.');
+    // Shown with the step it belongs to, whole.
+    expect(page.flag.gateAnswers).toEqual([
+      { rung: 'everyone', at: last.at, comment: LONG, gates: ['expectation-before-on'] },
+    ]);
+    const answers = await readGateAnswers(w.live.deps().tracker, 'QUOTE-3');
+    expect(answers.answers).toEqual([
+      {
+        act: { kind: 'flag-step', rung: 'everyone', at: last.at },
+        gates: ['expectation-before-on'],
+        slices: ['QUOTE-3'],
+        comment: LONG,
+        by: 'Local Person',
+        email: 'me@example.com',
+        at: last.at,
+      },
+    ]);
+    const line = (await w.log('QUOTE-3'))
+      .map((entry) => entry.what)
+      .find((what) => what.startsWith('Gate comment'));
+    expect(line?.endsWith('END')).toBe(false);
+    // Read again, it is still there with its step.
+    const again = (await w.get('/api/slices/QUOTE-3/proof')).body;
+    expect(again.flag.gateAnswers).toHaveLength(1);
+  });
+
+  test('the flag note holds nothing of the comment: whatever the comment says, the note is byte for byte the same', async () => {
+    const AT = new Date('2026-11-27T10:00:00.000Z');
+    const text = async (comment: string) => {
+      const w = make({ ...RELEASE_ON, clock: AT });
+      await record(w, comment);
+      // The sample's own earlier step is dated from the moment each world was made: only its
+      // milliseconds can differ between two worlds, and they are no part of what is compared.
+      return ((await w.live.deps().tracker.getNote('QUOTE-3', 'flag'))?.text ?? '').replace(
+        /("rung":"off","audience":null,"at":"[^"]{19})\.\d{3}Z/,
+        '$1Z',
+      );
+    };
+    const long = await text(LONG);
+    expect(long).toContain('"rung":"everyone"');
+    expect(long).toBe(await text('Short.'));
+    expect(long).not.toContain('Monday');
   });
 });

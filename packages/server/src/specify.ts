@@ -42,7 +42,7 @@ import {
   specificationOfAnother,
   tidySourceText,
 } from '@rangefinder-dev/specify';
-import { recordGate, sayBeside } from './gate-log.js';
+import { readGateLog, recordGate, sayBeside } from './gate-log.js';
 import { agentLabel } from './plan-draft.js';
 import { MemoryUsage } from './plan-second-opinion.js';
 import { shapeForReady, shapeLinksFor } from './shape.js';
@@ -257,6 +257,7 @@ export class Specifying {
     operation: SpecOperation,
     user: User,
     now: Date,
+    known: { healthSignalsEverAdded?: number } = {},
   ): { spec: Specification; did: string | null; notices: string[] } {
     let base = current;
     if (base === null) {
@@ -266,7 +267,7 @@ export class Specifying {
       base = started.spec;
     }
     const drafted = this.#drafted(operation, slice.key, user);
-    const done = applySpecOperation(base, operation, { actor: user.name, now }, drafted);
+    const done = applySpecOperation(base, operation, { actor: user.name, now }, drafted, known);
     if (!done.ok) throw new SpecifyRequestError('specify_refused', 400, done.reason);
     const asked = 'drafted' in operation && operation.drafted !== undefined;
     return { spec: done.spec, did: done.did, notices: asked && drafted === null ? [NOT_TIED] : [] };
@@ -308,7 +309,20 @@ export class Specifying {
       const kept = await readSpecification(deps.tracker, slice.key);
       if (kept.state === 'newer') throw new SpecifyRequestError('specification_newer', 409, NEWER);
       const current = specOf(kept);
-      const applied = () => this.#apply(slice, current, request.operation, user, deps.clock.now());
+      // A health signal added to a note kept before the specification held the highest id it
+      // gave: the slice's gate log says how many were ever added, so that no id is given twice.
+      // One more reading, for that act on such a note only.
+      const known =
+        request.operation.type === 'add-health-signal' &&
+        current !== null &&
+        current.counters.healthSignal === undefined
+          ? {
+              healthSignalsEverAdded: (await readGateLog(deps, slice.key)).filter((entry) =>
+                entry.what.startsWith('Specification: health signal added'),
+              ).length,
+            }
+          : {};
+      const applied = () => this.#apply(slice, current, request.operation, user, deps.clock.now(), known);
       // The act is on exactly what was on the screen. If that has changed, look again.
       if ((current ? specRevision(current) : null) !== request.revision) {
         // Unless it is the same act sent again after its reply was lost: then it is already done.

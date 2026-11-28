@@ -127,7 +127,14 @@ export const releaseApi = {
     remembered(releasePath(id), () => request(releasePath(id), ReleasePackResponseSchema)),
   decide: (
     id: string,
-    decision: { decision: 'release' | 'do-not-release'; reason: string; packHash: string },
+    decision: {
+      decision: 'release' | 'do-not-release';
+      reason: string;
+      packHash: string;
+      /** Where the decision breaks a gate: the comment, and the gates it answers. */
+      comment?: string;
+      gates?: string[];
+    },
   ): Promise<ReleasePackResponse> =>
     request(`${releasePath(id)}/decision`, ReleasePackResponseSchema, decision),
   getMarks: (teamQuery = ''): Promise<ReleaseMarks> =>

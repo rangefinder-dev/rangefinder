@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
 import { BoardPage } from './BoardPage';
+import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
 import { FeaturePage } from './FeaturePage';
@@ -155,6 +156,12 @@ export function App() {
                     Reporting
                   </Link>
                 )}
+                {/* Only where Operate is on: with it off there is no tab and nothing is asked. */}
+                {modules?.operate === true && (
+                  <Link to="/changes" aria-current={pathname === '/changes' ? 'page' : undefined}>
+                    What changed
+                  </Link>
+                )}
                 {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                 <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                   Settings
@@ -199,6 +206,7 @@ export function App() {
               {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
               <Route path="/request" element={<RequestPage />} />
               <Route path="/reporting" element={<ReportingPage />} />
+              <Route path="/changes" element={<ChangesPage />} />
               <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<NotFoundPage />} />

@@ -1223,6 +1223,21 @@ describe('for a change log', () => {
     expect(await open.getPullRequest(REPO, 42)).not.toHaveProperty('mergeCommitSha');
   });
 
+  test('a merged pull request says when it was merged, apart from when it last changed; an open one has no merge time', async () => {
+    const seed = seedWith((pr) => {
+      pr.state = 'merged';
+      pr.mergedAt = '2026-11-01T10:00:00.000Z';
+      pr.updatedAt = '2026-11-20T09:00:00.000Z';
+    });
+    const { sourceControl } = make({}, {}, seed);
+    const one = await sourceControl.getPullRequest(REPO, 42);
+    expect([one?.mergedAt, one?.updatedAt]).toEqual(['2026-11-01T10:00:00.000Z', '2026-11-20T09:00:00.000Z']);
+    // The list a search goes by carries it too.
+    const found = await sourceControl.findPullRequests(REPO, { mentions: [one?.title.split(' ')[0] ?? ''] });
+    expect(found?.matches.map((match) => match.pullRequest.mergedAt)).toContain('2026-11-01T10:00:00.000Z');
+    expect(await make().sourceControl.getPullRequest(REPO, 42)).not.toHaveProperty('mergedAt');
+  });
+
   test('two refs are compared: the commits between, oldest first, titles cut to one line', async () => {
     const seed = sampleSourceControl();
     const repo = seed.repos[0];

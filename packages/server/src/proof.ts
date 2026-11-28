@@ -7,12 +7,14 @@ import {
   EvidenceFullError,
   exampleStanding,
   FLAG_NOTE_MARKER,
+  type FlagGateAnswer,
   facesCustomers,
   flagAdvice,
   flagGateCommentLine,
   flagOffStanding,
   flagStageMismatch,
   flagState,
+  GATE_ANSWER_MARKER,
   GateIdSchema,
   MAX_BROKEN_GATES,
   MAX_EVIDENCE_NAME,
@@ -49,9 +51,11 @@ import {
   addEvidence,
   confirmWording,
   EvidenceNoteFullError,
+  keepGateAnswer,
   proofMarker,
   RELEASE_DECISION_MARKER,
   readEvidence,
+  readGateAnswers,
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
@@ -195,7 +199,7 @@ const UNKNOWN_FLAG: FlagReading = { source: 'not configured', steps: [] };
 
 /** Every note the module keeps on a slice: asked for together, so a ticket is read once. */
 export function releaseMarkers(environments: readonly string[]): string[] {
-  return [...environments.map(proofMarker), FLAG_NOTE_MARKER, RELEASE_DECISION_MARKER];
+  return [...environments.map(proofMarker), FLAG_NOTE_MARKER, RELEASE_DECISION_MARKER, GATE_ANSWER_MARKER];
 }
 
 /** A reader that reads each slice's ticket once for everything this module keeps there. Per request. */
@@ -273,6 +277,22 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     }
   }
   const state = flagState(flag.steps);
+  // The gate answers of the steps shown: read from the same listing of the ticket's comments.
+  const answered = await readGateAnswers(notesReader, slice.key);
+  if (answered.unreadable) {
+    notes.push(
+      `There is a note of gate answers ${answered.on ? `on ${brief(answered.on, 60)}` : 'on the ticket'} that Rangefinder could not read (written by a newer version, or damaged): the comments given with flag steps are not shown, and that note is left as it is.`,
+    );
+  }
+  const shownSteps = flag.steps.slice(-40);
+  const gateAnswers: FlagGateAnswer[] = answered.answers.flatMap((answer) =>
+    answer.act.kind === 'flag-step' &&
+    shownSteps.some(
+      (step) => answer.act.kind === 'flag-step' && step.rung === answer.act.rung && step.at === answer.act.at,
+    )
+      ? [{ rung: answer.act.rung, at: answer.act.at, comment: answer.comment, gates: answer.gates }]
+      : [],
+  );
   return {
     canWrite: deps.trackerWriter !== null,
     environments: settings.environments,
@@ -294,6 +314,8 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
         deps.flags?.record !== undefined && flag.unreadable !== true && settings.flagLevel !== 'none',
       mismatch: flagStageMismatch(slice.stage, state),
       dropped: flag.dropped ?? 0,
+      // Each gate comment whole, with the step it was given with: from the note beside the record.
+      ...(gateAnswers.length > 0 ? { gateAnswers } : {}),
     },
     dark: {
       label: settings.darkLabel,
@@ -665,6 +687,37 @@ export async function recordFlagStep(
   // The step's own record says the gate too, and why the person went ahead.
   const pointedOut = gate ? [...advice, gate.reason].slice(0, MAX_FLAG_ADVICE) : advice;
   const why = request.reason ?? (gate ? comment.slice(0, MAX_FLAG_NOTE) : null);
+  const at = deps.clock.now();
+  // Every word of the gate comment, in a note of its own kind beside the flag's record, naming
+  // the step it answers. Kept first: the gate log's line may be cut to fit, and this is the copy
+  // that never is. The flag's record is not changed for it.
+  if (gate && comment !== '') {
+    const writer = deps.trackerWriter;
+    if (!writer) throw new ReleaseRequestError('writes_off', 409);
+    const kept = await keepGateAnswer(
+      { tracker: deps.tracker, writer },
+      slice.key,
+      {
+        act: { kind: 'flag-step', rung: request.rung, at: at.toISOString() },
+        gates: [gate.id],
+        slices: [slice.key.slice(0, 100)],
+        comment,
+        by: who(actor).slice(0, 80),
+        email: actor.email,
+        at: at.toISOString(),
+      },
+      actor,
+    ).catch(refuseUnkept);
+    if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
+    if (kept.letGo > 0) {
+      await recordGate(
+        deps,
+        slice.key,
+        `Gate answers no longer kept on this slice, to make room: the ${kept.letGo} oldest`,
+        actor,
+      );
+    }
+  }
   const recorded = await flags
     .record(
       slice.key,
@@ -678,7 +731,7 @@ export async function recordFlagStep(
         reason: pointedOut.length > 0 ? why : null,
       },
       actor,
-      deps.clock.now(),
+      at,
     )
     .catch(refuseUnkept);
   if (!recorded) throw new ReleaseRequestError('slice_not_found', 404);

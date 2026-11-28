@@ -20,13 +20,14 @@ Every setting under `release` is the config file's alone. None can be changed fr
 
 In the tracker, on the slice's ticket, as notes Rangefinder writes and reads back: the same way the plan is kept. Rangefinder holds none of it.
 
-| Note                  | Holds                                                                   | Written by                                                      |
-| :-------------------- | :---------------------------------------------------------------------- | :-------------------------------------------------------------- |
-| `proof:<environment>` | The evidence for each example in that one environment, by flag and kind | `rangefinder evidence report` in a build, and people in the app |
-| `flag`                | Each step of the slice's flag, as a person recorded it                  | People in the app                                               |
-| `release-decision`    | Release owners' decisions for the last few releases (five entries)      | A release owner in the app                                      |
+| Note                  | Holds                                                                                                                   | Written by                                                      |
+| :-------------------- | :---------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------- |
+| `proof:<environment>` | The evidence for each example in that one environment, by flag and kind                                                 | `rangefinder evidence report` in a build, and people in the app |
+| `flag`                | Each step of the slice's flag, as a person recorded it                                                                  | People in the app                                               |
+| `release-decision`    | Release owners' decisions for the last few releases (five entries)                                                      | A release owner in the app                                      |
+| `gate-answer`         | The whole comment given when a decision or a flag step broke a gate, with the act it answers ([operate.md](operate.md)) | People in the app                                               |
 
-Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md).
+Learn keeps two more notes on the slice, the expectation and the Learn decision: see [learn.md](learn.md). Health signals are a part of the specification: see [operate.md](operate.md).
 
 Each note is a line of words for whoever reads the ticket, a line asking them to leave it alone, and one line of data, replaced in place. There is one proof note for each environment, so that a build of one environment never rewrites another's. All of this needs `tracker.writes.enabled`; with it off everything can still be read and nothing can be recorded, and the pages say so.
 
@@ -231,6 +232,7 @@ The pack's hash covers exactly: the version's id, its name and whether the track
 
 The release owner records **release** or **do not release**, with a reason. It is their act, in their name.
 
+- **Health signals.** With `modules.specify` on, a decision to **release** while a slice of the release has no health signal is held by a gate (`health-signals-before-release`): the answer is 409 `comment_needed` naming the gate and the slices, nothing is recorded, and with the owner's comment the decision is recorded. The comment is kept whole in a note of its own kind (`gate-answer`) beside the `release-decision` note, which is not changed for it, with the decision it answers, the gates and the slices it was about, and is shown with the decision; the gate log of each such slice gets a line that points to it. It asks for a comment and never prevents. A decision not to release asks nothing. See [operate.md](operate.md).
 - **Who.** Only an address in `release.owners`, compared exactly but for letter case, and only when the identity provider says the address is verified (as for `admins`). With local identity the one local person may. Nobody else is offered the form, and the server refuses anyone else.
 - **On what.** The request carries the hash of the pack the person was shown. The server makes the pack once more; if the hash is not the same, nothing is recorded and the person is told to read it again. Nobody can decide on a pack they were not shown.
 - **Where.** It is written on each slice carrying the release, as the `release-decision` note, with the pack's hash and the list of tickets at that moment, and as a line in each slice's gate log. A release with more than 30 slices, or with more tickets than are read, is refused a decision and says why: it would rest on tickets nobody read.
@@ -253,7 +255,7 @@ The Proof section also carries the tester's two questions (above), and a release
 - **A slice's page** also has a **Learn** section ([learn.md](learn.md)): the expectation, the Learn decision and those it replaced, and the flag-removal prompt.
 - **A slice's page** has a **Proof** section: whether the slice is proved and why not, and what is worth a look; the examples against the environments, each with its short hash and every result held (Passed, Overridden, Failed, Failed since it passed, Run and person disagree, Unconfirmed wording, Flag not said, Not run, None or Void, with who or which run, and a person's note as text); the system with the flag off and its numbers; every run reported; the flag ladder with where it stands and its history; and what is dark. It shows nothing that is empty.
 - **The Release board** shows the dark marker on slices and tasks, lists the releases, and points out status against flag.
-- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decisions. Beside each slice it says what the slice is expected to show and its review date, or that nothing is written down; like the tester's two questions, that is read apart from the pack and is no part of its hash.
+- **A release's page** (`/releases/<id>`) has the three groups, the defects, the documents and the decisions. Beside each slice it says what the slice is expected to show and its review date, or that nothing is written down; like the tester's two questions, that is read apart from the pack and is no part of its hash. With `modules.specify` on it also says whether the slice has health signals ([operate.md](operate.md)), read apart in the same way.
 
 ## Commands
 
@@ -272,6 +274,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 
 - **A slice's Proof section:** one read of the slice, one reading of its comments (every note comes from that one reading), one list of its tasks and one search for the dark label.
 - **A release's page:** one search for the release's tickets; for each slice read in full (at most 30), one read of the slice and one reading of its comments; one search for their tasks; one read for each feature (at most 20); one search for open defects; one search of pull requests for each repo (at most 20); one request for each `compare:` line (at most five, each of up to three pages).
+- **Health signals on a release's page** (only with `modules.specify` on): nothing more. Each slice's specification comes from the same listing of its comments, and the list is answered from the page's own reading, held for five seconds ([operate.md](operate.md)).
 - With `tracker.platformStories`, a slice's comments are one listing for each of its stories, shared for two seconds by everything its page asks for; a release's page reads each slice once however many of its stories carry the release. A write is dearer: see the counts in [jira.md](jira.md).
 - A pack is held for five seconds, so a page, its reload and a decision made from it do not each pay that again. It is dropped the moment anything is recorded through Rangefinder. A decision makes the pack once, not twice.
 

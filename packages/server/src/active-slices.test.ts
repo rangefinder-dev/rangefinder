@@ -81,10 +81,13 @@ test('the registry holds the two new gates, by their ids, each guarding the move
   expect(GATES.map((gate) => gate.id)).toEqual([
     'ready-conditions',
     'column-limit',
-    'expectation-before-on',
-    'learn-decision',
+    // Into In build, after the limit of the column it is moving into.
     'two-active-slices',
     'too-big',
+    // To Released, and on from there.
+    'health-signals-before-release',
+    'expectation-before-on',
+    'learn-decision',
   ]);
   const guarding = gatesGuarding(deps.config, 'in-build').map((gate) => gate.id);
   expect(guarding).toContain('two-active-slices');

@@ -397,7 +397,7 @@ describe('what is never accepted on reading', () => {
   it('a newer version under the marker is not read as this one, and is never written over', async () => {
     const w = world();
     const spec = await specFor(w.tracker, scope);
-    await withMachine(w, { ...machineOf(spec), version: 3, somethingNew: true });
+    await withMachine(w, { ...machineOf(spec), version: 4, somethingNew: true });
     const was = w.text(SPEC_MARKER);
     const read = await readSpecification(w.tracker, 'CLAIM-1');
     expect(read).toEqual({ state: 'newer' });
@@ -655,5 +655,90 @@ describe('a decision with no reason, in the note on the ticket', () => {
     expect(readable.match(/No reason given\./g)).toHaveLength(1);
     // What Rangefinder reads is as it was: only the words for people say it.
     expect((await kept(w.tracker)).spec).toEqual(spec);
+  });
+});
+
+describe('health signals, in the note and for a context pack', () => {
+  const signal = {
+    type: 'add-health-signal',
+    healthy: 'Fewer than 1 in 100 claims fail to save',
+    where: 'https://dash.example.com/claims',
+    tell: 'The claims on-call',
+  };
+
+  it('are kept as version 3, can be read on the ticket by a person, and read back exactly; removing the last leaves what people read as it was before signals, and the highest id given stays in the data line', async () => {
+    const w = world();
+    const plain = await specFor(w.tracker, scope);
+    const before = specNotes(plain, null).single;
+    const spec = applied(plain, signal, {
+      ...signal,
+      healthy: 'The queue stays under 50',
+      where: 'Queue board',
+      tell: '',
+    });
+    await keepSpecification(w.writer, 'CLAIM-1', spec, null, ana);
+    const text = w.text(SPEC_MARKER) ?? '';
+    const readable = text.split('Everything below this line')[0] ?? '';
+    expect(readable).toContain(
+      [
+        'Health signals (what healthy looks like once this is released)',
+        '- Fewer than 1 in 100 claims fail to save. Where to look: https://dash.example.com/claims. Told when it is not: The claims on-call.',
+        '- The queue stays under 50. Where to look: Queue board.',
+      ].join('\n'),
+    );
+    expect(text.split('\n').at(-1)).toContain('"version":3');
+    const back = await kept(w.tracker);
+    expect(back.spec).toEqual(spec);
+    expect(back.problems).toEqual([]);
+    const none = applied(
+      back.spec,
+      { type: 'remove-health-signal', id: 'H1' },
+      { type: 'remove-health-signal', id: 'H2' },
+    );
+    await keepSpecification(w.writer, 'CLAIM-1', none, back, ana);
+    const after = w.text(SPEC_MARKER) ?? '';
+    const readableOf = (text: string | null) => (text ?? '').split('\n').slice(0, -1).join('\n');
+    expect(readableOf(after)).toBe(readableOf(before));
+    // The data line keeps the highest id it gave, so that none is given twice, and so stays
+    // version 3: an older Rangefinder says a newer version kept it, and leaves it alone.
+    expect(after.split('\n').at(-1)).toContain('"healthSignal":2');
+    expect(after.split('\n').at(-1)).toContain('"version":3');
+    expect(after.split('\n').at(-1)).not.toContain('"healthSignals"');
+    expect((await kept(w.tracker)).spec).toEqual(none);
+  });
+
+  it('a note of a version this Rangefinder does not know is still a newer one, and is left alone', async () => {
+    const w = world();
+    const spec = applied(await specFor(w.tracker, scope), signal);
+    await keepSpecification(w.writer, 'CLAIM-1', spec, null, ana);
+    const text = (w.text(SPEC_MARKER) ?? '').replace('"version":3', '"version":4');
+    await w.writer.upsertNote('CLAIM-1', { marker: SPEC_MARKER, text, actor: ana });
+    expect((await readSpecification(w.tracker, 'CLAIM-1')).state).toBe('newer');
+  });
+
+  it('go into the pack as information, with or without a why; with neither the pack has nothing to carry', async () => {
+    const w = world();
+    const plain = await specFor(w.tracker, scope);
+    await keepSpecification(w.writer, 'CLAIM-1', plain, null, ana);
+    expect(await packWhys(w.tracker, 'CLAIM-1')).toBeNull();
+    const withSignal = applied(plain, signal);
+    await keepSpecification(
+      w.writer,
+      'CLAIM-1',
+      withSignal,
+      await readSpecification(w.tracker, 'CLAIM-1'),
+      ana,
+    );
+    expect(await packWhys(w.tracker, 'CLAIM-1')).toEqual({
+      examples: {},
+      outOfScope: [{ text: 'Automatic approval' }],
+      healthSignals: [
+        {
+          healthy: 'Fewer than 1 in 100 claims fail to save',
+          where: 'https://dash.example.com/claims',
+          tell: 'The claims on-call',
+        },
+      ],
+    });
   });
 });

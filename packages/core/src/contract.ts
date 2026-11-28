@@ -23,6 +23,11 @@ export const ModulesSchema = z.object({
   /** Flow measures and the five-part report. Left out, it is off, and nothing of it is there. */
   reporting: z.boolean().optional(),
   /**
+   * Operate: what changed recently, what an incident left behind, and the toil list. Left out, it
+   * is off, and nothing of it is there.
+   */
+  operate: z.boolean().optional(),
+  /**
    * The roadmap: the ordered list redrawn for people who do not read boards. Left out, it is on
    * exactly when the boards are (`roadmapOn`); an answer that lists the modules is as it always was.
    */

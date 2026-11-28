@@ -1,7 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { Deps } from '@rangefinder-dev/compose';
-import { brief, type GateEntry, readGateComment, readyNotAskedLine, type User } from '@rangefinder-dev/core';
+import {
+  brief,
+  type GateEntry,
+  healthNotAskedLine,
+  readGateComment,
+  readyNotAskedLine,
+  type User,
+} from '@rangefinder-dev/core';
 import {
   everyNote,
   MAX_NOTE_CHARS,
@@ -359,10 +366,15 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
 }
 
-/** The two fixed lines a move of a spike or enabling work into Ready leaves: read back only as exactly these. */
+/**
+ * The fixed lines a move of a spike or enabling work leaves where a gate was not asked of it (into
+ * Ready: the ready conditions; to Released: the health signals). Read back only as exactly these.
+ */
 const NOT_ASKED_LINES: ReadonlySet<string> = new Set([
   readyNotAskedLine('spike'),
   readyNotAskedLine('enabling'),
+  healthNotAskedLine('spike'),
+  healthNotAskedLine('enabling'),
 ]);
 
 /** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */

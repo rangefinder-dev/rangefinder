@@ -1069,3 +1069,66 @@ describe('the reason for a decision', () => {
     expect(text('Cap at 500')).toHaveTextContent('Why: Pilot risk');
   });
 });
+
+describe('health signals', () => {
+  const signals = [
+    {
+      id: 'H1',
+      healthy: 'Fewer than 1 in 100 claims fail to save',
+      where: 'https://dash.example.com/claims',
+      tell: 'The claims on-call',
+      by: 'Ana Lima',
+      at,
+    },
+    { id: 'H2', healthy: 'The queue stays under 50', where: 'Queue board', by: 'Ana Lima', at },
+  ];
+
+  it('are listed with where to look (an https address as a link, a name as words) and who is told; none says so plainly', async () => {
+    start(() => jsonResponse(200, pageOf({ specification: spec({ version: 3, healthSignals: signals }) })));
+    await section();
+    const list = screen.getByRole('list', { name: 'Health signals' });
+    const [first, second] = within(list).getAllByRole('listitem') as HTMLElement[];
+    expect(first).toHaveTextContent('Fewer than 1 in 100 claims fail to save');
+    expect(first).toHaveTextContent('Told when it is not: The claims on-call');
+    expect(within(first as HTMLElement).getByRole('link')).toHaveAttribute(
+      'href',
+      'https://dash.example.com/claims',
+    );
+    expect(second).toHaveTextContent('Where to look: Queue board');
+    expect(within(second as HTMLElement).queryByRole('link')).toBeNull();
+    cleanup();
+    start(() => jsonResponse(200, pageOf()));
+    await section();
+    expect(screen.queryByRole('list', { name: 'Health signals' })).toBeNull();
+    expect(
+      screen.getByText(
+        'No health signals yet. Before this is released, say what healthy looks like and where to look.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('adding one is one act with its own form, and removing one asks first', async () => {
+    const { posts } = start(() =>
+      jsonResponse(200, pageOf({ specification: spec({ version: 3, healthSignals: signals }) })),
+    );
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a health signal' }));
+    await userEvent.type(screen.getByLabelText('What healthy looks like'), 'No claim waits over a day');
+    await userEvent.type(
+      screen.getByLabelText('Where to look (a name, or a link starting https://)'),
+      'Ops board',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Add this health signal' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-health-signal',
+      healthy: 'No claim waits over a day',
+      where: 'Ops board',
+      tell: '',
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Remove health signal H2' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, remove health signal H2' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.body.operation).toEqual({ type: 'remove-health-signal', id: 'H2' });
+  });
+});

@@ -16,8 +16,8 @@ import {
   SliceProofResponseSchema,
   SpecifyPageResponseSchema,
 } from '@rangefinder-dev/core';
-import { SliceStoriesRefusedError } from '@rangefinder-dev/ports';
-import { keepDecision, readDecisions, readEvidence } from '@rangefinder-dev/release';
+import { SliceStoriesRefusedError, structuredNoteText } from '@rangefinder-dev/ports';
+import { keepDecision, readDecisions, readEvidence, readGateAnswers } from '@rangefinder-dev/release';
 import { withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { describe, expect, test } from 'vitest';
 import { adfToExactText, textToAdf } from '../../adapter-jira/src/adf.js';
@@ -1305,6 +1305,9 @@ describe('second review, I4: a release with a platform story that is out of scop
       decision: 'release',
       reason: 'Go.',
       packHash: (await pack(w)).hash,
+      // Specify is on here and no slice has health signals: the gate is answered, as it asks.
+      comment: 'Health signals are written next week.',
+      gates: ['health-signals-before-release'],
     });
 
   test('the story is listed inside its slice’s item, once; the decision is written on that slice', async () => {
@@ -1883,6 +1886,9 @@ describe('third review, I5: a release knows a slice of stories by its title', ()
       decision: 'release',
       reason: 'Go.',
       packHash: before.hash,
+      // Specify is on here and no slice has health signals: the gate is answered, as it asks.
+      comment: 'Health signals are written next week.',
+      gates: ['health-signals-before-release'],
     });
     expect(done.status).toBe(200);
     w.later();
@@ -2255,5 +2261,133 @@ describe('leftovers of the fourth pass: a specification from before grouping, an
     expect((await w.spec('CLAIM-12')).specification?.outOfScope.map((item) => item.text)).toEqual([
       'Started again',
     ]);
+  });
+});
+
+describe('fix pass 2: a second flag note beside the first is read with it, never hidden', () => {
+  const LINE = { title: T, under: 'CLAIM-12', members: ['CLAIM-12', 'CLAIM-13'] };
+
+  test('head writes off and everyone; a note holding a later testers step is added beside it: all three are shown in time order, and the flag is on for testers', async () => {
+    const w = world(A());
+    await w.flag('CLAIM-12', 'off', 'Dark.');
+    const on = await w.post('/api/slices/CLAIM-12/proof/flag', {
+      rung: 'everyone',
+      audience: null,
+      note: '',
+      rehearsed: true,
+      rehearsalNote: '',
+      reason: 'Agreed.',
+      comment: 'Agreed.',
+      gates: ['expectation-before-on'],
+    });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    w.later();
+    const before = await w.proof('CLAIM-12');
+    expect(before.flag.steps.map((step) => step.rung)).toEqual(['off', 'everyone']);
+    // As another version of Rangefinder leaves one: a flag record of its own, beside the first.
+    const at = new Date(Date.parse(before.flag.steps.at(-1)?.at ?? '') + 60_000).toISOString();
+    const record = {
+      version: 1,
+      sliceKey: 'CLAIM-12',
+      steps: [
+        {
+          rung: 'testers',
+          audience: null,
+          at,
+          by: 'Priya Shah',
+          note: 'Back to testers.',
+          rehearsed: null,
+          rehearsalNote: '',
+          advice: [],
+          reason: null,
+        },
+      ],
+      dropped: 0,
+    };
+    w.place(
+      'CLAIM-12',
+      'flag',
+      structuredNoteText(
+        `Flag for CLAIM-12: recorded as on for testers by Priya Shah on ${at.slice(0, 10)}.`,
+        record,
+      ),
+      LINE,
+      at,
+    );
+    // Past the two seconds a slice's notes are held for the readers of one page.
+    w.later();
+    const proof = await w.proof('CLAIM-12');
+    expect(proof.flag.steps.map((step) => step.rung)).toEqual(['off', 'everyone', 'testers']);
+    // The flag stands where its last step put it: on for testers.
+    expect(proof.flag.steps.at(-1)).toMatchObject({ rung: 'testers', note: 'Back to testers.' });
+    expect(proof.notes.join(' ')).not.toMatch(/could not be read/);
+    // Read from the other story of the slice it is the same.
+    expect((await w.proof('CLAIM-13')).flag.steps.map((step) => step.rung)).toEqual([
+      'off',
+      'everyone',
+      'testers',
+    ]);
+  });
+
+  test('the same for release decisions: a second decision note beside the first is read with it', async () => {
+    const w = world(A());
+    await w.decide('CLAIM-12', 'First');
+    const second = {
+      release: '2026.12',
+      versionId: 'rel-2026-12',
+      decision: 'release',
+      reason: 'Second',
+      by: 'Priya Shah',
+      email: 'priya@example.com',
+      at: '2026-11-24T10:00:00.000Z',
+      packHash: 'b'.repeat(64),
+      tickets: ['CLAIM-12'],
+    };
+    w.place(
+      'CLAIM-12',
+      'release-decision',
+      structuredNoteText('Release decision for 2026.12: release, by Priya Shah on 2026-11-24.', {
+        version: 1,
+        sliceKey: 'CLAIM-12',
+        decisions: [second],
+      }),
+      LINE,
+      '2026-11-24T10:00:00.000Z',
+    );
+    w.later();
+    const read = await readDecisions(w.deps.tracker, 'CLAIM-13');
+    expect(read.unreadable).toBe(false);
+    expect(read.decisions.map((one) => one.reason).sort()).toEqual(['First', 'Second']);
+  });
+
+  test('and for gate answers: two notes of them on the slice’s stories are read as one list, from either story', async () => {
+    const w = world(A());
+    const answer = (minute: string, comment: string) => ({
+      act: { kind: 'flag-step', rung: 'everyone', at: `2026-11-24T10:${minute}:00.000Z` },
+      gates: ['expectation-before-on'],
+      slices: ['CLAIM-12'],
+      comment,
+      by: 'Priya Shah',
+      email: 'priya@example.com',
+      at: `2026-11-24T10:${minute}:00.000Z`,
+    });
+    const place = (on: string, minute: string, comment: string) =>
+      w.place(
+        on,
+        'gate-answer',
+        structuredNoteText('Gate answer.', {
+          version: 1,
+          sliceKey: 'CLAIM-12',
+          answers: [answer(minute, comment)],
+        }),
+        LINE,
+        `2026-11-24T10:${minute}:00.000Z`,
+      );
+    place('CLAIM-12', '05', 'Second.');
+    place('CLAIM-13', '01', 'First.');
+    w.later();
+    const read = await readGateAnswers(w.deps.tracker, 'CLAIM-13');
+    expect(read.unreadable).toBe(false);
+    expect(read.answers.map((one) => one.comment)).toEqual(['First.', 'Second.']);
   });
 });

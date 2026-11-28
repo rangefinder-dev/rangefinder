@@ -12,6 +12,7 @@ import {
 } from '@rangefinder-dev/compose';
 import type {
   BoardColumnsResponse,
+  ChangesResponse,
   ConnectionResponse,
   ErrorResponse,
   FeatureShapeResponse,
@@ -45,6 +46,7 @@ import type {
   User,
 } from '@rangefinder-dev/core';
 import {
+  ChangeWindowSchema,
   FeatureShapeActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
@@ -63,6 +65,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { type BoardResponse, buildBoard } from './board.js';
 import { buildBoardColumns } from './board-views.js';
+import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { withLearnNotesOnce } from './learn.js';
@@ -1163,6 +1166,33 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         ),
       ),
     );
+  }
+
+  // --- Operate: what changed recently. See ./changes.ts. Read-only, and not there at all unless
+  // modules.operate is on ---
+  if (config.modules.operate === true) {
+    // It costs the tracker and source control readings, so a page of another site cannot have
+    // one made for whoever is signed in.
+    const freshAsks = new FreshAsks();
+    app.use('/api/changes', async (c, next) => {
+      if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      await next();
+    });
+    app.get('/api/changes', async (c) => {
+      const window = ChangeWindowSchema.safeParse(c.req.query('window') ?? '24h');
+      if (!window.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      // Refresh on the page: what the tracker holds is forgotten, and read again. At most once a
+      // minute for one person: sooner, the answer is from what is held, and says so.
+      const asked = c.req.query('fresh') === '1';
+      const deps = c.get('deps');
+      const fresh = asked && freshAsks.allow(c.get('user').id, deps.clock.now().getTime());
+      return c.json<ChangesResponse>(
+        await buildChanges(deps, chooseTeam(config, c.req.query('team')), window.data, {
+          fresh,
+          freshRefused: asked && !fresh,
+        }),
+      );
+    });
   }
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'not_found' }, 404));

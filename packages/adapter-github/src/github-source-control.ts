@@ -765,6 +765,10 @@ function toPullRequest(repo: string, raw: z.infer<typeof GhPull>): PullRequest {
     // Shown to people as a link, so only a web address is passed on.
     url: raw.html_url?.startsWith('https://') ? raw.html_url : '',
     updatedAt: time(raw.updated_at),
+    // When the merge happened, where GitHub says a time that can be read.
+    ...(merged && raw.merged_at && !Number.isNaN(new Date(raw.merged_at).getTime())
+      ? { mergedAt: new Date(raw.merged_at).toISOString() }
+      : {}),
     // Before a merge GitHub puts a test merge here: only the commit of a merge that happened is passed on.
     ...(merged && /^[0-9a-f]{40,64}$/.test(raw.merge_commit_sha ?? '')
       ? { mergeCommitSha: raw.merge_commit_sha as string }
