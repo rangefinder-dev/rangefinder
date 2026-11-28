@@ -276,6 +276,8 @@ export const LearnResponseSchema = z.object({
   canWrite: z.boolean(),
   expectation: ExpectationSchema.nullable(),
   decision: LearnDecisionsSchema.default({ current: null, replaced: [] }),
+  /** False where the tracker has no Closed stage mapped: the section says so, and works all the same. */
+  closedMapped: z.boolean().default(true),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type LearnResponse = z.infer<typeof LearnResponseSchema>;

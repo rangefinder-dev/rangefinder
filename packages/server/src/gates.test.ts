@@ -448,6 +448,11 @@ describe('never prevented', () => {
         key: 'QUOTE-3',
         to: 'released',
       },
+      'learn-decision': {
+        over: { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'QUOTE-6',
+        to: 'closed',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -998,5 +1003,65 @@ describe('on for users without an expectation', () => {
       sitting.filter((one) => one.gate.id === 'expectation-before-on').map((one) => [one.key, one.stage]),
       // Of the slices released within the board's window: QUOTE-1 was released before it.
     ).toEqual([['QUOTE-6', 'released']]);
+  });
+});
+
+describe('to Closed without a Learn decision', () => {
+  const RELEASE = { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const post = async (app: ReturnType<typeof make>['app'], path: string, body: unknown) => {
+    const res = await app.request(path, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+
+  test('the gate is in the registry, and only with the release module on does it guard Closed', () => {
+    const gate = GATES.find((one) => one.id === 'learn-decision');
+    expect(gate?.name).toBe('Closed without a Learn decision');
+    const on = make(RELEASE).live.deps().config;
+    expect(gate?.guards(on, 'closed')).toBe(true);
+    expect(gate?.guards(on, 'released')).toBe(false);
+    expect(gate?.guards(make().live.deps().config, 'closed')).toBe(false);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+  });
+
+  test('it asks for a comment and then moves; once a decision is recorded the move asks nothing; and recording a decision moves nothing', async () => {
+    const { move, stageOf, log, app } = make(RELEASE);
+    const asked = await move('QUOTE-6', { toStage: 'closed' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.gates).toEqual([
+      {
+        id: 'learn-decision',
+        name: 'Closed without a Learn decision',
+        reason:
+          'No Learn decision is recorded on this slice: nobody has looked at what it showed and decided to continue, change or stop.',
+      },
+    ]);
+    expect(await stageOf('QUOTE-6')).toBe('released');
+    const done = await move('QUOTE-6', { toStage: 'closed', comment: WHY, gates: ['learn-decision'] });
+    expect(done.status).toBe(200);
+    expect(await stageOf('QUOTE-6')).toBe('closed');
+    expect((await log('QUOTE-6')).map((entry) => entry.what)).toContainEqual(
+      expect.stringMatching(/^Gate comment \[learn-decision\] on the move to Closed: /),
+    );
+    // QUOTE-1 is released: a decision is recorded on it, and the card stays where it is.
+    const decided = await post(app, '/api/slices/QUOTE-1/learn/decision', {
+      decision: 'continue',
+      why: 'It did what we hoped.',
+      seen: [],
+    });
+    expect(decided.status).toBe(200);
+    expect(await stageOf('QUOTE-1')).toBe('released');
+    expect((await move('QUOTE-1', { toStage: 'closed' })).status).toBe(200);
+  });
+
+  test('the walk lists a slice sitting in Closed with no decision and no comment', async () => {
+    const { get } = make(RELEASE);
+    const sitting: Body[] = (await get('/api/board?team=sales')).body.gates.sitting;
+    expect(
+      sitting.filter((one) => one.gate.id === 'learn-decision').map((one) => [one.key, one.stage]),
+    ).toEqual([['QUOTE-7', 'closed']]);
   });
 });

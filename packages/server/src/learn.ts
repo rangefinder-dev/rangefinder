@@ -43,6 +43,8 @@ import { inBatches } from './slices.js';
 
 export const EXPECTATION_MARKER = 'learn-expectation';
 
+type LearnDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
+
 const UNREADABLE = (what: string): string =>
   `There is a note on the ticket holding ${what} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.`;
 const OF_ANOTHER = (what: string): string =>
@@ -140,10 +142,25 @@ export async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Pro
   return slice;
 }
 
-async function page(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
-  slice: Slice,
-): Promise<LearnResponse> {
+/**
+ * Whether the tracker, as it is configured, has a Closed stage at all: a status mapped to it, or
+ * a label that says it. Where it has none, no card can be shown as closed; Learn works all the
+ * same, and says so.
+ */
+export function closedStageMapped(tracker: {
+  kind: string;
+  statusMap?: Record<string, string> | undefined;
+  stageLabels?: Record<string, unknown> | undefined;
+}): boolean {
+  if (tracker.kind === 'memory') return true;
+  if (tracker.kind !== 'jira') return false;
+  return (
+    Object.values(tracker.statusMap ?? {}).includes('closed') ||
+    Object.keys(tracker.stageLabels ?? {}).includes('closed')
+  );
+}
+
+async function page(deps: LearnDeps, slice: Slice): Promise<LearnResponse> {
   const [kept, decided] = await Promise.all([
     readExpectationNote(deps, slice.key),
     readDecisionNote(deps, slice.key),
@@ -152,6 +169,7 @@ async function page(
     canWrite: deps.trackerWriter !== null,
     expectation: kept.note ? shownExpectation(kept.note, today(deps), true) : null,
     decision: shownDecisions(decided.note),
+    closedMapped: closedStageMapped(deps.config.tracker),
     notices: [kept.problem, decided.problem].filter((one): one is string => one !== null),
   };
 }
@@ -167,7 +185,7 @@ const EARLIEST_DECISION_DROPPED = 'The earliest of the earlier decisions is no l
  * replaced. Any signed-in person may record one: Rangefinder knows no one's team.
  */
 export async function recordLearnDecision(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  deps: LearnDeps,
   sliceKey: string,
   request: LearnDecisionRequest,
   user: User,
@@ -243,10 +261,7 @@ export async function recordLearnDecision(
 }
 
 /** What a slice's page shows of Learn. Reads only. */
-export async function readLearn(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
-  sliceKey: string,
-): Promise<LearnResponse> {
+export async function readLearn(deps: LearnDeps, sliceKey: string): Promise<LearnResponse> {
   return page(deps, await sliceOrFail(deps, sliceKey));
 }
 
@@ -257,7 +272,7 @@ export async function readLearn(
  * beside it, and otherwise the act is refused. A date already past is kept, and said.
  */
 export async function writeExpectation(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  deps: LearnDeps,
   sliceKey: string,
   request: ExpectationRequest,
   user: User,

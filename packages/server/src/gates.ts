@@ -22,7 +22,7 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
 import { readGateComments, readGateLog } from './gate-log.js';
-import { readExpectationNote } from './learn.js';
+import { readDecisionNote, readExpectationNote } from './learn.js';
 import { shapeForReady } from './shape.js';
 
 /**
@@ -163,11 +163,34 @@ const expectationGate: Gate = {
   },
 };
 
+/**
+ * To Closed without a Learn decision. The decision is what closes the card: a slice moved to
+ * Closed with none recorded is asked why. Only where the release module is on. Rangefinder never
+ * closes a card by itself.
+ */
+const learnDecisionGate: Gate = {
+  id: 'learn-decision',
+  name: 'Closed without a Learn decision',
+  guards: (config, stage) => config.modules.release === true && stage === 'closed',
+  broken: async (deps, at) => {
+    const kept = await readDecisionNote(deps, at.slice.key);
+    if (kept.note) return null;
+    return kept.problem !== null
+      ? 'The note holding the Learn decision of this slice could not be read, so it is not known to have one.'
+      : 'No Learn decision is recorded on this slice: nobody has looked at what it showed and decided to continue, change or stop.';
+  },
+};
+
 /** Every gate there is, in the order they are named. The registry is made for more. */
-export const GATES: readonly Gate[] = [readyConditionsGate, columnLimitGate, expectationGate];
+export const GATES: readonly Gate[] = [
+  readyConditionsGate,
+  columnLimitGate,
+  expectationGate,
+  learnDecisionGate,
+];
 
 /** The gates that come with the release module: with it off they do not exist, and nothing names them. */
-const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id]);
+const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id, learnDecisionGate.id]);
 
 /** The gates there are here at all, by the config: what a report names, so that a gate with no comment can be said to have none. */
 export const gatesThere = (config: Deps['config']): Gate[] =>

@@ -307,3 +307,26 @@ describe('the Learn section of a slice: the decision', () => {
     });
   });
 });
+
+describe('the Learn section of a slice: closing the card', () => {
+  it('says what closes the card, and that Rangefinder closes nothing', async () => {
+    start(() => jsonResponse(200, pageOf()));
+    await heading();
+    expect(
+      screen.getByText(
+        'The decision is what closes the card. Rangefinder never closes one: whoever decides moves it to Closed.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says so where the tracker has no Closed stage mapped, and still offers everything else', async () => {
+    start(() => jsonResponse(200, pageOf({ closedMapped: false })));
+    await heading();
+    expect(
+      screen.getByText(
+        'No Closed stage is mapped for this tracker, so a card cannot be shown as closed here. The expectation and the decision are kept all the same.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Record the Learn decision' })).toBeVisible();
+  });
+});

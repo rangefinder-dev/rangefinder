@@ -467,6 +467,11 @@ function Loaded({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: (() =
           ))}
         </ul>
       )}
+      <p className="muted">
+        {data.closedMapped
+          ? 'The decision is what closes the card. Rangefinder never closes one: whoever decides moves it to Closed.'
+          : 'No Closed stage is mapped for this tracker, so a card cannot be shown as closed here. The expectation and the decision are kept all the same.'}
+      </p>
       {!data.canWrite && (
         <p className="muted">Writing to the tracker is switched off here, so nothing can be kept.</p>
       )}

@@ -5,7 +5,7 @@ import { LearnListSchema, LearnResponseSchema, type User } from '@rangefinder-de
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
-import { DECISION_MARKER, EXPECTATION_MARKER } from './learn.js';
+import { closedStageMapped, DECISION_MARKER, EXPECTATION_MARKER } from './learn.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -342,4 +342,24 @@ test('a decision note that cannot be read is never written over, and with writes
   expect(notes('CLAIM-2', DECISION_MARKER)[0]?.text).toBe('Somebody typed over this.');
   const off = setup({ writes: false });
   expect((await off.post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] })).status).toBe(409);
+});
+
+test('where the tracker has no Closed stage mapped the Learn section still works, and says so', async () => {
+  expect(closedStageMapped({ kind: 'memory' })).toBe(true);
+  expect(closedStageMapped({ kind: 'none' })).toBe(false);
+  expect(closedStageMapped({ kind: 'jira', statusMap: { Done: 'released', Closed: 'closed' } })).toBe(true);
+  expect(closedStageMapped({ kind: 'jira', statusMap: { Done: 'released' } })).toBe(false);
+  expect(
+    closedStageMapped({
+      kind: 'jira',
+      statusMap: { Done: 'released' },
+      stageLabels: { closed: 'rf-closed' },
+    }),
+  ).toBe(true);
+  const { learn, deps, post } = setup();
+  expect((await learn()).closedMapped).toBe(true);
+  // The same deployment, told that its tracker maps no Closed stage.
+  (deps.config as { tracker: unknown }).tracker = { kind: 'jira', statusMap: { Done: 'released' } };
+  expect((await learn()).closedMapped).toBe(false);
+  expect((await post(DECIDE, { decision: 'continue', why: 'Fine.', seen: [] })).status).toBe(200);
 });
