@@ -180,6 +180,10 @@ An accepted item is recorded as "drafted by (the configured agent's name), accep
 - The agent's own time limit and size limits apply ([agents.md](agents.md)). A gathering cannot be cancelled once the model has been asked.
 - A failure is said in fixed words. What the agent printed goes to the server's log, never to the page.
 
+## Offers for slicing
+
+The same mechanism drafts three more things, none of them part of a specification ([slicing.md](slicing.md), "Offers from a model"): candidate slices for a feature (on the feature's page), and a one-page summary of a pasted request and its overlap with the features and slices there are (at `/request`, linked from the Upstream board). Each is one prompt with no tools, fenced as above, read strictly, and counted towards the same limits as a gathering. The model is given only text already held and what the person pastes; for overlap, titles only. What comes back is text to read and copy: nothing is kept, nothing is accepted into anything, and Rangefinder creates nothing.
+
 ## Documents: Confluence pages by link
 
 ```yaml

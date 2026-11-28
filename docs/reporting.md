@@ -79,6 +79,7 @@ With moves on ([moves.md](moves.md), "Gates"), a move of a slice that breaks a g
 - **What it cannot count.** A comment whose gate-log line was not written (the person's connection could not write it), a line dropped from a full log, and a move made in Jira itself, which has no comment at all.
 - **Flag steps too.** With `modules.release` on, a comment made when a flag step onto a rung users see was recorded with no expectation written ([learn.md](learn.md)) is counted under its gate, whether it is the person's own gate note or, where they have no connection of their own, a line of the gate log Rangefinder keeps. The two gates that come with that module are named only when it is on. With moves off the note beside the table says so in those words: no move makes a gate comment, and the comments counted are those made when a flag step was recorded.
 - **In the five-part report too.** With moves on, the report has a short section after part 5, "Gate comments": for each week its period touches, the count by gate ("Week of 2026-11-23: Ready conditions 1, Column limit 2."), for the team the report is for. No names. The page keeps its table.
+- **The gates counted** are the gates there are ([moves.md](moves.md), "Gates"): the ready conditions, the column limit, the two into In build that came with slicing (`two-active-slices`, where `board.activeSlicesLimit` is not `null`, and `too-big`), and with `modules.release` on the two of Learn. A gate with no comment in a week is named with none.
 - It is a count of how often the team's agreements were knowingly set aside, to talk about as a team. It is not a target.
 
 ### Trend words
@@ -123,6 +124,8 @@ Each of 2,000 trials plays the coming weeks one at a time. Each week releases as
 - It rests on the whole weeks the history reaches, and says how many, and how many slices were released in them.
 - n/a with fewer than 6 whole weeks of history, or when nothing was released in them.
 - It assumes the coming weeks will be like those, and that slices are much of a size. It knows nothing else about them.
+
+**The roadmap's Later band uses the same method for a rough count.** Where a person has written a rough count of slices on a feature ([slicing.md](slicing.md)), the roadmap says how many weeks of work that would be at this rate, as a range and never a date: the week by which half of the trials had released the low count, to the week by which 85 in a hundred had released the high count. Same weekly figures, same seed, same number of trials and same horizon as the forecast above; nothing else is assumed, and nothing of it is per person.
 
 ## The report
 

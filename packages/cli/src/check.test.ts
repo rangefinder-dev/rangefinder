@@ -128,6 +128,36 @@ test('config says which file was loaded and which modules are on', async () => {
   expect(text).not.toMatch(/Features|Walk the board tab/);
 });
 
+test('config says the number of active slices and the name form, what each does, and when it is switched off', async () => {
+  const lines = section(await checkSetup(parts(config())), 'config').lines;
+  expect(lines).toContain(
+    'Active slices: a team with more than 2 slices in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit; 2 is the book\u2019s number). Nothing is refused.',
+  );
+  expect(lines).toContain(
+    'Name form: slices not named "Feature, slice N: outcome" are counted on the Upstream board and in Walk the board (board.sliceNamePattern). It advises: nothing is renamed or refused.',
+  );
+  const off = section(
+    await checkSetup(parts(config({ board: { activeSlicesLimit: null, sliceNamePattern: null } }))),
+    'config',
+  ).lines;
+  expect(off).toContain(
+    'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.',
+  );
+  expect(off).toContain(
+    'Note: board.sliceNamePattern is null, so the names of slices are not held to a form and nothing is said of them.',
+  );
+  const own = section(
+    await checkSetup(parts(config({ board: { activeSlicesLimit: 1, sliceNamePattern: '^[A-Z]+ / .+$' } }))),
+    'config',
+  ).lines;
+  expect(own).toContain(
+    'Active slices: a team with more than 1 slice in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit). Nothing is refused.',
+  );
+  expect(own).toContain(
+    'Name form: slices whose title does not follow the pattern ^[A-Z]+ / .+$ are counted on the Upstream board and in Walk the board (board.sliceNamePattern). It advises: nothing is renamed or refused.',
+  );
+});
+
 test('config says the limit on slices shaped and not started, that it only advises, and when it is switched off', async () => {
   const SAID =
     'Shaped and not started: a team with more than 2 slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit; 2 is the book\u2019s number). It advises: it is not a gate, and nothing is refused.';

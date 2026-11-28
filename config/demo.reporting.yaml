@@ -6,6 +6,11 @@
 #
 # The roadmap (docs/roadmap.md) is on because the boards are, and with reporting on its Now band
 # carries forecast ranges.
+#
+# The sample also carries what slicing keeps (docs/slicing.md): two slices in delivery with a
+# slice card and a needed-by point (one earlier than its forecast, which the roadmap points out),
+# a proposed slice marked too big, a rough count on the feature with no slices (sized in weeks
+# in the roadmap's Later band), and a fund note on "Cancel a policy" (open /features/END).
 
 server:
   host: 127.0.0.1

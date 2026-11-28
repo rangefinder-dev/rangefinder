@@ -1,0 +1,134 @@
+# Slicing
+
+The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range with assumptions and stop conditions; it is roughly sliced early, which gives a rough count; each slice is named "Feature, slice N: outcome", has a tier, may have a needed-by point, and is small, medium or too big; and a team has one or two active slices.
+
+Rangefinder keeps what people write of that as notes on the tickets, and points things out from them. It decides nothing, creates no ticket and moves none. Every note here goes by the rules every note goes by ([jira.md](jira.md), "Notes"): it reads in Jira as plain words, it is written only by a signed-in person's explicit act and only where `tracker.writes.enabled` is on, a slice shown from several stories keeps it as it keeps its other notes that are one thing at a time, a note that is damaged or of a newer version is never written over, a comment by another account that imitates one is ignored, and writing another keeps the last five before it.
+
+Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`. The sample has two slices in delivery with a slice card and a needed-by point (one earlier than its forecast), a proposed slice marked too big with what was deferred, a rough count on the feature with no slices, and a fund note on "Cancel a policy". With `config/demo.yaml` none of it is there.
+
+## The notes
+
+| Kind          | On                       | Holds                                                                                         |
+| :------------ | :----------------------- | :-------------------------------------------------------------------------------------------- |
+| `slice-card`  | the slice                | Tier and its why, the needed-by point, size, what was deferred and where it went, by and when |
+| `rough-count` | the feature (Jira: epic) | A rough count of slices as a number or a range, by and when                                   |
+| `fund`        | the feature (Jira: epic) | The funded range in free text, assumptions, stop conditions, by and when                      |
+
+Each keeps its last five earlier versions, newest first, and says in the answer to the act when the earliest is let go.
+
+## The slice card
+
+On a slice's page, under "Slice card". One act keeps the whole card:
+
+- **Tier**: must have, fast follow or nice to have, with one line of why. A must-have is asked for its why. One kept without it says **"no reason given"** wherever it is shown, and nothing is stopped: the why never blocks. A why that is given must hold a character that can be seen, by the one rule every reason goes by.
+- **Needed-by point**: `{ name, date }`. The name is the point ("Pilot start", "Public launch"); the date is one fixed by something outside the program, a real date in a year from 2000 to 2100.
+- **Size**: small, medium or too big. Too big is sliced again.
+- **Deferred**: up to ten lines, each what was deferred and the slice it went to (a key, or words).
+
+The first line of the note on the ticket reads, for example, "Slice card for CLAIM-2: must have (The pilot cannot start without it.). Needed by 2027-03-01 for Pilot start. Size: too big." The act adds a line to the slice's gate log.
+
+**Where it is shown.**
+
+- **The slice's page.** The card arrives with "Why this position", in that one request (`GET /api/slices/:key/position-why?with=card`): both are notes on the one ticket, and one listing of its comments serves both.
+- **The Upstream board.** "Show tier and needed-by" (off until ticked, remembered in the browser) puts quiet marks on each chip: the tier ("Must have: ...", or "Must have: no reason given"), the needed-by point ("Needed by 1 Mar 2027: Pilot start"), and the size only when it is too big ("Too big: slice it again"). The board itself still reads no notes: ticking the box makes one request, `GET /api/slice-cards?keys=...`, which reads the card and the position why of each slice from ONE listing of its comments, so with "Show why each is here" ticked as well the whys are not asked for apart. At most 30 slices are read for one view; the page says how many were not.
+- **The roadmap**, below.
+
+Nobody is named beside a card on a board or the roadmap: who wrote it is on the slice's page.
+
+## Needed-by points on the roadmap
+
+The roadmap's `neededBy` is filled from the slice card for the slices in **Now and Next** (Later lists features, not slices). The line "No needed-by point is recorded on these slices..." goes once one is shown.
+
+**A slice needed before it is likely out is pointed out**, in plain words: "needed by 1 Mar for Pilot start; likely by 14 Mar". The likely date is Reporting's 50% date for that slice, so it is said only in Now and only with `modules.reporting` on. It is said on the roadmap (`neededByLate`, shown as "Later than needed: ..." on the page, in the Markdown, in the picture and at the command line), on the Upstream board (on the chip, and in one line above the board naming the slices) and on the slice's page. It is never per person.
+
+**What it costs.** Nothing more than the whys cost: the roadmap reads each ticket's comments once for the why and the card together, for at most 30 slices, Now first. Past 30 the roadmap says how many were not read. Counted against the stand-in for Jira (`slicing-cost.test.ts`): five slices in Now and Next cost 9 requests before and 9 after; the Upstream page's notes for five slices cost 5 listings for the whys alone and 5 for the whys and the cards together.
+
+## A rough count, and Later sized as a range
+
+On a feature's page a person writes a rough count of its slices, from a rough slicing: a number, or a range (`{ low, high }`, whole numbers from 1 to 200).
+
+The roadmap's **Later** band then sizes the feature:
+
+- **No rough count**: as before, "not sliced yet" or "2 slices so far".
+- **A rough count, Reporting off or with too little history**: the count only, "roughly 4 to 7 slices" (after "2 slices so far; " where slices exist). Where Reporting is on and cannot give weeks, the band says why once, in Reporting's words.
+- **A rough count and Reporting on**: weeks as a range, never a date: "roughly 4 to 7 slices, 6 to 14 weeks at the recent rate if nothing else were in its way (50% for 4 slices, 85% for 7)".
+
+**Exactly how the weeks are worked out** (`roughWeeks` in `packages/core/src/slicing.ts`, with tests). The input is the slices released in each whole week of Reporting's history for the team the roadmap is drawn for (every team together when none is chosen): the very figures Reporting's forecast is made from. By the forecast's own method, seed, number of trials (2,000) and horizon (104 weeks): each trial plays the coming weeks one at a time, each releasing as many slices as one week of the history did, picked at random with every week equally likely, and notes the week in which it had released the low count and the week in which it had released the high count. **The low end is the week by which half of the trials had released the low count. The high end is the week by which 85 in a hundred had released the high count.** It assumes the team does nothing else, that the coming weeks are like those of the history, and that slices are much of a size. With fewer than six whole weeks of history, nothing released in them, or a high end past the horizon, there are no weeks and the band says why. With one slice released every week, 4 to 7 slices is exactly 4 to 7 weeks.
+
+**What it costs.** One note read from the ticket of each feature in Later, at most 30 (the band says how many were not read): with Jira, two requests a feature, one for its ticket to see that it is a feature and one listing of its comments. One feature in Later takes the stand-in's roadmap from 11 requests to 13. The weeks are worked out from Reporting's own reading, held for five minutes.
+
+## The name form
+
+A slice is named "Feature, slice N: outcome". `board.sliceNamePattern` holds the form as a pattern (a regular expression, letter case ignored); the default is the book's, `^.+, slice [0-9]+: .+$`, and `null` turns the advice off. With `tracker.platformStories`, a platform prefix ("[iOS] ...") is taken off a title before the pattern is tried.
+
+- **The Upstream board** says it in one line, "7 slices are not named in the form "Feature, slice N: outcome".", with a filter beside it, "Show only these". There is no line on any card.
+- **Walk the board** has a part "Not named in the form": how many, the first ten by key and title, and the rest counted.
+
+Only a slice that has not gone out is held to the form: what is released is not renamed, and a spike or enabling work is not a slice. It is advice: nothing is renamed, blocked or moved. It costs the tracker nothing: titles are already read.
+
+## Active slices
+
+A team has one or two active slices. An active slice is a slice in build (never a spike or enabling work). `board.activeSlicesLimit` is the number: 2 by default, the book's; `null` turns both the advice and the gate off.
+
+- **The Team board** says, above the columns, "3 slices for claims are in build. More than 2 active slices is too many for one team: finish one before starting another."
+- **Walk the board** has a part "Active slices" with the same words and the slices by key.
+- **The gate `two-active-slices`** asks for a comment on a move into In build when the slice's team already has that many slices in build. See [moves.md](moves.md), "Gates".
+
+## The two gates into In build
+
+Both ask for a comment and never prevent a move ([moves.md](moves.md), "Gates").
+
+| Id                  | Asks when a slice is moved into In build and                                                       |
+| :------------------ | :------------------------------------------------------------------------------------------------- |
+| `two-active-slices` | its team already has `board.activeSlicesLimit` slices in build                                     |
+| `too-big`           | its slice card marks it too big. A slice with no card, or a card that cannot be read, is not asked |
+
+Right-sizing as "one question at the pull" is not built: there is no question flow.
+
+## Fund notes, and the feature's page
+
+A feature's page (`/features/KEY`, reached from a slice's page, and from the roadmap's Later band with "Show ticket keys" ticked) lists the feature's slices in the tracker's order, read-only, each with its stage, and holds the two notes of the feature:
+
+- **The rough count**, above.
+- **How it was funded**: the funded range in free text ("8 to 14 weeks of one team"), assumptions and stop conditions as lines (up to ten of each), by and when. **No money figure is asked for or read**: the range is words.
+
+**Beside each Learn decision.** The Learn section of a slice's page shows its feature's fund note under "Read these again", above the decision: the range, the assumptions and the stop conditions ([learn.md](learn.md)). It costs two requests of Jira for the feature's ticket and comments; a slice with no feature costs nothing.
+
+## Offers from a model
+
+With `modules.specify` on and an `agent` configured, a model can draft three things. Each goes through the mechanism of "Gather from sources" ([specify.md](specify.md)): one prompt and no tools, every text fenced as untrusted with a marker made for that run, the answer read strictly item by item, what is left out counted and said, the same limits a day, and an agent's own words never shown. **The model is given only text Rangefinder already holds and what the person pastes. Everything it returns is an offer to read and copy, one at a time. Rangefinder creates nothing.**
+
+| Offer                                     | The model is given                                                                             | Where              |
+| :---------------------------------------- | :--------------------------------------------------------------------------------------------- | :----------------- |
+| Candidate slices for a feature            | The feature's title, the titles and intents of its slices, and what the person pastes about it | The feature's page |
+| A one-page summary of a request           | The pasted request                                                                             | `/request`         |
+| Overlap between a request and what exists | The pasted request, and the titles of the features and slices there are. Titles only.          | `/request`         |
+
+- **Candidate slices** are text to copy into the tracker. One that repeats an existing slice is left out.
+- **The summary** is in the book's shape: who asked, the outcome wanted, what is known, what is not. What the request does not say is said to be not said, never filled in.
+- **Overlap** is advice. An overlap that names a title that was not given is left out and counted: a model cannot invent what exists.
+
+Rangefinder holds no description of a feature (only its key, title and address), so the candidate slices are drafted from the title, the existing slices and whatever the person pastes.
+
+## The API
+
+| Route                                       | What it does                                                                                      |
+| :------------------------------------------ | :------------------------------------------------------------------------------------------------ |
+| `GET /api/slices/:key/card`                 | The slice card, its earlier versions, and whether it can be kept.                                 |
+| `POST /api/slices/:key/card`                | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.         |
+| `GET /api/slice-cards?keys=A,B&team=`       | The cards and the position whys of those slices, and which are needed before they are likely out. |
+| `GET /api/features/:key/slicing`            | The feature's slices in order, its rough count and its fund note.                                 |
+| `POST /api/features/:key/rough-count`       | `{ low, high }`.                                                                                  |
+| `POST /api/features/:key/fund`              | `{ range, assumptions, stopConditions }`.                                                         |
+| `POST /api/features/:key/slice-candidates`  | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                     |
+| `POST /api/requests/summary`, `.../overlap` | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.           |
+
+A write is refused with `writes_off` (409) where writing is off, `note_unreadable` (409) where a note is there that cannot be read, 403 from another site, and 400 for what is not in the form above (a date outside 2000 to 2100 says so in plain words).
+
+## Not there yet
+
+- **Right-sizing as a question at the pull.** The `too-big` gate reads the size a person wrote; nothing asks the question.
+- **A slice found sitting in build past `two-active-slices`** is not listed under "Past a gate with no comment recorded": which of a team's slices came in last is not what the gate knows. The team over its number is pointed out by the advice.
+- **Settings.** `board.activeSlicesLimit` and `board.sliceNamePattern` are set in the file only, not on the Settings page.
+- **A link to a feature's page from the Upstream board's rows.**
+- **Not run against a real tracker or a real model**, like the rest: tested against the in-memory tracker, the stand-in for Jira and a stand-in for a model.

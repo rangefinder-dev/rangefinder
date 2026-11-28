@@ -92,6 +92,10 @@ The book: shaping far ahead is waste. No more than two slices shaped and not sta
 - **The number.** `board.shapedLimit`, a whole number from 1 to 1000, default 2: the book's. `null` turns the advice off, and nothing is then counted or read. It can be changed from the Settings page like the other limits.
 - **What it costs.** Slices in Ready are counted from the list the board already has. With `modules.specify` on, the notes of slices before Ready are read as well: at most 30 slices, nearest to Ready first, four at a time; the rest are counted as not looked at and are not in the count. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`). With the module off the board's own answer carries it, when a team is over.
 
+## Slicing comes before it
+
+What is kept of slicing and funding is in [slicing.md](slicing.md): a slice's card (tier, needed-by point, size, what was deferred), a rough count and a fund note on the feature, the name form, and the limit on active slices with its gate. The limit here is on slices shaped and not started; the limit there is on slices in build.
+
 ## Spikes and enabling work
 
 Two kinds of work the boards recognise beside a slice:

@@ -58,6 +58,7 @@ It is shown in the **Learn** section of the slice's page, with the review date s
 
 Having looked, a person records **continue**, **change** or **stop**, with a line of why and what was seen against each expectation: **met**, **not met** or **could not tell**, each with a line.
 
+- **Read these again.** Where the slice's feature has a fund note ([slicing.md](slicing.md)), the Learn section shows it above the decision under "Read these again": the range the feature was funded as, its assumptions and its stop conditions. The book: a feature's funding is read again at each Learn checkpoint. It is shown only; who wrote it is on the feature's page. A slice with no feature, or a feature with no fund note, shows nothing in its place.
 - **By a named person, on a date**: from the sign-in and the clock.
 - **Against each expectation.** The request answers the slice's expectations in their order, and one that leaves an expectation out is refused, saying how many there are. The decision keeps each expectation in full as it stood (its words, its number and where it is measured), so a later rewording does not change what was decided on. With no expectation written, a decision is still recorded and says nothing of what was seen. **Where the expectation is there and cannot be read**, the decision is recorded too and says exactly that: never that none was written.
 - **A change may name the follow-up slice**, as a key or in words. **A stop says what happens to the flag.** Neither field is taken with another decision.
@@ -141,7 +142,7 @@ Refusals: 400 `bad_request` (with a reason where what was seen does not answer e
 
 ## What it costs the tracker
 
-- **A slice's Learn section:** one read of the slice and one reading of its comments for both notes; once a decision is recorded, also the flag's record, the plan note and the gate log.
+- **A slice's Learn section:** one read of the slice and one reading of its comments for both notes; once a decision is recorded, also the flag's record, the plan note and the gate log. For a slice that has a feature, also the feature's fund note: one reading of the feature's ticket and one listing of its comments (two requests against the stand-in for Jira), and the feature's name where a fund note is found.
 - **Released and not decided, due for review, the calendar file:** one list of the slices released in the last 180 days (two searches), and **one listing of each slice's comments, which serves both notes** (at most 60 slices).
 - **The Upstream page makes one call** (`GET /api/learn/released`) for both of its Learn parts, and the server reads the released slices once for it. Against the stand-in for Jira that is 7 requests for 2 released slices and 67 for 60. Before this was put right the page made two calls that each read both notes of every slice apart: 17 requests for 2 slices and 253 for 60. A test holds the numbers. Nothing is held on the server between requests, so Refresh reads again.
 - **The walk** reads each released slice's Learn notes once for its gates and its count together (and people's own gate comments once more: those are other notes). The morning message pays the list and one listing for each slice when it is sent.
