@@ -10,7 +10,7 @@ A slice is not finished when it is released: someone has to be able to tell whet
 | A condition before release | A release's page; a gate on the move to Released and on the decision to release | `modules.specify` (the page and the decision also `modules.release`) |
 | What changed recently      | The "What changed" tab, `/changes`, and `GET /api/changes`                      | `modules.operate`                                                    |
 
-Not built yet: a record of what an incident left behind (a test, an alert, a changed instruction, a toil item or a slice) with its gate, and a toil list. See "Not built".
+Incidents and toil items are recognised (`tracker.incidents`, `tracker.toil`: [configuration.md](configuration.md)), and the Team board's top row shows the open incidents and the state of the main line's build ([board.md](board.md)). Not built yet: a record of what an incident left behind (a test, an alert, a changed instruction, a toil item or a slice) with its gate and its page, and a toil list. See "Not built".
 
 ## Health signals
 
@@ -118,8 +118,8 @@ Open `CLAIM-1`: its specification has two health signals, one with a link and so
 
 ## Not built
 
-- **An incident record** (what an incident left behind: a test, an alert, a changed instruction, a toil item, a slice, or "nothing, because ..."), its gate `incident-leaves-something`, and the walk's list of incidents closed with nothing recorded. Today Rangefinder recognises a defect by its issue type alone (`tracker.defects.issueType`), reads only defects that are not released, reads no label of a defect, and has no page for one. Recognising an incident, and reading the ones that are closed, needs the tracker adapters to read more than they do.
-- **A toil list** (items with occurrences that grow, a Toil page, and a line in the report).
+- **An incident record** (what an incident left behind: a test, an alert, a changed instruction, a toil item, a slice, or "nothing, because ..."), an incident page, its gate `incident-leaves-something`, and the walk's list of incidents closed with nothing recorded. What is built of it: incidents are recognised by a configured issue type or label, and the tracker adapters read those open and those closed in the last 30 days, with their stage and when they closed ([configuration.md](configuration.md), `tracker.incidents`); the open ones are on the Team board's top row. The gate registry still sees slices only.
+- **A toil list** (occurrences that grow, a Toil page, and a line in the report). What is built of it: a toil item is recognised the same way (`tracker.toil`) and the adapters read the open ones; nothing shows them yet.
 - Deployments are not read: the `Deployments` port has no adapter.
 
 ## Not yet proved
