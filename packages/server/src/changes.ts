@@ -15,6 +15,8 @@ import {
   type Task,
 } from '@rangefinder-dev/core';
 import { isRepo, MAX_MENTION_KEYS, PortUnavailableError } from '@rangefinder-dev/ports';
+import { readFlagName } from './flag-name.js';
+import { releaseNotesOnce } from './proof.js';
 
 /**
  * "What changed recently": when something goes wrong, the first question. A list, newest first,
@@ -261,16 +263,29 @@ export async function buildChanges(
     try {
       for (let i = 0; i < looked.length; i += FLAGS_AT_ONCE) {
         const batch = looked.slice(i, i + FLAGS_AT_ONCE);
-        const readings = await Promise.all(batch.map((slice) => flags.read(slice.key)));
+        // Each ticket's notes are read once: the flag's steps, and its name where a step is shown.
+        const reader = releaseNotesOnce(deps);
+        const readings = await Promise.all(batch.map((slice) => flags.read(slice.key, reader)));
+        const names = await Promise.all(
+          batch.map((slice, at) =>
+            (readings[at]?.steps ?? []).some((step) => inWindow(step.at))
+              ? readFlagName(reader, slice).then(
+                  (named) => named.said.name,
+                  () => null,
+                )
+              : null,
+          ),
+        );
         readings.forEach((reading, at) => {
           const slice = batch[at] as Slice;
+          const name = names[at] ?? null;
           for (const step of reading.steps) {
             if (!inWindow(step.at)) continue;
             lines.push({
               at: new Date(step.at).toISOString(),
               kind: 'flag-step',
               // The rung and nothing else: who recorded it and their note stay on the slice's page.
-              what: `Flag recorded as ${RUNG_WORDS[step.rung]}`,
+              what: `Flag ${name === null ? '' : `${brief(name, 120)} `}recorded as ${RUNG_WORDS[step.rung]}`,
               about: sliceWords(slice),
               url: pageOf(slice),
             });

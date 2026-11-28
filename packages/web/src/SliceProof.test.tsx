@@ -361,6 +361,47 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText('Dark')).toBeVisible();
   });
 
+  it('the ladder shows the flag’s one name and where it comes from; two different names are pointed out; with none a person records one, and the approved plan’s is not replaced from here', async () => {
+    const sent: unknown[] = [];
+    const fetchMock = mockFetch();
+    const named = (name: unknown) => ({ ...proof, flag: { ...proof.flag, name } });
+    fetchMock.mockImplementation(async (url, init) => {
+      if (init?.method === 'POST') {
+        sent.push([String(url), JSON.parse(String(init.body))]);
+        return jsonResponse(200, named({ name: 'claims.photo-upload', from: 'person', pointedOut: [] }));
+      }
+      return jsonResponse(200, named({ name: null, from: null, pointedOut: [] }));
+    });
+    const first = show();
+    expect(await screen.findByText('No name is known for this slice’s flag.')).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText('The flag’s name, as it is in the code'),
+      'claims.photo-upload',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Record the flag’s name' }));
+    expect(await screen.findByText('Flag name: claims.photo-upload, as a person recorded it.')).toBeVisible();
+    expect(sent).toEqual([['/api/slices/CLAIM-1/proof/flag-name', { name: 'claims.photo-upload' }]]);
+    first.unmount();
+    forgetEverything();
+    mockFetch(
+      jsonResponse(
+        200,
+        named({
+          name: 'claims.photo-upload',
+          from: 'approved-plan',
+          pointedOut: [
+            'Two names for one flag: the approved plan names it claims.photo-upload, and Raj recorded it as x.',
+          ],
+        }),
+      ),
+    );
+    show();
+    expect(await screen.findByText('Flag name: claims.photo-upload, from the approved plan.')).toBeVisible();
+    expect(screen.getByText(/Two names for one flag/)).toBeVisible();
+    // The approved plan's name is the plan's to change: no form here records over it.
+    expect(screen.queryByLabelText('The flag’s name, as it is in the code')).toBeNull();
+  });
+
   it('shows a gate comment whole, with the step it was given with and no other', async () => {
     const LONG = `${'The expectation is written on Monday. '.repeat(25)}END`;
     mockFetch(

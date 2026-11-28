@@ -228,6 +228,32 @@ describe('the release page', () => {
     ).toBeVisible();
   });
 
+  it('shows each slice’s one flag name where one is known, and points out two different names', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        items: pack.items.map((one) =>
+          one.key === 'CLAIM-1'
+            ? {
+                ...one,
+                flagName: {
+                  name: 'claims.photo-upload',
+                  from: 'approved-plan',
+                  pointedOut: ['Two names for one flag: a and b.'],
+                },
+              }
+            : one,
+        ),
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(within(group).getByText('Flag: claims.photo-upload.')).toBeVisible();
+    expect(within(group).getByText('Two names for one flag: a and b.')).toBeVisible();
+    expect(screen.getAllByText(/^Flag: /)).toHaveLength(1);
+  });
+
   it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
     const grouped: ReleasePackResponse = {
       ...pack,

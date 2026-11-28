@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
+import { SliceFlagNameSchema } from './flag-name.js';
 import {
   type FlagLevel,
   FlagLevelSchema,
@@ -239,6 +240,8 @@ export const ReleaseItemSchema = z.strictObject({
    * is to be proved in talks to, and its examples proved only against a stand-in. Advice: they
    * place nothing, and are no part of the documents or of the pack's hash.
    */
+  /** Only for a slice: its flag's one name, where one is known, and what to point out. No part of the documents or the hash. */
+  flagName: SliceFlagNameSchema.optional(),
   provedAgainst: StoodAgainstSchema.optional(),
   standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
   /**
@@ -460,6 +463,11 @@ export const SliceFlagSchema = z.object({
    * the gate answer note beside the flag's record. Left out when there are none.
    */
   gateAnswers: z.array(FlagGateAnswerSchema).max(40).optional(),
+  /**
+   * The flag's one name: from the approved plan where it gives one, else as a person recorded
+   * it, with what there is to point out (two different names). Left out by a server from before it.
+   */
+  name: SliceFlagNameSchema.optional(),
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 

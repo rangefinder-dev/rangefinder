@@ -84,6 +84,13 @@ function Item({
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {/* The flag's one name, where one is known, and two different names pointed out. */}
+      {item.flagName?.name != null && <p className="release-item-reason">Flag: {item.flagName.name}.</p>}
+      {(item.flagName?.pointedOut ?? []).map((line) => (
+        <p key={line} className="release-item-reason">
+          {line}
+        </p>
+      ))}
       {/* Stand-in or real, by the environment map: said only where the server says it. Advice. */}
       {item.provedAgainst !== undefined && (
         <p className="release-item-reason">

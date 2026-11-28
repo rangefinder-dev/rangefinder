@@ -39,6 +39,7 @@ import {
   releaseDecisionGateCommentLine,
   type Slice,
   type SliceEvidence,
+  type SliceFlagName,
   stoodAgainst,
   type Task,
   type User,
@@ -71,6 +72,7 @@ import {
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { defectsUnreadable, openReleaseDefects, readBoardDefects } from './defects.js';
+import { readFlagName } from './flag-name.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
@@ -137,6 +139,8 @@ interface ReadSlice {
   proved: Proved | null;
   /** With an environment map: the examples proved only against a stand-in. */
   standInOnly?: string[];
+  /** The flag's one name, where it could be read. */
+  flagName?: SliceFlagName;
   decisions: ReleaseDecision[];
   /** The gate answers kept beside them: the comment given with a decision that broke a gate. */
   answers: GateAnswer[];
@@ -510,7 +514,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   const map = deps.config.systems?.environmentMap;
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
-    const [evidence, reading, decisions, specification, answers] = await Promise.all([
+    const [evidence, reading, decisions, specification, answers, named] = await Promise.all([
       readEvidence(notesReader, key, settings.environments, now),
       flags ? flags.read(key, notesReader) : null,
       releaseSlices.has(key) ? readDecisions(notesReader, key) : { decisions: [], unreadable: false },
@@ -519,6 +523,11 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       // The gate answers beside the decisions, from the same listing. One that cannot be read
       // shows no comment; the decision is shown all the same.
       releaseSlices.has(key) ? readGateAnswers(notesReader, key) : null,
+      // The flag's one name, from the same reading of the ticket's notes. Detail: never the pack's cost.
+      readFlagName(notesReader, slice).catch((error: unknown) => {
+        if (!(error instanceof PortUnavailableError)) throw error;
+        return null;
+      }),
     ]);
     if (answers?.unreadable === true) {
       notes.push(
@@ -579,6 +588,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
             ),
           }
         : {}),
+      ...(named ? { flagName: named.said } : {}),
       decisions: decisions.decisions,
       answers: answers?.answers ?? [],
     });
@@ -718,6 +728,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       mismatch:
         isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
       merged,
+      ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
       ...(map && isSlice && held
         ? { provedAgainst: stoodAgainst(map, settings.proveIn), standInOnly: held.standInOnly ?? [] }
         : {}),

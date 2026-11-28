@@ -8,6 +8,7 @@ import {
   exampleStanding,
   FLAG_NOTE_MARKER,
   type FlagGateAnswer,
+  type FlagNameAct,
   facesCustomers,
   flagAdvice,
   flagGateCommentLine,
@@ -63,6 +64,7 @@ import {
   readGateAnswers,
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
+import { FLAG_NAME_MARKERS, FlagNameError, readFlagName, recordFlagName } from './flag-name.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import { expectationGateBroken } from './gates.js';
 import {
@@ -204,7 +206,14 @@ const UNKNOWN_FLAG: FlagReading = { source: 'not configured', steps: [] };
 
 /** Every note the module keeps on a slice: asked for together, so a ticket is read once. */
 export function releaseMarkers(environments: readonly string[]): string[] {
-  return [...environments.map(proofMarker), FLAG_NOTE_MARKER, RELEASE_DECISION_MARKER, GATE_ANSWER_MARKER];
+  return [
+    ...environments.map(proofMarker),
+    FLAG_NOTE_MARKER,
+    RELEASE_DECISION_MARKER,
+    GATE_ANSWER_MARKER,
+    // The flag's one name is read from the plan, its approval and the small note of the name.
+    ...FLAG_NAME_MARKERS,
+  ];
 }
 
 /** A reader that reads each slice's ticket once for everything this module keeps there. Per request. */
@@ -247,14 +256,17 @@ export function evidenceNotes(read: {
 async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const settings = releaseSettings(deps.config);
   const notesReader = releaseNotesOnce(deps);
-  const [read, flag, taskList, asked] = await Promise.all([
+  const [read, flag, taskList, asked, named] = await Promise.all([
     readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
     deps.flags ? deps.flags.read(slice.key, notesReader) : UNKNOWN_FLAG,
     deps.tracker.listTasks(slice.key),
     readTesterAnswers(deps.tracker, slice.key),
+    // The flag's one name: from the same reading of the ticket's notes.
+    readFlagName(notesReader, slice),
   ]);
   const { evidence } = read;
   const notes = evidenceNotes(read);
+  if (named.problem) notes.push(named.problem);
   if (flag.unreadable === true) {
     const where = flag.unreadableOn ? `on ${brief(flag.unreadableOn, 60)}` : 'on the ticket';
     notes.push(
@@ -379,6 +391,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       recordable:
         deps.flags?.record !== undefined && flag.unreadable !== true && settings.flagLevel !== 'none',
       mismatch: flagStageMismatch(slice.stage, state),
+      name: named.said,
       dropped: flag.dropped ?? 0,
       // Each gate comment whole, with the step it was given with: from the note beside the record.
       ...(gateAnswers.length > 0 ? { gateAnswers } : {}),
@@ -438,6 +451,34 @@ export async function recordTesterAnswer(
     `The tester's question "${asks}" ${request.answer === 'not-said' ? 'taken back to not said' : `answered: ${request.answer}`}`,
     actor,
   );
+  return pageOf(deps, slice);
+}
+
+/**
+ * One person's explicit act: the slice's flag is named so. Kept as a small note on the slice's
+ * ticket; the approved plan's name, where there is one, is still the one shown, and a different
+ * name here is pointed out.
+ */
+export async function recordSliceFlagName(
+  deps: Deps,
+  sliceKey: string,
+  act: FlagNameAct,
+  actor: User,
+): Promise<SliceProofResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  writerOrFail(deps);
+  let did: string;
+  try {
+    did = await recordFlagName(deps, slice, act, actor);
+  } catch (error) {
+    if (!(error instanceof FlagNameError)) throw error;
+    if (error.code === 'writes_off') throw new ReleaseRequestError('writes_off', 409);
+    if (error.code === 'slice_not_found') throw new ReleaseRequestError('slice_not_found', 404);
+    if (error.code === 'note_unreadable') throw new ReleaseRequestError('note_unreadable', 409, error.reason);
+    if (error.code === 'not_kept') throw new ReleaseRequestError('not_kept', 409, error.reason);
+    throw new ReleaseRequestError('bad_request', 400, error.reason);
+  }
+  await recordGate(deps, slice.key, `Flag: ${brief(did, 200)}`, actor);
   return pageOf(deps, slice);
 }
 

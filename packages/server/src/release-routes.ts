@@ -1,6 +1,7 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
+  FlagNameActSchema,
   isTeamDone,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
@@ -21,6 +22,7 @@ import {
   readTesterAnswersFor,
   recordFlagStep,
   recordPersonProof,
+  recordSliceFlagName,
   recordSystemProof,
   recordTesterAnswer,
   recordWordingConfirmed,
@@ -148,6 +150,13 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     ),
   );
 
+  // The flag's one name, where the approved plan gives none: recorded by a person as a small note.
+  app.post(
+    '/api/slices/:key/proof/flag-name',
+    writing(FlagNameActSchema, (c, request) =>
+      recordSliceFlagName(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
   // The tester's two questions: answered by a person, kept on the ticket, advice only.
   app.post(
     '/api/slices/:key/proof/tester',

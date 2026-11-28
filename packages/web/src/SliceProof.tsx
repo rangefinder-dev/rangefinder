@@ -523,6 +523,83 @@ function stepDetail(step: FlagStep, answers: readonly FlagGateAnswer[] = []): st
   return parts.join(' ');
 }
 
+/**
+ * The flag's one name: from the approved plan where it gives one, else as a person recorded it.
+ * Two different names are pointed out. Where the approved plan names it, the name is the plan's
+ * to change, and nothing here records over it.
+ */
+function FlagName({
+  sliceKey,
+  flag,
+  canRecord,
+  onDone,
+}: {
+  sliceKey: string;
+  flag: SliceProofResponse['flag'];
+  canRecord: boolean;
+  onDone(next: SliceProofResponse): void;
+}) {
+  const id = useId();
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const held = flag.name;
+  if (held === undefined || flag.level === 'none') return null;
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await releaseApi.recordFlagName(sliceKey, name.trim()));
+      setName('');
+    } catch (failed) {
+      setError(
+        failed instanceof ReleaseApiError || failed instanceof ApiError
+          ? explainRelease(failed)
+          : 'That could not be recorded just now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <p>
+        {held.name === null
+          ? 'No name is known for this slice’s flag.'
+          : `Flag name: ${held.name}, ${held.from === 'approved-plan' ? 'from the approved plan' : 'as a person recorded it'}.`}
+      </p>
+      {held.pointedOut.map((line) => (
+        <p key={line} className="notice">
+          {line}
+        </p>
+      ))}
+      {canRecord && held.from !== 'approved-plan' && (
+        <form onSubmit={(event) => void submit(event)} className="inline-form">
+          <label htmlFor={`${id}-name`}>The flag’s name, as it is in the code</label>{' '}
+          <input
+            id={`${id}-name`}
+            type="text"
+            maxLength={120}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />{' '}
+          <button type="submit" className="button" disabled={busy || name.trim() === ''}>
+            Record the flag’s name
+          </button>
+          <span className="muted"> One slice, one flag, one name: the same in every repository.</span>
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </form>
+      )}
+    </>
+  );
+}
+
 function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
   const now = flag.steps.at(-1) ?? null;
   // Newest first, as the gate log is; a row is told apart by its place, since two steps can read alike.
@@ -793,6 +870,7 @@ function Proof({
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}
       <Flag flag={proof.flag} />
+      <FlagName sliceKey={sliceKey} flag={proof.flag} canRecord={canRecord} onDone={onDone} />
       {canRecord && proof.flag.recordable && proof.flag.rungs.length > 0 && (
         <FlagForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
       )}

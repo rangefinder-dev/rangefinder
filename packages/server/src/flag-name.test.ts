@@ -1,0 +1,111 @@
+import { fileURLToPath } from 'node:url';
+import type { InMemoryTrackerWriter } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { ChangesResponseSchema, SliceProofResponseSchema } from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+
+// C1: the flag's one name, from the approved plan or recorded by a person as a small note.
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const JSON_TYPE = { 'content-type': 'application/json' };
+
+function setup(options: { writes?: boolean } = {}) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true, operate: true, plan: true },
+    release: { flagLevel: 'gradual' },
+  });
+  const deps: Deps = compose(config, {});
+  if (options.writes === false) deps.trackerWriter = null;
+  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const post = (path: string, body: unknown, headers: Record<string, string> = JSON_TYPE) =>
+    app.request(path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const proof = async (key: string) =>
+    SliceProofResponseSchema.parse(await (await app.request(`/api/slices/${key}/proof`)).json());
+  const writer = deps.trackerWriter as InMemoryTrackerWriter | null;
+  const notes = (key: string) => (writer?.notes(key) ?? []).filter((note) => note.marker === 'flag-name');
+  return { deps, app, post, proof, notes, writer };
+}
+
+test('a slice with no plan and no note has no flag name; a person records one as a small note, readable on the ticket, and the ladder then shows it', async () => {
+  const { proof, post, notes } = setup();
+  expect((await proof('QUOTE-3')).flag.name).toEqual({ name: null, from: null, pointedOut: [] });
+  const res = await post('/api/slices/QUOTE-3/proof/flag-name', { name: 'quote.saved-quotes' });
+  expect(res.status).toBe(200);
+  const page = SliceProofResponseSchema.parse(await res.json());
+  expect(page.flag.name).toEqual({ name: 'quote.saved-quotes', from: 'person', pointedOut: [] });
+  const kept = notes('QUOTE-3');
+  expect(kept).toHaveLength(1);
+  expect((kept[0]?.text ?? '').split('\n')[0]).toBe(
+    'The flag of QUOTE-3 is named quote.saved-quotes. Kept by Rangefinder: change it there, not here.',
+  );
+  // Recording another keeps the earlier one in the note.
+  await post('/api/slices/QUOTE-3/proof/flag-name', { name: 'quote.save-a-quote' });
+  expect(notes('QUOTE-3')[0]?.text).toContain('- quote.saved-quotes, until ');
+});
+
+test('what cannot be recorded is refused with nothing written: a blank name, a field for who, another site, writes off, and a note that cannot be read', async () => {
+  const { post, notes, writer, proof } = setup();
+  const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+  const PATH = '/api/slices/QUOTE-3/proof/flag-name';
+  expect(await refused(await post(PATH, { name: '  ' }))).toEqual([400, 'bad_request']);
+  expect(await refused(await post(PATH, { name: 'a.b', by: 'Someone' }))).toEqual([400, 'bad_request']);
+  expect(
+    await refused(await post(PATH, { name: 'a.b' }, { ...JSON_TYPE, 'sec-fetch-site': 'cross-site' })),
+  ).toEqual([403, 'cross_site']);
+  expect(notes('QUOTE-3')).toEqual([]);
+  expect(await refused(await setup({ writes: false }).post(PATH, { name: 'a.b' }))).toEqual([
+    409,
+    'writes_off',
+  ]);
+  await writer?.upsertNote('QUOTE-3', {
+    marker: 'flag-name',
+    text: 'The flag.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n{"version":2,"sliceKey":"QUOTE-3","name":"x","newer":true}',
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  const before = notes('QUOTE-3')[0]?.text;
+  expect(await refused(await post(PATH, { name: 'a.b' }))).toEqual([409, 'note_unreadable']);
+  expect(notes('QUOTE-3')[0]?.text).toBe(before);
+  const page = await proof('QUOTE-3');
+  expect(page.flag.name?.name).toBeNull();
+  expect(page.notes.join(' ')).toMatch(
+    /note of the flag’s name on the ticket that Rangefinder could not read/,
+  );
+});
+
+test('the name is on the release page beside the slice and on the flag-step lines of what changed; with no name the lines are what they were', async () => {
+  const { app, post } = setup();
+  const release = async () =>
+    (await (await app.request('/api/releases/rel-2026-11')).json()) as {
+      hash: string;
+      items: Array<{ key: string; flagName?: { name: string | null } }>;
+    };
+  const before = await release();
+  expect(before.items.find((item) => item.key === 'QUOTE-3')?.flagName?.name).toBeNull();
+  await post('/api/slices/QUOTE-3/proof/flag-name', { name: 'quote.saved-quotes' });
+  const after = await release();
+  expect(after.items.find((item) => item.key === 'QUOTE-3')?.flagName?.name).toBe('quote.saved-quotes');
+  // A name is no part of the documents: the pack's hash is what it was.
+  expect(after.hash).toBe(before.hash);
+  const stepped = await post('/api/slices/QUOTE-3/proof/flag', {
+    rung: 'off',
+    audience: null,
+    note: 'Deployed dark.',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
+  expect([stepped.status, stepped.status === 200 ? '' : await stepped.text()]).toEqual([200, '']);
+  const changes = ChangesResponseSchema.parse(await (await app.request('/api/changes?window=24h')).json());
+  const steps = changes.lines.filter((line) => line.kind === 'flag-step');
+  expect(steps.find((line) => line.about?.includes('(QUOTE-3)'))?.what).toBe(
+    'Flag quote.saved-quotes recorded as off',
+  );
+  expect(
+    steps
+      .filter((line) => !line.about?.includes('(QUOTE-3)'))
+      .every((line) => /^Flag recorded as /.test(line.what)),
+  ).toBe(true);
+});

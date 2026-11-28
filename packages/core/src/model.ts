@@ -6,6 +6,7 @@ export * from './defect.js';
 export * from './defect-count.js';
 export * from './example.js';
 export * from './example-tag.js';
+export * from './flag-name.js';
 export * from './flags.js';
 export * from './flow.js';
 export * from './gate-answer.js';
