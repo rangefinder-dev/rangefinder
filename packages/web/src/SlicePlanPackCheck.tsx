@@ -1,4 +1,4 @@
-import { PlanContextResponseSchema } from '@rangefinder-dev/core';
+import { PlanContextResponseSchema } from '@rangefinder-dev/core/model';
 import { useState } from 'react';
 import { z } from 'zod';
 
