@@ -1443,6 +1443,8 @@ function writtenSample(): TrackerSeed {
       updatedAt: '2026-11-22T04:20:00.000Z',
       blockers: [],
       featureKey: 'CLAIM',
+      // Raised against the pilot release and not yet fixed: the Release board's open release defect.
+      releases: ['2026.11'],
     },
     {
       key: 'CLAIM-71',

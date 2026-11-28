@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { BlockerSchema, LinkUrlSchema, MAX_BLOCKERS } from './slice.js';
 import { StageSchema } from './stage.js';
 
+/** How many releases one defect is carried with, and the longest name of one. */
+export const MAX_DEFECT_RELEASES = 20;
+export const MAX_DEFECT_RELEASE_NAME = 255;
+
 /** The longest priority name carried. A tracker's own name for it, shown as it is. */
 export const MAX_PRIORITY_NAME = 100;
 
@@ -29,5 +33,10 @@ export const DefectSchema = z.object({
   blockers: z.array(BlockerSchema).max(MAX_BLOCKERS).default([]),
   /** The feature it was raised under, when it has such a parent. */
   featureKey: z.string().min(1).nullable(),
+  /**
+   * The releases it was raised against, by the tracker's name for each (in Jira, its affected
+   * versions and its fix versions). Left out, or empty, when the tracker names none or reads none.
+   */
+  releases: z.array(z.string().min(1).max(MAX_DEFECT_RELEASE_NAME)).max(MAX_DEFECT_RELEASES).optional(),
 });
 export type Defect = z.infer<typeof DefectSchema>;

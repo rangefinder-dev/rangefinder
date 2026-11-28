@@ -17,7 +17,13 @@ import {
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf } from './board-views.js';
-import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
+import {
+  defectCard,
+  openReleaseDefects,
+  type ReadDefectsOptions,
+  readBoardDefects,
+  urgentFirst,
+} from './defects.js';
 import { sliceMovable, withoutStories } from './movable.js';
 import { storedPlan } from './plan-page.js';
 import { compareSliceKeys, inBatches, readFlightWithReleased, uniqueProblems } from './slices.js';
@@ -206,6 +212,8 @@ export async function buildReleaseView(
     defects,
     defectCounts,
     teamsKnown: read.teamsKnown,
+    // Raised against a release and still open: from the defects this board already read.
+    ...(read.read ? { openDefects: openReleaseDefects(read.listed) } : {}),
     released: {
       withinDays: config.board.releasedWithinDays,
       notListed: everyReleased.length - released.length,

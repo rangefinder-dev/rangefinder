@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ActiveSlicesSchema } from './active-slices.js';
-import { MAX_PRIORITY_NAME } from './defect.js';
+import { MAX_DEFECT_RELEASE_NAME, MAX_DEFECT_RELEASES, MAX_PRIORITY_NAME } from './defect.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
 import { RankSchema } from './rank.js';
@@ -376,6 +376,63 @@ export const BoardDefectSchema = z.object({
 });
 export type BoardDefect = z.infer<typeof BoardDefectSchema>;
 
+/** How many open release defects one answer lists. Past it they are counted, and the answer says how many are not listed. */
+export const MAX_OPEN_RELEASE_DEFECTS = 50;
+
+/** A defect raised against a release and still open: its card, and the releases it names. No person. */
+export const OpenReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
+  releases: z.array(z.string().min(1).max(MAX_DEFECT_RELEASE_NAME)).max(MAX_DEFECT_RELEASES),
+});
+export type OpenReleaseDefect = z.infer<typeof OpenReleaseDefectSchema>;
+
+/**
+ * The Release board's "Open release defects" column: the defects raised against a release that
+ * are still open (not yet ready for release), urgent first, counted, and counted by priority.
+ */
+export const OpenReleaseDefectsSchema = z.object({
+  /** Every one found, listed or not. */
+  count: z.number().int().min(0),
+  urgent: z.number().int().min(0),
+  /** How many at each priority, in the order they are listed. Null: no priority. */
+  byPriority: z
+    .array(
+      z.object({
+        priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
+        count: z.number().int().min(1),
+      }),
+    )
+    .max(MAX_OPEN_RELEASE_DEFECTS),
+  defects: z.array(OpenReleaseDefectSchema).max(MAX_OPEN_RELEASE_DEFECTS),
+  notListed: z.number().int().min(0),
+});
+export type OpenReleaseDefects = z.infer<typeof OpenReleaseDefectsSchema>;
+
+/** Beside a release's page: the open defects raised against that release. Advice only. */
+export const ReleaseOpenDefectsSchema = OpenReleaseDefectsSchema.extend({
+  release: z.string().min(1).max(MAX_DEFECT_RELEASE_NAME),
+  /** What is pointed out, in one line. Null when there is none, or defects are not read. */
+  words: z.string().min(1).max(400).nullable(),
+});
+export type ReleaseOpenDefects = z.infer<typeof ReleaseOpenDefectsSchema>;
+
+/** The Release board's four rows, top to bottom. */
+export const RELEASE_ROWS = [
+  { id: 'in-release-testing', title: 'In release testing' },
+  { id: 'ready-for-release', title: 'Ready for release' },
+  { id: 'released-on-for-some', title: 'Released, on for some' },
+  { id: 'released-on-for-everyone', title: 'Released, on for everyone' },
+] as const;
+export const MAX_RELEASE_ROW_KEYS = 100;
+export const ReleaseBoardRowSchema = z.object({
+  id: z.enum(['in-release-testing', 'ready-for-release', 'released-on-for-some', 'released-on-for-everyone']),
+  title: z.string().min(1).max(60),
+  /** Every slice in the row, listed or not. */
+  count: z.number().int().min(0),
+  keys: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_ROW_KEYS),
+  notListed: z.number().int().min(0),
+});
+export type ReleaseBoardRow = z.infer<typeof ReleaseBoardRowSchema>;
+
 export const BoardColumnSchema = z.object({
   stage: StageSchema,
   /**
@@ -622,6 +679,8 @@ export const ReleaseResponseSchema = z.object({
    * then nothing to remark on: nobody could have routed it.
    */
   teamsKnown: z.boolean().default(true),
+  /** The "Open release defects" column. Left out by a tracker that reads no defects. */
+  openDefects: OpenReleaseDefectsSchema.optional(),
   released: z.object({
     /** `board.releasedWithinDays`: how far back a released slice is still listed. */
     withinDays: z.number().int().min(1).max(90),

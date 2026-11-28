@@ -365,6 +365,8 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         updated: d.updatedAt ? jiraTime(d.updatedAt) : undefined,
         labels: [],
         [TEAM_FIELD]: d.owningTeam ? { id: 'team-id', name: d.owningTeam } : null,
+        // The releases it was raised against: Jira's affected versions.
+        ...(d.releases && d.releases.length > 0 ? { versions: d.releases.map((name) => ({ name })) } : {}),
         ...blockerFields(d.blockers),
       },
     });

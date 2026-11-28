@@ -16,6 +16,7 @@ import { useModules } from './modules';
 import { Notices } from './Notices';
 import { type ReleaseHealth, ReleaseHealthLine, useHealthSignals } from './ReleaseHealth';
 import { ReleaseList } from './ReleaseMarks';
+import { ReleaseOpenDefectsNote } from './ReleaseOpenDefects';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
 import { ReleaseLearnLine, useLearnList } from './SliceLearn';
 import { DarkMark } from './SliceProof';
@@ -468,6 +469,8 @@ function Pack({
         {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
         The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
       </p>
+      {/* Open defects raised against this release: advice, asked beside the pack. */}
+      <ReleaseOpenDefectsNote versionId={version.id} />
       {health !== null && health.notLookedAt > 0 && (
         <p>
           Health signals were not looked at for {plural(health.notLookedAt, 'slice')} of this release: only

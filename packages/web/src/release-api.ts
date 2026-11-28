@@ -1,5 +1,6 @@
 import {
   BrokenGateSchema,
+  ReleaseBoardRowSchema,
   type ReleasePackResponse,
   ReleasePackResponseSchema,
   type ReleaseVersionsResponse,
@@ -81,6 +82,9 @@ export const ReleaseMarksSchema = z.object({
   dark: z.array(z.string()).max(5000),
   mismatches: z.array(z.object({ key: z.string(), message: z.string().max(300) })).max(100),
   notes: z.array(z.string().max(600)).max(20),
+  /** The board's four rows. Left out by a server from before them. */
+  rows: z.array(ReleaseBoardRowSchema).max(4).optional(),
+  releasedInNeither: z.number().int().min(0).optional(),
 });
 export type ReleaseMarks = z.infer<typeof ReleaseMarksSchema>;
 

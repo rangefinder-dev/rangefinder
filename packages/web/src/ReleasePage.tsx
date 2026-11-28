@@ -36,6 +36,7 @@ import {
   repoLaneKey,
 } from './ReleaseDefects';
 import { DarkOn, ReleaseMarksProvider, ReleaseModuleNotes } from './ReleaseMarks';
+import { OpenReleaseDefectsColumn } from './ReleaseOpenDefects';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
@@ -622,6 +623,7 @@ function Release({ data }: { data: ReleaseResponse }) {
     <MovesBoard board="release" data={data} columnOf={(stage) => (stage === 'closed' ? 'released' : stage)}>
       <p className="board-lede">{releaseLine(data)}</p>
       <ReleaseModuleNotes />
+      <OpenReleaseDefectsColumn open={data.openDefects} />
       {data.comingNext.inTesting > 0 && (
         <p className="board-note">
           Coming next: {plural(data.comingNext.inTesting, 'slice')} in testing, on{' '}

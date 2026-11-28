@@ -2,6 +2,7 @@ import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
   isTeamDone,
+  type ReleaseOpenDefects,
   type ReleasePackResponse,
   type ReleaseVersionsResponse,
   type SliceProofResponse,
@@ -36,6 +37,7 @@ import {
   readReleaseMarks,
   recordReleaseDecision,
   releaseHealthSignals,
+  releaseOpenDefects,
 } from './release-pack.js';
 import { readFlightWithReleased } from './slices.js';
 
@@ -183,6 +185,12 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     return answering<HealthSignalsList>((inner) =>
       releaseHealthSignals(inner.get('deps'), id(inner), options.pack),
     )(c);
+  });
+  // The open defects raised against a release: advice beside its page, never part of the pack.
+  app.get('/api/releases/:id/open-defects', async (c) => {
+    if (!on) return notThere(c);
+    const said = await releaseOpenDefects(c.get('deps'), id(c));
+    return said === null ? notThere(c) : c.json<ReleaseOpenDefects>(said);
   });
   app.post(
     '/api/releases/:id/decision',

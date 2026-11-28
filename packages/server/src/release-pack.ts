@@ -8,22 +8,28 @@ import {
   flagState,
   type GateAnswer,
   GateIdSchema,
+  isReleased,
   isTeamDone,
   MAX_BROKEN_GATES,
   MAX_DECISION_REASON,
   MAX_DECISIONS_KEPT,
+  MAX_DEFECT_RELEASE_NAME,
   MAX_GATE_ANSWERS,
   MAX_GATE_COMMENT,
   MAX_RELEASE_PACK_SLICES,
+  MAX_RELEASE_ROW_KEYS,
   type MergeState,
   type Proved,
   placeInRelease,
   proofGrid,
   provedIn,
+  RELEASE_ROWS,
+  type ReleaseBoardRow,
   type ReleaseDecision,
   type ReleaseDecisionShown,
   type ReleaseDefectLine,
   type ReleaseItem,
+  type ReleaseOpenDefects,
   type ReleasePackResponse,
   type ReleaseTicket,
   type ReleaseVersionsResponse,
@@ -61,6 +67,7 @@ import {
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
+import { openReleaseDefects, readBoardDefects } from './defects.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
@@ -1159,6 +1166,13 @@ export interface ReleaseMarks {
   /** Where status and flag disagree. */
   mismatches: Array<{ key: string; message: string }>;
   notes: string[];
+  /**
+   * The board's four rows: in release testing; ready for release; released, on for some;
+   * released, on for everyone. The two released rows are from where each slice's flag stands.
+   */
+  rows: ReleaseBoardRow[];
+  /** Released slices in neither released row: their flag is off, or nothing is recorded of it. */
+  releasedInNeither: number;
 }
 
 /**
@@ -1173,6 +1187,20 @@ export async function readReleaseMarks(
   const notes: string[] = [];
   let dark: string[] = [];
   const mismatches: ReleaseMarks['mismatches'] = [];
+  const inRow = new Map<ReleaseBoardRow['id'], string[]>(RELEASE_ROWS.map((row) => [row.id, []]));
+  const put = (id: ReleaseBoardRow['id'], key: string): void => {
+    inRow.get(id)?.push(key);
+  };
+  for (const slice of slices) {
+    if (slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
+      put(slice.stage, slice.key);
+  }
+  const everyReleased = slices.filter((slice) => isReleased(slice.stage));
+  // Behind no flag at all, what is released is on for everyone.
+  const noFlag = releaseSettings(deps.config).flagLevel === 'none';
+  if (noFlag) for (const slice of everyReleased) put('released-on-for-everyone', slice.key);
+  let releasedInNeither = 0;
+  let split = noFlag;
   try {
     if (deps.releases)
       dark = await deps.releases.darkAmong(slices.flatMap((slice) => [slice.key, ...slice.tasks]));
@@ -1185,11 +1213,70 @@ export async function readReleaseMarks(
       asked.forEach((slice, index) => {
         const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));
         if (message) mismatches.push({ key: slice.key, message });
+        // The two released rows, from the same reading: nothing more is read for them.
+        if (!noFlag && isReleased(slice.stage)) {
+          const rung = flagState(readings[index]?.steps ?? [])?.rung ?? null;
+          if (rung === 'everyone') put('released-on-for-everyone', slice.key);
+          else if (rung === 'testers' || rung === 'group') put('released-on-for-some', slice.key);
+          else releasedInNeither += 1;
+        }
       });
+      split = true;
+      // A released slice whose flag was not read is in neither row, and counted.
+      if (!noFlag)
+        releasedInNeither += slices.slice(MAX_MARK_READS).filter((slice) => isReleased(slice.stage)).length;
     }
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
     notes.push('The tracker could not be asked about dark labels and flags.');
   }
-  return { dark, mismatches, notes };
+  if (!split && everyReleased.length > 0) {
+    releasedInNeither = everyReleased.length;
+    notes.push(
+      'Where each flag stands is not known here, so the released slices are not split into on for some and on for everyone.',
+    );
+  } else if (releasedInNeither > 0) {
+    notes.push(
+      `${releasedInNeither} released ${releasedInNeither === 1 ? 'slice is' : 'slices are'} in neither released row: ${releasedInNeither === 1 ? 'its flag is' : 'their flags are'} off, not recorded, or not read.`,
+    );
+  }
+  const rows = RELEASE_ROWS.map((row): ReleaseBoardRow => {
+    const keys = inRow.get(row.id) ?? [];
+    return {
+      id: row.id,
+      title: row.title,
+      count: keys.length,
+      keys: keys.slice(0, MAX_RELEASE_ROW_KEYS),
+      notListed: Math.max(0, keys.length - MAX_RELEASE_ROW_KEYS),
+    };
+  });
+  return { dark, mismatches, notes, rows, releasedInNeither };
+}
+
+/**
+ * Beside a release's page: the defects raised against that release that are still open. Advice:
+ * it prevents nothing and is no part of the pack or its hash. One list of the releases and one
+ * reading of defects; a tracker that reads no defects says nothing.
+ */
+export async function releaseOpenDefects(
+  deps: Pick<Deps, 'tracker' | 'releases'>,
+  versionId: string,
+): Promise<ReleaseOpenDefects | null> {
+  if (!deps.releases) return null;
+  const version = (await deps.releases.listVersions()).versions.find((one) => one.id === versionId);
+  if (!version) return null;
+  const release = version.name.slice(0, MAX_DEFECT_RELEASE_NAME);
+  const read = await readBoardDefects(deps.tracker, null, { logError: () => undefined });
+  const found = openReleaseDefects(read.listed, version.name);
+  const n = found.count;
+  return {
+    ...found,
+    release,
+    words:
+      n === 0
+        ? null
+        : `${n} ${n === 1 ? 'defect' : 'defects'} raised against ${brief(release, 100)} ${n === 1 ? 'is' : 'are'} still open${
+            found.urgent > 0 ? `, ${found.urgent} of them urgent` : ''
+          }. This is advice: nothing is prevented.`,
+  };
 }

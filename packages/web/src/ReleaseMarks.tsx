@@ -16,9 +16,10 @@ interface Marks {
   dark: ReadonlySet<string>;
   mismatches: ReleaseMarks['mismatches'];
   notes: string[];
+  rows: NonNullable<ReleaseMarks['rows']>;
   failed: boolean;
 }
-const NONE: Marks = { dark: new Set(), mismatches: [], notes: [], failed: false };
+const NONE: Marks = { dark: new Set(), mismatches: [], notes: [], rows: [], failed: false };
 const MarksContext = createContext<Marks | null>(null);
 
 function Loaded({ teamQuery, children }: { teamQuery: string; children: ReactNode }) {
@@ -31,6 +32,7 @@ function Loaded({ teamQuery, children }: { teamQuery: string; children: ReactNod
       dark: new Set(state.data.dark),
       mismatches: state.data.mismatches,
       notes: state.data.notes,
+      rows: state.data.rows ?? [],
       failed: false,
     };
   }, [state]);
@@ -90,6 +92,39 @@ export function ReleaseModuleNotes() {
       <Versions />
       {marks.failed && (
         <p className="board-note">The dark labels and flags could not be read, so no card shows them.</p>
+      )}
+      {marks.rows.length > 0 && (
+        <table className="release-rows" aria-label="The four rows">
+          <thead>
+            <tr>
+              <th scope="col">Row</th>
+              <th scope="col">Slices</th>
+            </tr>
+          </thead>
+          <tbody>
+            {marks.rows.map((row) => (
+              <tr key={row.id}>
+                <th scope="row">{row.title}</th>
+                <td>
+                  {row.count === 0 ? (
+                    <span className="muted">None</span>
+                  ) : (
+                    <>
+                      {row.count} {row.count === 1 ? 'slice' : 'slices'}:{' '}
+                      {row.keys.map((key, at) => (
+                        <span key={key}>
+                          {at > 0 && ', '}
+                          <Link to={`/slices/${encodeURIComponent(key)}`}>{key}</Link>
+                        </span>
+                      ))}
+                      {row.notListed > 0 && <span className="muted"> ({row.notListed} more not listed)</span>}
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
       {marks.notes.map((note) => (
         <p key={note} className="board-note">

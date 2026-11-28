@@ -7,6 +7,8 @@ import {
   isReleased,
   MAX_BLOCKER_TITLE,
   MAX_BLOCKERS,
+  MAX_DEFECT_RELEASE_NAME,
+  MAX_DEFECT_RELEASES,
   MAX_GROUPED_FROM,
   MAX_PRIORITY_NAME,
   MAX_PROBLEM_SLICE_KEYS,
@@ -679,7 +681,18 @@ export class JiraTracker implements Tracker {
     ].map(jqlString);
     const clauses = [`project = ${jqlString(projectKey)}`, `issuetype = ${jqlString(setting.issueType)}`];
     if (excluded.length > 0) clauses.push(`status NOT IN (${excluded.join(', ')})`);
-    const fields = ['summary', 'status', 'issuetype', 'priority', 'updated', 'parent', 'issuelinks'];
+    // With the releases a defect was raised against: its affected versions and its fix versions.
+    const fields = [
+      'summary',
+      'status',
+      'issuetype',
+      'priority',
+      'updated',
+      'parent',
+      'issuelinks',
+      'versions',
+      'fixVersions',
+    ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
 
@@ -842,6 +855,8 @@ export class JiraTracker implements Tracker {
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
       featureKey: this.#featureKey(issue),
+      // Left out when it names none, as a tracker that reads none leaves it out.
+      ...releasesOf(issue.fields.versions, issue.fields.fixVersions),
     };
   }
 
@@ -2782,4 +2797,17 @@ function nearMissProblems(scan: Scan, shown: ReadonlySet<Group>): TrackerProblem
 function riskOf(issue: Issue): { risk?: 'low' | 'medium' | 'high' } {
   const risk = riskOfLabels(issue.fields.labels);
   return risk === undefined ? {} : { risk };
+}
+
+/** The names of the versions a defect names, affected first and then fix, each once and bounded. Anything else is passed over. */
+function releasesOf(...lists: unknown[]): { releases?: string[] } {
+  const names: string[] = [];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const one of list) {
+      const name = oneLine(text(record(one)?.name), MAX_DEFECT_RELEASE_NAME);
+      if (name !== '' && !names.includes(name) && names.length < MAX_DEFECT_RELEASES) names.push(name);
+    }
+  }
+  return names.length > 0 ? { releases: names } : {};
 }
