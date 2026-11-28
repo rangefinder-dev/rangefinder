@@ -239,3 +239,21 @@ test('the Release board costs Jira what it did: the open release defects are fou
 const TEAM_BOARD_REQUESTS = 3;
 const RELEASE_BOARD_REQUESTS = 4;
 const RELEASE_MARKS_REQUESTS = 5;
+
+test('pinned: the replenishment view reads no note. 60 slices cost Jira what the lists cost and no more; counting what is shaped before Ready is asked for apart, and bounded', async () => {
+  const world = operateOver(60, { stage: 'committed' });
+  const before = world.jira.calls.length;
+  await world.get('/api/replenishment');
+  const made = world.jira.calls.slice(before);
+  expect(made.filter((call) => call.path.includes('/comment'))).toHaveLength(0);
+  expect(made).toHaveLength(REPLENISHMENT_REQUESTS);
+  // Asked for (a box on the page): the specifications of at most 30 slices before Ready are read.
+  const mark = world.jira.calls.length;
+  const asked = (await world.get('/api/replenishment?shaped=1')) as { shapedRead?: boolean };
+  expect(asked.shapedRead).toBe(true);
+  const more = world.jira.calls.slice(mark);
+  expect(more.filter((call) => call.path.includes('/comment')).length).toBeGreaterThan(0);
+  expect(more.filter((call) => call.path.includes('/comment')).length).toBeLessThanOrEqual(30);
+});
+
+const REPLENISHMENT_REQUESTS = 3;

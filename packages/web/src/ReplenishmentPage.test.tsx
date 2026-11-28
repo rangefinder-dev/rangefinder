@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
@@ -68,5 +69,33 @@ describe('the replenishment view', () => {
     const committed = await screen.findByRole('region', { name: 'Committed, in key order' });
     expect(within(committed).getAllByRole('listitem')[0]?.textContent).toBe('A-2 Slice A-2 Make a claim');
     expect(screen.getByRole('region', { name: 'Ready' })).toHaveTextContent('3 slices. No limit is set.');
+  });
+
+  it('a suggested limit is called suggested; and what is shaped before Ready is counted only when the box is ticked, which asks again saying so', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      jsonResponse(200, {
+        ...view,
+        ready: { ...view.ready, limit: 6, limitSuggested: true, free: 3 },
+        shapedRead: String(url).includes('shaped=1'),
+      }),
+    );
+    show();
+    expect(await screen.findByRole('region', { name: 'Ready' })).toHaveTextContent(
+      '3 of 6 slices, the suggested limit. 3 places free.',
+    );
+    const box = screen.getByRole('checkbox', {
+      name: 'Also look at the slices before Ready for being shaped and not started (reads their specifications)',
+    });
+    expect(box).not.toBeChecked();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/replenishment']);
+    await userEvent.click(box);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        '/api/replenishment',
+        '/api/replenishment?shaped=1',
+      ]),
+    );
+    expect(await screen.findByText(/The slices before Ready were looked at too/)).toBeVisible();
   });
 });

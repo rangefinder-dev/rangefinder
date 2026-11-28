@@ -38,6 +38,8 @@ export const ReplenishmentSchema = z.object({
     count: z.number().int().min(0),
     /** `board.limits.ready`. Null when none is set. */
     limit: z.number().int().min(1).nullable(),
+    /** Said only where it is so: a limit nobody set, which is the book's suggestion. */
+    limitSuggested: z.literal(true).optional(),
     /** The limit less the count, never below nought. Null with no limit. */
     free: z.number().int().min(0).nullable(),
     countBy: z.enum(['slice', 'task']),
@@ -46,6 +48,11 @@ export const ReplenishmentSchema = z.object({
   }),
   /** The whole of it in a sentence or two. */
   words: z.string().min(1).max(900).optional(),
+  /**
+   * Whether the slices before Ready were looked at for being shaped: only when asked for, since
+   * it reads their specifications. False: only the slices in Ready are counted, and no note is read.
+   */
+  shapedRead: z.boolean().default(false),
   /** Teams with more slices shaped and not started than the limit: the existing advice. */
   shapedAhead: ShapedAheadSchema.optional(),
   notes: z.array(z.string().max(600)).max(10),
@@ -72,9 +79,11 @@ export function replenishmentWords(view: Pick<Replenishment, 'committed' | 'read
   if (ready.limit === null) {
     return `Ready has no limit set (board.limits.ready), so there is no number of free places. ${order(0)}`;
   }
-  const held = `${ready.count} of ${ready.limit} ${noun}`;
+  // A limit nobody set is the book's suggestion, and is called that wherever it is said.
+  const suggested = ready.limitSuggested === true;
+  const held = `${ready.count} of ${ready.limit} ${noun}${suggested ? ', its suggested limit' : ''}`;
   if (ready.count > ready.limit) {
-    return `Ready is over its limit: ${held}. Nothing is pulled until something leaves Ready.`;
+    return `Ready is over its ${suggested ? 'suggested limit' : 'limit'}: ${ready.count} of ${ready.limit} ${noun}. Nothing is pulled until something leaves Ready.`;
   }
   if (ready.count === ready.limit) {
     return `Ready is full: ${held}. Nothing is pulled until something leaves Ready.`;

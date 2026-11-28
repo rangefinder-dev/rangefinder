@@ -113,3 +113,46 @@ test('with some committed slices unranked nothing is numbered and the view says 
   const every = await setup({ countBy: 'slice', limits: { ready: 5, 'in-build': null } }).get();
   expect(claims.committed.slices.length).toBeLessThanOrEqual(every.committed.slices.length);
 });
+
+test('a Ready limit nobody set is the book’s suggestion, and is called suggested, as on the Team board', async () => {
+  // No board.limits in the file: Ready's limit is the book's suggested 6.
+  const suggested = await setup({ countBy: 'slice' }).get();
+  expect(suggested.ready).toMatchObject({ limit: 6, limitSuggested: true });
+  expect(suggested.words).toMatch(
+    /^Ready (holds \d+ of 6 slices, its suggested limit|is full: \d+ of 6 slices, its suggested limit|is over its suggested limit)/,
+  );
+  const set = await setup({ countBy: 'slice', limits: { ready: 6 } }).get();
+  expect(set.ready.limitSuggested).toBeUndefined();
+  expect(set.words).not.toMatch(/suggested/);
+});
+
+test('no note is read for the view, with Specify on too: what is shaped before Ready is counted only when asked for', async () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, specify: true },
+    board: { countBy: 'slice', shapedLimit: 1 },
+  });
+  const deps = compose(config, {});
+  let notes = 0;
+  const tracker = new Proxy(deps.tracker, {
+    get(target, name) {
+      if (name === 'getNote' || name === 'getNotes') {
+        return async (...args: unknown[]) => {
+          notes += 1;
+          return (Reflect.get(target, name, target) as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      const value = Reflect.get(target, name, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const app = createApp({ ...deps, tracker }, { logError: () => undefined });
+  const plain = ReplenishmentSchema.parse(await (await app.request('/api/replenishment')).json());
+  expect(notes).toBe(0);
+  expect(plain.shapedRead).toBe(false);
+  const asked = ReplenishmentSchema.parse(await (await app.request('/api/replenishment?shaped=1')).json());
+  expect(asked.shapedRead).toBe(true);
+  expect(notes).toBeGreaterThan(0);
+  expect(notes).toBeLessThanOrEqual(30);
+});

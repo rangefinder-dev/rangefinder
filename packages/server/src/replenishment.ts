@@ -1,3 +1,4 @@
+import { SUGGESTED_LIMITS } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
@@ -18,20 +19,29 @@ import { compareSliceKeys, readFlight, uniqueProblems } from './slices.js';
  * The replenishment view: Committed in rank order beside Ready with its limit and how many
  * places are free. Read-only. It makes the readings the Team board makes (the slices in flight
  * with their tasks, and the defects, so that the count against Ready's limit is the same number
- * the Team board shows) and the existing count of slices shaped and not started. No note is
- * read for it that those readings do not already read, and nobody is named.
+ * the Team board shows) and counts the slices in Ready as shaped and not started, as the
+ * Upstream page does. No note is read for it unless the person asks for the slices before
+ * Ready to be looked at too. Nobody is named.
  */
 export async function buildReplenishment(
   deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
   team: string | null,
-  options: ReadDefectsOptions = {},
+  options: ReadDefectsOptions & {
+    /**
+     * Also look at the slices before Ready for being shaped and not started: asked for by the
+     * person (a box on the page), since it reads their specifications, at most MAX_SHAPED_READ
+     * of them. Left out, only the slices in Ready are counted and no note is read, as on the
+     * Upstream page.
+     */
+    shaped?: boolean;
+  } = {},
 ): Promise<Replenishment> {
   const { tracker, config, clock } = deps;
   const [flight, read] = await Promise.all([
     readFlight({ tracker }, team),
     readBoardDefects(tracker, team, options),
   ]);
-  const { limits, countBy } = config.board;
+  const { limits, countBy, suggestedLimits } = config.board;
   const countAt = countAgainstLimits({
     countBy,
     tasks: flight.tasks,
@@ -70,10 +80,12 @@ export async function buildReplenishment(
       'Committed is listed in key order, which is not an order of priority: some committed slices have no rank.',
     );
   }
+  // Notes are read only when the person asked, and only where Specify is on at all.
+  const shapedRead = options.shaped === true && config.modules.specify === true;
   // The existing advice: a team with more slices shaped and not started than the limit.
   let over: Replenishment['shapedAhead'];
   try {
-    over = shapedOver(await shapedAhead(deps, flight.slices, { specify: config.modules.specify === true }));
+    over = shapedOver(await shapedAhead(deps, flight.slices, { specify: shapedRead }));
   } catch (error) {
     (options.logError ?? ((cause: unknown) => console.error(cause)))(error);
   }
@@ -88,6 +100,12 @@ export async function buildReplenishment(
     ready: {
       count,
       limit,
+      // Checked against the number too, as the Team board does: only the book's own is its suggestion.
+      ...((suggestedLimits as readonly Stage[]).includes('ready') &&
+      limit !== null &&
+      limit === (SUGGESTED_LIMITS as Partial<Record<Stage, number | null>>).ready
+        ? { limitSuggested: true as const }
+        : {}),
       free: limit === null ? null : Math.max(0, limit - count),
       countBy,
       slices: everyReady.slice(0, MAX_REPLENISHMENT_SLICES).map((slice) => line(slice, null)),
@@ -99,6 +117,7 @@ export async function buildReplenishment(
     team: team === null ? null : team.slice(0, 200),
     ...view,
     words: replenishmentWords(view),
+    shapedRead,
     ...(over ? { shapedAhead: over } : {}),
     notes: notes.slice(0, 10),
   };

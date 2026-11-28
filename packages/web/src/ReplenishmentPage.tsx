@@ -1,5 +1,5 @@
 import type { Replenishment } from '@rangefinder-dev/core/model';
-import { useCallback, useId } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
 import { utcTime } from './BoardTopRow';
@@ -64,12 +64,17 @@ function View({ view }: { view: Replenishment }) {
           <p>
             {ready.limit === null
               ? `${ready.count} ${noun}. No limit is set.`
-              : `${ready.count} of ${ready.limit} ${noun}. ${ready.free} ${ready.free === 1 ? 'place' : 'places'} free.`}
+              : `${ready.count} of ${ready.limit} ${noun}${ready.limitSuggested ? ', the suggested limit' : ''}. ${ready.free} ${ready.free === 1 ? 'place' : 'places'} free.`}
           </p>
           {ready.slices.length > 0 && <Slices slices={ready.slices} numbered={false} />}
           {ready.notListed > 0 && <p className="muted">{more(ready.notListed)}</p>}
         </section>
       </div>
+      <p className="muted">
+        {view.shapedRead
+          ? 'The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition.'
+          : 'Shaped and not started counts the slices in Ready only.'}
+      </p>
       <p className="muted">Read {utcTime(view.asOf)}. Nothing is moved from here.</p>
     </>
   );
@@ -78,7 +83,11 @@ function View({ view }: { view: Replenishment }) {
 export function ReplenishmentPage() {
   usePageTitle('Replenishment');
   const { query } = useTeam();
-  const load = useCallback(() => api.getReplenishment(query), [query]);
+  // Off until ticked, and not remembered: looking at the slices before Ready reads their
+  // specifications, so it is done only when a person asks for it.
+  const [shaped, setShaped] = useState(false);
+  const boxId = useId();
+  const load = useCallback(() => api.getReplenishment(query, shaped), [query, shaped]);
   const { state, retry } = useLoad(load);
   return (
     <section>
@@ -86,6 +95,17 @@ export function ReplenishmentPage() {
       <p className="muted">
         For the replenishment meeting: what to pull into Ready next, and how many. The same order as the{' '}
         <Link to="/upstream">Upstream board</Link>.
+      </p>
+      <p className="board-control">
+        <input
+          id={boxId}
+          type="checkbox"
+          checked={shaped}
+          onChange={(event) => setShaped(event.target.checked)}
+        />{' '}
+        <label htmlFor={boxId}>
+          Also look at the slices before Ready for being shaped and not started (reads their specifications)
+        </label>
       </p>
       {state.status === 'loading' && <Loading>Loading the replenishment view</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}

@@ -626,7 +626,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/replenishment', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<Replenishment>(
-      await buildReplenishment(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
+      await buildReplenishment(c.get('deps'), chooseTeam(config, c.req.query('team')), {
+        logError,
+        // Asked for by the person: it reads specifications, so it is never done unasked.
+        shaped: c.req.query('shaped') === '1',
+      }),
     );
   });
 
