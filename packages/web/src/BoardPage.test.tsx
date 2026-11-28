@@ -433,3 +433,46 @@ describe('released and not decided, in the walk', () => {
     expect(section).toHaveTextContent('3 more closed incidents were not looked at.');
   });
 });
+
+describe('linked documents not checked lately, in the walk', () => {
+  const links = {
+    days: 90,
+    lines: [
+      { key: 'CLAIM-1', on: 'slice', what: 'design', name: 'Receipt screens', checkedOn: null },
+      { key: 'CLAIM', on: 'feature', what: 'decision record', name: 'ADR 7', checkedOn: '2026-06-01' },
+    ],
+    more: 2,
+    notLookedAt: 3,
+  };
+
+  it('lists each link never checked against the code or the system, or checked more than the number of days ago, with where it is kept; says how many more and how many were not looked at', async () => {
+    mockFetch(jsonResponse(200, { ...board, links }));
+    renderBoard();
+    const section = (
+      await screen.findByRole('heading', { name: 'Linked documents not checked lately' })
+    ).closest('section');
+    if (!section) throw new Error('no section');
+    expect(
+      within(section)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'CLAIM-1: the design, Receipt screens, was never checked against the code or the system.',
+      'CLAIM (a feature): the decision record, ADR 7, was last checked on 2026-06-01.',
+    ]);
+    expect(within(section).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(within(section).getByRole('link', { name: 'CLAIM' })).toHaveAttribute('href', '/features/CLAIM');
+    expect(
+      within(section).getByText(
+        'And 2 more. The links of 3 slices or features were not looked at. A link is listed when it was never checked, or last checked more than 90 days ago. Rangefinder does not read a link: a person records a check on the slice’s page. This advises: nothing is blocked by it.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing where the answer carries none, or nothing is due and everything was looked at', async () => {
+    mockFetch(jsonResponse(200, { ...board, links: { days: 90, lines: [], more: 0, notLookedAt: 0 } }));
+    renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Linked documents not checked lately' })).toBeNull();
+  });
+});

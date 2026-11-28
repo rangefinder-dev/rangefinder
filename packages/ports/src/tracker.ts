@@ -300,6 +300,15 @@ export interface Tracker {
    */
   getFeatureNote?(featureKey: string, marker: string): Promise<TrackerNote | null>;
   /**
+   * Several of Rangefinder's own notes on one feature's ticket, by marker, in ONE reading of the
+   * ticket: what `getFeatureNote` would answer for each. A tracker without this is asked with
+   * `getFeatureNote`, once per marker.
+   */
+  getFeatureNotes?(
+    featureKey: string,
+    markers: readonly string[],
+  ): Promise<Record<string, TrackerNote | null>>;
+  /**
    * Several of Rangefinder's own notes on one slice, by marker, in ONE reading of the ticket: what
    * `getNote` would answer for each, null for a marker with no note and for every marker when the
    * slice is not there. A tracker without this is asked with `getNote`, once per marker.

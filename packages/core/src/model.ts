@@ -12,6 +12,7 @@ export * from './gate-answer.js';
 export * from './gates.js';
 export * from './incident.js';
 export * from './learn.js';
+export * from './link-checks.js';
 export * from './moves.js';
 export * from './operate.js';
 export * from './operate-items.js';

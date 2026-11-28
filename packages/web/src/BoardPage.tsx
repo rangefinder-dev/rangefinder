@@ -6,6 +6,8 @@ import {
   BoardIncidentsSchema,
   type BoardLearn,
   BoardLearnSchema,
+  type BoardLinkChecks,
+  BoardLinkChecksSchema,
   BoardSpecifySchema,
   ShapedAheadSchema,
   SliceNamesSchema,
@@ -107,6 +109,8 @@ const BoardResponseSchema = z.object({
   gates: BoardGatesSchema.optional(),
   /** Only when a team has more slices shaped and not started than the limit: those teams. */
   shaped: ShapedAheadSchema.optional(),
+  /** Only with Specify on: linked documents never checked against the code or the system, or not lately. */
+  links: BoardLinkChecksSchema.optional(),
   /** Only with the release module on: released, past the review date, and no Learn decision. */
   learn: BoardLearnSchema.optional(),
   /** Only with Operate on: the incidents closed lately that left nothing recorded. */
@@ -442,12 +446,48 @@ function NamedOff({ names, level }: { names: NonNullable<BoardResponse['names']>
   );
 }
 
+/**
+ * Linked documents (a design, a solution design, a journey, a decision record) that nobody has
+ * recorded as checked against the code or the system, or not lately. Rangefinder reads no link:
+ * what is listed is what people recorded, or did not. Words and links only.
+ */
+function LinksNotChecked({ links, level }: { links: BoardLinkChecks; level: Level }) {
+  if (links.lines.length === 0 && links.notLookedAt === 0) return null;
+  return (
+    <section>
+      <Heading level={level}>Linked documents not checked lately</Heading>
+      <ul className="plain-list">
+        {links.lines.map((line) => (
+          <li key={`${line.key}:${line.what}:${line.name}`}>
+            <Link to={`/${line.on === 'feature' ? 'features' : 'slices'}/${encodeURIComponent(line.key)}`}>
+              {line.key}
+            </Link>
+            {line.on === 'feature' ? ' (a feature)' : ''}: the {line.what}, {line.name},{' '}
+            {line.checkedOn === null
+              ? 'was never checked against the code or the system.'
+              : `was last checked on ${line.checkedOn}.`}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">
+        {links.more > 0 && `And ${links.more} more. `}
+        {links.notLookedAt > 0 &&
+          `The links of ${links.notLookedAt} ${links.notLookedAt === 1 ? 'slice or feature' : 'slices or features'} were not looked at. `}
+        A link is listed when it was never checked, or last checked more than {links.days} days ago.
+        Rangefinder does not read a link: a person records a check on the slice’s page. This advises: nothing
+        is blocked by it.
+      </p>
+    </section>
+  );
+}
+
 function Board({
   summary,
   problems,
   specify,
   gates,
   shaped,
+  links,
   learn,
   incidents,
   names,
@@ -509,6 +549,7 @@ function Board({
       )}
 
       {shaped && <ShapedAhead shaped={shaped} level={level} />}
+      {links && <LinksNotChecked links={links} level={level} />}
       {activeSlices && <ActiveSlicesOver active={activeSlices} level={level} />}
       {names && names.count > 0 && <NamedOff names={names} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}

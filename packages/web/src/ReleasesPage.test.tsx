@@ -213,6 +213,21 @@ describe('the release page', () => {
     expect(screen.getAllByText(/Evidence in production is/)).toHaveLength(1);
   });
 
+  it('says beside the documents when they were drawn, what from, and how long a drawn copy is held', async () => {
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        drawn: { at: '2026-11-23T09:00:00.000Z', from: 'the tickets and the notes', heldSeconds: 5 },
+      }),
+    );
+    show();
+    expect(
+      await screen.findByText(
+        'Drawn on 2026-11-23 at 09:00 UTC from the tickets and the notes. None is written by hand. A drawn copy is served again for up to 5 seconds, so what is shown may be that much older than its source; nothing older is kept.',
+      ),
+    ).toBeVisible();
+  });
+
   it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
     const grouped: ReleasePackResponse = {
       ...pack,

@@ -451,6 +451,12 @@ export const FeatureShapeResponseSchema = z.object({
     )
     .max(MAX_DECISION_RECORDS)
     .optional(),
+  /**
+   * When each link here was last checked against the code or the system, by the link's address:
+   * from the note of link checks beside the shape note. A link not named was never checked.
+   * Left out by a server from before it.
+   */
+  checks: z.record(z.string(), z.object({ checkedOn: z.string(), checkedBy: z.string() })).optional(),
   notices: Notices,
 });
 export type FeatureShapeResponse = z.infer<typeof FeatureShapeResponseSchema>;
@@ -463,6 +469,12 @@ export const ShapeResponseSchema = z.object({
   conditions: z.array(ConditionSchema).length(2),
   /** The links kept on the slice's feature. Null for a slice with no feature, or one whose feature could not be read. */
   feature: FeatureShapeResponseSchema.nullable(),
+  /**
+   * When each link here was last checked against the code or the system, by the link's address:
+   * from the note of link checks beside the shape note. A link not named was never checked.
+   * Left out by a server from before it.
+   */
+  checks: z.record(z.string(), z.object({ checkedOn: z.string(), checkedBy: z.string() })).optional(),
   notices: Notices,
 });
 export type ShapeResponse = z.infer<typeof ShapeResponseSchema>;

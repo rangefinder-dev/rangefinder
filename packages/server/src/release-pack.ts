@@ -24,6 +24,7 @@ import {
   proofGrid,
   provedIn,
   provedOnlyAgainstStandIn,
+  RELEASE_DRAWN_FROM,
   RELEASE_ROWS,
   type ReleaseBoardRow,
   type ReleaseDecision,
@@ -849,6 +850,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     health: sliceKeys.flatMap((key) => health.filter((one) => one.key === key)),
     healthNotLookedAt: specify ? sliceKeys.filter((key) => !health.some((one) => one.key === key)).length : 0,
     response: {
+      drawn: { at: now.toISOString(), from: RELEASE_DRAWN_FROM, heldSeconds: 0 },
       ...(apart.length > 0
         ? { leftOut: apart.slice(0, 100).map((key) => ({ key, why: LEFT_OUT_WHY })) }
         : {}),
@@ -893,6 +895,15 @@ export interface PackOptions {
 function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promise<Pack> {
   const keptMs = options.keptMs ?? PACK_KEPT_MS;
   if (keptMs <= 0) return buildPack(deps, versionId);
+  // A pack that is held says for how long: what is served may be that much older than its source.
+  const heldFor = (pack: Promise<Pack>): Promise<Pack> =>
+    pack.then((made) => ({
+      ...made,
+      response: {
+        ...made.response,
+        ...(made.response.drawn ? { drawn: { ...made.response.drawn, heldSeconds: keptMs / 1000 } } : {}),
+      },
+    }));
   const now = (options.now ?? Date.now)();
   let held = kept.get(deps.tracker);
   if (!held) {
@@ -901,7 +912,7 @@ function packOf(deps: Deps, versionId: string, options: PackOptions = {}): Promi
   }
   const found = held.get(versionId);
   if (found && now - found.at < keptMs) return found.pack;
-  const pack = buildPack(deps, versionId);
+  const pack = heldFor(buildPack(deps, versionId));
   held.set(versionId, { at: now, pack });
   pack.catch(() => {
     if (held.get(versionId)?.pack === pack) held.delete(versionId);

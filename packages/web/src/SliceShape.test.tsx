@@ -296,3 +296,72 @@ describe("the feature's links, on a slice's page", () => {
     expect(screen.queryByText(/Journey|decision record/i)).not.toBeInTheDocument();
   });
 });
+
+// B2: a linked document cannot be read here, so a person records when it was last checked.
+describe('when a linked document was last checked against the code or the system', () => {
+  const DESIGN = 'https://design.example.com/receipt';
+  const JOURNEY = 'https://wiki.example.com/journey';
+  const page = (over: Record<string, unknown> = {}) =>
+    pageOf({
+      shape: shaped({ design: link(DESIGN, 'Receipt screens') }),
+      checks: {},
+      feature: { ...featureOf({ journey: link(JOURNEY, 'The journey') }), checks: {} },
+      ...over,
+    });
+
+  it('each link says when it was last checked and by whom, or that it never was; recording a check is one explicit act, sent to the ticket that holds the link', async () => {
+    const { posts } = start((url, init) => {
+      if (init?.method !== 'POST') return jsonResponse(200, page());
+      if (url === '/api/slices/CLAIM-2/link-checks') {
+        return jsonResponse(
+          200,
+          page({ checks: { [DESIGN]: { checkedOn: '2026-11-01', checkedBy: 'Raj Patel' } } }),
+        );
+      }
+      return jsonResponse(200, {
+        ...featureOf({ journey: link(JOURNEY, 'The journey') }),
+        checks: { [JOURNEY]: { checkedOn: '2026-11-02', checkedBy: 'Ana Lima' } },
+      });
+    });
+    await heading();
+    expect(screen.getAllByText('Never checked against the code or the system.')).toHaveLength(2);
+    const design = screen.getByRole('group', { name: 'Record a check of Receipt screens' });
+    await userEvent.clear(within(design).getByLabelText('Checked on'));
+    await userEvent.type(within(design).getByLabelText('Checked on'), '2026-11-01');
+    await userEvent.type(within(design).getByLabelText('By (left empty: you)'), 'Raj Patel');
+    expect(posts()).toEqual([]);
+    await userEvent.click(within(design).getByRole('button', { name: 'Record this check' }));
+    expect(
+      await screen.findByText('Last checked against the code or the system on 2026-11-01 by Raj Patel.'),
+    ).toBeVisible();
+    const journey = screen.getByRole('group', { name: 'Record a check of The journey' });
+    await userEvent.clear(within(journey).getByLabelText('Checked on'));
+    await userEvent.type(within(journey).getByLabelText('Checked on'), '2026-11-02');
+    await userEvent.click(within(journey).getByRole('button', { name: 'Record this check' }));
+    expect(
+      await screen.findByText('Last checked against the code or the system on 2026-11-02 by Ana Lima.'),
+    ).toBeVisible();
+    expect(posts()).toEqual([
+      {
+        url: '/api/slices/CLAIM-2/link-checks',
+        body: { type: 'record-link-check', url: DESIGN, checkedOn: '2026-11-01', checkedBy: 'Raj Patel' },
+      },
+      {
+        url: '/api/features/CLAIM-101/link-checks',
+        body: { type: 'record-link-check', url: JOURNEY, checkedOn: '2026-11-02' },
+      },
+    ]);
+    expect(
+      screen.getAllByText(
+        'Rangefinder does not read this link, so it cannot check the document itself: this is what a person recorded.',
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('with writing off the line is shown and there is nothing to record with', async () => {
+    start(() => jsonResponse(200, page({ canWrite: false, feature: null })));
+    await heading();
+    expect(screen.getByText('Never checked against the code or the system.')).toBeVisible();
+    expect(screen.queryByRole('group', { name: /Record a check/ })).toBeNull();
+  });
+});

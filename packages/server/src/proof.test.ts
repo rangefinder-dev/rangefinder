@@ -706,3 +706,35 @@ test('a release’s page says the same of each slice, as advice: the pack, its h
     true,
   );
 });
+
+// B2: the release documents say when they were drawn and what from, beside them and outside the hash.
+test('a release’s pack says when its documents were drawn and what from; that is no part of the documents or the hash, so a decision still stands on the same pack a moment later', async () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true },
+    release: { flagLevel: 'gradual' },
+  });
+  let now = Date.parse('2026-11-23T09:00:00.000Z');
+  const deps = compose(config, {});
+  deps.clock = { now: () => new Date(now) };
+  const app = createApp(deps, { ...quiet, releasePack: { keptMs: 0 } });
+  const read = async () =>
+    (await (await app.request('/api/releases/rel-2026-11')).json()) as {
+      hash: string;
+      drawn: { at: string; from: string; heldSeconds: number };
+      documents: Record<string, string>;
+    };
+  const first = await read();
+  expect(first.drawn).toEqual({
+    at: '2026-11-23T09:00:00.000Z',
+    from: 'the tickets that carry the release in the tracker, the evidence, flag and decision notes on its slices, and the merges source control shows',
+    heldSeconds: 0,
+  });
+  now += 60_000;
+  const second = await read();
+  expect(second.drawn.at).toBe('2026-11-23T09:01:00.000Z');
+  expect(second.hash).toBe(first.hash);
+  expect(second.documents).toEqual(first.documents);
+  expect(JSON.stringify(first.documents)).not.toContain('2026-11-23T09:00');
+});

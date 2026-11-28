@@ -32,6 +32,10 @@ import { StageSchema } from './stage.js';
 export const REPORT_BANNER =
   "These are measures of the team's system. They are not targets, and they are never per person.";
 
+/** What the report is drawn from, said under the time it was read: a generated document names its source. */
+export const REPORT_DRAWN_FROM =
+  'Drawn from the tracker: its tickets, the history of their status changes, and the notes Rangefinder keeps on them. Nobody writes this by hand, and no copy is kept: an older copy is as old as the time above.';
+
 export const MAX_REPORT_LINES = 60;
 export const MAX_REPORT_NOTES = 20;
 const MAX_QUOTED = 600;
@@ -351,6 +355,7 @@ function render(report: Report, own: Own, markdown: boolean): string {
   if (report.period.note !== null) out.push(aside(text(report.period.note, 400)), '');
   out.push(aside(REPORT_BANNER), '');
   out.push(aside(`Read at ${report.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`), '');
+  out.push(aside(REPORT_DRAWN_FROM), '');
   const part = (id: keyof typeof REPORT_PARTS): void => {
     out.push(heading(2, REPORT_PARTS[id][0]), '', REPORT_PARTS[id][1], '');
   };

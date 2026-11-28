@@ -141,6 +141,10 @@ describe('the report as Markdown', () => {
       /"A customer who has bought gets the policy by email\."\n\nRework in the same period: 1 defect raised/,
     );
     expect(text).toContain('_Read at 2026-11-25 09:00 UTC._');
+    // B2: a generated document says when it was drawn and what from, directly under that line.
+    expect(text).toContain(
+      '_Read at 2026-11-25 09:00 UTC._\n\n_Drawn from the tracker: its tickets, the history of their status changes, and the notes Rangefinder keeps on them. Nobody writes this by hand, and no copy is kept: an older copy is as old as the time above._',
+    );
     expect(text).toContain('### Get a quote and buy');
     expect(text).toContain(
       '- **QUOTE-6** Email a copy of the policy: Released on 2026-11-17. "A customer who has bought gets the policy by email."',

@@ -439,3 +439,155 @@ describe('what is recorded of a decision record', () => {
     }
   });
 });
+
+// B2: a document people keep elsewhere cannot be read, so a person records when it was last
+// checked against the code or the system: a note of its own kind beside the links.
+describe('when a linked document was last checked', () => {
+  const CHECKS = (key: string) => `/api/slices/${key}/link-checks`;
+  const today = new Date().toISOString().slice(0, 10);
+
+  test('a signed-in person records a check for a slice’s link: one readable note of its own kind, the shape note as it was, a line in the gate log, and the page shows it', async () => {
+    const { act, post, notes, read, deps } = setup();
+    await act(DESIGN);
+    const shapeBefore = notes('CLAIM-2')[0]?.text;
+    expect((await read()).checks).toEqual({});
+    const res = await post(CHECKS('CLAIM-2'), {
+      type: 'record-link-check',
+      url: DESIGN.url,
+      checkedOn: '2026-11-01',
+      checkedBy: 'Raj Patel',
+    });
+    expect(res.status).toBe(200);
+    const page = ShapeResponseSchema.parse(await res.json());
+    expect(page.checks).toEqual({ [DESIGN.url]: { checkedOn: '2026-11-01', checkedBy: 'Raj Patel' } });
+    expect(notes('CLAIM-2')[0]?.text).toBe(shapeBefore);
+    const kept = notes('CLAIM-2', 'link-checks');
+    expect(kept).toHaveLength(1);
+    expect((kept[0]?.text ?? '').split('\n').slice(0, 2)).toEqual([
+      'When the linked documents of CLAIM-2 were last checked against the code or the system. Kept by Rangefinder: change it there, not here.',
+      `- Last checked on 2026-11-01 by Raj Patel: ${DESIGN.url} (recorded by Ana Lima on ${today})`,
+    ]);
+    const log = await readGateLog(deps, 'CLAIM-2');
+    expect(
+      log.some((entry) =>
+        /recorded as checked against the code or the system on 2026-11-01/.test(entry.what),
+      ),
+    ).toBe(true);
+  });
+
+  test('a link that is not on the ticket, a day after today, a request from another site and writes off are refused with nothing written', async () => {
+    const { act, post, notes } = setup();
+    await act(DESIGN);
+    const refused = async (res: Response) => [res.status, ((await res.json()) as { error: string }).error];
+    const check = { type: 'record-link-check', url: DESIGN.url, checkedOn: '2026-11-01' };
+    expect(
+      await refused(await post(CHECKS('CLAIM-2'), { ...check, url: 'https://other.example/x' })),
+    ).toEqual([400, 'shape_refused']);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, checkedOn: '2999-01-01' }))).toEqual([
+      400,
+      'shape_refused',
+    ]);
+    expect(await refused(await post(CHECKS('CLAIM-2'), { ...check, by: 'Someone else' }))).toEqual([
+      400,
+      'bad_request',
+    ]);
+    expect(
+      await refused(
+        await post(CHECKS('CLAIM-2'), check, { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' }),
+      ),
+    ).toEqual([403, 'cross_site']);
+    expect(notes('CLAIM-2', 'link-checks')).toEqual([]);
+    const off = setup({ writes: false });
+    expect(await refused(await off.post(CHECKS('CLAIM-2'), check))).toEqual([409, 'writes_off']);
+  });
+
+  test('a note of checks that cannot be read is never written over: the page says so, shows no check, and recording is refused', async () => {
+    const { act, post, notes, read, writer } = setup();
+    await act(DESIGN);
+    await writer?.upsertNote('CLAIM-2', {
+      marker: 'link-checks',
+      text: 'Checks.\nKept by Rangefinder. It reads the next line, so please leave it as it is.\n{"version":2,"on":"CLAIM-2","checks":[],"newer":1}',
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    const before = notes('CLAIM-2', 'link-checks')[0]?.text;
+    const page = await read();
+    expect(page.checks).toEqual({});
+    expect(page.notices.join(' ')).toMatch(
+      /note of link checks on the ticket that Rangefinder could not read/,
+    );
+    const res = await post(CHECKS('CLAIM-2'), {
+      type: 'record-link-check',
+      url: DESIGN.url,
+      checkedOn: '2026-11-01',
+    });
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+    expect(notes('CLAIM-2', 'link-checks')[0]?.text).toBe(before);
+  });
+
+  test('a feature’s journey and decision records are recorded the same way, on the feature’s own ticket', async () => {
+    const { post, notes, app } = setup();
+    const FEATURE = '/api/features/QUOTE/shape';
+    await post(FEATURE, { type: 'set-journey', url: 'https://wiki.example/journey' });
+    const res = await post('/api/features/QUOTE/link-checks', {
+      type: 'record-link-check',
+      url: 'https://wiki.example/journey',
+      checkedOn: '2026-11-01',
+    });
+    expect(res.status).toBe(200);
+    const page = FeatureShapeResponseSchema.parse(await res.json());
+    expect(page.checks).toEqual({
+      'https://wiki.example/journey': { checkedOn: '2026-11-01', checkedBy: 'Ana Lima' },
+    });
+    expect(notes('QUOTE', 'link-checks')).toHaveLength(1);
+    const again = FeatureShapeResponseSchema.parse(await (await app.request(FEATURE)).json());
+    expect(again.checks).toEqual(page.checks);
+  });
+
+  test('Walk the board lists the links never checked, or checked more than the configured number of days ago, for at most 30 slices and 10 features; null turns it off', async () => {
+    const { app, post, act } = setup();
+    const walk = async (target = app) =>
+      ((await (await target.request('/api/board')).json()) as { links?: Record<string, unknown> }).links;
+    const before = (await walk()) as {
+      days: number;
+      lines: Array<{ key: string; on: string; what: string; name: string; checkedOn: string | null }>;
+      more: number;
+      notLookedAt: number;
+    };
+    expect(before.days).toBe(90);
+    // The sample's shaped slice and its feature: every one of their links is never checked.
+    expect(
+      before.lines.filter((line) => line.key === 'CLAIM-1').map((line) => [line.what, line.checkedOn]),
+    ).toEqual([
+      ['design', null],
+      ['solution design', null],
+    ]);
+    expect(before.lines.some((line) => line.on === 'feature' && line.what === 'decision record')).toBe(true);
+    // A check recorded today takes the link off the list; one a year old leaves it there as old.
+    await act(DESIGN);
+    await post(CHECKS('CLAIM-2'), { type: 'record-link-check', url: DESIGN.url, checkedOn: today });
+    const claim1 = (await (await app.request('/api/slices/CLAIM-1/shape')).json()) as {
+      shape: { design: { url: string } };
+    };
+    await post(CHECKS('CLAIM-1'), {
+      type: 'record-link-check',
+      url: claim1.shape.design.url,
+      checkedOn: '2025-11-01',
+    });
+    const after = (await walk()) as typeof before;
+    expect(after.lines.some((line) => line.key === 'CLAIM-2')).toBe(false);
+    expect(after.lines.find((line) => line.key === 'CLAIM-1' && line.what === 'design')?.checkedOn).toBe(
+      '2025-11-01',
+    );
+    // Off: nothing is read for it and nothing is said.
+    const base = loadConfig(DEMO);
+    const off = createApp(
+      compose({
+        ...base,
+        modules: { ...base.modules, specify: true },
+        specify: { ...base.specify, linksCheckedWithinDays: null } as never,
+      }),
+      { logError: () => undefined },
+    );
+    expect(await walk(off)).toBeUndefined();
+  });
+});

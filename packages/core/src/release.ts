@@ -357,7 +357,19 @@ export const ReleaseVersionsResponseSchema = z.object({
 });
 export type ReleaseVersionsResponse = z.infer<typeof ReleaseVersionsResponseSchema>;
 
+/** What a release's documents are drawn from, said beside them. */
+export const RELEASE_DRAWN_FROM =
+  'the tickets that carry the release in the tracker, the evidence, flag and decision notes on its slices, and the merges source control shows';
+
 export const ReleasePackResponseSchema = z.object({
+  /**
+   * When the pack and its documents were drawn, what from, and for how many seconds a drawn
+   * pack is held and served again. Beside the documents and no part of them or of the hash: a
+   * date inside them would change the hash every time. Left out by a server from before it.
+   */
+  drawn: z
+    .object({ at: z.iso.datetime(), from: z.string().max(300), heldSeconds: z.number().min(0) })
+    .optional(),
   version: ReleaseVersionSchema,
   flagLevel: FlagLevelSchema,
   proveIn: EnvironmentSchema,

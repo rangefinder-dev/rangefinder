@@ -15,6 +15,8 @@ import {
   BoardIncidentsSchema,
   type BoardLearn,
   BoardLearnSchema,
+  type BoardLinkChecks,
+  BoardLinkChecksSchema,
   type BoardSpecify,
   BoardSpecifySchema,
   flagStageMismatch,
@@ -50,6 +52,11 @@ export const BoardResponseSchema = z.object({
    * those teams, each with the slices counted. Advice, and no gate.
    */
   shaped: ShapedAheadSchema.optional(),
+  /**
+   * Present only where Specify is on and `specify.linksCheckedWithinDays` is a number: the
+   * linked documents never checked against the code or the system, or not checked lately. Advice.
+   */
+  links: BoardLinkChecksSchema.optional(),
   /**
    * Present only where moves are switched on: the slices sitting past a gate with no comment
    * recorded for it. A move made in Jira itself is pointed out here, afterwards. Advice.
@@ -224,6 +231,8 @@ export async function buildBoard(
     specify?: (slices: readonly Slice[]) => Promise<BoardSpecify>;
     /** The slices shaped and not started, by team, when a team has more than the limit. Left out, the walk says nothing of it. */
     shaped?: (slices: readonly Slice[]) => Promise<ShapedAhead | undefined>;
+    /** Linked documents never checked, or not lately. Left out, the walk says nothing of them. */
+    links?: (slices: readonly Slice[]) => Promise<BoardLinkChecks | undefined>;
     /** What the gates say of the slices listed, for the team shown. Left out, the walk says nothing of them. */
     gates?: (slices: readonly Slice[], team: string | null) => Promise<BoardGates>;
     /** Released and not decided, for the team shown. Left out, the walk says nothing of it. */
@@ -274,6 +283,7 @@ export async function buildBoard(
   const specify = options.specify ? await options.specify(list.slices) : undefined;
   const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;
   const shaped = options.shaped ? await options.shaped(list.slices) : undefined;
+  const links = options.links ? await options.links(list.slices) : undefined;
   const learn = options.learn ? await options.learn(team) : undefined;
   const incidents = options.incidents ? await options.incidents(team) : undefined;
   // The name form, from the titles already read: nothing more is asked of the tracker.
@@ -290,6 +300,7 @@ export async function buildBoard(
     ...(incidents ? { incidents } : {}),
     ...(specify ? { specify } : {}),
     ...(shaped ? { shaped } : {}),
+    ...(links ? { links } : {}),
     ...(gates ? { gates } : {}),
     summary: summariseBoard({
       slices: list.slices,

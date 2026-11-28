@@ -549,7 +549,13 @@ function Pack({
       )}
       <h2>Documents</h2>
       <p className="muted">
-        Made from the tracker and source control each time this page is read. None is written by hand.
+        {pack.drawn
+          ? `Drawn on ${pack.drawn.at.slice(0, 10)} at ${pack.drawn.at.slice(11, 16)} UTC from ${pack.drawn.from}. None is written by hand. ${
+              pack.drawn.heldSeconds > 0
+                ? `A drawn copy is served again for up to ${pack.drawn.heldSeconds} seconds, so what is shown may be that much older than its source; nothing older is kept.`
+                : 'It is drawn again each time this page is read, and no copy is kept.'
+            }`
+          : 'Made from the tracker and source control each time this page is read. None is written by hand.'}
       </p>
       {DOCUMENTS.map(([field, title, name, about]) => (
         <Document

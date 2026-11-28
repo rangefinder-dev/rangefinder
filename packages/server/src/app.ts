@@ -53,10 +53,12 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   ChangeWindowSchema,
+  DEFAULT_LINK_CHECK_DAYS,
   DecisionFactsActSchema,
   environmentMapPage,
   FeatureShapeActSchema,
   LeftBehindActSchema,
+  LinkCheckActSchema,
   OccurrenceActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
@@ -149,8 +151,10 @@ import {
   actOnDecisionFacts,
   actOnFeatureShape,
   actOnShape,
+  boardLinkChecks,
   readFeatureShape,
   readShape,
+  recordLinkCheck,
   ShapeRequestError,
   shapesFor,
 } from './shape.js';
@@ -573,6 +577,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // The gates of the walk and its Learn count read the same notes: each ticket's once. The
     // slice card is among them: the gate on a slice marked too big reads it.
     const learnOnce = withLearnNotesOnce(deps, [SLICE_CARD_MARKER]);
+    const linkCheckDays =
+      config.specify === undefined ? DEFAULT_LINK_CHECK_DAYS : config.specify.linksCheckedWithinDays;
     return c.json<BoardResponse>(
       await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
         logError,
@@ -583,6 +589,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // none over it the answer is exactly what it always was.
         shaped: async (slices) =>
           shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
+        // Linked documents never checked against the code, or not lately. Only with Specify on
+        // and the number of days set: off, nothing is read for it.
+        ...(config.modules.specify === true && linkCheckDays !== null
+          ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
+          : {}),
         // With moves on, the walk also points out the slices sitting past a gate with no comment
         // recorded: what was moved in Jira itself. With moves off there are no gates at all.
         ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(learnOnce, slices, team) } : {}),
@@ -1008,6 +1019,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.all('/api/slices/:key/shape', specifyOn);
   app.all('/api/features/:key/shape', specifyOn);
   app.all('/api/shapes', specifyOn);
+  app.all('/api/slices/:key/link-checks', specifyOn);
+  app.all('/api/features/:key/link-checks', specifyOn);
+  // When a linked document was last checked against the code or the system: a person's act.
+  for (const kind of ['slice', 'feature'] as const) {
+    app.post(`/api/${kind}s/:key/link-checks`, async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = LinkCheckActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<ShapeResponse | FeatureShapeResponse>(
+        await recordLinkCheck(c.get('deps'), kind, c.req.param('key'), request.data, c.get('user')),
+      );
+    });
+  }
   app.get('/api/slices/:key/shape', async (c) =>
     c.json<ShapeResponse>(await readShape(c.get('deps'), c.req.param('key'))),
   );

@@ -84,17 +84,47 @@ export function world(slices = 1, over: Record<string, unknown> = {}) {
 const FEATURE = '/api/features/CLAIM-900/shape';
 const ADR = 'https://wiki.example.com/adr/7';
 
-test('a feature’s shape with no decision record linked costs what it did (3 requests); with one linked, what is recorded of them costs 2 more: the ticket and one listing of its comments', async () => {
+test('a feature’s shape costs 3 requests whatever notes it holds: the feature, its ticket’s type, and ONE listing of its comments for its shape, what is recorded of its decision records and its link checks', async () => {
   const { get, post, cost } = world();
   await get(FEATURE);
-  const bare = await cost(() => get(FEATURE));
-  expect(bare).toBe(3);
+  expect(await cost(() => get(FEATURE))).toBe(3);
   await post(FEATURE, { type: 'set-journey', url: 'https://wiki.example.com/journey' });
-  // A journey alone: no decision record is linked, so the note of them is not looked for.
-  expect(await cost(() => get(FEATURE))).toBe(bare);
   await post(FEATURE, { type: 'add-decision-record', url: ADR });
-  expect(await cost(() => get(FEATURE))).toBe(bare + 2);
   await post(FEATURE, { type: 'describe-decision-record', url: ADR, decidedOn: '2026-10-01' });
-  // With the note there it costs the same.
-  expect(await cost(() => get(FEATURE))).toBe(bare + 2);
+  await post('/api/features/CLAIM-900/link-checks', {
+    type: 'record-link-check',
+    url: ADR,
+    checkedOn: '2026-11-01',
+  });
+  // With all three notes there it costs the same.
+  expect(await cost(() => get(FEATURE))).toBe(3);
+});
+
+test('a slice’s shape page costs no request more for its link checks: they come from the listing of comments its shape note is read from', async () => {
+  const { get, post, cost } = world();
+  const SHAPE = '/api/slices/CLAIM-1/shape';
+  await post(SHAPE, { type: 'set-link', what: 'design', url: 'https://design.example.com/a' });
+  const before = await cost(() => get(SHAPE));
+  await post('/api/slices/CLAIM-1/link-checks', {
+    type: 'record-link-check',
+    url: 'https://design.example.com/a',
+    checkedOn: '2026-11-01',
+  });
+  expect(await cost(() => get(SHAPE))).toBe(before);
+  // The slice (1), its notes in one listing (1), and its feature as above (3).
+  expect(before).toBe(5);
+});
+
+test('the walk’s list of links costs one listing of comments for each slice in flight, at most 30, and 2 requests for each of their features, at most 10; with the number of days null it costs nothing', async () => {
+  const walkCost = async (slices: number, over: Record<string, unknown> = {}) => {
+    const { get, cost } = world(slices, over);
+    await get('/api/board');
+    return cost(() => get('/api/board'));
+  };
+  const off = { specify: { linksCheckedWithinDays: null } };
+  const base = await walkCost(3, off);
+  // Three slices of one feature: three listings, and the feature's ticket and its listing.
+  expect((await walkCost(3)) - base).toBe(3 + 2);
+  // Forty slices: thirty are looked at, and the feature once.
+  expect((await walkCost(40)) - (await walkCost(40, off))).toBe(30 + 2);
 });

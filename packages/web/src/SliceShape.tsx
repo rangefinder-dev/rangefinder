@@ -2,6 +2,7 @@ import {
   type FeatureShapeResponse,
   FeatureShapeResponseSchema,
   isLinkUrl,
+  linkCheckSaid,
   MAX_SHAPE_LABEL,
   MAX_SHAPE_NAME,
   MAX_SHAPE_NONE_NEEDED,
@@ -87,6 +88,87 @@ function Out({ link }: { link: { url: string; label?: string | undefined } }) {
     <a href={link.url} target="_blank" rel="noreferrer noopener" aria-label={`${name} (opens in a new tab)`}>
       {name}
     </a>
+  );
+}
+
+type Check = { checkedOn: string; checkedBy: string } | undefined;
+
+/**
+ * When a linked document was last checked against the code or the system, as a person recorded
+ * it, and the form to record a check. Nothing is sent until the button is pressed.
+ */
+function LinkChecked({
+  link,
+  check,
+  canWrite,
+  onRecord,
+}: {
+  link: { url: string; label?: string | undefined };
+  check: Check;
+  canWrite: boolean;
+  onRecord: (body: unknown) => Promise<string | null>;
+}) {
+  const id = useId();
+  const [on, setOn] = useState(() => new Date().toISOString().slice(0, 10));
+  const [by, setBy] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const name = oneLine(by);
+    setFailure(
+      await onRecord({
+        type: 'record-link-check',
+        url: link.url,
+        checkedOn: on.trim(),
+        ...(name !== '' ? { checkedBy: name } : {}),
+      }),
+    );
+    setBusy(false);
+  };
+  return (
+    <>
+      <p className="muted">
+        <span>{linkCheckSaid(check)}</span>{' '}
+        <span>
+          Rangefinder does not read this link, so it cannot check the document itself: this is what a person
+          recorded.
+        </span>
+      </p>
+      {canWrite && (
+        <form onSubmit={(event) => void submit(event)}>
+          <fieldset aria-label={`Record a check of ${link.label ?? link.url}`} className="inline-form">
+            <label htmlFor={`${id}-on`}>Checked on</label>{' '}
+            <input
+              id={`${id}-on`}
+              type="text"
+              inputMode="numeric"
+              maxLength={10}
+              value={on}
+              onChange={(event) => setOn(event.target.value)}
+            />{' '}
+            <label htmlFor={`${id}-by`}>By (left empty: you)</label>{' '}
+            <input
+              id={`${id}-by`}
+              type="text"
+              maxLength={MAX_SHAPE_NAME}
+              value={by}
+              onChange={(event) => setBy(event.target.value)}
+            />{' '}
+            <button type="submit" className="button" disabled={busy}>
+              Record this check
+            </button>
+            {failure && (
+              <p className="field-error" role="alert">
+                {failure}
+              </p>
+            )}
+          </fieldset>
+        </form>
+      )}
+    </>
   );
 }
 
@@ -255,6 +337,28 @@ function ShapeSection({
       setBusy(false);
     }
   };
+  /** One check recorded: on the slice's ticket, or on its feature's. What went wrong, in words, or null. */
+  const recordCheck = async (body: unknown, onFeature: boolean): Promise<string | null> => {
+    try {
+      if (onFeature && ofFeature) {
+        setFeature(
+          await request(
+            FeatureShapeResponseSchema,
+            `/api/features/${encodeURIComponent(ofFeature.feature.key)}/link-checks`,
+            body,
+          ),
+        );
+      } else {
+        setWritten(
+          await request(ShapeResponseSchema, `/api/slices/${encodeURIComponent(sliceKey)}/link-checks`, body),
+        );
+      }
+      forgetAfterWrite();
+      return null;
+    } catch (error) {
+      return explain(error);
+    }
+  };
   const act = (label: string, next: () => void): ReactNode => (
     <button type="button" className="button" onClick={next}>
       {label}
@@ -274,12 +378,22 @@ function ShapeSection({
       <>
         <h3>{Said}</h3>
         {link ? (
-          <p>
-            <Out link={link} />{' '}
-            <span className="muted">
-              Set by {link.by} on {day(link.at)}.
-            </span>
-          </p>
+          <>
+            <p>
+              <Out link={link} />{' '}
+              <span className="muted">
+                Set by {link.by} on {day(link.at)}.
+              </span>
+            </p>
+            {data.checks !== undefined && (
+              <LinkChecked
+                link={link}
+                check={data.checks[link.url]}
+                canWrite={data.canWrite}
+                onRecord={(body) => recordCheck(body, false)}
+              />
+            )}
+          </>
         ) : none ? (
           // A person's words from a note on the ticket: text, and nothing else.
           <p>
@@ -374,6 +488,14 @@ function ShapeSection({
               <span className="muted">not linked</span>
             )}
           </p>
+          {ofFeature.shape?.journey && ofFeature.checks !== undefined && (
+            <LinkChecked
+              link={ofFeature.shape.journey}
+              check={ofFeature.checks[ofFeature.shape.journey.url]}
+              canWrite={ofFeature.canWrite}
+              onRecord={(body) => recordCheck(body, true)}
+            />
+          )}
           {(ofFeature.shape?.decisionRecords ?? []).length > 0 ? (
             <ul aria-label="Decision records" className="spec-list">
               {(ofFeature.shape?.decisionRecords ?? []).map((record) => (
@@ -384,6 +506,14 @@ function ShapeSection({
                       `Remove the decision record ${record.label ?? record.url}`,
                       () => void send({ type: 'remove-decision-record', url: record.url }, true),
                     )}
+                  {ofFeature.checks !== undefined && (
+                    <LinkChecked
+                      link={record}
+                      check={ofFeature.checks[record.url]}
+                      canWrite={ofFeature.canWrite}
+                      onRecord={(body) => recordCheck(body, true)}
+                    />
+                  )}
                 </li>
               ))}
             </ul>
