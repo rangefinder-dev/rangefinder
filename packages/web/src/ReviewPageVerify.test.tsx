@@ -1,0 +1,103 @@
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { ReviewPage } from './ReviewPage';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const finding = (over: Record<string, unknown> = {}) => ({
+  fingerprint: 'aaaaaaaaaaaaaaaa',
+  id: 'H1',
+  risk: 'high',
+  lens: 'correctness',
+  file: 'src/claims/submit.ts',
+  lines: { start: 3, end: 5 },
+  title: 'A claim can be saved and never queued',
+  body: 'If the queue is down after the insert, the claim is saved but nobody sees it.',
+  action: 'Decide what happens when the queue refuses.',
+  decision: null,
+  ...over,
+});
+const page = (reviewOver: Record<string, unknown> = {}) => ({
+  pullRequest: {
+    repo: 'insurer/claims-service',
+    number: 42,
+    title: 'CLAIM-12 Backend change',
+    url: null,
+    state: 'open',
+    draft: false,
+  },
+  canRunModel: true,
+  review: {
+    upToDate: true,
+    sliceKey: 'CLAIM-1',
+    modelPass: 'ran',
+    findings: [finding()],
+    earlier: [],
+    ...reviewOver,
+  },
+});
+
+function start(body: unknown) {
+  mockFetch().mockImplementation(async () => jsonResponse(200, body));
+  render(
+    <MemoryRouter initialEntries={['/reviews/insurer/claims-service/42']}>
+      <Routes>
+        <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe('the review screen and the second check', () => {
+  it('says of each finding what the second check made of it', async () => {
+    start(
+      page({
+        findings: [
+          finding({ check: 'stands', checkNote: 'src/claims/submit.ts:3 shows it.' }),
+          finding({ fingerprint: 'bbbbbbbbbbbbbbbb', id: 'H2', title: 'Unsure', check: 'not-confirmed' }),
+          finding({ fingerprint: 'cccccccccccccccc', id: 'H3', title: 'Past the cap', check: 'not-checked' }),
+        ],
+      }),
+    );
+    expect(await screen.findByText(/Checked by a second pass: it stands\./)).toBeVisible();
+    expect(screen.getByText(/src\/claims\/submit\.ts:3 shows it\./)).toBeVisible();
+    expect(
+      screen.getByText(/Not confirmed: a second pass could not tell whether this is so\./),
+    ).toBeVisible();
+    expect(screen.getByText(/Not checked: no second pass was made of this finding\./)).toBeVisible();
+  });
+
+  it('lists what was raised and disproved in a folded section, with why, and with nothing to decide', async () => {
+    start(
+      page({
+        disproved: [
+          {
+            title: 'Wrong',
+            risk: 'high',
+            lens: 'correctness',
+            file: 'src/claims/submit.ts',
+            line: 2,
+            reason: 'Line 2 is guarded above.',
+          },
+        ],
+      }),
+    );
+    const summary = await screen.findByText('Raised and disproved (1)');
+    const details = summary.closest('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    const inside = within(details as HTMLElement);
+    expect(inside.getByText(/Wrong/)).toBeInTheDocument();
+    expect(inside.getByText(/Line 2 is guarded above\./)).toBeInTheDocument();
+    expect(inside.queryByRole('button')).toBeNull();
+    // Not counted among what is to decide.
+    expect(screen.getByText('1 finding to decide')).toBeVisible();
+  });
+
+  it('shows nothing of the second check for a review made without it', async () => {
+    start(page());
+    expect(await screen.findByText('1 finding to decide')).toBeVisible();
+    expect(screen.queryByText(/second pass/)).toBeNull();
+    expect(screen.queryByText(/Raised and disproved/)).toBeNull();
+  });
+});

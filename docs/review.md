@@ -28,7 +28,23 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 - Attention signals: guards that were removed, high-risk changes the description does not mention, shortcuts left in (`TODO`, "for now") with no limit or trigger, files changed that the description said were out of scope.
 - Example coverage, when the slice is known: which examples a changed test names. A slice built over several pull requests is expected to look partly uncovered in each one.
 
-**From the model, when an agent is configured.** Only the lenses the diff triggers are run (correctness, adversarial, security, tests, structure, architecture, contracts, intent and others; 15 in all). Each finding has a risk, a lens, the file and lines, what is wrong and a suggested action. Findings are ranked, at most five nits are kept, and a finding that does not point at lines actually in the diff is dropped.
+**From the model, when an agent is configured.** Only the lenses the diff triggers are run (correctness, adversarial, security, tests, structure, architecture, contracts, intent and others; 15 in all). Each finding has a risk, a lens, the file and lines, what is wrong and a suggested action. Findings are ranked, at most five nits are kept, and a finding that does not point at lines actually in the diff is dropped. Each finding is then tested by a second, separate pass before a person sees it (below).
+
+## The second check: a finding is tested before a person sees it
+
+After the finding pass, each finding is given to a **separate model call that is asked to prove it wrong**. That call starts fresh. It is given the one finding, the part of the diff the finding points at, and the file around those lines as the change leaves it (40 lines either side, when the file can be read). It is not given the reasoning behind the finding, the other findings, the pull request's description, the slice, the plan or the guidance. It answers one of three things:
+
+| Answer      | What happens to the finding                                                                                                                                   |
+| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| stands      | Shown, with "Checked: it stands" and the evidence the check named.                                                                                            |
+| disproved   | Not shown as a finding and not counted. Listed in a folded **Raised and disproved** section with the reason, in the summary comment and on the review screen. |
+| cannot tell | Shown, marked **not confirmed**, with what the check would have needed to see.                                                                                |
+
+- **The cap.** At most 10 findings are checked in one review, most severe first (`review.disprove.cap`, 0 to 50). Findings beyond the cap are kept and marked **not checked**, and a note says how many.
+- **Not checked** also covers a finding about the change as a whole (it names no lines to hold it against; no call is made), and a check that failed or gave an answer that could not be read. A finding is never taken away because its check failed.
+- **What it costs.** Before this pass a review was one model call. Now it is one call plus one for each finding that names lines, up to the cap: at most 11 with the default. A review with no findings is still one call.
+- **Switching it off.** `review: { disprove: { enabled: false } }` in the config file. The review is then exactly what it was: one call, and nothing says "checked". It is on by default and runs only where a model is configured. It uses the same `agent` as the finding pass, with the same limits and timeouts; the review has no daily limit of its own.
+- The check's words are a model's, about text anyone could have written: they are shown as text and made inert like any finding's.
 
 ## The slice
 

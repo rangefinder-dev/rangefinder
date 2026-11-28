@@ -25,7 +25,15 @@ const FindingSchema = z.object({
   body: z.string(),
   action: z.string(),
   decision: DecisionSchema.nullable(),
+  /** What the second pass, asked to disprove it, made of the finding. Left out when there was none. */
+  check: z.enum(['stands', 'not-confirmed', 'not-checked']).optional(),
+  checkNote: z.string().optional(),
 });
+const CHECK_TEXT = {
+  stands: 'Checked by a second pass: it stands.',
+  'not-confirmed': 'Not confirmed: a second pass could not tell whether this is so.',
+  'not-checked': 'Not checked: no second pass was made of this finding.',
+} as const;
 /** What the server says about one pull request's review. Checked on arrival like every other response. */
 const ReviewPageSchema = z.object({
   pullRequest: z.object({
@@ -62,6 +70,17 @@ const ReviewPageSchema = z.object({
       modelPass: z.enum(['ran', 'skipped', 'failed']),
       findings: z.array(FindingSchema),
       earlier: z.array(z.object({ title: z.string(), decision: DecisionSchema })),
+      /** Raised by the review, then shown to be wrong by its second pass. Not findings. */
+      disproved: z
+        .array(
+          z.object({
+            title: z.string(),
+            file: z.string().nullable(),
+            line: z.number().nullable(),
+            reason: z.string(),
+          }),
+        )
+        .default([]),
     })
     .nullable(),
 });
@@ -174,6 +193,17 @@ function FindingCard({
           <span>
             <LinkedText text={finding.action} />
           </span>
+        </p>
+      )}
+      {finding.check && (
+        <p className="muted">
+          {CHECK_TEXT[finding.check]}
+          {finding.checkNote && (
+            <>
+              {' '}
+              <LinkedText text={finding.checkNote} />
+            </>
+          )}
         </p>
       )}
 
@@ -394,6 +424,29 @@ export function ReviewPage() {
               />
             ))}
           </section>
+          {review.disproved.length > 0 && (
+            <details>
+              <summary>Raised and disproved ({review.disproved.length})</summary>
+              <p className="muted">
+                The review raised these, and a second pass with a fresh start showed each to be wrong. They
+                are not findings and there is nothing to decide.
+              </p>
+              <ul>
+                {review.disproved.map((item) => (
+                  <li key={`${item.title}:${item.file}:${item.line}`}>
+                    <LinkedText text={item.title} />
+                    {item.file && (
+                      <>
+                        {' '}
+                        (<code>{item.line ? `${item.file}:${item.line}` : item.file}</code>)
+                      </>
+                    )}
+                    . Why it is not so: <LinkedText text={item.reason} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {review.earlier.length > 0 && (
             <section>
               <h2>Decided on an earlier version</h2>

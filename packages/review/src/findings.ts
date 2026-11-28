@@ -32,6 +32,9 @@ export const MAX_TITLE_CHARS = 160;
 export const MAX_BODY_CHARS = 4_000;
 export const MAX_ACTION_CHARS = 2_000;
 export const MAX_EXAMPLE_NOTE_CHARS = 300;
+export const MAX_CHECK_NOTE_CHARS = 400;
+export const FINDING_CHECKS = ['stands', 'not-confirmed', 'not-checked'] as const;
+export type FindingCheck = (typeof FINDING_CHECKS)[number];
 const MAX_PROBLEMS = 50;
 const MAX_DEPTH = 6;
 const MAX_STARTS = 100;
@@ -58,6 +61,13 @@ export const FindingSchema = z.strictObject({
   exampleIds: z.array(z.string().min(1).max(100)).min(1).max(50).optional(),
   /** The plan task the finding is about. */
   planTaskId: z.string().min(1).max(40).optional(),
+  /**
+   * What the disproving pass made of it (disprove.ts): it stands, it could not be confirmed, or it
+   * was not checked. Left out when that pass is switched off. A disproved finding is not a finding.
+   */
+  check: z.enum(FINDING_CHECKS).optional(),
+  /** The evidence that it stands, or why it could not be told. In the checker's words: untrusted. */
+  checkNote: z.string().max(MAX_CHECK_NOTE_CHARS).optional(),
 });
 export type Finding = z.infer<typeof FindingSchema>;
 
@@ -267,12 +277,15 @@ export function rankFindings<T extends { risk: Risk }>(findings: readonly T[]): 
 
 const ID_LETTER: Record<Risk, string> = { high: 'H', medium: 'M', low: 'L', design: 'D', nit: 'N' };
 
-function withIds(findings: readonly Omit<Finding, 'id'>[]): Finding[] {
+/** Gives ids afresh, in the order given: H1, H2, M1. Used again when a finding leaves the list. */
+export function withIds(findings: readonly Omit<Finding, 'id'>[]): Finding[] {
   const counts: Partial<Record<Risk, number>> = {};
   return findings.map((finding) => {
     const n = (counts[finding.risk] ?? 0) + 1;
     counts[finding.risk] = n;
-    return { id: `${ID_LETTER[finding.risk]}${n}`, ...finding };
+    const id = `${ID_LETTER[finding.risk]}${n}`;
+    // The id first, as it always was, and winning over one the finding already had.
+    return Object.assign({ id }, finding, { id });
   });
 }
 
@@ -363,7 +376,7 @@ function printable(text: string): string {
   return out;
 }
 
-function oneLine(text: string, max: number): string {
+export function oneLine(text: string, max: number): string {
   return printable(text.slice(0, max * 4))
     .replace(/\s+/g, ' ')
     .trim()
@@ -409,7 +422,14 @@ const WRAPPER_KEYS = [
  * JSON events, one per line. Every loop is bounded and the number of parse attempts is capped.
  */
 function findAnswer(text: string, marker: string): Answer | null {
-  const isAnswer = isAnswerFor(marker);
+  return findMarked(text, isAnswerFor(marker));
+}
+
+/** The same search for any shape of answer: `isAnswer` says what one looks like, marker included. */
+export function findMarked<Answer>(
+  text: string,
+  isAnswer: (value: unknown) => value is Answer,
+): Answer | null {
   const budget = { parses: MAX_PARSES };
   const parse = (candidate: string): unknown => {
     if (budget.parses <= 0) return undefined;

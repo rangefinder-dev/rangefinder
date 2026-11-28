@@ -16,8 +16,8 @@ import type { ExampleCoverage } from './test-matrix.js';
  *
  * Ported from the review pack in code-review-lens (scripts/prepare_pr.mjs) and the method in its
  * SKILL.md and references/findings.md. Changes: the agent here answers once and can run nothing, so
- * the steps that write files, run git or start a verifier agent are replaced by instructions to do the
- * same checks in one pass; the slice, the plan and the intent lens are Rangefinder's.
+ * the steps that write files or run git are replaced by instructions to do the same checks in one pass,
+ * and the verifier agent is the separate disproving pass in disprove.ts; the slice, the plan and the intent lens are Rangefinder's.
  */
 
 /** A standing guidance file: the same shape `@rangefinder-dev/plan` reads from a repo's .rangefinder/. */

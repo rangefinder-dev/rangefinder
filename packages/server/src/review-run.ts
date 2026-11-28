@@ -168,6 +168,16 @@ export async function runReview(
     guidance,
     agent: options.useModel ? deps.agent : null,
     route: routed.route ?? undefined,
+    // The disproving pass: one more call for each finding, up to the cap the config gives.
+    disprove: deps.config.review.disprove,
+    // The file as the change leaves it, for that pass. A file that cannot be read is done without.
+    readFile: async (path) => {
+      try {
+        return (await sourceControl.readTextFile(repo, path, pullRequest.headSha))?.text ?? null;
+      } catch {
+        return null;
+      }
+    },
   });
   if (diff.truncated)
     result.problems.unshift('Source control cut the diff short: part of the change was not reviewed.');

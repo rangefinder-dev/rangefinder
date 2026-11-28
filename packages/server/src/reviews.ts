@@ -3,6 +3,7 @@ import { brief, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
   attachRecord,
+  DisprovedFindingSchema,
   decide,
   MAX_DECISION_NOTE_CHARS,
   RecordError,
@@ -62,6 +63,8 @@ export const ReviewPageResponseSchema = z.object({
       modelPass: z.enum(['ran', 'skipped', 'failed']),
       findings: z.array(RecordedFindingSchema.extend({ decision: ReviewDecisionSchema.nullable() })),
       earlier: z.array(z.object({ title: z.string(), decision: ReviewDecisionSchema })),
+      /** Raised by the review and then disproved by its second check: shown apart, with why. */
+      disproved: z.array(DisprovedFindingSchema).default([]),
     })
     .nullable(),
 });
@@ -157,6 +160,7 @@ function pageOf(
         decision: record.decisions[finding.fingerprint] ?? null,
       })),
       earlier: record.earlier,
+      disproved: record.disproved ?? [],
     },
   };
 }

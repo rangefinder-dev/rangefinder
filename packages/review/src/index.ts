@@ -1,10 +1,13 @@
 export * from './classify.js';
 export * from './diff.js';
+export * from './disprove.js';
 export { FENCE_RULE } from './fence.js';
 export {
   type ExampleNote,
   ExampleNoteSchema,
+  FINDING_CHECKS,
   type Finding,
+  type FindingCheck,
   FindingSchema,
   MAX_FINDINGS,
   MAX_NITS,

@@ -1,8 +1,17 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { type Finding, FindingSchema, MAX_FINDINGS, MAX_TITLE_CHARS } from './findings.js';
+import { MAX_PATH_CHARS } from './diff.js';
+import {
+  type Finding,
+  FindingSchema,
+  MAX_CHECK_NOTE_CHARS,
+  MAX_FINDINGS,
+  MAX_TITLE_CHARS,
+} from './findings.js';
+import { LENS_NAMES } from './lenses/index.js';
 import { MARKER_PREFIX, neutralise, parseReviewMarker } from './render.js';
 import type { ReviewResult } from './review.js';
+import { RISKS } from './risk.js';
 
 /**
  * Keeps a review's findings, and what people decided about each, on the pull request itself.
@@ -55,6 +64,17 @@ export const ReviewDecisionSchema = z
   .refine((d) => d.decision !== 'dismissed' || hasWords(d.note), { path: ['note'] });
 export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
 
+/** Disproved findings kept in the record. More than this are counted in the summary, not listed here. */
+export const MAX_RECORDED_DISPROVED = 20;
+export const DisprovedFindingSchema = z.strictObject({
+  title: z.string().min(1).max(MAX_TITLE_CHARS),
+  risk: z.enum(RISKS),
+  lens: z.enum(LENS_NAMES),
+  file: z.string().min(1).max(MAX_PATH_CHARS).nullable(),
+  line: z.number().int().min(1).nullable(),
+  reason: z.string().max(MAX_CHECK_NOTE_CHARS),
+});
+
 export const RecordedFindingSchema = FindingSchema.extend({ fingerprint });
 export type RecordedFinding = z.infer<typeof RecordedFindingSchema>;
 
@@ -77,6 +97,11 @@ export const ReviewRecordSchema = z
         z.strictObject({ title: z.string().min(1).max(MAX_TITLE_CHARS), decision: ReviewDecisionSchema }),
       )
       .max(MAX_EARLIER_DECISIONS),
+    /**
+     * Findings the disproving pass showed to be wrong, with why: listed apart, never decided on.
+     * Left out by a review made before that pass, or with it switched off.
+     */
+    disproved: z.array(DisprovedFindingSchema).max(MAX_RECORDED_DISPROVED).optional(),
   })
   .superRefine((record, ctx) => {
     const known = new Set(record.findings.map((f) => f.fingerprint));
@@ -165,6 +190,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     findings,
     decisions,
     earlier: [...gone, ...(earlier?.earlier ?? [])].slice(0, MAX_EARLIER_DECISIONS),
+    ...(result.disproved ? { disproved: result.disproved.slice(0, MAX_RECORDED_DISPROVED) } : {}),
   };
 }
 

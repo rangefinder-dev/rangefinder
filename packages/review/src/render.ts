@@ -173,9 +173,21 @@ function footer(finding: Finding): string {
   return `<sub>${bits.join(' · ')}</sub>`;
 }
 
+/** What the disproving pass made of a finding, in one line. Nothing when that pass did not run. */
+function checkLine(finding: Finding): string {
+  if (finding.check === 'stands')
+    return `Checked: it stands.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
+  if (finding.check === 'not-confirmed')
+    return `Not confirmed: a second check could not tell.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
+  if (finding.check === 'not-checked') return 'Not checked: no second check was made of this finding.';
+  return '';
+}
+
 function findingText(finding: Finding): string[] {
   const lines = [block(finding.body), ''];
   if (finding.action) lines.push('**Suggested action:**', '', block(finding.action), '');
+  const checked = checkLine(finding);
+  if (checked) lines.push(checked, '');
   lines.push(footer(finding));
   return lines;
 }
@@ -316,7 +328,9 @@ export function renderSummaryComment(result: ReviewResult): string {
   );
   lines.push(
     modelPass.status === 'ran'
-      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.`
+      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.${
+          result.disproved?.length ? ` ${result.disproved.length} raised and disproved.` : ''
+        }`
       : `**Model pass:** ${modelPass.status}. ${cell(modelPass.reason, 300)}`,
     '',
   );
@@ -332,6 +346,14 @@ export function renderSummaryComment(result: ReviewResult): string {
       ),
       '',
     );
+    if (findings.some((f) => f.check)) {
+      lines.push(
+        '**The second check of each finding** (a separate pass, starting fresh, asked to prove it wrong)',
+        '',
+        ...findings.map((f) => `- \`${f.id}\` ${checkLine(f)}`),
+        '',
+      );
+    }
     const unplaced = findings.filter((f) => !f.file || !f.lines);
     if (unplaced.length) {
       lines.push('### Findings with no line in the diff', '');
@@ -354,6 +376,25 @@ export function renderSummaryComment(result: ReviewResult): string {
       if (shown < unplaced.length)
         lines.push(`_...and ${unplaced.length - shown} more that did not fit here._`, '');
     }
+  }
+
+  // Nothing is silently dropped: what the second check disproved is listed, folded away, with why.
+  if (result.disproved?.length) {
+    lines.push(
+      `<details><summary>Raised and disproved (${result.disproved.length})</summary>`,
+      '',
+      'The review raised these, and a second check with a fresh start showed each to be wrong. They are not findings and are not counted.',
+      '',
+      ...result.disproved
+        .slice(0, MAX_LISTED)
+        .map(
+          (d) =>
+            `- ${cell(d.title)} (${d.file ? code(d.line ? `${d.file}:${d.line}` : d.file) : 'whole change'}). Why it is not so: ${cell(d.reason, 400)}`,
+        ),
+      '',
+      '</details>',
+      '',
+    );
   }
 
   if (result.problems.length) {

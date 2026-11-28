@@ -2,6 +2,12 @@ import type { Plan, Slice } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
 import { type Classification, classifyDiff } from './classify.js';
 import { parseDiff } from './diff.js';
+import {
+  type DisprovedFinding,
+  type DisproveOptions,
+  type DisprovePass,
+  disproveFindings,
+} from './disprove.js';
 import { newMarker } from './fence.js';
 import { type ExampleNote, type Finding, parseReviewAnswer } from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
@@ -50,6 +56,13 @@ export interface ReviewInput {
    * by whoever knows the tracker (`routeForReview`). Left out, the result says nothing of it.
    */
   route?: ReviewRoute | undefined;
+  /**
+   * The disproving pass (disprove.ts): one more model call for each finding, up to its cap. Left
+   * out, it does not run. Whoever knows the configuration switches it on.
+   */
+  disprove?: DisproveOptions | undefined;
+  /** Reads the new version of a file of the change, for the disproving pass. Null when it cannot. */
+  readFile?: ((path: string) => Promise<string | null>) | undefined;
 }
 
 export interface ReviewResult {
@@ -76,6 +89,10 @@ export interface ReviewResult {
    * could not be tied to a task. Advice: nothing in it blocks or asks anybody for a review.
    */
   route?: ReviewRoute;
+  /** Findings the disproving pass showed to be wrong, with why. Only present when that pass ran. */
+  disproved?: DisprovedFinding[];
+  /** How many calls the disproving pass made, and its cap. Only present when it ran. */
+  disprovePass?: DisprovePass;
 }
 
 export const MAX_TITLE_CHARS = 300;
@@ -183,6 +200,25 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   });
   if (!read.ok) return without({ status: 'failed', reason: read.reason });
   problems.push(...read.problems);
+  if (input.disprove?.enabled) {
+    const checked = await disproveFindings({
+      findings: read.findings,
+      files: parsed.files,
+      agent: input.agent,
+      cap: input.disprove.cap,
+      readFile: input.readFile,
+    });
+    problems.push(...checked.problems);
+    return {
+      ...base,
+      findings: checked.findings,
+      exampleNotes: read.examples,
+      modelPass: { status: 'ran' },
+      problems,
+      disproved: checked.disproved,
+      disprovePass: checked.pass,
+    };
+  }
   return {
     ...base,
     findings: read.findings,

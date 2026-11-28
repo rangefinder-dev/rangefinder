@@ -31,6 +31,23 @@ import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 import { ReleaseConfigSchema } from './release.js';
 
+/**
+ * The review's settings. Only the model part has any: the rules need none.
+ */
+export const ReviewConfigSchema = z.strictObject({
+  /**
+   * The disproving pass: after the finding pass, one more model call for each finding, asked to
+   * prove it wrong. On unless switched off here; it runs only where a model is configured.
+   */
+  disprove: z
+    .strictObject({
+      enabled: z.boolean().default(true),
+      /** The most findings checked in one review, one call each. Those beyond it are marked "not checked". */
+      cap: z.number().int().min(0).max(50).default(10),
+    })
+    .prefault({}),
+});
+
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */
 /** A team name as a person could have typed it: one bounded line. */
 export const TEAM_NAME = /^[^\p{Cc}]{1,200}$/u;
@@ -469,6 +486,8 @@ export const RangefinderConfigSchema = z
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
+    review: ReviewConfigSchema.prefault({}),
   })
   .superRefine((config, ctx) => {
     if (config.demo && config.store) {
