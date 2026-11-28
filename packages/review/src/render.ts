@@ -268,6 +268,20 @@ export function rulesJudgedSaid(result: ReviewResult): string {
         : 'Which version of the guidance files the review was given is not known here, so nothing is claimed of them.',
     );
   }
+  // A guidance file this change adds had no earlier version: nothing was judged by it "as it stood".
+  const fresh = (result.rulesNew ?? []).filter((name) => !unread.includes(name));
+  if (fresh.length > 0 && said.length === 0) {
+    const more = fresh.length > 5 ? ` and ${fresh.length - 5} more` : '';
+    const names = `${fresh
+      .slice(0, 5)
+      .map((name) => `\`${name}\``)
+      .join(', ')}${more}`;
+    said.push(
+      `${names} ${fresh.length === 1 ? 'is' : 'are'} new in this change: there was no earlier version to judge the change by.`,
+    );
+    if (edited.length > fresh.length)
+      said.push('The review judged the change by the other files as they stood before it.');
+  }
   return said.length > 0
     ? said.join(' ')
     : 'The review judged the change by these files as they stood before it.';
@@ -516,7 +530,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     lines.push(
       `<details><summary>Already there before this change (${result.alreadyThere.length + (result.notShown?.alreadyThere ?? 0)})</summary>`,
       '',
-      "Checked by code: each is a low finding, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here. These are not counted and nobody is asked to decide on them here.",
+      "Checked by code: each is a low finding or a nit, and none of the lines it names lie in a part of the diff where this change added or removed anything. The review's view, not checked: that the fault was there before the change. A medium or high finding is never put here. These are not counted and nobody is asked to decide on them here.",
       '',
       ...result.alreadyThere
         .slice(0, MAX_LISTED)

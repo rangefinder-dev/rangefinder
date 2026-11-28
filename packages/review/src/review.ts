@@ -139,6 +139,8 @@ export interface ReviewResult {
    * change was not judged by those as they stood before it, and nothing says it was.
    */
   rulesUnread?: string[];
+  /** Of the guidance files the change edits, those it adds: there was no earlier version of them. */
+  rulesNew?: string[];
   /** Whether the change was held against a specification. Left out when the caller did not say. */
   specification?: SpecificationUse;
   /** Which slice the change was tied to, and why. Left out when the caller did not say. */
@@ -216,6 +218,10 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const rulesUnread = rulesEdited
     .filter((r) => r.kind === 'lint or config' && !given.has(r.file))
     .map((r) => r.file);
+  const addedFiles = new Set(parsed.files.filter((f) => f.status === 'added').map((f) => f.path));
+  const rulesNew = rulesEdited
+    .filter((r) => r.kind === 'guidance' && addedFiles.has(r.file))
+    .map((r) => r.file);
   const cutByRule = {
     testsChanged: tests.total - changedTests.length,
     rulesEdited: rules.total - rulesEdited.length,
@@ -255,6 +261,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     ...(input.route ? { route: input.route } : {}),
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
     ...(rulesUnread.length > 0 ? { rulesUnread } : {}),
+    ...(rulesNew.length > 0 ? { rulesNew } : {}),
     ...(input.guidanceAt ? { guidanceAt: input.guidanceAt } : {}),
     ...(specification ? { specification } : {}),
     ...(typeof input.sliceTie === 'string' && input.sliceTie.trim() !== ''

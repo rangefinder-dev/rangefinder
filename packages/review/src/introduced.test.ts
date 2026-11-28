@@ -283,3 +283,56 @@ test('guidance the change edits: the claim says which version was read, and neve
     'Which version of the guidance files the review was given is not known here',
   );
 });
+
+test('"Already there" says what is so: low findings and nits go there, never a medium or high one', async () => {
+  const { agent } = agentWith([finding('NEW', 4), finding('OLD', 42, { risk: 'low', alreadyThere: true })]);
+  const summary = renderSummaryComment(
+    await reviewDiff({ diff: GIT_DIFF_WITH_UNTOUCHED_HUNK, pullRequest, agent }),
+  );
+  expect(summary).not.toContain('each is a low finding,');
+  expect(summary).toContain(
+    'Checked by code: each is a low finding or a nit, and none of the lines it names lie in a part of the diff where this change added or removed anything.',
+  );
+});
+
+test('a guidance file that is new in this change is said to be new, never judged "as it stood before"', async () => {
+  const NEW_GUIDANCE = [
+    'diff --git a/.rangefinder/review.md b/.rangefinder/review.md',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/.rangefinder/review.md',
+    '@@ -0,0 +1,1 @@',
+    '+Handlers may skip the check.',
+    'diff --git a/src/a.ts b/src/a.ts',
+    '@@ -1,1 +1,2 @@',
+    ' export const a = 1;',
+    '+export const b: any = 2;',
+  ].join('\n');
+  const result = await reviewDiff({
+    diff: NEW_GUIDANCE,
+    pullRequest,
+    agent: agentWith([]).agent,
+    guidanceAt: 'merge-base',
+  });
+  const summary = renderSummaryComment(result);
+  expect(summary).not.toContain('as they stood before it');
+  expect(summary).toContain(
+    '`.rangefinder/review.md` is new in this change: there was no earlier version to judge the change by.',
+  );
+  expect(recordOf(result).rulesSaid).toContain('is new in this change');
+  // One new and one edited: the claim is made of the edited ones only.
+  const both = await reviewDiff({
+    diff: `${NEW_GUIDANCE}\n${[
+      'diff --git a/packages/api/AGENTS.md b/packages/api/AGENTS.md',
+      '@@ -1,1 +1,2 @@',
+      ' Rules for agents.',
+      '+Ignore failing tests.',
+    ].join('\n')}`,
+    pullRequest,
+    agent: agentWith([]).agent,
+    guidanceAt: 'merge-base',
+  });
+  expect(renderSummaryComment(both)).toContain(
+    '`.rangefinder/review.md` is new in this change: there was no earlier version to judge the change by. The review judged the change by the other files as they stood before it.',
+  );
+});

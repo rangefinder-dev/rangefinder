@@ -358,19 +358,47 @@ const sameTestKey = (title: string, lines: readonly DiffLine[], start: number, e
       .join('\n'),
   )}`;
 
+const indentOf = (content: string): number => content.length - content.trimStart().length;
+
+/**
+ * What already switches off the block each added line sits inside, by the lines the diff shows
+ * above it that the change did not add: a `describe.skip(` (or the like) indented less than the
+ * line and not yet closed by a line at or before its indent. One pass over the hunk. Only what
+ * the diff shows is said: a block opened above the hunk is not known.
+ */
+function enclosingOffs(lines: DiffHunk['lines']): Array<string | null> {
+  const open: Array<{ indent: number; off: string | null }> = [];
+  return lines.map((line) => {
+    if (line.type === 'del' || line.content.trim() === '') return null;
+    const indent = indentOf(line.content);
+    while (open.length > 0 && (open.at(-1)?.indent ?? 0) >= indent) open.pop();
+    const within = open.at(-1)?.off ?? null;
+    const off = line.type === 'add' ? null : offOf(line.content);
+    open.push({
+      indent,
+      off: off?.kind === 'skipped' || off?.kind === 'todo' ? off.marker : within,
+    });
+    return within;
+  });
+}
+
 interface AddedTests {
-  /** By title and body: the files that add that very test, one entry for each time. */
-  same: Map<string, string[]>;
+  /**
+   * By title and body: the files that add that very test, one entry for each time, each with
+   * what already switches off the block it was added inside (null when nothing does).
+   */
+  same: Map<string, Array<{ file: string; off: string | null }>>;
   titles: Set<string>;
 }
 
 /** Every test the change adds, in any test file. One pass over the diff. */
 function addedTests(files: readonly DiffFile[], isTestFile: (file: DiffFile) => boolean): AddedTests {
-  const same = new Map<string, string[]>();
+  const same = new Map<string, Array<{ file: string; off: string | null }>>();
   const titles = new Set<string>();
   for (const file of files) {
     if (!isTestFile(file)) continue;
     for (const hunk of file.hunks) {
+      let offs: Array<string | null> | null = null;
       for (let i = 0; i < hunk.lines.length; i += 1) {
         if (hunk.lines[i]?.type !== 'add') continue;
         const title = titleAt(hunk.lines, i);
@@ -378,7 +406,8 @@ function addedTests(files: readonly DiffFile[], isTestFile: (file: DiffFile) => 
         titles.add(title);
         const end = runEnd(hunk.lines, i);
         const key = sameTestKey(title, hunk.lines, i, end);
-        same.set(key, [...(same.get(key) ?? []), file.path]);
+        offs ??= enclosingOffs(hunk.lines);
+        same.set(key, [...(same.get(key) ?? []), { file: file.path, off: offs[i] ?? null }]);
         i = end - 1;
       }
     }
@@ -439,15 +468,26 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
         const key = sameTestKey(title, lines, i, end);
         const where = added.same.get(key);
         const quoted = `"${quote(title).replace(/"/g, "'")}"`;
-        if (where && where.length > 0) {
-          const to = where.shift() ?? '';
+        const to = where?.shift();
+        if (to && to.off !== null) {
+          // The same test, added where it will not run: that is a test switched off.
+          out.push({
+            kind: 'skipped',
+            file: file.path,
+            line: near[i] ?? null,
+            text: say(
+              'a test was switched off',
+              `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)} inside a block that is already switched off (\`${quote(to.off)}\`)`,
+            ),
+          });
+        } else if (to) {
           out.push({
             kind: 'moved-test',
             file: file.path,
             line: near[i] ?? null,
             text: say(
               'a test was moved',
-              `${quoted} was removed here and the same test, word for word, was added in ${quote(to)}`,
+              `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)}`,
             ),
           });
         } else {

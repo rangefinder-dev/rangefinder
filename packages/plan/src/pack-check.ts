@@ -53,6 +53,12 @@ export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: 
   // "sk-" and then, after at most three short parts, one unbroken run of twenty or more: a key,
   // not hyphenated words that happen to begin "sk-" (no word in them runs to twenty).
   { kind: 'an API key', re: /\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}[A-Za-z0-9_]{20,}/g },
+  // "sk-" and then hyphenated groups, twenty characters or more in all, one of which mixes
+  // letters with digits: a key written in groups. Ordinary words joined by hyphens mix none.
+  {
+    kind: 'an API key',
+    re: /\bsk-(?=[A-Za-z0-9-]{20,})(?=[A-Za-z0-9-]*(?:[A-Za-z]\d|\d[A-Za-z]))[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+/g,
+  },
   { kind: 'a signed token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g },
   { kind: 'a private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
   // The value (group 1) is looked at, and let through only when it is clearly a placeholder.
