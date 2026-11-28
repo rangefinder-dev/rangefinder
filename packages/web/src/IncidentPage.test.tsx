@@ -201,6 +201,78 @@ describe('the incident page', () => {
     expect(screen.getByText('Jira now has it in Closed.')).toBeVisible();
   });
 
+  it('where the server asks the right-size question (the tracker could not say what the item is), the page shows it and sends the answer with the comment', async () => {
+    const open = {
+      ...page,
+      incident: { ...page.incident, key: 'OPS-1', open: true, stage: 'ready', closedAt: null },
+      leftBehind: { state: 'none', entries: [] },
+    };
+    const sent: unknown[] = [];
+    const ask = {
+      question: 'Is this small enough to finish in a few days?',
+      offer: 'Say why it is pulled all the same.',
+    };
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === '/api/connection') {
+        return jsonResponse(200, { enabled: true, connected: true, via: 'token', displayName: 'Ana' });
+      }
+      if (path === '/api/incidents/OPS-1/move') {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        if (body.rightSize === undefined) {
+          return jsonResponse(409, {
+            error: 'comment_needed',
+            message: 'This move needs a comment saying why.',
+            gates: [
+              {
+                id: 'column-limit',
+                name: 'Column at its limit',
+                reason: 'Column at its limit could not be checked just now: the tracker could not be read.',
+              },
+            ],
+            rightSize: ask,
+          });
+        }
+        return jsonResponse(200, {
+          now: { key: 'OPS-1', stage: 'in-build', status: 'In build', priority: null, rank: null },
+          written: 'Jira now has it in In build.',
+          beside: [],
+        });
+      }
+      return jsonResponse(200, open);
+    });
+    render(
+      <MovesEnabledContext.Provider value={true}>
+        <MemoryRouter initialEntries={['/incidents/OPS-1']}>
+          <Routes>
+            <Route path="/incidents/:key" element={<IncidentPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MovesEnabledContext.Provider>,
+    );
+    await userEvent.selectOptions(await screen.findByLabelText('Move this incident to'), 'in-build');
+    await userEvent.click(screen.getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText(ask.question)).toBeVisible();
+    // Until the question is answered the move cannot be sent: it would only be asked again.
+    expect(screen.getByRole('button', { name: 'Move with this comment' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('radio', { name: 'Not sure' }));
+    expect(screen.getByText(ask.offer)).toBeVisible();
+    await userEvent.type(screen.getByLabelText('Why this move is made all the same'), 'It is an incident.');
+    await userEvent.click(screen.getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByText('Jira now has it in In build.')).toBeVisible();
+    expect(sent).toEqual([
+      { toStage: 'in-build' },
+      {
+        toStage: 'in-build',
+        rightSize: 'not-sure',
+        comment: 'It is an incident.',
+        gates: ['column-limit', 'too-big'],
+      },
+    ]);
+  });
+
   it('with moves off, or for a person not connected, nothing on the page moves it', async () => {
     mockFetch(jsonResponse(200, page));
     show();
