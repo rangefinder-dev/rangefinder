@@ -284,7 +284,7 @@ Each gate says why in one sentence made from what was read: "Ready already holds
 - **The answer is kept only as one line of the slice's gate log, written by the person** with the connection the move was made with: `Right size at the pull: "Is this small enough to finish in a few days?" answered yes.` It is not a gate comment and is not counted as one. Nothing else is stored: no note, no field, no slice card.
 - **It is asked of a slice only** (not a task, a defect, a spike or enabling work), only into In build, and only for a move made through Rangefinder: a move made in Jira is not asked.
 - **`board.askRightSize: false` switches it off** in the file. It is on unless set, wherever moves are on; with moves off nothing can be moved from here and nothing is asked.
-- Where a person has asked too often for the gates to be read, or the tracker cannot be read, the item is taken for a slice as it is for the gates, and the question is asked.
+- **Every answer that holds a move for want of the answer carries the question**, on every path: the ordinary one, a slice of several stories (with its list), a move that changes labels, drag and drop, and where a person has asked too often for the gates to be read or the tracker could not be read (the item is then taken for a slice, as it is for the gates). Answered as asked, the move is made at once: it is never left unmakeable.
 
 ### The flow
 
