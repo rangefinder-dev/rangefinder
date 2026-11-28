@@ -4,12 +4,16 @@ import {
   commentCounts,
   gateCommentLine,
   gateCommentsByWeek,
+  healthNotAskedLine,
+  isFlagStepComment,
+  isReleaseDecisionComment,
   MAX_GATE_COMMENT,
   MOVE_PHRASES,
   MOVE_REFUSALS,
   MoveRefusedResponseSchema,
   MoveResponseSchema,
   readGateComment,
+  releaseDecisionGateCommentLine,
 } from './index.js';
 
 describe('a gate asks for a comment', () => {
@@ -173,5 +177,58 @@ describe('second fix pass', () => {
     expect(commentCounts('\u0301')).toBe(false);
     expect(commentCounts(' \u0301\u0308\u20dd ')).toBe(false);
     expect(commentCounts('e\u0301')).toBe(true);
+  });
+});
+
+describe('health signals before release: what the gate log says', () => {
+  it('a spike or enabling work moved to Released is not asked: one fixed line says so and why', () => {
+    expect(healthNotAskedLine('spike')).toBe(
+      'Health signals not asked on the move to Released: this is a spike, and a spike is not held to them.',
+    );
+    expect(healthNotAskedLine('enabling')).toBe(
+      'Health signals not asked on the move to Released: this is enabling work, and enabling work is not held to them.',
+    );
+    // Not a gate comment: nobody was asked, and none is counted.
+    expect(readGateComment(healthNotAskedLine('spike'))).toBeNull();
+  });
+
+  it('a comment given with a release decision is a gate comment for no stage, counted like any other', () => {
+    const line = releaseDecisionGateCommentLine({
+      gate: {
+        id: 'health-signals-before-release',
+        name: 'Released without health signals',
+        reason: 'No health\nsignal.',
+      },
+      release: 'Claims 1.4',
+      comment: '  We will write\nthem on Monday.  ',
+    });
+    expect(line).toBe(
+      'Gate comment [health-signals-before-release] on the release decision for Claims 1.4: No health signal. Comment: We will write them on Monday.',
+    );
+    expect(readGateComment(line)).toEqual({
+      gate: 'health-signals-before-release',
+      followUp: false,
+      stage: null,
+    });
+    expect(isReleaseDecisionComment(line)).toBe(true);
+    expect(isFlagStepComment(line)).toBe(false);
+    expect(isReleaseDecisionComment('Gate comment [column-limit] on the move to Ready: x Comment: y')).toBe(
+      false,
+    );
+    // A release's name is the tracker's: whatever it holds, the line is one line and still read.
+    const odd = releaseDecisionGateCommentLine({
+      gate: { id: 'health-signals-before-release', name: 'n', reason: 'r' },
+      release: 'v2: the\nbig one [final] '.padEnd(200, 'x'),
+      comment: 'ok',
+    });
+    expect(odd).not.toContain('\n');
+    expect(odd.length).toBeLessThanOrEqual(300);
+    expect(readGateComment(odd)?.gate).toBe('health-signals-before-release');
+    expect(
+      gateCommentsByWeek([{ at: '2026-11-24T10:00:00.000Z', what: line }], {
+        since: new Date('2026-11-23T00:00:00.000Z'),
+        until: new Date('2026-11-27T00:00:00.000Z'),
+      }),
+    ).toEqual([{ week: '2026-11-23', counts: { 'health-signals-before-release': 1 } }]);
   });
 });

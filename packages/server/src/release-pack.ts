@@ -1,12 +1,16 @@
 import { type Deps, isReleaseOwner, releaseSettings } from '@rangefinder-dev/compose';
 import {
   brief,
+  commentCounts,
   type Feature,
   flagStageMismatch,
   flagState,
+  GateIdSchema,
   isTeamDone,
+  MAX_BROKEN_GATES,
   MAX_DECISION_REASON,
   MAX_DECISIONS_KEPT,
+  MAX_GATE_COMMENT,
   MAX_RELEASE_PACK_SLICES,
   type MergeState,
   type Proved,
@@ -21,6 +25,7 @@ import {
   type ReleaseTicket,
   type ReleaseVersionsResponse,
   type Rung,
+  releaseDecisionGateCommentLine,
   type Slice,
   type SliceEvidence,
   type Task,
@@ -49,6 +54,7 @@ import {
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate, sayBeside } from './gate-log.js';
+import { releaseHealthGate } from './health-signals.js';
 import { evidenceNotes, ReleaseRequestError, releaseNotesOnce } from './proof.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
@@ -84,6 +90,10 @@ export const ReleaseDecisionRequestSchema = z.strictObject({
   reason: z.string().trim().min(1).max(MAX_DECISION_REASON),
   /** The pack the person was shown. It must still be the pack. */
   packHash: z.string().regex(/^[0-9a-f]{64}$/),
+  /** The person's words for the gates the decision breaks, when it was asked for them. */
+  comment: z.string().max(MAX_GATE_COMMENT).optional(),
+  /** The gates the comment answers, by id. */
+  gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES).optional(),
 });
 
 /** The releases to choose between. With no tracker that names any, the list is empty and says so. */
@@ -901,6 +911,13 @@ export async function recordReleaseDecision(
   const whyNot = whyNotOf(deps, pack, actor);
   if (whyNot !== null) throw new ReleaseRequestError(whyNot.code, 409, whyNot.why);
   if (pack.response.hash !== request.packHash) throw new ReleaseRequestError('pack_changed', 409);
+  // Released without health signals: a gate, asked of a decision to release as it is of a move
+  // to Released. It asks for a comment and then the decision is recorded; it never prevents.
+  const health = request.decision === 'release' ? await releaseHealthGate(deps, pack.sliceKeys) : null;
+  if (health && !(commentCounts(request.comment) && (request.gates ?? []).includes(health.gate.id))) {
+    throw new ReleaseRequestError('comment_needed', 409, undefined, undefined, [health.gate]);
+  }
+  const lacking = new Map((health?.lacking ?? []).map((slice) => [slice.key, slice.reason]));
   const decision: ReleaseDecision = {
     release: pack.response.version.name,
     versionId: pack.response.version.id,
@@ -940,6 +957,20 @@ export async function recordReleaseDecision(
       throw error;
     });
     if (done) await recordGate(deps, key, words, actor);
+    // The gate comment, on each slice that broke the gate: a gate is never skipped for a slice.
+    const broke = lacking.get(key);
+    if (done && health && broke !== undefined) {
+      await recordGate(
+        deps,
+        key,
+        releaseDecisionGateCommentLine({
+          gate: { ...health.gate, reason: broke },
+          release: decision.release,
+          comment: (request.comment ?? '').trim(),
+        }),
+        actor,
+      );
+    }
     // Never silent: which decisions the note let go to make room, to the person and in the log.
     if (done && gone.length > 0) {
       const named = gone

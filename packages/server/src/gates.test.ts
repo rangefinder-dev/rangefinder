@@ -454,6 +454,11 @@ describe('never prevented', () => {
         key: 'QUOTE-6',
         to: 'closed',
       },
+      'health-signals-before-release': {
+        over: { modules: { specify: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'QUOTE-3',
+        to: 'released',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -727,6 +732,7 @@ describe('the report', () => {
     expect(said.body.gates).toEqual([
       { id: 'ready-conditions', name: 'Ready conditions' },
       { id: 'column-limit', name: 'Column limit' },
+      { id: 'health-signals-before-release', name: 'Released without health signals' },
     ]);
     const total: Record<string, number> = {};
     for (const week of said.body.weeks) {
@@ -758,7 +764,11 @@ describe('the report', () => {
     const said = await get(`/api/reporting/report?since=${since}`);
     expect(said.status).toBe(200);
     const counts = said.body.report.gateComments;
-    expect(counts.gates.map((gate: Body) => gate.id)).toEqual(['ready-conditions', 'column-limit']);
+    expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
+      'ready-conditions',
+      'column-limit',
+      'health-signals-before-release',
+    ]);
     const total = counts.weeks.reduce(
       (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
       0,
@@ -1178,5 +1188,115 @@ describe('a person with no connection of their own, at a flag step', () => {
       ),
     ).toBe(false);
     expect(logged.some((one) => one instanceof PortUnavailableError)).toBe(true);
+  });
+});
+
+describe('released without health signals', () => {
+  const ID = 'health-signals-before-release';
+  const SPECIFY = { modules: { specify: true }, board: { limits: { ready: null, 'in-build': null } } };
+  const post = async (app: ReturnType<typeof make>['app'], path: string, body: unknown) => {
+    const res = await app.request(path, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Body };
+  };
+  /** One act on a slice's specification, against what is kept now. */
+  const act = async (app: ReturnType<typeof make>['app'], key: string, operation: unknown) => {
+    const path = `/api/slices/${key}/specify`;
+    const { revision } = (await (await app.request(path)).json()) as Body;
+    const done = await post(app, path, { revision, operation });
+    expect(done.status).toBe(200);
+  };
+  const SIGNAL = {
+    type: 'add-health-signal',
+    healthy: 'Quotes are sent in under a minute',
+    where: 'Quotes board',
+  };
+
+  test('the gate is in the registry, guards Released only, and only with Specify on', async () => {
+    const gate = GATES.find((one) => one.id === ID);
+    expect(gate?.name).toBe('Released without health signals');
+    const on = make(SPECIFY).live.deps().config;
+    const off = make().live.deps().config;
+    expect(gate?.guards(on, 'released')).toBe(true);
+    expect(gate?.guards(on, 'ready-for-release')).toBe(false);
+    expect(gate?.guards(on, 'closed')).toBe(false);
+    expect(gate?.guards(off, 'released')).toBe(false);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+  });
+
+  test('a move to Released with no health signal asks for a comment and then moves; with one written it moves at once', async () => {
+    const { move, stageOf, log, app } = make(SPECIFY);
+    const asked = await move('QUOTE-3', { toStage: 'released' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.gates).toEqual([
+      {
+        id: ID,
+        name: 'Released without health signals',
+        reason:
+          'This slice has no specification, so no health signal is written: nobody has said what healthy looks like once it is released, or where to look.',
+      },
+    ]);
+    expect(await stageOf('QUOTE-3')).toBe('ready-for-release');
+    const done = await move('QUOTE-3', { toStage: 'released', comment: WHY, gates: [ID] });
+    expect(done.status).toBe(200);
+    expect(await stageOf('QUOTE-3')).toBe('released');
+    expect((await log('QUOTE-3')).map((entry) => entry.what)).toContainEqual(
+      expect.stringMatching(
+        /^Gate comment \[health-signals-before-release\] on the move to Released: .* Comment: The customer call/,
+      ),
+    );
+    // A specification with none: asked, with its own reason. With one: not asked.
+    await act(app, 'QUOTE-4', { type: 'add-out-of-scope', text: 'Refunds' });
+    const none = await move('QUOTE-4', { toStage: 'released' });
+    expect(none.body.gates?.[0]?.reason).toBe(
+      'No health signal is written on this slice: nobody has said what healthy looks like once it is released, or where to look.',
+    );
+    await act(app, 'QUOTE-4', SIGNAL);
+    expect((await move('QUOTE-4', { toStage: 'released' })).status).toBe(200);
+  });
+
+  test('with Specify off the same move asks nothing, and no report names the gate', async () => {
+    const { move, get } = make({ modules: { reporting: true }, board: SPECIFY.board });
+    expect((await move('QUOTE-3', { toStage: 'released' })).status).toBe(200);
+    expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).not.toContain(ID);
+    const on = make({ modules: { reporting: true, specify: true }, board: SPECIFY.board });
+    expect((await on.get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toContain(ID);
+  });
+
+  test('a spike or enabling work is not asked: it moves, and one line of its gate log says so', async () => {
+    const { move, log, stageOf, live } = make(SPECIFY);
+    // The sample spike is committed and the enabling work proposed: put where a board can release them.
+    const deps = live.deps();
+    if (!deps.trackerMoves || !deps.configuredAccount) throw new Error('no moves');
+    for (const key of ['CLAIM-15', 'CLAIM-16']) {
+      await deps.trackerMoves.moveToStage(key, { stage: 'ready-for-release' }, deps.configuredAccount);
+    }
+    deps.tracker.forget?.();
+    const spike = await move('CLAIM-15', { toStage: 'released' });
+    expect([spike.status, spike.body.gates]).toEqual([200, undefined]);
+    expect(await stageOf('CLAIM-15')).toBe('released');
+    expect((await log('CLAIM-15')).map((entry) => entry.what)).toContain(
+      'Health signals not asked on the move to Released: this is a spike, and a spike is not held to them.',
+    );
+    await move('CLAIM-16', { toStage: 'released' });
+    expect((await log('CLAIM-16')).map((entry) => entry.what)).toContain(
+      'Health signals not asked on the move to Released: this is enabling work, and enabling work is not held to them.',
+    );
+  });
+
+  test('the walk lists a slice sitting in Released with no health signal and no comment, until one is written', async () => {
+    // The walk reads the slices released lately only with the release module on.
+    const { get, app } = make({ ...SPECIFY, modules: { specify: true, release: true } });
+    const listed = async () =>
+      ((await get('/api/board?team=sales')).body.gates.sitting as Body[])
+        .filter((one) => one.gate.id === ID)
+        .map((one) => [one.key, one.stage]);
+    expect(await listed()).toEqual([['QUOTE-6', 'released']]);
+    await act(app, 'QUOTE-6', SIGNAL);
+    expect(await listed()).toEqual([]);
   });
 });

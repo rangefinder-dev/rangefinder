@@ -44,6 +44,15 @@ export function readyNotAskedLine(kind: 'spike' | 'enabling'): string {
   return `Ready conditions not asked on the move to Ready: this is ${what}, and ${what} is not held to them.`;
 }
 
+/**
+ * What the gate log says when a spike or enabling work moves to Released: the health signals
+ * were not asked, and why. Not a gate comment: nobody was asked for words, and none is counted.
+ */
+export function healthNotAskedLine(kind: 'spike' | 'enabling'): string {
+  const what = kind === 'spike' ? 'a spike' : 'enabling work';
+  return `Health signals not asked on the move to Released: this is ${what}, and ${what} is not held to them.`;
+}
+
 const STAGE_SAID: Record<Stage, string> = {
   backlog: 'Backlog',
   proposed: 'Proposed',
@@ -98,8 +107,27 @@ export function flagGateCommentLine(input: { gate: BrokenGate; rung: string; com
   return `${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`;
 }
 
+/** How much of a release's name a gate comment's line carries. */
+const MAX_LINE_RELEASE = 60;
+
+/**
+ * What a gate comment leaves in the gate log when the act was not a move but a release owner's
+ * decision to release: the same line, saying the decision and for which release. It is for no
+ * stage. The release's name is the tracker's: it is made one line, without a colon, and cut.
+ */
+export function releaseDecisionGateCommentLine(input: {
+  gate: BrokenGate;
+  release: string;
+  comment: string;
+}): string {
+  const reason = cut(flat(input.gate.reason), MAX_LINE_REASON);
+  const release = cut(flat(input.release.replace(/:/g, ' ')), MAX_LINE_RELEASE);
+  const head = `Gate comment [${input.gate.id}] on the release decision for ${release}: ${reason} Comment: `;
+  return cut(`${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`, MAX_LINE);
+}
+
 const GATE_LINE =
-  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|on the flag step to [a-z ]{1,30}:|follow-up)/;
+  /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|on the flag step to [a-z ]{1,30}:|on the release decision for [^:]{0,60}:|follow-up)/;
 const STAGE_BY_NAME = new Map(Object.entries(STAGE_SAID).map(([stage, name]) => [name, stage as Stage]));
 
 /**
@@ -121,6 +149,11 @@ export function readGateComment(
 /** Whether a gate comment's line was made when a step of the flag was recorded, not at a move: it is for no stage. */
 export function isFlagStepComment(what: string): boolean {
   return (GATE_LINE.exec(what)?.[2] ?? '').startsWith('on the flag step to ');
+}
+
+/** Whether a gate comment's line was made with a release owner's decision to release, not at a move: it is for no stage. */
+export function isReleaseDecisionComment(what: string): boolean {
+  return (GATE_LINE.exec(what)?.[2] ?? '').startsWith('on the release decision for ');
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;

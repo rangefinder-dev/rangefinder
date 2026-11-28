@@ -1305,6 +1305,9 @@ describe('second review, I4: a release with a platform story that is out of scop
       decision: 'release',
       reason: 'Go.',
       packHash: (await pack(w)).hash,
+      // Specify is on here and no slice has health signals: the gate is answered, as it asks.
+      comment: 'Health signals are written next week.',
+      gates: ['health-signals-before-release'],
     });
 
   test('the story is listed inside its slice’s item, once; the decision is written on that slice', async () => {
@@ -1868,6 +1871,9 @@ describe('third review, I5: a release knows a slice of stories by its title', ()
       decision: 'release',
       reason: 'Go.',
       packHash: before.hash,
+      // Specify is on here and no slice has health signals: the gate is answered, as it asks.
+      comment: 'Health signals are written next week.',
+      gates: ['health-signals-before-release'],
     });
     expect(done.status).toBe(200);
     w.later();

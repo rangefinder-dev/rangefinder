@@ -33,6 +33,20 @@ export function sampleSpecification(slice: Pick<Slice, 'key' | 'examples'>, toda
       id: `${slice.key}-E1`,
       why: 'A claim nobody can find again is a complaint to the regulator, and each one costs a week.',
     },
+    // What healthy looks like once it is released, and where somebody would look: one with a
+    // link and somebody to tell, one with a name only.
+    {
+      type: 'add-health-signal',
+      healthy: 'Fewer than 1 in 100 submitted claims fail to reach the claims team queue',
+      where: 'https://dashboards.example.com/claims/intake',
+      tell: 'The claims on-call engineer',
+    },
+    {
+      type: 'add-health-signal',
+      healthy: 'A claim shows in the queue within a minute of being sent',
+      where: 'The claims intake dashboard, "time to queue"',
+      tell: '',
+    },
     {
       type: 'add-question',
       question: 'What is the largest amount that can be claimed for one item during the pilot?',

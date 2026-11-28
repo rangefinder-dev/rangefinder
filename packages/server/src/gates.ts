@@ -7,6 +7,7 @@ import {
   type GateEntry,
   gateCommentsByWeek,
   isFlagStepComment,
+  isReleaseDecisionComment,
   MAX_BROKEN_GATES,
   MAX_GATE_REASON,
   notReadyWords,
@@ -15,6 +16,7 @@ import {
   type SittingGate,
   type Slice,
   type Stage,
+  specHealthSignals,
   stageIndex,
   stageSaid,
   workKind,
@@ -182,12 +184,64 @@ const learnDecisionGate: Gate = {
   },
 };
 
+/** What the gate says of a slice whose specification holds no health signal. */
+export const NO_HEALTH_SIGNAL =
+  'No health signal is written on this slice: nobody has said what healthy looks like once it is released, or where to look.';
+
+/**
+ * Why a slice has no health signal that can be counted on, from its specification as kept. Null
+ * when it has one. A specification that cannot be read is not known to have any, and says so.
+ */
+export function healthSignalsMissing(kept: Awaited<ReturnType<typeof readSpecification>>): string | null {
+  // A note is there that does not read as a specification (typed over): not known, never "none".
+  if (kept.state === 'none' && (kept.damaged?.length ?? 0) === 0) {
+    return 'This slice has no specification, so no health signal is written: nobody has said what healthy looks like once it is released, or where to look.';
+  }
+  if (kept.state !== 'kept') {
+    return 'The specification on this slice could not be read, so it is not known to have a health signal.';
+  }
+  return specHealthSignals(kept.spec).length > 0 ? null : NO_HEALTH_SIGNAL;
+}
+
+/**
+ * Released without health signals (the book's chapter 13): a slice is not finished when it is
+ * released, so before it is, somebody says what healthy looks like and where to look. Asked on
+ * the move to Released, and of a release owner's decision to release. Only where the Specify
+ * module is on: the signals are a part of the specification. A spike or enabling work is not asked.
+ */
+const healthSignalsGate: Gate = {
+  id: 'health-signals-before-release',
+  name: 'Released without health signals',
+  guards: (config, stage) => config.modules.specify === true && stage === 'released',
+  broken: async (deps, at) => {
+    if (workKind(at.slice) !== 'slice') return null;
+    // Without the decision log: the signals are in the specification's own note.
+    return healthSignalsMissing(await readSpecification(deps.tracker, at.slice.key, { history: false }));
+  },
+};
+export const HEALTH_SIGNALS_GATE = { id: healthSignalsGate.id, name: healthSignalsGate.name };
+
+/**
+ * What kind of work goes to Released without the health signals being asked: a spike or enabling
+ * work, where the gate is there at all. Null for a slice, for any other stage, and with Specify off.
+ */
+export function healthExemption(
+  config: Deps['config'],
+  work: Pick<Slice, 'kind'>,
+  stage: Stage,
+): 'spike' | 'enabling' | null {
+  if (!healthSignalsGate.guards(config, stage)) return null;
+  const kind = workKind(work);
+  return kind === 'slice' ? null : kind;
+}
+
 /** Every gate there is, in the order they are named. The registry is made for more. */
 export const GATES: readonly Gate[] = [
   readyConditionsGate,
   columnLimitGate,
   expectationGate,
   learnDecisionGate,
+  healthSignalsGate,
 ];
 
 /** The gates that come with the release module: with it off they do not exist, and nothing names them. */
@@ -195,7 +249,12 @@ const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id, learnDecisi
 
 /** The gates there are here at all, by the config: what a report names, so that a gate with no comment can be said to have none. */
 export const gatesThere = (config: Deps['config']): Gate[] =>
-  GATES.filter((gate) => !OF_RELEASE.has(gate.id) || config.modules.release === true);
+  GATES.filter(
+    (gate) =>
+      (!OF_RELEASE.has(gate.id) || config.modules.release === true) &&
+      // Health signals are a part of the specification: with Specify off the gate does not exist.
+      (gate.id !== healthSignalsGate.id || config.modules.specify === true),
+  );
 
 /**
  * The gate a step of the flag onto a rung users see is held to, with its reason when the slice
@@ -416,7 +475,8 @@ export async function gatesSitting(
                 gate: read.gate,
                 stage: read.stage,
                 at: Date.parse(entry.at),
-                flagStep: isFlagStepComment(entry.what),
+                // Given with a flag step or with a release decision: said for the gate, at no stage.
+                flagStep: isFlagStepComment(entry.what) || isReleaseDecisionComment(entry.what),
               },
             ]
           : [];
