@@ -441,3 +441,27 @@ export const BoardLearnSchema = z.strictObject({
   notRead: z.number().int().min(0),
 });
 export type BoardLearn = z.infer<typeof BoardLearnSchema>;
+
+/** One slice due for review, with what it was expected to show beside it. It names no person. */
+export const DueReviewSchema = PassedReviewSchema.extend({
+  lines: z.array(shownLine).min(1).max(MAX_EXPECTATION_LINES),
+});
+export type DueReview = z.infer<typeof DueReviewSchema>;
+
+/** The diary: the slices whose review date is today or past and that have no decision, oldest first. */
+export const LearnDueSchema = z.strictObject({
+  team: z.string().max(200).nullable(),
+  generatedAt: z.iso.datetime(),
+  due: z.array(DueReviewSchema).max(30),
+  /** How many more are due than are listed. */
+  more: z.number().int().min(0),
+  /** How many released slices' notes were not read. */
+  notRead: z.number().int().min(0),
+});
+export type LearnDue = z.infer<typeof LearnDueSchema>;
+
+/** The one line a morning message carries: how many are due, and nothing of which. Null when none is. */
+export function dueLine(due: number): string | null {
+  if (due <= 0) return null;
+  return `Due for a Learn review: ${due} slice${due === 1 ? '' : 's'} released with the review date reached and no decision.`;
+}

@@ -31,7 +31,7 @@ import { api } from './api';
 import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
-import { undecidedWords, useReleasedNotDecided } from './learn-upstream';
+import { DueForReview, undecidedWords, useDueForReview, useReleasedNotDecided } from './learn-upstream';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
@@ -694,6 +694,7 @@ function Board({ board }: { board: UpstreamResponse }) {
   const releaseOn = useModules()?.release === true;
   const undecided = useReleasedNotDecided(releaseOn, query);
   const undecidedLine = undecided === null ? null : undecidedWords(undecided.teams);
+  const due = useDueForReview(releaseOn, query);
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(board.cards)
@@ -920,6 +921,8 @@ function Board({ board }: { board: UpstreamResponse }) {
         A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the
         tracker.
       </p>
+      {/* The diary: what is due for a Learn review. Only with the release module on. */}
+      {due !== null && <DueForReview due={due} teamQuery={query} />}
     </MovesBoard>
   );
 }

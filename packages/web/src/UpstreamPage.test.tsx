@@ -1478,3 +1478,95 @@ describe('released and not decided, on the Released column', () => {
     expect(screen.queryByText(/Released and not decided/)).toBeNull();
   });
 });
+
+describe('due for review, on the Upstream page', () => {
+  const due = (list: unknown[], more = 0) => ({
+    team: null,
+    generatedAt: '2026-11-28T09:00:00.000Z',
+    due: list,
+    more,
+    notRead: 0,
+  });
+  const serve = (answer: unknown, release = true) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/learn/due')
+        ? jsonResponse(200, answer)
+        : String(input).startsWith('/api/learn/undecided')
+          ? jsonResponse(200, {
+              team: null,
+              generatedAt: '2026-11-28T09:00:00.000Z',
+              teams: [],
+              passed: [],
+              more: 0,
+              notRead: 0,
+              notes: [],
+            })
+          : jsonResponse(200, sixColumns()),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, release }}>
+        <MemoryRouter>
+          <UpstreamPage />
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    return fetchMock;
+  };
+
+  it('lists the slices whose review date is today or past with no decision, oldest first, each with what it was expected to show', async () => {
+    serve(
+      due(
+        [
+          {
+            key: 'QUOTE-1',
+            title: 'Quote by postcode',
+            team: 'sales',
+            reviewOn: '2026-11-01',
+            days: 27,
+            lines: [{ expect: 'More quotes are finished.', number: '60%', measuredIn: 'Funnel report' }],
+          },
+          {
+            key: 'QUOTE-6',
+            title: 'Save a quote',
+            team: 'sales',
+            reviewOn: '2026-11-28',
+            days: 0,
+            lines: [{ expect: 'People come back to a saved quote.' }],
+          },
+        ],
+        2,
+      ),
+    );
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(
+      within(region)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'QUOTE-1 Quote by postcode: the review date, 2026-11-01, passed 27 days ago. Expected: More quotes are finished. Number: 60%. Measured in: Funnel report.',
+      'QUOTE-6 Save a quote: the review date, 2026-11-28, is today. Expected: People come back to a saved quote.',
+    ]);
+    expect(within(region).getByRole('link', { name: 'QUOTE-1' })).toHaveAttribute('href', '/slices/QUOTE-1');
+    expect(within(region).getByText('And 2 more.')).toBeVisible();
+    // The review dates as a calendar file, for a person to add to their own calendar.
+    expect(
+      within(region).getByRole('link', { name: 'Review dates as a calendar file (.ics)' }),
+    ).toHaveAttribute('href', '/api/learn/reviews.ics');
+    expect(
+      within(region).getByText(
+        'Rangefinder sends nothing by itself. The file has one all-day event for each slice, with no ticket keys and no people.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says so when nothing is due, and is not there with the release module off', async () => {
+    serve(due([]));
+    const region = await screen.findByRole('region', { name: 'Due for review' });
+    expect(within(region).getByText('Nothing is due for review.')).toBeVisible();
+    cleanup();
+    serve(due([]), false);
+    await screen.findAllByRole('heading', { level: 3 });
+    expect(screen.queryByRole('region', { name: 'Due for review' })).toBeNull();
+  });
+});

@@ -343,3 +343,28 @@ test('a card that cannot hold every item says how many it left out', async () =>
   expect(card?.sections.find((s) => s.title === 'Blocked')?.items.at(-1)?.text).toBe('and 4 more');
   expect(() => NotifierCardSchema.parse(card)).not.toThrow();
 });
+
+test('the morning message says how many slices are due for a Learn review: the count only, and nothing when none is', async () => {
+  const deps = compose(loadConfig(DEMO));
+  const board = await buildBoard(deps, null);
+  const learn = (passed: number) => ({
+    passed: [{ key: 'QUOTE-1', title: 'A secret title', team: 'sales', reviewOn: '2026-11-01', days: 27 }],
+    more: 0,
+    counts: { notReached: 2, passed, noDate: 1 },
+    notRead: 0,
+  });
+  const due = boardMessage({ ...board, learn: learn(3) }, deps.config);
+  const line = 'Due for a Learn review: 3 slices released with the review date reached and no decision.';
+  expect(due.text.split('\n')).toContain(line);
+  expect(due.markdown.split('\n')).toContain(line);
+  expect(due.card?.sections.at(-1)).toEqual({ title: 'Learn', items: [{ text: line }] });
+  // The count only: no slice is named in it.
+  expect(`${due.text}${JSON.stringify(due.card)}`).not.toMatch(/QUOTE-1|A secret title/);
+  const one = boardMessage({ ...board, learn: learn(1) }, deps.config);
+  expect(one.text).toContain(
+    'Due for a Learn review: 1 slice released with the review date reached and no decision.',
+  );
+  const none = boardMessage({ ...board, learn: learn(0) }, deps.config);
+  expect(none.text).not.toContain('Learn');
+  expect(boardMessage(board, deps.config).text).toBe(none.text);
+});

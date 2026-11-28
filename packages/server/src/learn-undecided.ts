@@ -1,9 +1,11 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   type BoardLearn,
+  type ExpectationLine,
   type ReleasedNotDecided,
   releasedNotDecided,
   type Slice,
+  stageIndex,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readDecisionNote, readExpectationNote, today } from './learn.js';
@@ -27,6 +29,8 @@ type UndecidedDeps = Pick<Deps, 'tracker' | 'clock' | 'config'>;
 export interface ReleasedLearn {
   slice: Slice;
   reviewOn: string | null;
+  /** What it is expected to show: empty where no expectation is written. */
+  lines: ExpectationLine[];
   decided: boolean;
   /** True where a note is there and could not be read: what it holds is not known. */
   unreadable: boolean;
@@ -38,13 +42,21 @@ export interface ReleasedLearn {
 export async function readReleasedLearn(
   deps: UndecidedDeps,
   team: string | null,
+  /** Also the slices from in testing onward that are not yet released: where a review date is first written. */
+  options: { nearRelease?: boolean } = {},
 ): Promise<{ read: ReleasedLearn[]; notRead: number }> {
   const found = await deps.tracker.listSlices({
     ...(team === null ? {} : { owningTeam: team }),
     released: { withinDays: LEARN_RELEASED_DAYS },
   });
   const wanted = found.slices
-    .filter((slice) => slice.stage === 'released')
+    .filter(
+      (slice) =>
+        slice.stage === 'released' ||
+        (options.nearRelease === true &&
+          slice.stage !== 'closed' &&
+          stageIndex(slice.stage) >= stageIndex('in-testing')),
+    )
     // The longest untouched first: it is the old ones that were never looked at.
     .sort((a, b) => ((a.updatedAt ?? '') < (b.updatedAt ?? '') ? -1 : 1));
   const looked = wanted.slice(0, MAX_LEARN_READ);
@@ -57,12 +69,13 @@ export async function readReleasedLearn(
       return {
         slice,
         reviewOn: expected.note?.reviewOn ?? null,
+        lines: expected.note?.lines ?? [],
         decided: decided.note !== null,
         unreadable: expected.problem !== null || decided.problem !== null,
       };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      return { slice, reviewOn: null, decided: false, unreadable: true };
+      return { slice, reviewOn: null, lines: [], decided: false, unreadable: true };
     }
   });
   return { read, notRead: wanted.length - looked.length };

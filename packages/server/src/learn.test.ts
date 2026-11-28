@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
 import { closedStageMapped, DECISION_MARKER, EXPECTATION_MARKER } from './learn.js';
+import { reviewCalendar } from './learn-diary.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -448,4 +449,91 @@ test('the five-part report counts released and not decided for each week, and na
   expect(after.weeks.at(-1).count).toBe(before - 1);
   const roadmap = await json(app, '/api/roadmap');
   expect(JSON.stringify(roadmap.body)).not.toMatch(/not decided|review date/i);
+});
+
+test('GET /api/learn/due: the slices whose review date is today or past with no decision, oldest first, each with its expectation', async () => {
+  const { app, post } = await releasedWorld();
+  const due = await json(app, '/api/learn/due?team=sales');
+  expect(due.status).toBe(200);
+  expect(due.body.due).toEqual([
+    {
+      key: 'QUOTE-1',
+      title: expect.any(String),
+      team: 'sales',
+      reviewOn: dayFrom(-10),
+      days: 10,
+      lines: [{ expect: 'What QUOTE-1 should show.' }],
+    },
+  ]);
+  expect(due.body.more).toBe(0);
+  // Nobody is named: not who wrote the expectation, and not who is to look.
+  expect(JSON.stringify(due.body)).not.toMatch(/Ana Lima/);
+  await post('/api/slices/QUOTE-1/learn/decision', {
+    decision: 'stop',
+    why: 'Nobody used it.',
+    seen: [{ result: 'not-met', line: 'No.' }],
+    flag: 'Turned off.',
+  });
+  expect((await json(app, '/api/learn/due?team=sales')).body.due).toEqual([]);
+  expect((await json(setup({ module: false }).app, '/api/learn/due')).status).toBe(404);
+});
+
+test('the review dates of a team as an .ics file: one all-day event for each slice, titled in plain words, with no ticket key unless asked and no person', async () => {
+  const { app } = await releasedWorld();
+  const res = await app.request('/api/learn/reviews.ics?team=sales');
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toBe('text/calendar; charset=utf-8');
+  expect(res.headers.get('content-disposition')).toBe('attachment; filename="review-dates.ics"');
+  const text = await res.text();
+  // Lines end as a calendar file's do, and none is longer than 75 octets.
+  expect(text.endsWith('END:VCALENDAR\r\n')).toBe(true);
+  const lines = text.split('\r\n');
+  expect(text.replaceAll('\r\n', '')).not.toMatch(/[\r\n]/);
+  for (const line of lines) expect(Buffer.byteLength(line, 'utf8')).toBeLessThanOrEqual(75);
+  expect(lines.slice(0, 3)).toEqual([
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Rangefinder//Learn review dates//EN',
+  ]);
+  const unfolded = text.replaceAll('\r\n ', '');
+  expect(unfolded.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+  const compact = (day: string) => day.replaceAll('-', '');
+  expect(unfolded).toContain(`DTSTART;VALUE=DATE:${compact(dayFrom(-10))}`);
+  expect(unfolded).toContain(`DTEND;VALUE=DATE:${compact(dayFrom(-9))}`);
+  expect(unfolded).toContain(`DTSTART;VALUE=DATE:${compact(dayFrom(20))}`);
+  expect(unfolded).toMatch(/SUMMARY:Learn review: .+/);
+  expect(unfolded).toContain(
+    'DESCRIPTION:Look at what was expected\\, and decide: continue\\, change or stop.',
+  );
+  expect(unfolded).toContain('What QUOTE-1 should show.');
+  // No ticket key (the expectation's own words aside), no person, no attendee, no alarm.
+  expect(
+    unfolded.replaceAll('What QUOTE-1 should show.', '').replaceAll('What QUOTE-6 should show.', ''),
+  ).not.toMatch(/QUOTE-\d|Ana Lima|ATTENDEE|ORGANIZER|VALARM|mailto/);
+  const withKeys = (await (await app.request('/api/learn/reviews.ics?team=sales&keys=1')).text()).replaceAll(
+    '\r\n ',
+    '',
+  );
+  expect(withKeys).toMatch(/SUMMARY:Learn review: QUOTE-1 /);
+  expect((await app.request('/api/learn/reviews.ics?team=sales&keys=yes')).status).toBe(400);
+  expect((await setup({ module: false }).app.request('/api/learn/reviews.ics')).status).toBe(404);
+});
+
+test('text from a ticket cannot start a line of its own in the calendar file', async () => {
+  const text = reviewCalendar(
+    [
+      {
+        key: 'CLAIM-1',
+        title: 'A title; with, commas\\ and\r\nBEGIN:VALARM',
+        reviewOn: '2026-12-10',
+        lines: [{ expect: 'One\u2028END:VCALENDAR' }],
+      },
+    ],
+    { now: new Date('2026-11-28T09:00:00.000Z'), keys: false },
+  );
+  const lines = text.replaceAll('\r\n ', '').split('\r\n');
+  expect(lines.filter((line) => line.startsWith('BEGIN:'))).toEqual(['BEGIN:VCALENDAR', 'BEGIN:VEVENT']);
+  expect(lines.filter((line) => line.startsWith('END:'))).toEqual(['END:VEVENT', 'END:VCALENDAR']);
+  expect(lines).toContain('SUMMARY:Learn review: A title\\; with\\, commas\\\\ and BEGIN:VALARM');
+  expect(lines).toContain('DTSTAMP:20261128T090000Z');
 });

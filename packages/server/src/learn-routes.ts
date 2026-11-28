@@ -3,6 +3,7 @@ import {
   type ErrorResponse,
   ExpectationRequestSchema,
   LearnDecisionRequestSchema,
+  type LearnDue,
   type LearnList,
   type LearnResponse,
   MAX_LEARN_KEYS,
@@ -12,6 +13,7 @@ import {
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
 import { LearnRequestError, learnFor, readLearn, recordLearnDecision, writeExpectation } from './learn.js';
+import { dueForReview, reviewCalendar, reviewEvents } from './learn-diary.js';
 import { releasedNotDecidedFor } from './learn-undecided.js';
 
 type Env = {
@@ -93,4 +95,25 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
       return releasedNotDecidedFor(deps, chooseTeam(deps.config, c.req.query('team')));
     }),
   );
+  // The diary: what is due for review, with the expectation beside each. Reads only.
+  app.get(
+    '/api/learn/due',
+    answering<LearnDue>((c) => {
+      const deps = c.get('deps');
+      return dueForReview(deps, chooseTeam(deps.config, c.req.query('team')));
+    }),
+  );
+  // The review dates of a team as a calendar file, made when asked for: nothing is ever sent.
+  app.get('/api/learn/reviews.ics', async (c) => {
+    if (!on) return notThere(c);
+    const keys = c.req.query('keys');
+    if (keys !== undefined && keys !== '1') return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    const deps = c.get('deps');
+    const events = await reviewEvents(deps, chooseTeam(deps.config, c.req.query('team')));
+    return c.body(reviewCalendar(events, { now: deps.clock.now(), keys: keys === '1' }), 200, {
+      'content-type': 'text/calendar; charset=utf-8',
+      'content-disposition': 'attachment; filename="review-dates.ics"',
+      'cache-control': 'no-store',
+    });
+  });
 }

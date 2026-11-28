@@ -15,6 +15,7 @@ import {
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
 import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import {
+  boardLearn,
   boardMessage,
   buildBoard,
   DEV_VERSION,
@@ -352,6 +353,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
         // At the terminal of whoever runs it, the cause is said: that is who can act on it.
         logError: (error) =>
           io.err(error instanceof PortUnavailableError ? describeUnavailable(error) : String(error)),
+        // With the release module on: how many are due for a Learn review, as the scheduled message says.
+        ...(deps.config.modules.release === true
+          ? {
+              learn: (team: string | null) =>
+                boardLearn(deps, team).catch((error: unknown) => {
+                  if (!(error instanceof PortUnavailableError)) throw error;
+                  return undefined;
+                }),
+            }
+          : {}),
       });
       const message = boardMessage(board, deps.config);
       const text = message.text;
