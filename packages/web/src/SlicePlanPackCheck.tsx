@@ -71,6 +71,9 @@ export function PackCheck({
     setBusy(false);
   };
 
+  /** What should not be given to an agent is not sent to a model by this check either. */
+  const withheld = lines?.some((line) => line.id === 'should-have' && line.status === 'not met') === true;
+
   return (
     <div>
       <p>
@@ -99,7 +102,14 @@ export function PackCheck({
               </li>
             ))}
           </ul>
-          {canAskModel && !asked && (
+          {canAskModel && withheld && (
+            <p className="muted">
+              A model is not asked whether it is clear while &quot;Should have this&quot; is not met: this
+              check does not send such a pack to a model. Giving the pack to an agent yourself is still yours
+              to decide.
+            </p>
+          )}
+          {canAskModel && !asked && !withheld && (
             <p>
               <button type="button" className="button" disabled={busy} onClick={askClear}>
                 Ask a model whether it is clear

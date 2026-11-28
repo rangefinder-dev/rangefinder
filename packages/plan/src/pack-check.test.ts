@@ -186,3 +186,45 @@ test('clear: one bounded model call may judge it, given the pack as data; its an
   });
   expect(down).toMatchObject({ status: 'not checked', why: 'Not checked: the model could not be asked.' });
 });
+
+test('should have this: the whole of the text that would be sent is scanned, not only the parts it was built from', async () => {
+  // A secret that is in the pack and in none of the guidance files or the ticket's own fields:
+  // a task's title, a feature's name, a why. Far into a long pack.
+  const text = `${'plain words. '.repeat(40_000)}\nTask CLAIM-9 [build] rotate ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ soon\n`;
+  const [, , , , should] = await lines({ text });
+  expect(should?.[1]).toBe('not met');
+  expect(should?.[2]).toBe(
+    'It holds what looks like a secret: a GitHub token elsewhere in the pack. Take it out of where it came from before giving the pack to an agent.',
+  );
+  expect(JSON.stringify(should)).not.toContain('ghp_');
+});
+
+test('secret shapes: placeholders and ordinary words are not secrets; real ones still are', async () => {
+  const kindsIn = async (text: string) =>
+    ((await lines({ text }))[4]?.[1] as string) === 'met'
+      ? 'met'
+      : ((await lines({ text }))[4]?.[2] as string);
+  for (const harmless of [
+    'password: <your-password-here>',
+    'password = required',
+    'api_key: configuration_value_here',
+    'cd "$(pwd)" && PWD=$(pwd) make',
+    ['password: $', '{DB_PASSWORD}'].join(''),
+    'password: "changeme-placeholder"',
+    'the sk-learn-style-pipeline-with-many-steps is used',
+    'see the risk-based-review-of-every-change section',
+    'token: process.env.GITHUB_TOKEN',
+  ]) {
+    expect(await kindsIn(harmless), harmless).toBe('met');
+  }
+  for (const [real, kind] of [
+    ['password = "hunter2hunter2"', 'a password'],
+    ['PASSWORD: S3cr3t!Passw0rd', 'a password'],
+    ['key sk-proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4', 'an API key'],
+    ['sk-ant-api03-Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1H', 'an API key'],
+    ['api_key = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"', 'a key or token written out'],
+    ['AKIAIOSFODNN7EXAMPLE', 'an AWS access key'],
+  ] as const) {
+    expect(await kindsIn(real), real).toContain(kind);
+  }
+});

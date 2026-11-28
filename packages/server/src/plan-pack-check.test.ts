@@ -118,3 +118,22 @@ test('with no model there is nobody to ask, and the line stays not checked', asy
   expect(res.status).toBe(409);
   expect(await res.json()).toMatchObject({ error: 'second_opinion_no_model' });
 });
+
+test('while "should have this" is not met the pack is not sent to a model by this check: the clear question is refused, and no call is made', async () => {
+  const { app, prompts } = setup({
+    checkouts: true,
+    agent: (marker) => JSON.stringify({ marker, clear: true, why: 'Fine.' }),
+  });
+  const res = await app.request('/api/slices/CLAIM-1/context/clear', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({
+    error: 'pack_not_sent',
+    reason:
+      'The pack was not sent to a model: "Should have this" is not met. Deal with what it names first. Giving the pack to an agent yourself is still yours to decide.',
+  });
+  expect(prompts).toHaveLength(0);
+});

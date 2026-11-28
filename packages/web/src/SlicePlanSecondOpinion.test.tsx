@@ -13,7 +13,9 @@ const state = (over: Record<string, unknown> = {}) => ({
   kept: null,
   ...over,
 });
+const ID = '11111111-2222-3333-4444-555555555555';
 const answer = {
+  id: ID,
   planHash: HASH,
   notices: ['No checkouts are configured here, so the model was given the plan and no guidance files.'],
   opinion: {
@@ -86,7 +88,8 @@ describe('a second opinion on the plan', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Ask for a second opinion' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Keep this as a note on the slice' }));
     await waitFor(() => expect(posts()).toHaveLength(2));
-    expect(posts()[1]).toEqual({ url: `${BASE}/keep`, body: { planHash: HASH, opinion: answer.opinion } });
+    // Only the id the server issued is sent: never the words.
+    expect(posts()[1]).toEqual({ url: `${BASE}/keep`, body: { id: ID } });
     const kept = await screen.findByRole('region', { name: 'The second opinion kept on this slice' });
     expect(within(kept).getByText(/Kept by Ana Lima\./)).toBeVisible();
     expect(within(kept).getByText(/Reuse the submit endpoint\./)).toBeVisible();

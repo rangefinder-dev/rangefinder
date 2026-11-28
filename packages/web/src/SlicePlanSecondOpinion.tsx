@@ -19,6 +19,8 @@ const StateSchema = z.object({
 type State = z.infer<typeof StateSchema>;
 
 const AnswerSchema = z.object({
+  /** What "keep" names: issued by the server for the opinion it produced. The words are never sent back. */
+  id: z.string(),
   planHash: z.string(),
   notices: z.array(z.string()).default([]),
   opinion: z.object({
@@ -98,10 +100,7 @@ export function SecondOpinion({
     if (!answer) return;
     setBusy(true);
     setFailure(null);
-    const got = await send(`${base}/keep`, StateSchema, {
-      planHash: answer.planHash,
-      opinion: answer.opinion,
-    });
+    const got = await send(`${base}/keep`, StateSchema, { id: answer.id });
     forgetAfterWrite();
     if (got.ok) {
       setState(got.data);

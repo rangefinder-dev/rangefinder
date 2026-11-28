@@ -89,4 +89,20 @@ describe('the check of the context pack', () => {
       'The context pack could not be checked just now.',
     );
   });
+
+  it('while "should have this" is not met, a model is not offered the pack, and the page says why', async () => {
+    const unmet = check.map((line) =>
+      line.id === 'should-have'
+        ? { ...line, status: 'not met', why: 'It holds what looks like a secret: a GitHub token in a/b.md.' }
+        : line,
+    );
+    start(true, () => jsonResponse(200, { text: 'the pack', repos: [], notices: [], check: unmet }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check the context pack' }));
+    expect(
+      await screen.findByText(
+        'A model is not asked whether it is clear while "Should have this" is not met: this check does not send such a pack to a model. Giving the pack to an agent yourself is still yours to decide.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ask a model whether it is clear' })).toBeNull();
+  });
 });

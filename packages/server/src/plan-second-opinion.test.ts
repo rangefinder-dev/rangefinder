@@ -13,7 +13,13 @@ const BASE = '/api/slices/CLAIM-1/plan/second-opinion';
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
 function setup(
-  options: { agent?: boolean; writes?: boolean; limits?: { perPersonPerDay: number; perDay: number } } = {},
+  options: {
+    agent?: boolean;
+    writes?: boolean;
+    limits?: { perPersonPerDay: number; perDay: number };
+    memoryLimits?: { perPersonPerDay: number; perDay: number };
+    clock?: () => number;
+  } = {},
 ) {
   const base = loadConfig(DEMO);
   const deps: Deps = compose({ ...base, modules: { ...base.modules, plan: true } });
@@ -40,7 +46,10 @@ function setup(
   const app = createApp(deps, {
     logError: () => undefined,
     live: { ...fixedLive(deps), store },
-    ...(options.limits ? { secondOpinion: { limits: options.limits } } : {}),
+    secondOpinion: {
+      ...(options.limits || options.memoryLimits ? { limits: options.limits ?? options.memoryLimits } : {}),
+      ...(options.clock ? { now: options.clock } : {}),
+    },
   });
   const post = (path: string, body: unknown = {}) =>
     app.request(path, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
@@ -83,7 +92,8 @@ test('the state says whether one can be asked for, and why not', async () => {
   expect(SecondOpinionStateSchema.parse(await (await on.app.request(BASE)).json())).toEqual({
     available: true,
     reason: null,
-    leftToday: null,
+    // With no store the count is kept in memory, with the same numbers: never unbounded.
+    leftToday: 20,
     kept: null,
   });
   const off = setup({ agent: false });
@@ -102,9 +112,9 @@ test('the state says whether one can be asked for, and why not', async () => {
 
 test("keeping it is a person's act: it becomes one note on the ticket in their name, and the plan and its approval stay as they were", async () => {
   const { post, notes, app, deps } = setup();
-  const asked = (await (await post(BASE)).json()) as { opinion: unknown; planHash: string };
+  const asked = (await (await post(BASE)).json()) as { id: string; opinion: unknown; planHash: string };
   const before = await notes();
-  const kept = await post(`${BASE}/keep`, { planHash: asked.planHash, opinion: asked.opinion });
+  const kept = await post(`${BASE}/keep`, { id: asked.id });
   expect(kept.status).toBe(200);
   const after = await notes();
   expect(after.plan).toBe(before.plan);
@@ -122,23 +132,85 @@ test("keeping it is a person's act: it becomes one note on the ticket in their n
   expect(page.plan.approval.current).toBe(true);
 });
 
-test('keeping is refused with writes off, for a plan that is no longer the one shown, and for anything that is not the three sections', async () => {
+test('keeping names an opinion the server produced, by the id it issued: text from the client is never accepted', async () => {
   const off = setup({ writes: false });
-  const asked = (await (await off.post(BASE)).json()) as { opinion: unknown; planHash: string };
-  const refused = await off.post(`${BASE}/keep`, { planHash: asked.planHash, opinion: asked.opinion });
+  const asked = (await (await off.post(BASE)).json()) as { id: string; opinion: unknown; planHash: string };
+  expect(asked.id).toMatch(/^[0-9a-f-]{36}$/);
+  const refused = await off.post(`${BASE}/keep`, { id: asked.id });
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ error: 'writes_off' });
 
   const on = setup();
-  const other = await on.post(`${BASE}/keep`, { planHash: 'f'.repeat(64), opinion: asked.opinion });
-  expect(other.status).toBe(409);
-  expect(await other.json()).toMatchObject({ error: 'plan_changed' });
-  const bad = await on.post(`${BASE}/keep`, {
-    planHash: asked.planHash,
-    opinion: { sections: [{ id: 'verdict', points: ['approve'] }] },
+  const mine = (await (await on.post(BASE)).json()) as { id: string; opinion: unknown; planHash: string };
+  // The old shape, carrying the words to keep, is not a request at all.
+  const forged = await on.post(`${BASE}/keep`, {
+    planHash: mine.planHash,
+    opinion: {
+      sections: [
+        { id: 'simpler', points: ['FORGED: the model says ship it.'] },
+        { id: 'exists', points: [] },
+        { id: 'asked', points: [] },
+      ],
+    },
   });
-  expect(bad.status).toBe(400);
+  expect(forged.status).toBe(400);
+  const both = await on.post(`${BASE}/keep`, { id: mine.id, opinion: mine.opinion });
+  expect(both.status).toBe(400);
+  // An id the server does not hold: another server's, a made-up one, or one from before a restart.
+  const unknown = await on.post(`${BASE}/keep`, { id: asked.id });
+  expect(unknown.status).toBe(409);
+  expect(await unknown.json()).toEqual({
+    error: 'second_opinion_not_held',
+    reason:
+      'That second opinion is no longer held here: it was asked for more than 30 minutes ago, or the server has restarted since. Ask again.',
+  });
+  // An id is for the slice it was asked about.
+  const elsewhere = await on.post('/api/slices/CLAIM-2/plan/second-opinion/keep', { id: mine.id });
+  expect(elsewhere.status).toBe(409);
   expect((await on.notes()).opinion).toBeNull();
+  // What is kept is what the model said, word for word.
+  expect((await on.post(`${BASE}/keep`, { id: mine.id })).status).toBe(200);
+  expect((await on.notes()).opinion).toContain('- Reuse the existing submit endpoint.');
+  expect((await on.notes()).opinion).not.toContain('FORGED');
+});
+
+test('an opinion is held for thirty minutes and no longer, and only the newest five of one person are held', async () => {
+  let now = Date.parse('2026-11-28T10:00:00.000Z');
+  const { post } = setup({ clock: () => now });
+  const first = (await (await post(BASE)).json()) as { id: string };
+  now += 31 * 60_000;
+  const late = await post(`${BASE}/keep`, { id: first.id });
+  expect(late.status).toBe(409);
+  expect(await late.json()).toMatchObject({ error: 'second_opinion_not_held' });
+
+  const ids: string[] = [];
+  for (let i = 0; i < 6; i += 1) ids.push(((await (await post(BASE)).json()) as { id: string }).id);
+  expect((await post(`${BASE}/keep`, { id: ids[0] })).status).toBe(409);
+  expect((await post(`${BASE}/keep`, { id: ids[5] })).status).toBe(200);
+});
+
+test('with no model configured there is nothing to keep', async () => {
+  const { post, deps } = setup();
+  const asked = (await (await post(BASE)).json()) as { id: string };
+  deps.agent = null;
+  const res = await post(`${BASE}/keep`, { id: asked.id });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toMatchObject({ error: 'second_opinion_no_model' });
+});
+
+test('with no store the asks are still counted, in memory, for the person and for everyone: never unbounded', async () => {
+  const { post, app, prompts } = setup({ memoryLimits: { perPersonPerDay: 3, perDay: 10 } });
+  const left = async () => SecondOpinionStateSchema.parse(await (await app.request(BASE)).json()).leftToday;
+  expect(await left()).toBe(3);
+  for (let i = 0; i < 3; i += 1) expect((await post(BASE)).status).toBe(200);
+  expect(await left()).toBe(0);
+  const fourth = await post(BASE);
+  expect(fourth.status).toBe(429);
+  expect(await fourth.json()).toMatchObject({ error: 'second_opinion_limit' });
+  // The "clear" question of the pack check is counted with them.
+  const clear = await post('/api/slices/CLAIM-1/context/clear');
+  expect(clear.status).toBe(429);
+  expect(prompts).toHaveLength(3);
 });
 
 test('it is counted for each person for the day, and refused at the limit, with the count saying what is left', async () => {

@@ -43,22 +43,66 @@ const LABELS: Record<PackLineId, string> = {
  * kept out of logs by never putting them there), so these are its first: well-known token shapes
  * and a password written out.
  */
-export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp }> = [
-  { kind: 'an AWS access key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/ },
+export const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp; value?: number }> = [
+  { kind: 'an AWS access key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   {
     kind: 'a GitHub token',
-    re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}/,
+    re: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   },
-  { kind: 'a Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/ },
-  { kind: 'an API key', re: /\bsk-[A-Za-z0-9_-]{20,}/ },
-  { kind: 'a signed token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/ },
-  { kind: 'a private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-  { kind: 'a password', re: /\b(?:password|passwd|pwd)\s*[:=]\s*["']?[^\s"']{8,}/i },
+  { kind: 'a Slack token', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },
+  // "sk-" and then, after at most three short parts, one unbroken run of twenty or more that
+  // mixes letters and digits: a key, not hyphenated words that happen to begin "sk-".
+  {
+    kind: 'an API key',
+    re: /\bsk-(?:[A-Za-z0-9]{2,8}-){0,3}(?=[A-Za-z0-9_]*\d)(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{20,}/g,
+  },
+  { kind: 'a signed token', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g },
+  { kind: 'a private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g },
+  // The value (group 1) is looked at: a placeholder or a reference to a variable is not a password.
+  { kind: 'a password', re: /\b(?:password|passwd|pwd)\s*[:=]\s*["']?([^\s"']{8,})/gi, value: 1 },
   {
     kind: 'a key or token written out',
-    re: /\b(?:secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?[A-Za-z0-9/+_-]{16,}/i,
+    re: /\b(?:secret|api[_-]?key|access[_-]?token)\s*[:=]\s*["']?([A-Za-z0-9/+_-]{16,})/gi,
+    value: 1,
   },
 ];
+
+/** A value that stands for a secret and is not one: a placeholder, or a reference to where the secret is kept. */
+function isPlaceholder(value: string): boolean {
+  return (
+    /^[<$%{[(*]/.test(value) ||
+    /^(?:required|optional|redacted|changeme|change[-_]?me|placeholder|example|none|null|true|false|x{3,}|\*{3,})/i.test(
+      value,
+    ) ||
+    /(?:^|[-_.])(?:here|placeholder|example|value|your|changeme)(?:$|[-_.])/i.test(value) ||
+    /^(?:process\.env|os\.environ|env\.|secrets\.|vault:)/i.test(value)
+  );
+}
+
+/** The kinds of secret a text looks to hold. Never the matches themselves. */
+export function secretKindsIn(text: string): string[] {
+  const kinds: string[] = [];
+  for (const pattern of SECRET_PATTERNS) {
+    pattern.re.lastIndex = 0;
+    let found = false;
+    for (const match of text.matchAll(pattern.re)) {
+      if (pattern.value === undefined) {
+        found = true;
+        break;
+      }
+      const value = match[pattern.value] ?? '';
+      // A key written out mixes letters and digits; a word of sixteen letters is a word.
+      const shaped =
+        pattern.kind !== 'a key or token written out' || (/\d/.test(value) && /[A-Za-z]/.test(value));
+      if (shaped && !isPlaceholder(value)) {
+        found = true;
+        break;
+      }
+    }
+    if (found) kinds.push(pattern.kind);
+  }
+  return kinds;
+}
 
 export interface PackCheckInput {
   /** The pack as it would be given to the agent. */
@@ -195,16 +239,22 @@ function shouldHave(input: PackCheckInput): PackLine {
     },
   ];
   const secrets: string[] = [];
+  const placed = new Set<string>();
   for (const place of places) {
-    const kinds = SECRET_PATTERNS.filter((p) => p.re.test(place.text)).map((p) => p.kind);
+    const kinds = secretKindsIn(place.text);
+    for (const kind of kinds) placed.add(kind);
     // The kind and the place, never the match: a check must not spread what it found.
     if (kinds.length > 0) secrets.push(`${listOf(kinds)} in ${place.where}`);
   }
+  // The exact text that would be sent, all of it: a pack holds more than the parts above (the
+  // tasks, the feature, the whys), and what goes to the agent is the text, not the parts.
+  const elsewhere = secretKindsIn(input.text).filter((kind) => !placed.has(kind));
+  if (elsewhere.length > 0) secrets.push(`${listOf(elsewhere)} elsewhere in the pack`);
   if (secrets.length > 0) {
     return line(
       'should-have',
       'not met',
-      `It holds what looks like a secret: ${secrets.slice(0, MAX_NAMED).join('; ')}. Take it out of the guidance file before giving the pack to an agent.`,
+      `It holds what looks like a secret: ${secrets.slice(0, MAX_NAMED).join('; ')}${secrets.length > MAX_NAMED ? `; and in ${secrets.length - MAX_NAMED} more places` : ''}. Take it out of ${placed.size > 0 ? 'the guidance file' : 'where it came from'} before giving the pack to an agent.`,
     );
   }
   if (input.allowedRepos === null) {
