@@ -46,7 +46,10 @@ const ReviewPageSchema = z.object({
       tier: z.enum(['low', 'medium', 'high']).nullable(),
       taskKey: z.string().nullable(),
       reviewer: z.string().nullable(),
+      /** Only for a reviewer recorded with an account that is not among the reviewers. */
       reviewerMissing: z.boolean(),
+      /** The reviewer was typed as a bare name: it is said that it cannot be told, never that they are missing. */
+      cannotTell: z.boolean().default(false),
       lines: z.array(z.string()).max(6),
     })
     .nullable()
@@ -317,7 +320,11 @@ export function ReviewPage() {
           {data.route.lines.map((line, index) => (
             <p
               key={line}
-              className={index > 0 && data.route?.reviewerMissing ? 'notice notice-warning' : undefined}
+              className={
+                index > 0 && data.route?.reviewerMissing && !data.route.cannotTell
+                  ? 'notice notice-warning'
+                  : undefined
+              }
             >
               <LinkedText text={line} />
             </p>

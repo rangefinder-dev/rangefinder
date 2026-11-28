@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { includesReviewer, routeForReview } from './route.js';
+import { includesReviewer, recordedLogin, routeForReview } from './route.js';
 
 const task = { taskKey: 'CLAIM-11', reviewer: null, noReviewerWhy: null, actualReviewers: null };
 
@@ -9,6 +9,7 @@ test('a pull request that cannot be tied to a task says so, and is treated as be
     taskKey: null,
     reviewer: null,
     reviewerMissing: false,
+    cannotTell: false,
     lines: [
       'This pull request could not be tied to a task of an approved plan, so its risk tier is not known. It is treated as before: the findings are for the people reviewing to decide on.',
     ],
@@ -21,6 +22,7 @@ test('low: the findings of the automated review, and a note that a person sample
     taskKey: 'CLAIM-11',
     reviewer: null,
     reviewerMissing: false,
+    cannotTell: false,
     lines: [
       'CLAIM-11 is a low-risk task: the automated review checks it, and its findings are below. A person samples changes like this one; nobody is asked to read it in full.',
     ],
@@ -48,21 +50,44 @@ test('high: the named reviewer is shown as the person expected to review', () =>
   ]);
 });
 
-test('high: it is pointed out when the pull request\u2019s reviewers do not include that person, as advice', () => {
+test('high: a reviewer with a recorded login who is not among the reviewers is pointed out, as advice', () => {
   const route = routeForReview({
     ...task,
     tier: 'high',
-    reviewer: 'Sam Reyes',
+    reviewer: 'Sam Reyes (sreyes)',
     actualReviewers: ['pnair', 'lwong'],
   });
-  expect(route.reviewerMissing).toBe(true);
+  expect(route).toMatchObject({ reviewerMissing: true, cannotTell: false });
   expect(route.lines[1]).toBe(
-    'Sam Reyes is not among this pull request\u2019s reviewers (asked, or having reviewed: pnair, lwong). This is advice: nothing is blocked, and Rangefinder asks nobody for a review. Ask them in source control if they are to review it.',
+    'Sam Reyes (sreyes) is not among this pull request\u2019s reviewers (asked, or having reviewed: pnair, lwong). This is advice: nothing is blocked, and Rangefinder asks nobody for a review. Ask them in source control if they are to review it.',
   );
-  const nobody = routeForReview({ ...task, tier: 'high', reviewer: 'Sam Reyes', actualReviewers: [] });
+  const nobody = routeForReview({ ...task, tier: 'high', reviewer: '@sreyes', actualReviewers: [] });
   expect(nobody.reviewerMissing).toBe(true);
   expect(nobody.lines[1]).toMatch(
-    /^Sam Reyes is not among this pull request\u2019s reviewers \(nobody has been asked, and nobody has reviewed\)\./,
+    /^@sreyes is not among this pull request\u2019s reviewers \(nobody has been asked, and nobody has reviewed\)\./,
+  );
+});
+
+test('high: a bare name with no login is never said to be missing: only what is known is said', () => {
+  for (const [name, accounts] of [
+    ['Tom Okafor', ['tokafor']],
+    ['Tom', ['tom-okafor']],
+    ['Zo\u00eb M\u00fcller', ['zmuller']],
+    ['Sam Reyes', ['pnair', 'lwong']],
+    // Even the same text: a typed name is not known to be that account.
+    ['sreyes', ['sreyes']],
+  ] as const) {
+    const route = routeForReview({ ...task, tier: 'high', reviewer: name, actualReviewers: accounts });
+    expect(route, name).toMatchObject({ reviewerMissing: false, cannotTell: true });
+    expect(route.lines[1]).toBe(
+      `Named reviewer: ${name}. This pull request\u2019s reviewers in source control: ${accounts.join(', ')}. Rangefinder cannot tell whether that is the same person: the name was typed without an account. Nothing is blocked, and Rangefinder asks nobody for a review.`,
+    );
+    expect(route.lines.join(' ')).not.toMatch(/is not among/);
+  }
+  const nobody = routeForReview({ ...task, tier: 'high', reviewer: 'Tom Okafor', actualReviewers: [] });
+  expect(nobody).toMatchObject({ reviewerMissing: false, cannotTell: false });
+  expect(nobody.lines[1]).toBe(
+    'Named reviewer: Tom Okafor. Nobody has been asked to review this pull request in source control, and nobody has reviewed it. Rangefinder asks nobody for a review.',
   );
 });
 
@@ -83,15 +108,23 @@ test('high with nobody named: the approver\u2019s reason is shown, or that none 
   ]);
 });
 
-test('a name is matched to an account by the whole name, by an account written in it, and never by a part of a word', () => {
-  expect(includesReviewer('sreyes', ['SReyes'])).toBe(true);
-  expect(includesReviewer('Sam Reyes (sreyes)', ['pnair', 'sreyes'])).toBe(true);
+test('only an account written with the name is a recorded login: in brackets, or after an @', () => {
+  expect(recordedLogin('Sam Reyes (sreyes)')).toBe('sreyes');
+  expect(recordedLogin('@SReyes')).toBe('sreyes');
+  expect(recordedLogin('Sam Reyes @sam-reyes')).toBe('sam-reyes');
+  expect(recordedLogin('Sam Reyes')).toBeNull();
+  expect(recordedLogin('sreyes')).toBeNull();
+  expect(recordedLogin('Sam (on leave until Monday)')).toBeNull();
+  expect(recordedLogin('sam@example.com')).toBeNull();
+});
+
+test('a recorded login is among the reviewers only as the whole account, whatever its letter case', () => {
+  expect(includesReviewer('Sam Reyes (sreyes)', ['pnair', 'SReyes'])).toBe(true);
   expect(includesReviewer('@sreyes', ['sreyes'])).toBe(true);
-  expect(includesReviewer('Sam Reyes', ['sam-reyes'])).toBe(true);
-  expect(includesReviewer('Sam Reyes', ['samreyes'])).toBe(true);
-  expect(includesReviewer('Sam Reyes', ['sam'])).toBe(false);
-  expect(includesReviewer('Samantha', ['sam'])).toBe(false);
-  expect(includesReviewer('Sam Reyes', [])).toBe(false);
+  expect(includesReviewer('Sam Reyes (sreyes)', ['sreyes2'])).toBe(false);
+  // No recorded login: never a match, even on the same text.
+  expect(includesReviewer('Sam Reyes', ['sam-reyes'])).toBe(false);
+  expect(includesReviewer('sreyes', ['sreyes'])).toBe(false);
 });
 
 test('text from a ticket or an approval note is one bounded line here', () => {

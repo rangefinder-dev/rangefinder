@@ -45,11 +45,16 @@ import {
   ReviewersRefused,
   type ReviewersSaid,
   readReviewers,
+  readTicketsThatDiffer,
   reviewerLogParts,
   reviewerNoteLines,
   settleReviewers,
   suggestReviewers,
+  ticketDiffersLogged,
+  ticketDiffersSaid,
   ticketLines,
+  ticketNoteLines,
+  ticketsThatDiffer,
 } from './plan-reviewers.js';
 
 /**
@@ -354,6 +359,10 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   const notices: string[] = [...unread];
   if (stored.was !== null) {
     notices.push(wasLine(stored.was, slice.key, 'this plan was kept', 'the plan is still its plan'));
+  }
+  // Tickets the approval of this plan did not change, and what each still says of its reviewer.
+  if (approval && approval.hash === hash) {
+    notices.push(...readTicketsThatDiffer(approval.text).slice(0, 10).map(ticketDiffersSaid));
   }
   for (const other of stored.others.slice(0, 5)) {
     const whose = `${other.by ? ` by ${brief(other.by, 80)}` : ''}${other.at ? ` on ${other.at}` : ''}`;
@@ -856,6 +865,8 @@ export interface ApprovalResult {
   noTasks?: boolean;
   /** For a slice shown from several stories whose tasks were placed: which went under which story. */
   placed?: PlacedTasks;
+  /** For each existing task whose ticket says another reviewer than this approval names: a sentence saying so. */
+  ticketsDiffer?: string[];
 }
 
 const refused = (reason: string = PLACEMENT_CHANGED): PlanRequestError =>
@@ -1165,8 +1176,16 @@ export async function approvePlan(
   const beside = (await storedPlan(deps, slice))?.on ?? undefined;
   // A note under the approval's marker that does not read as an approval is somebody's, or
   // damaged: it is never the one this approval is written over, whatever plan it says it is of.
-  const spare = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).flatMap((one) =>
+  const approvalsNow = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER));
+  const spare = approvalsNow.flatMap((one) =>
     one.id !== undefined && !/^Plan [0-9a-f]{64} approved\b/.test(one.text) ? [one.id] : [],
+  );
+  // A task that was already there keeps the ticket it was created with: where that says another
+  // reviewer than this approval names, it is said, task by task, and the ticket is left as it is.
+  const differs = ticketsThatDiffer(
+    approvalsNow.map((one) => one.text),
+    result.existing,
+    named,
   );
   const tasksSaid = (): string[] => {
     if (noTasks) return [GROUPED_TASKS_REFUSED];
@@ -1214,6 +1233,8 @@ export async function approvePlan(
         ...tasksSaid(),
         // Who reviews each medium and high task, decided now: the names are kept here.
         ...reviewerNoteLines(named),
+        // What each ticket that was not changed still says: read by the next approval, and by the page.
+        ...ticketNoteLines(differs),
       ].join('\n'),
     ),
   });
@@ -1238,6 +1259,9 @@ export async function approvePlan(
       await recordGate(deps, slice.key, line, person);
     }
   }
+  for (const one of differs.slice(0, 10)) {
+    await recordGate(deps, slice.key, `Plan ${hash.slice(0, 12)}: ${ticketDiffersLogged(one)}`, person);
+  }
   // The tasks that were created are logged whether or not the approval was recorded: the page
   // must know of them if their story later leaves the slice.
   if (placed !== null) placed.logged = await logPlaced(deps, slice, hash, placed, person);
@@ -1248,6 +1272,7 @@ export async function approvePlan(
     recorded: approval !== null,
     ...(noTasks ? { noTasks: true } : {}),
     ...(placed !== null ? { placed } : {}),
+    ...(differs.length > 0 ? { ticketsDiffer: differs.map(ticketDiffersSaid) } : {}),
   };
 }
 
@@ -1258,8 +1283,8 @@ export function approvalNotices(result: ApprovalResult): string[] {
   const { placed } = result;
   const keys = (tasks: TaskRefKey[]) =>
     placed ? keysUnder(tasks as PlacedRefKey[]) : tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
-  const lines: string[] = [];
-  if (result.noTasks === true) return [GROUPED_TASKS_REFUSED];
+  const lines: string[] = [...(result.ticketsDiffer ?? [])];
+  if (result.noTasks === true) return [GROUPED_TASKS_REFUSED, ...lines];
   if (result.created.length > 0)
     lines.push(`Created ${plural(result.created.length)}: ${keys(result.created)}.`);
   if (result.existing.length > 0) {
@@ -1320,7 +1345,8 @@ export async function approveStoredPlan(
     );
   }
   const page = await pageOf(deps, slice, { ...options, user: actor });
-  return { ...page, notices: [...approvalNotices(result), ...page.notices] };
+  // Said once: the page reads the same of the tickets from the approval note just written.
+  return { ...page, notices: [...new Set([...approvalNotices(result), ...page.notices])] };
 }
 
 /**

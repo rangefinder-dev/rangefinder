@@ -28,39 +28,42 @@ export interface ReviewRoute {
   taskKey: string | null;
   /** The person expected to review a high or medium task, where one was named. */
   reviewer: string | null;
-  /** True when a high task's named reviewer is not among the pull request's reviewers. Advice only. */
+  /**
+   * True only when the named reviewer was recorded with an account (picked from the suggestions,
+   * or typed as "Name (login)" or "@login") and that account is not among the pull request's
+   * reviewers. Advice only. Never true for a bare name: a name and an account are two spellings.
+   */
   reviewerMissing: boolean;
+  /**
+   * True when the reviewer was typed as a bare name and the pull request has reviewers: whether
+   * one of them is that person cannot be told, and nothing is said either way.
+   */
+  cannotTell: boolean;
   /** What to say, in plain sentences, in the order to say it. */
   lines: string[];
 }
 
-const words = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}_-]+/u)
-    .filter((word) => word !== '');
+/**
+ * The account recorded with a reviewer's name: written in brackets after it ("Sam Reyes
+ * (sreyes)", as a suggestion is filled in) or after an @. Null for a bare name, however much it
+ * looks like an account: a typed name is not known to be anybody's login.
+ */
+export function recordedLogin(named: string): string | null {
+  const found =
+    /\(([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\)\s*$|(?:^|\s)@([A-Za-z0-9][A-Za-z0-9_.-]{0,99})(?=\s|$)/.exec(
+      named.trim(),
+    );
+  const login = found?.[1] ?? found?.[2];
+  return login ? login.toLowerCase() : null;
+}
 
 /**
- * Whether the reviewer a person named is among the accounts. A name typed by a person and an
- * account's login are two spellings, so: the same text; an account written in the name (as in
- * "Sam Reyes (sreyes)" or "@sreyes"); or the name with its spaces closed up or hyphenated. A
- * part of a word never matches. Where it cannot tell, it says they are not among them, which
- * is advice and costs a person one look.
+ * Whether the named reviewer is, for certain, among the accounts: only by the account recorded
+ * with the name, as the whole account. A bare name never matches.
  */
 export function includesReviewer(named: string, accounts: readonly string[]): boolean {
-  const name = named.trim().toLowerCase();
-  const parts = words(named);
-  // An account a person wrote into the name: in brackets, or after an @. A bare word of the name
-  // is a name, not an account: "Sam Reyes" does not match the account "sam".
-  const written = Array.from(
-    name.matchAll(/\(([^()\s]+)\)|@([\p{L}\p{N}_.-]+)/gu),
-    (m) => m[1] ?? m[2] ?? '',
-  );
-  const closed = [parts.join(''), parts.join('-'), parts.join('_'), parts.join('.')];
-  return accounts.some((account) => {
-    const login = account.trim().toLowerCase();
-    return login !== '' && (login === name || written.includes(login) || closed.includes(login));
-  });
+  const login = recordedLogin(named);
+  return login !== null && accounts.some((account) => account.trim().toLowerCase() === login);
 }
 
 /** What the review says of who should look, for a pull request tied to this task (or to none). */
@@ -71,6 +74,7 @@ export function routeForReview(task: TaskRoute | null): ReviewRoute {
       taskKey: null,
       reviewer: null,
       reviewerMissing: false,
+      cannotTell: false,
       lines: [
         'This pull request could not be tied to a task of an approved plan, so its risk tier is not known. It is treated as before: the findings are for the people reviewing to decide on.',
       ],
@@ -78,7 +82,7 @@ export function routeForReview(task: TaskRoute | null): ReviewRoute {
   }
   const key = brief(task.taskKey, 60);
   const reviewer = task.reviewer === null ? null : brief(task.reviewer, 120);
-  const base = { tier: task.tier, taskKey: key, reviewer, reviewerMissing: false };
+  const base = { tier: task.tier, taskKey: key, reviewer, reviewerMissing: false, cannotTell: false };
   if (task.tier === 'low') {
     return {
       ...base,
@@ -118,13 +122,27 @@ export function routeForReview(task: TaskRoute | null): ReviewRoute {
     return { ...base, lines };
   }
   if (includesReviewer(reviewer, task.actualReviewers)) return { ...base, lines };
+  const accounts = `${task.actualReviewers
+    .slice(0, 8)
+    .map((account) => brief(account, 40))
+    .join(', ')}${task.actualReviewers.length > 8 ? ' and others' : ''}`;
+  if (recordedLogin(reviewer) === null) {
+    // A bare name: only what is known is said. It is never called missing.
+    if (task.actualReviewers.length === 0) {
+      lines.push(
+        `Named reviewer: ${reviewer}. Nobody has been asked to review this pull request in source control, and nobody has reviewed it. Rangefinder asks nobody for a review.`,
+      );
+      return { ...base, lines };
+    }
+    lines.push(
+      `Named reviewer: ${reviewer}. This pull request\u2019s reviewers in source control: ${accounts}. Rangefinder cannot tell whether that is the same person: the name was typed without an account. Nothing is blocked, and Rangefinder asks nobody for a review.`,
+    );
+    return { ...base, cannotTell: true, lines };
+  }
   const there =
     task.actualReviewers.length === 0
       ? 'nobody has been asked, and nobody has reviewed'
-      : `asked, or having reviewed: ${task.actualReviewers
-          .slice(0, 8)
-          .map((account) => brief(account, 40))
-          .join(', ')}${task.actualReviewers.length > 8 ? ' and others' : ''}`;
+      : `asked, or having reviewed: ${accounts}`;
   lines.push(
     `${reviewer} is not among this pull request\u2019s reviewers (${there}). This is advice: nothing is blocked, and Rangefinder asks nobody for a review. Ask them in source control if they are to review it.`,
   );

@@ -403,3 +403,102 @@ test('names from commit history, and the reviewers named, never appear in report
   );
   expect(card?.tasks.map((t) => t.risk)).toEqual(['high', 'medium', 'low']);
 });
+
+const DIFFERS = (key: string, was: string, now: string, fix: string) =>
+  `${key} was created saying Reviewer: ${was}. The approval now names ${now}. The ticket has not been changed: change it in the tracker if it should say ${fix}.`;
+
+test('a second approval that names someone else says, for each task, what its ticket still says: in the answer, on the page, in the note and in the gate log', async () => {
+  const { post, page, keep, asked, approvalNote, log, get } = setup();
+  const first = await keep();
+  await post(`${BASE}/approve`, { hash: first, reviewers: { T1: 'Alice Adams', T2: 'Cy Chen' } });
+  const second = await keep(plan({ approach: 'Another way.' }));
+  const again = await page(
+    await post(`${BASE}/approve`, { hash: second, reviewers: { T1: 'Bob Brown', T2: 'Cy Chen' } }),
+  );
+  const said = DIFFERS('CLAIM-21', 'Alice Adams', 'Bob Brown', 'Bob Brown');
+  expect(again.notices).toContain(said);
+  // T2 names the same person as its ticket: nothing is said of it.
+  expect(again.notices.join(' ')).not.toMatch(/CLAIM-22 was created/);
+  // The ticket was not rewritten: the writer was never given a description that names Bob.
+  expect(
+    asked.filter((one) => one.ref === 'T1').map((one) => /Reviewer: Alice Adams/.test(one.description)),
+  ).toEqual([true, false]);
+  // It stays said on the plan's page, and is in the approval note and the gate log.
+  expect((await page(await get())).notices).toContain(said);
+  expect(await approvalNote()).toContain('Tickets not changed:\n  CLAIM-21 (T1) says Reviewer: Alice Adams');
+  expect(await log()).toContain(
+    `Plan ${second.slice(0, 12)}: CLAIM-21 still says Reviewer: Alice Adams; the approval names Bob Brown. The ticket was not changed`,
+  );
+});
+
+test('the other orders: nobody then somebody, and somebody then nobody', async () => {
+  const one = setup();
+  const a = await one.keep();
+  await one.post(`${BASE}/approve`, { hash: a, noReviewer: { T1: WHY } });
+  const named = await one.page(
+    await one.post(`${BASE}/approve`, { hash: a, reviewers: { T1: 'Bob Brown' } }),
+  );
+  expect(named.notices).toContain(DIFFERS('CLAIM-21', 'none named', 'Bob Brown', 'Bob Brown'));
+
+  const two = setup();
+  const b = await two.keep();
+  await two.post(`${BASE}/approve`, { hash: b, reviewers: { T1: 'Alice Adams' } });
+  const none = await two.page(await two.post(`${BASE}/approve`, { hash: b, noReviewer: { T1: WHY } }));
+  expect(none.notices).toContain(
+    'CLAIM-21 was created saying Reviewer: Alice Adams. The approval now names nobody. The ticket has not been changed: change it in the tracker if it should say so.',
+  );
+});
+
+test('what the ticket says is remembered across approvals of the same plan, and naming the same person again says nothing', async () => {
+  const { post, page, keep } = setup();
+  const hash = await keep();
+  await post(`${BASE}/approve`, { hash, reviewers: { T1: 'Alice Adams' } });
+  await post(`${BASE}/approve`, { hash, reviewers: { T1: 'Bob Brown' } });
+  // The second approval wrote over the first one's note: the ticket still says Alice, and that is still known.
+  const third = await page(await post(`${BASE}/approve`, { hash, reviewers: { T1: 'Carol Cole' } }));
+  expect(third.notices).toContain(DIFFERS('CLAIM-21', 'Alice Adams', 'Carol Cole', 'Carol Cole'));
+  const back = await page(await post(`${BASE}/approve`, { hash, reviewers: { T1: 'Alice Adams' } }));
+  expect(back.notices.join(' ')).not.toMatch(/was created saying/);
+});
+
+test('two people approving at once with different names: whoever finds the tickets already there is told the ticket was not changed, and the note never claims more than is known', async () => {
+  const { post, keep, asked, approvalNote } = setup();
+  const hash = await keep();
+  const [a, b] = await Promise.all([
+    post(`${BASE}/approve`, { hash, reviewers: { T1: 'Alice Adams' } }),
+    post(`${BASE}/approve`, { hash, reviewers: { T1: 'Bob Brown' } }),
+  ]);
+  expect([a.status, b.status]).toEqual([200, 200]);
+  const answers = [(await a.json()).notices.join(' '), (await b.json()).notices.join(' ')] as string[];
+  // The ticket was created once, saying one of the two names.
+  const created = asked.filter((one) => one.ref === 'T1');
+  const ticket = /Reviewer: (Alice Adams|Bob Brown)/.exec(created[0]?.description ?? '')?.[1] ?? '';
+  expect(ticket).not.toBe('');
+  const other = ticket === 'Alice Adams' ? 'Bob Brown' : 'Alice Adams';
+  // The one whose name is not on the ticket is told so: either what it says, or that it is not recorded.
+  const told = answers[ticket === 'Alice Adams' ? 1 : 0] ?? '';
+  expect(told).toMatch(
+    new RegExp(
+      `CLAIM-21 (was created saying Reviewer: ${ticket}|already existed when this approval was made, and what its ticket says of a reviewer is not recorded)\\. The approval now names ${other}\\. The ticket has not been changed`,
+    ),
+  );
+  // The note that stands names one of them; when that is not who the ticket names, it says the ticket was not changed.
+  const note = await approvalNote();
+  const noted = /T1 \(high\): (Alice Adams|Bob Brown)/.exec(note)?.[1];
+  if (noted !== ticket) expect(note).toContain('Tickets not changed:\n  CLAIM-21 (T1)');
+});
+
+test('a name typed as "none named. Why: x" is kept as the name typed: no reviewer and its reason come only from their own field', async () => {
+  for (const typed of ['none named. Why: x', 'none named', 'named: Ana']) {
+    const { post, page, keep, get, asked } = setup();
+    const hash = await keep();
+    expect((await post(`${BASE}/approve`, { hash, reviewers: { T1: typed } })).status).toBe(200);
+    expect((await page(await get())).plan?.reviewers?.[0]).toEqual({
+      taskId: 'T1',
+      tier: 'high',
+      name: typed,
+      why: null,
+    });
+    expect(asked.find((one) => one.ref === 'T1')?.description).toContain(`Reviewer: ${typed}\n`);
+  }
+});

@@ -99,6 +99,14 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
 }
 
 const NONE = 'none named';
+const NAMED = 'named: ';
+/**
+ * A name as the note keeps it: as typed, unless it would read back as "none named" (or as this
+ * very mark), when it is marked as a name. Nobody is made "no reviewer" by what they typed in the
+ * name box: the reason for no reviewer comes only from its own field.
+ */
+const nameWritten = (name: string): string =>
+  name === NONE || name.startsWith(`${NONE}. Why: `) || name.startsWith(NAMED) ? `${NAMED}${name}` : name;
 
 /** The lines an approval note keeps the reviewers in. None when no task is medium or high. */
 export function reviewerNoteLines(named: readonly NamedReviewer[]): string[] {
@@ -107,7 +115,9 @@ export function reviewerNoteLines(named: readonly NamedReviewer[]): string[] {
     'Reviewers:',
     ...named.map(
       (one) =>
-        `  ${one.taskId} (${one.tier}): ${one.name ?? (one.why === null ? NONE : `${NONE}. Why: ${one.why}`)}`,
+        `  ${one.taskId} (${one.tier}): ${
+          one.name === null ? (one.why === null ? NONE : `${NONE}. Why: ${one.why}`) : nameWritten(one.name)
+        }`,
     ),
   ];
 }
@@ -142,7 +152,9 @@ export function readReviewers(note: string): NamedReviewer[] {
     named.push({
       taskId,
       tier: tier as RiskTier,
-      name: none ? null : rest.slice(0, MAX_REVIEWER_NAME),
+      name: none
+        ? null
+        : (rest.startsWith(NAMED) ? rest.slice(NAMED.length) : rest).slice(0, MAX_REVIEWER_NAME),
       why: why === '' ? null : why.slice(0, MAX_NO_REVIEWER_WHY),
     });
     if (named.length === 100) break;
@@ -261,4 +273,128 @@ export async function suggestReviewers(
     }
   }
   return { connected: true, note: null, tasks };
+}
+
+/** What an existing task's ticket says of its reviewer, as far as the approval notes record it. */
+export type TicketSaid = { kind: 'named'; name: string } | { kind: 'none' } | { kind: 'unrecorded' };
+
+/** One existing task whose ticket says something else of its reviewer than the approval now names. */
+export interface TicketDiffers {
+  key: string;
+  ref: string;
+  was: TicketSaid;
+  /** The reviewer the approval now names. Null when it names nobody. */
+  now: string | null;
+}
+
+const TICKETS = 'Tickets not changed:';
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * What the ticket of an existing task says of its reviewer. A ticket is written once, when its
+ * task is created, and never again. So: what an approval note carried forward about it
+ * (`ticketNoteLines`), or else what the oldest approval that lists the task named for it. Where
+ * no approval records it (two people approving at the same moment, or a task made before
+ * reviewers were named), it is not recorded, and that is what is said.
+ * `approvals` are the approval notes of the slice, the one written last first.
+ */
+export function ticketSaid(approvals: readonly string[], key: string, ref: string): TicketSaid {
+  const head = `^ {2}${escaped(key)} \\(${escaped(ref)}\\)`;
+  const carried = new RegExp(`${head} says Reviewer: (.+)$`, 'm');
+  const unknown = new RegExp(`${head}: what it says of a reviewer is not recorded$`, 'm');
+  for (const text of approvals) {
+    const block = text.indexOf(`\n${TICKETS}\n`);
+    if (block === -1) continue;
+    const lines = text.slice(block);
+    const found = carried.exec(lines)?.[1];
+    if (found !== undefined) return found === NONE ? { kind: 'none' } : { kind: 'named', name: found };
+    if (unknown.test(lines)) return { kind: 'unrecorded' };
+  }
+  const listed = new RegExp(`${head}(?! says |: what )`, 'm');
+  const oldest = [...approvals].reverse().find((text) => listed.test(text));
+  const entry = oldest === undefined ? undefined : readReviewers(oldest).find((one) => one.taskId === ref);
+  if (entry === undefined) return { kind: 'unrecorded' };
+  return entry.name === null ? { kind: 'none' } : { kind: 'named', name: entry.name };
+}
+
+/** The existing tasks whose ticket says another reviewer than the approval names now. Low-tier tasks need none. */
+export function ticketsThatDiffer(
+  approvals: readonly string[],
+  existing: ReadonlyArray<{ ref: string; key: string }>,
+  named: readonly NamedReviewer[],
+): TicketDiffers[] {
+  return existing.flatMap((task) => {
+    const now = named.find((one) => one.taskId === task.ref);
+    if (!now) return [];
+    const was = ticketSaid(approvals, task.key, task.ref);
+    const same =
+      was.kind === 'named'
+        ? was.name === now.name
+        : was.kind === 'none'
+          ? now.name === null
+          : now.name === null;
+    return same ? [] : [{ key: task.key, ref: task.ref, was, now: now.name }];
+  });
+}
+
+/** The lines an approval note carries forward about tickets it did not change: what each still says. */
+export function ticketNoteLines(differs: readonly TicketDiffers[]): string[] {
+  if (differs.length === 0) return [];
+  return [
+    TICKETS,
+    ...differs.map((one) =>
+      one.was.kind === 'unrecorded'
+        ? `  ${one.key} (${one.ref}): what it says of a reviewer is not recorded`
+        : `  ${one.key} (${one.ref}) says Reviewer: ${one.was.kind === 'none' ? NONE : one.was.name}`,
+    ),
+  ];
+}
+
+/** The same read back from an approval note, with who the note names now. */
+export function readTicketsThatDiffer(note: string): TicketDiffers[] {
+  const at = note.indexOf(`\n${TICKETS}\n`);
+  if (at === -1) return [];
+  const named = readReviewers(note);
+  const differs: TicketDiffers[] = [];
+  for (const line of note.slice(at + TICKETS.length + 2).split('\n')) {
+    const found =
+      /^ {2}([A-Za-z][A-Za-z0-9_]*-\d+) \(([A-Za-z0-9._-]{1,40})\)(?: says Reviewer: (.+)|: what it says of a reviewer is not recorded)$/.exec(
+        line,
+      );
+    if (!found) break;
+    const [, key = '', ref = '', said] = found;
+    differs.push({
+      key,
+      ref,
+      was:
+        said === undefined
+          ? { kind: 'unrecorded' }
+          : said === NONE
+            ? { kind: 'none' }
+            : { kind: 'named', name: said },
+      now: named.find((one) => one.taskId === ref)?.name ?? null,
+    });
+    if (differs.length === 50) break;
+  }
+  return differs;
+}
+
+/** One sentence for a person: what the ticket says, what the approval names, and that the ticket was left as it is. */
+export function ticketDiffersSaid(one: TicketDiffers): string {
+  const key = brief(one.key, 60);
+  if (one.was.kind === 'unrecorded') {
+    return `${key} already existed when this approval was made, and what its ticket says of a reviewer is not recorded. The approval now names ${one.now ?? 'nobody'}. The ticket has not been changed: check it in the tracker.`;
+  }
+  const was = one.was.kind === 'none' ? NONE : one.was.name;
+  return `${key} was created saying Reviewer: ${was}. The approval now names ${one.now ?? 'nobody'}. The ticket has not been changed: change it in the tracker if it should say ${one.now ?? 'so'}.`;
+}
+
+/** And as one line of the gate log. */
+export function ticketDiffersLogged(one: TicketDiffers): string {
+  const key = brief(one.key, 60);
+  const was =
+    one.was.kind === 'unrecorded'
+      ? 'says of a reviewer what is not recorded'
+      : `still says Reviewer: ${one.was.kind === 'none' ? NONE : brief(one.was.name, 80)}`;
+  return `${key} ${was}; the approval names ${one.now === null ? 'nobody' : brief(one.now, 80)}. The ticket was not changed`;
 }

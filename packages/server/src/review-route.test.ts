@@ -68,6 +68,7 @@ test('high: the review page shows the named reviewer as the person expected to r
     taskKey: 'CLAIM-11',
     reviewer: 'Tom Okafor (tom-okafor)',
     reviewerMissing: false,
+    cannotTell: false,
     lines: [
       'CLAIM-11 is a high-risk task: Tom Okafor (tom-okafor) is the person expected to review it, named when the plan was approved, before the work started.',
     ],
@@ -129,6 +130,7 @@ test('a pull request that cannot be tied to a task says so and is treated as bef
     taskKey: null,
     reviewer: null,
     reviewerMissing: false,
+    cannotTell: false,
     lines: [
       'This pull request could not be tied to a task of an approved plan, so its risk tier is not known. It is treated as before: the findings are for the people reviewing to decide on.',
     ],
@@ -173,4 +175,71 @@ test('the tracker being down costs the route, never the page', async () => {
   expect(body.notices).toContain(
     'The tracker could not be reached, so the risk tier of this change is not known.',
   );
+});
+
+test('a reviewer typed as a bare name is never said to be missing, on the page or in the summary left on the pull request', async () => {
+  const base = loadConfig(DEMO);
+  const deps: Deps = compose({ ...base, modules: { ...base.modules, review: true, plan: true } });
+  const seed = sampleSourceControl();
+  const pr = seed.repos
+    .find((repo) => repo.repo === 'insurer/claims-service')
+    ?.pullRequests.find((one) => one.number === 43);
+  if (!pr) throw new Error('no pull request');
+  // The first task created for CLAIM-2 is CLAIM-21: this pull request names it, and tokafor reviewed it.
+  pr.title = 'CLAIM-21 Status column';
+  pr.reviewers = { requested: [], reviewed: ['tokafor'] };
+  deps.sourceControl = new InMemorySourceControl(seed);
+  const app = createApp(deps, quiet);
+  const post = (path: string, body: unknown) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const examples = (await deps.tracker.getSlice('CLAIM-2'))?.examples ?? [];
+  const plan = {
+    version: 1,
+    sliceKey: 'CLAIM-2',
+    approach: 'a',
+    examples: examples.map((e) => ({ id: e.id, hash: e.hash })),
+    tasks: [
+      {
+        id: 'T1',
+        title: 'Status column',
+        repo: 'insurer/claims-service',
+        changes: 'c',
+        examples: examples.map((e) => e.id),
+        mergesDark: true,
+        touches: [],
+        risk: 'high',
+        riskReason: 'r',
+      },
+    ],
+    flag: { name: 'claims.status', description: 'd' },
+  };
+  const kept = PlanPageResponseSchema.parse(
+    await (await post('/api/slices/CLAIM-2/plan', { text: JSON.stringify(plan) })).json(),
+  );
+  const approved = await post('/api/slices/CLAIM-2/plan/approve', {
+    hash: kept.plan?.hash,
+    reviewers: { T1: 'Tom Okafor' },
+  });
+  expect(approved.status).toBe(200);
+  const body = ReviewPageResponseSchema.parse(
+    await (await app.request('/api/reviews/insurer/claims-service/43')).json(),
+  );
+  expect(body.route).toMatchObject({
+    tier: 'high',
+    taskKey: 'CLAIM-21',
+    reviewerMissing: false,
+    cannotTell: true,
+  });
+  expect(body.route?.lines[1]).toBe(
+    'Named reviewer: Tom Okafor. This pull request\u2019s reviewers in source control: tokafor. Rangefinder cannot tell whether that is the same person: the name was typed without an account. Nothing is blocked, and Rangefinder asks nobody for a review.',
+  );
+  const run = await runReview(deps, { repo: 'insurer/claims-service', number: 43 }, { useModel: false });
+  const { renderSummaryComment } = await import('@rangefinder-dev/review');
+  const summary = renderSummaryComment(run.result);
+  expect(summary).toContain('Rangefinder cannot tell whether that is the same person');
+  expect(summary).not.toMatch(/is not among/);
 });

@@ -168,6 +168,12 @@ describe('the plan on a slice', () => {
     expect(within(who).getAllByRole('textbox', { name: /^Reviewer for / })).toHaveLength(1);
     const name = within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' });
     expect(within(who).getByText(/Suggested from who changed these files lately/)).toBeVisible();
+    // What the review page can and cannot check later is said beside the name boxes.
+    expect(
+      within(who).getByText(
+        /Pick a suggestion, or type the person.s account as "Name \(login\)" or "@login", and the review page can check whether they are among a pull request.s reviewers\. A bare name cannot be checked: the review page will then only show both\./,
+      ),
+    ).toBeVisible();
     await userEvent.click(
       await within(who).findByRole('button', { name: 'Tom Okafor (tom-okafor), 3 of 4 commits read' }),
     );

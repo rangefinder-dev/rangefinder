@@ -119,6 +119,32 @@ describe('the review screen', () => {
     expect(await screen.findByText(line)).toBeVisible();
   });
 
+  it('says it cannot tell for a reviewer typed as a bare name, without the warning it gives a reviewer known to be missing', async () => {
+    const lines = [
+      'CLAIM-11 is a high-risk task: Tom Okafor is the person expected to review it, named when the plan was approved, before the work started.',
+      'Named reviewer: Tom Okafor. This pull request\u2019s reviewers in source control: tokafor. Rangefinder cannot tell whether that is the same person: the name was typed without an account. Nothing is blocked, and Rangefinder asks nobody for a review.',
+    ];
+    start(() =>
+      jsonResponse(
+        200,
+        page({
+          route: {
+            tier: 'high',
+            taskKey: 'CLAIM-11',
+            reviewer: 'Tom Okafor',
+            reviewerMissing: false,
+            cannotTell: true,
+            lines,
+          },
+        }),
+      ),
+    );
+    const said = await screen.findByText(lines[1] as string);
+    expect(said).toBeVisible();
+    expect(said.closest('.notice-warning')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/is not among/);
+  });
+
   it('shows no such part for a server that says nothing of a route', async () => {
     start(() => jsonResponse(200, page()));
     await screen.findByText('A claim can be saved and never queued');

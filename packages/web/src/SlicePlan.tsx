@@ -615,8 +615,10 @@ function ReviewersAsk({
       <legend>Who reviews each task</legend>
       <p className="muted">
         Name the person who will review each medium and high risk task, before the work starts. You may type
-        any name. A high risk task left with nobody needs a line saying why.{' '}
-        {suggestions === 'loading' && 'Looking for who changed these files lately.'}
+        any name. A high risk task left with nobody needs a line saying why. Pick a suggestion, or type the
+        person&apos;s account as &quot;Name (login)&quot; or &quot;@login&quot;, and the review page can check
+        whether they are among a pull request&apos;s reviewers. A bare name cannot be checked: the review page
+        will then only show both. {suggestions === 'loading' && 'Looking for who changed these files lately.'}
         {suggestions === 'failed' && 'Who changed these files lately could not be read. Type a name.'}
         {known && !known.connected && known.note}
         {known?.connected &&

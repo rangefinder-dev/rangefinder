@@ -45,7 +45,10 @@ export const ReviewPageResponseSchema = z.object({
       tier: z.enum(['low', 'medium', 'high']).nullable(),
       taskKey: z.string().max(100).nullable(),
       reviewer: z.string().max(200).nullable(),
+      /** Only for a reviewer recorded with an account that is not among the reviewers. */
       reviewerMissing: z.boolean(),
+      /** The reviewer was typed as a bare name: whether a reviewer is that person cannot be told. */
+      cannotTell: z.boolean().default(false),
       lines: z.array(z.string().max(700)).max(6),
     })
     .nullable()
