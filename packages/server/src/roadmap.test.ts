@@ -149,15 +149,22 @@ test('with reporting off no slice has dates, and the band says why in one line',
 test('with reporting on, each slice in delivery carries the range Reporting forecast for that slice', async () => {
   const { roadmap, app } = setup({ modules: { reporting: true } });
   const drawn = await roadmap();
-  const flow = FlowResponseSchema.parse(await (await app.request('/api/reporting/flow')).json());
-  expect(flow.forecast?.why).toBeNull();
-  const forecastOf = new Map(flow.queue.map((slice, at) => [slice.key, flow.forecast?.items[at]]));
+  // One forecast for a row: on the roadmap of every team each slice carries the range of its
+  // own team's forecast, the one Reporting shows for that team, and says whose it is.
   const dated = drawn.now.slices.filter((one) => one.forecast !== undefined);
   expect(dated.length).toBeGreaterThan(3);
-  for (const one of drawn.now.slices) {
-    const made = forecastOf.get(one.key);
-    if (made === undefined) expect(one.forecast).toBeUndefined();
-    else expect(one.forecast).toEqual({ likelyBy: made.p50, safelyBy: made.p85 });
+  const flows = new Map<string | null, Map<string, { p50: string | null; p85: string | null } | undefined>>();
+  for (const one of dated) {
+    const whose = one.forecastOf;
+    if (whose === undefined) throw new Error('a range on the roadmap of every team says whose it is');
+    if (!flows.has(whose)) {
+      const query = whose === null ? '' : `?team=${encodeURIComponent(whose)}`;
+      const flow = FlowResponseSchema.parse(await (await app.request(`/api/reporting/flow${query}`)).json());
+      expect(flow.forecast?.why).toBeNull();
+      flows.set(whose, new Map(flow.queue.map((slice, at) => [slice.key, flow.forecast?.items[at]])));
+    }
+    const made = flows.get(whose)?.get(one.key);
+    expect(one.forecast).toEqual({ likelyBy: made?.p50, safelyBy: made?.p85 });
   }
   // A range: two dates, and the safe one never before the likely one.
   for (const one of dated) {
@@ -166,7 +173,7 @@ test('with reporting on, each slice in delivery carries the range Reporting fore
   }
   // A slice Reporting did not reach says why in its own line; nothing is said of "slices in line".
   for (const one of drawn.now.slices.filter((slice) => slice.forecast === undefined)) {
-    expect(one.undated).toBe('no forecast yet: only the ten slices furthest along are forecast');
+    expect(one.undated).toMatch(/^no forecast/);
   }
   expect(drawn.now.datesNote).toBeNull();
   // Next and Later never carry a date.

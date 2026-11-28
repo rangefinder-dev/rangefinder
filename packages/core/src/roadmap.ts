@@ -43,6 +43,13 @@ export const RoadmapSliceSchema = z.strictObject({
    * trials had released it by, and the day 85 in a hundred had. Always shown together.
    */
   forecast: z.strictObject({ likelyBy: Day.nullable(), safelyBy: Day.nullable() }).optional(),
+  /**
+   * Only on the roadmap of every team, on a row with a forecast: whose forecast it is. The name
+   * of the slice's own team, or null for every team's (a slice with no team). The row uses this
+   * one forecast everywhere, its needed-by line included. Absent on one team's roadmap, where
+   * every range is that team's.
+   */
+  forecastOf: z.string().min(1).max(200).nullable().optional(),
   /** Only in Now, on a slice with no forecast in a band where others have one: why, in one line. */
   undated: z.string().min(1).max(200).optional(),
   /** A point outside the program that fixes a date: the needed-by point of the slice's card, where a person wrote one. */
@@ -210,7 +217,10 @@ export function roadmapBandNotes(roadmap: RoadmapDrawn, name: RoadmapBandName): 
 
 /** What stands beside a slice's title: its range, or why it has none where others in the band have one. */
 export function roadmapDatesWords(slice: RoadmapSlice, drawnAt: string): string | null {
-  return roadmapRangeWords(slice.forecast, drawnAt) ?? slice.undated ?? null;
+  const range = roadmapRangeWords(slice.forecast, drawnAt);
+  if (range === null) return slice.undated ?? null;
+  if (slice.forecastOf === undefined) return range;
+  return `${range} (${slice.forecastOf === null ? 'every team’s forecast' : `the ${slice.forecastOf} team’s forecast`})`;
 }
 
 /**
