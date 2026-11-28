@@ -161,6 +161,14 @@ function asText(spec: Specification): string {
       if (item.why) lines.push(`  Why: ${item.why}`);
     }
   }
+  if (spec.healthSignals && spec.healthSignals.length > 0) {
+    lines.push('', 'Health signals');
+    for (const signal of spec.healthSignals) {
+      lines.push(
+        `- ${signal.healthy} Where to look: ${signal.where}${signal.tell ? ` Told when it is not: ${signal.tell}` : ''}`,
+      );
+    }
+  }
   const open = spec.openQuestions.filter((question) => question.state === 'open');
   if (open.length > 0) {
     lines.push('', 'Open questions');
@@ -201,6 +209,7 @@ type Open =
   | null
   | { form: 'example'; edit?: SpecExample; offer?: Offer & { kind: 'example' } }
   | { form: 'scope' }
+  | { form: 'health' }
   | { form: 'why'; on: 'example' | 'out-of-scope'; id: string; current: string }
   | { form: 'question'; offer?: Offer & { kind: 'gap' | 'challenge' } }
   | { form: 'decision'; offer?: Offer & { kind: 'decision' }; replaces?: { id: string; day: string } }
@@ -1039,6 +1048,35 @@ function SpecificationSection({
             </>
           )}
 
+          {spec && (
+            <>
+              <h3>Health signals</h3>
+              {spec.healthSignals && spec.healthSignals.length > 0 ? (
+                <ul aria-label="Health signals" className="spec-list">
+                  {spec.healthSignals.map((signal) => (
+                    <li key={signal.id}>
+                      <LinkedText text={signal.healthy} />{' '}
+                      <span className="spec-why">
+                        Where to look: <LinkedText text={signal.where} />{' '}
+                      </span>
+                      {signal.tell && (
+                        <span className="spec-why">
+                          Told when it is not: <LinkedText text={signal.tell} />{' '}
+                        </span>
+                      )}
+                      {removal(`health signal ${signal.id}`, { type: 'remove-health-signal', id: signal.id })}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">
+                  No health signals yet. Before this is released, say what healthy looks like and where to
+                  look.
+                </p>
+              )}
+            </>
+          )}
+
           {openQuestions.length > 0 && (
             <>
               <h3>Open questions</h3>
@@ -1147,6 +1185,9 @@ function SpecificationSection({
             <button type="button" className="button" onClick={() => openForm({ form: 'scope' })}>
               Add an out-of-scope line
             </button>{' '}
+            <button type="button" className="button" onClick={() => openForm({ form: 'health' })}>
+              Add a health signal
+            </button>{' '}
             <button type="button" className="button" onClick={() => openForm({ form: 'question' })}>
               Add an open question
             </button>{' '}
@@ -1223,6 +1264,32 @@ function SpecificationSection({
                   laterSlice: laterSlice || null,
                   ...(why === '' ? {} : { why }),
                 });
+                closeForm();
+              }}
+            />
+          )}
+          {open?.form === 'health' && (
+            <SmallForm
+              {...typedFor(open)}
+              lead={
+                <p className="muted">
+                  Up to five. Rangefinder shows where to look and never opens it. A link must start with
+                  https://.
+                </p>
+              }
+              fields={[
+                { name: 'healthy', label: 'What healthy looks like', long: true, required: true },
+                {
+                  name: 'where',
+                  label: 'Where to look (a name, or a link starting https://)',
+                  required: true,
+                },
+                { name: 'tell', label: 'Who is told when it is not (optional)' },
+              ]}
+              submit="Add this health signal"
+              onCancel={closeForm}
+              onSubmit={async ({ healthy = '', where = '', tell = '' }) => {
+                await act({ type: 'add-health-signal', healthy, where, tell });
                 closeForm();
               }}
             />

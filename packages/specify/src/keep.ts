@@ -2,12 +2,14 @@ import {
   changesWords,
   contentHash,
   decisionLacksReason,
+  healthSignalWords,
   MAX_SPEC_SESSIONS,
   SPEC_VERSION,
   SPEC_VERSION_PLAIN,
   type Specification,
   SpecificationSchema,
   specHasWhy,
+  specHealthSignals,
   specRevision,
   type User,
 } from '@rangefinder-dev/core';
@@ -137,6 +139,11 @@ export function readableSpecification(spec: Specification, part: 'all' | 'defini
       lines.push(`- ${item.text}${item.laterSlice ? ` (later: ${item.laterSlice})` : ''}`);
       if (item.why) lines.push(`  Why: ${item.why}`);
     }
+  }
+  const signals = specHealthSignals(spec);
+  if (signals.length > 0) {
+    lines.push('', 'Health signals (what healthy looks like once this is released)');
+    for (const signal of signals) lines.push(`- ${healthSignalWords(signal)}`);
   }
   const open = spec.openQuestions.filter((question) => question.state === 'open');
   if (open.length > 0) {
@@ -508,10 +515,22 @@ export async function packWhys(
   sliceKey: string,
 ): Promise<PackWhys | null> {
   const kept = await readSpecification(tracker, sliceKey, { history: false });
-  if (kept.state !== 'kept' || !specHasWhy(kept.spec)) return null;
+  if (kept.state !== 'kept') return null;
+  const signals = specHealthSignals(kept.spec);
+  if (!specHasWhy(kept.spec) && signals.length === 0) return null;
   return {
     examples: Object.fromEntries(kept.spec.examples.flatMap((e) => (e.why ? [[e.id, e.why]] : []))),
     outOfScope: kept.spec.outOfScope.map((o) => ({ text: o.text, ...(o.why ? { why: o.why } : {}) })),
+    // Information for whoever plans: what healthy looks like once it is released. Never fetched.
+    ...(signals.length > 0
+      ? {
+          healthSignals: signals.map((s) => ({
+            healthy: s.healthy,
+            where: s.where,
+            ...(s.tell ? { tell: s.tell } : {}),
+          })),
+        }
+      : {}),
   };
 }
 

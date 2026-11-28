@@ -984,7 +984,7 @@ describe('after review: one act at a time, exactly carried, never doubled', () =
 
   it('a specification kept by a newer Rangefinder is not shown as this one, and no act writes over it', async () => {
     const { deps, read, post } = setup();
-    const text = `Readable.\n${JSON.stringify({ version: 3, sliceKey: 'CLAIM-2', examples: [], somethingNew: true })}`;
+    const text = `Readable.\n${JSON.stringify({ version: 4, sliceKey: 'CLAIM-2', examples: [], somethingNew: true })}`;
     await deps.trackerWriter?.upsertNote('CLAIM-2', {
       marker: SPEC_MARKER,
       text,
@@ -1373,5 +1373,37 @@ describe('a why on a line of the specification', () => {
     expect(after[0]?.slice(2)).not.toEqual(['passed', 'passed', 'passed']);
     // And the why stayed with the example through the rewording.
     expect((await page(await app.request(CLAIM_1))).specification?.examples[0]?.why).toBe(WHY);
+  });
+});
+
+describe('health signals on a specification', () => {
+  const signal = {
+    type: 'add-health-signal',
+    healthy: 'Fewer than 1 in 100 claims fail to save',
+    where: 'https://dash.example.com/claims',
+    tell: 'The claims on-call',
+  };
+
+  it('are one act by a signed-in person through the same flow: kept on the ticket, readable there, logged, and refused with the reason when the link is not https', async () => {
+    const { deps, act, page, notes } = setup();
+    const started = await page(await act(example));
+    expect(started.specification?.healthSignals).toBeUndefined();
+    const added = await page(await act(signal));
+    expect(added.specification?.healthSignals?.map((s) => [s.id, s.healthy, s.by])).toEqual([
+      ['H1', 'Fewer than 1 in 100 claims fail to save', 'Ana Lima'],
+    ]);
+    const text = notes().find((n) => n.marker === SPEC_MARKER)?.text ?? '';
+    expect(text).toContain('Health signals (what healthy looks like once this is released)');
+    expect(notes().filter((n) => n.marker === SPEC_MARKER)).toHaveLength(1);
+    expect((await readGateLog(deps, 'CLAIM-2')).map((entry) => [entry.by, entry.what])).toContainEqual([
+      'Ana Lima',
+      'Specification: health signal added ("Fewer than 1 in 100 claims fail to save")',
+    ]);
+    const refused = await act({ ...signal, where: 'http://dash.example.com' });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await refused.json())).toContain('a link that starts with https://');
+    // The ready conditions are the eight they were: a signal is not a ninth.
+    expect(added.conditions.map((c) => c.id)).toEqual(started.conditions.map((c) => c.id));
+    expect(added.conditions).toHaveLength(8);
   });
 });

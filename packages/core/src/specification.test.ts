@@ -873,6 +873,117 @@ describe('a why on a line', () => {
     expect(SpecificationSchema.parse(earlier)).toEqual(plain);
     expect(specRevision(SpecificationSchema.parse(earlier))).toBe(specRevision(plain));
     // A version this one does not know is still not read.
-    expect(SpecificationSchema.safeParse({ ...earlier, version: 3 }).success).toBe(false);
+    expect(SpecificationSchema.safeParse({ ...earlier, version: 4 }).success).toBe(false);
+  });
+});
+
+describe('health signals: what healthy looks like once the slice is released', () => {
+  const example = { type: 'add-example', given: 'a claim', when: 'it is sent', then: 'it is listed' };
+  const signal = {
+    type: 'add-health-signal',
+    healthy: 'Fewer than 1 in 100 claims fail to save',
+    where: 'https://dash.example.com/claims',
+    tell: 'The claims on-call',
+  };
+
+  it('a signal says what healthy looks like and where to look, and optionally who is told; the act is in the gate log words', () => {
+    const start = after([example]);
+    const done = applySpecOperation(start, SpecOperationSchema.parse(signal), ana);
+    if (!done.ok) throw new Error(done.reason);
+    expect(done.spec.healthSignals).toEqual([
+      {
+        id: 'H1',
+        healthy: 'Fewer than 1 in 100 claims fail to save',
+        where: 'https://dash.example.com/claims',
+        tell: 'The claims on-call',
+        by: 'Ana Lima',
+        at: at(0).toISOString(),
+      },
+    ]);
+    expect(done.did).toBe('Specification: health signal added ("Fewer than 1 in 100 claims fail to save")');
+    const named = after([example], [{ ...signal, where: 'The claims dashboard', tell: '' }]);
+    expect(named.healthSignals?.[0]?.where).toBe('The claims dashboard');
+    expect('tell' in (named.healthSignals?.[0] ?? {})).toBe(false);
+  });
+
+  it('where to look is a name or an https link: any other link is refused, and so is a blank or invisible line', () => {
+    const start = after([example]);
+    const tried = (over: object) => {
+      const op = SpecOperationSchema.safeParse({ ...signal, ...over });
+      if (!op.success) return 'not-sent';
+      const done = applySpecOperation(start, op.data, ana);
+      return done.ok ? 'ok' : done.reason;
+    };
+    expect(tried({ where: 'http://dash.example.com' })).toBe(
+      'Where to look is a name or a link that starts with https://. Nothing was kept.',
+    );
+    expect(tried({ where: 'javascript:alert(1)' })).toContain('https://');
+    expect(tried({ where: 'ftp://files.example.com/x' })).toContain('https://');
+    expect(tried({ where: 'https://' })).toContain('https://');
+    expect(tried({ where: 'Grafana: claims board' })).toBe('ok');
+    expect(tried({ where: '   ' })).not.toBe('ok');
+    expect(tried({ healthy: 'ㅤ' })).toBe('Say what healthy looks like. Nothing was kept.');
+    expect(tried({ healthy: '' })).not.toBe('ok');
+  });
+
+  it('holds at most five: a sixth is refused, never dropped', () => {
+    const five = after([example], [signal], [signal], [signal], [signal], [signal]);
+    expect(five.healthSignals).toHaveLength(5);
+    const sixth = applySpecOperation(five, SpecOperationSchema.parse(signal), ana);
+    expect(sixth).toEqual({
+      ok: false,
+      reason: 'A specification holds at most 5 health signals. Remove one to add another.',
+    });
+  });
+
+  it('removing one leaves the others, an id is not given twice while any is left, and one that is gone is said to be', () => {
+    const three = after(
+      [example],
+      [signal],
+      [{ ...signal, healthy: 'Second' }],
+      [{ ...signal, healthy: 'Third' }],
+    );
+    const removed = applySpecOperation(
+      three,
+      SpecOperationSchema.parse({ type: 'remove-health-signal', id: 'H2' }),
+      ana,
+    );
+    if (!removed.ok) throw new Error(removed.reason);
+    expect(removed.spec.healthSignals?.map((s) => s.id)).toEqual(['H1', 'H3']);
+    expect(removed.did).toBe('Specification: health signal removed ("Second")');
+    const more = applySpecOperation(removed.spec, SpecOperationSchema.parse(signal), ana);
+    if (!more.ok) throw new Error(more.reason);
+    expect(more.spec.healthSignals?.map((s) => s.id)).toEqual(['H1', 'H3', 'H4']);
+    expect(
+      applySpecOperation(
+        more.spec,
+        SpecOperationSchema.parse({ type: 'remove-health-signal', id: 'H2' }),
+        ana,
+      ),
+    ).toEqual({ ok: false, reason: 'That health signal is no longer in the specification.' });
+  });
+
+  it('a specification without signals is exactly what it was (version 1, or 2 with a why); with one it is version 3, and back again when the last is removed', () => {
+    const plain = after([example]);
+    expect(plain.version).toBe(1);
+    expect('healthSignals' in plain).toBe(false);
+    const withSignal = after([example], [signal]);
+    expect(withSignal.version).toBe(3);
+    const without = after([example], [signal], [{ type: 'remove-health-signal', id: 'H1' }]);
+    expect(without).toEqual(plain);
+    expect(specRevision(without)).toBe(specRevision(plain));
+    const why = { type: 'set-why', on: 'example', id: 'CLAIM-1-E1', why: 'A rule.' };
+    expect(after([example], [why], [signal], [{ type: 'remove-health-signal', id: 'H1' }]).version).toBe(2);
+    expect(after([example], [signal], [why]).version).toBe(3);
+    // A version this one does not know is still not read.
+    expect(SpecificationSchema.safeParse({ ...JSON.parse(JSON.stringify(plain)), version: 4 }).success).toBe(
+      false,
+    );
+  });
+
+  it("a signal changes no example: the examples hash, and so a session and the tester's statement, stand", () => {
+    const before = after([example]);
+    const withSignal = after([example], [signal]);
+    expect(specExamplesHash(withSignal)).toBe(specExamplesHash(before));
   });
 });
