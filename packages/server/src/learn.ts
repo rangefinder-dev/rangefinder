@@ -1,0 +1,236 @@
+import type { Deps } from '@rangefinder-dev/compose';
+import {
+  brief,
+  type Expectation,
+  type ExpectationNote,
+  ExpectationNoteSchema,
+  type ExpectationRequest,
+  expectationNoteLines,
+  LEARN_VERSION,
+  type LearnList,
+  type LearnResponse,
+  MAX_EARLIER_EXPECTATIONS,
+  reviewDateSaid,
+  type Slice,
+  type User,
+} from '@rangefinder-dev/core';
+import {
+  newestReadable,
+  oneAtATime,
+  PortUnavailableError,
+  readStructuredNote,
+  recordedFor,
+  structuredNoteText,
+} from '@rangefinder-dev/ports';
+import { recordGate } from './gate-log.js';
+import { inBatches } from './slices.js';
+
+/*
+ * Learn: what a slice is expected to show once it is on for users, and when somebody will look.
+ * A note of its own kind on the slice's ticket, written through the same writer as every other
+ * note: only where tracker.writes is on, as a person's explicit act, and for a slice shown from
+ * several stories in the same way as its other notes. Writing another deletes nothing: the last
+ * few earlier versions stay in the note. A note that cannot be read is never written over.
+ */
+
+export const EXPECTATION_MARKER = 'learn-expectation';
+
+const UNREADABLE = (what: string): string =>
+  `There is a note on the ticket holding ${what} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.`;
+const OF_ANOTHER = (what: string): string =>
+  `The note on this ticket holding ${what} names another slice, so it is not this slice's. It is left as it is, and nothing is written over it.`;
+const EARLIEST_DROPPED = 'The earliest of the earlier versions is no longer kept.';
+const AT_ONCE = 4;
+
+/** A request about Learn that cannot be done as asked. */
+export class LearnRequestError extends Error {
+  constructor(
+    readonly code: 'slice_not_found' | 'writes_off' | 'note_unreadable' | 'not_kept' | 'bad_request',
+    readonly status: 400 | 403 | 404 | 409 | 502,
+    readonly reason?: string,
+    /** More for the answer to carry: the gates a held act is to answer. */
+    readonly more?: Record<string, unknown>,
+  ) {
+    super(code);
+    this.name = 'LearnRequestError';
+  }
+}
+
+export interface Kept<T> {
+  note: T | null;
+  /** Why nothing is shown although a note is there. */
+  problem: string | null;
+  /** Notes of the kind that do not read, where the tracker knows each by an id: a write goes beside them. */
+  spare: string[];
+  /** True when a note is there that cannot be read and cannot be spared: a write is then refused. */
+  blocked: boolean;
+}
+
+/** One note of a kind that is one thing at a time and names its slice, read by the rule every such note goes by. */
+export async function readKept<T extends { sliceKey: string }>(
+  deps: Pick<Deps, 'tracker'>,
+  sliceKey: string,
+  marker: string,
+  what: string,
+  parse: (text: string) => T | null,
+): Promise<Kept<T>> {
+  const picked = newestReadable(await deps.tracker.getNote(sliceKey, marker), (text) => parse(text) !== null);
+  const spare = picked.damaged.map((one) => one.id);
+  const problem = picked.damaged.length > 0 ? UNREADABLE(what) : null;
+  if (!picked.note) return { note: null, problem, spare, blocked: false };
+  const note = parse(picked.note.text);
+  if (!note) return { note: null, problem: UNREADABLE(what), spare, blocked: true };
+  if (!recordedFor(picked.note, sliceKey, note.sliceKey)) {
+    return { note: null, problem: OF_ANOTHER(what), spare, blocked: true };
+  }
+  return { note, problem, spare, blocked: false };
+}
+
+const parseExpectation = (text: string): ExpectationNote | null => {
+  const read = ExpectationNoteSchema.safeParse(readStructuredNote(text));
+  return read.success ? read.data : null;
+};
+
+export const readExpectationNote = (deps: Pick<Deps, 'tracker'>, sliceKey: string) =>
+  readKept(deps, sliceKey, EXPECTATION_MARKER, 'what this slice is expected to show', parseExpectation);
+
+export const today = (deps: Pick<Deps, 'clock'>): string => deps.clock.now().toISOString().slice(0, 10);
+export const personName = (user: User): string =>
+  brief(user.name.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' '), 80) || 'a signed-in person';
+
+export function shownExpectation(note: ExpectationNote, day: string, earlier = false): Expectation {
+  return {
+    lines: note.lines,
+    reviewOn: note.reviewOn,
+    by: note.by,
+    at: note.at,
+    review: reviewDateSaid(note.reviewOn, day),
+    earlier: earlier ? (note.earlier ?? []) : [],
+  };
+}
+
+export async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Slice> {
+  const slice = await deps.tracker.getSlice(key);
+  if (!slice) throw new LearnRequestError('slice_not_found', 404);
+  return slice;
+}
+
+async function page(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  slice: Slice,
+): Promise<LearnResponse> {
+  const kept = await readExpectationNote(deps, slice.key);
+  return {
+    canWrite: deps.trackerWriter !== null,
+    expectation: kept.note ? shownExpectation(kept.note, today(deps), true) : null,
+    notices: kept.problem ? [kept.problem] : [],
+  };
+}
+
+/** What a slice's page shows of Learn. Reads only. */
+export async function readLearn(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string,
+): Promise<LearnResponse> {
+  return page(deps, await sliceOrFail(deps, sliceKey));
+}
+
+/**
+ * One person's explicit act: this is what we expect to see, and this is the day we will look.
+ * Replaces the slice's note of this kind, keeping the last few versions before it. A note that
+ * cannot be read is never written over: where the tracker can tell it apart the new one goes
+ * beside it, and otherwise the act is refused. A date already past is kept, and said.
+ */
+export async function writeExpectation(
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
+  sliceKey: string,
+  request: ExpectationRequest,
+  user: User,
+): Promise<LearnResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = deps.trackerWriter;
+  if (!writer) throw new LearnRequestError('writes_off', 409);
+  return oneAtATime(`${EXPECTATION_MARKER}\u0001${slice.key}`, async () => {
+    deps.tracker.forgetNotes?.();
+    const kept = await readExpectationNote(deps, slice.key);
+    if (kept.blocked) throw new LearnRequestError('note_unreadable', 409, kept.problem ?? undefined);
+    const note: ExpectationNote = ExpectationNoteSchema.parse({
+      version: LEARN_VERSION,
+      sliceKey: kept.note?.sliceKey ?? slice.key,
+      lines: request.lines.map((one) => ({
+        expect: one.expect.trim(),
+        ...(one.number ? { number: one.number.trim() } : {}),
+        ...(one.measuredIn ? { measuredIn: one.measuredIn.trim() } : {}),
+      })),
+      reviewOn: request.reviewOn,
+      by: personName(user),
+      at: deps.clock.now().toISOString(),
+      ...(kept.note
+        ? {
+            earlier: [
+              { lines: kept.note.lines, reviewOn: kept.note.reviewOn, by: kept.note.by, at: kept.note.at },
+              ...(kept.note.earlier ?? []),
+            ].slice(0, MAX_EARLIER_EXPECTATIONS),
+          }
+        : {}),
+    });
+    const words = expectationNoteLines({ ...note, sliceKey: slice.key });
+    let written: Awaited<ReturnType<typeof writer.upsertNote>>;
+    try {
+      written = await writer.upsertNote(slice.key, {
+        marker: EXPECTATION_MARKER,
+        text: structuredNoteText(words.summary, note, words.more),
+        actor: user,
+        ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),
+      });
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (written === null) throw new LearnRequestError('slice_not_found', 404);
+    // What is answered is what the ticket now holds; and it must be this act's.
+    const back = await readExpectationNote(deps, slice.key);
+    if (back.note?.at !== note.at || back.note.reviewOn !== note.reviewOn) {
+      throw new LearnRequestError(
+        'not_kept',
+        502,
+        'The expectation could not be read back from the ticket as it was written. Read the page again before trying once more.',
+      );
+    }
+    await recordGate(
+      deps,
+      slice.key,
+      `Expectation written: ${note.lines.length} line${note.lines.length === 1 ? '' : 's'}, review on ${note.reviewOn}`,
+      user,
+    );
+    const answer = await page(deps, slice);
+    const notices = [...answer.notices];
+    if (reviewDateSaid(note.reviewOn, today(deps)).state === 'passed') {
+      notices.push(`The review date, ${note.reviewOn}, is already past: it was kept as written.`);
+    }
+    if ((kept.note?.earlier ?? []).length >= MAX_EARLIER_EXPECTATIONS) notices.push(EARLIEST_DROPPED);
+    return { ...answer, notices: notices.slice(0, 8) };
+  });
+}
+
+/** What several slices hold, each read once, a few at a time. A slice that cannot be read says so. */
+export async function learnFor(
+  deps: Pick<Deps, 'tracker' | 'clock'>,
+  keys: readonly string[],
+): Promise<LearnList> {
+  const wanted = [...new Set(keys)];
+  const day = today(deps);
+  const read = await inBatches(wanted, AT_ONCE, async (key) => {
+    try {
+      const kept = await readExpectationNote(deps, key);
+      return {
+        key,
+        expectation: kept.note ? shownExpectation(kept.note, day) : null,
+        unreadable: kept.problem !== null,
+      };
+    } catch (error) {
+      if (error instanceof PortUnavailableError) return { key, expectation: null, unreadable: true };
+      throw error;
+    }
+  });
+  return { slices: read };
+}

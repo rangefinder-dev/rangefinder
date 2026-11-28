@@ -7,6 +7,7 @@ export * from './example-tag.js';
 export * from './flags.js';
 export * from './flow.js';
 export * from './gates.js';
+export * from './learn.js';
 export * from './moves.js';
 export * from './plan.js';
 export * from './platform-title.js';

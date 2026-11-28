@@ -1,0 +1,188 @@
+import { fileURLToPath } from 'node:url';
+import type { InMemoryTrackerWriter } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { LearnListSchema, LearnResponseSchema, type User } from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+import { readGateLog } from './gate-log.js';
+import { EXPECTATION_MARKER } from './learn.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const JSON_TYPE = { 'content-type': 'application/json' };
+const NOW = new Date('2026-11-28T09:00:00.000Z');
+const LINE = {
+  expect: 'More claims are sent with a photo.',
+  number: '30% of claims',
+  measuredIn: 'Claims dashboard',
+};
+
+export function setup(
+  options: { writes?: boolean; module?: boolean; config?: Record<string, unknown> } = {},
+) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, ...(options.module === false ? {} : { release: true }) },
+    ...(options.module === false ? {} : { release: { flagLevel: 'gradual' } }),
+    ...(options.config ?? {}),
+  });
+  const deps: Deps = compose(config, {});
+  let now = NOW;
+  deps.clock = { now: () => now };
+  if (options.writes === false) deps.trackerWriter = null;
+  deps.identity = {
+    identify: async ({ headers }): Promise<User | null> => {
+      const who = headers['x-test-user'] ?? 'ana';
+      return { id: who, name: who === 'ana' ? 'Ana Lima' : `Person ${who}`, email: `${who}@example.test` };
+    },
+  };
+  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    app.request(path, { method: 'POST', headers: { ...JSON_TYPE, ...headers }, body: JSON.stringify(body) });
+  const learn = async (key = 'CLAIM-2') =>
+    LearnResponseSchema.parse(await (await app.request(`/api/slices/${key}/learn`)).json());
+  const notes = (key: string, marker: string) =>
+    ((deps.trackerWriter as InMemoryTrackerWriter | null)?.notes(key) ?? []).filter(
+      (note) => note.marker === marker,
+    );
+  return { deps, app, post, learn, notes, at: (when: string) => (now = new Date(when)) };
+}
+const EXPECT = '/api/slices/CLAIM-2/learn/expectation';
+
+test('with the release module off there is no Learn: every address answers as one the app does not have', async () => {
+  const { app, post } = setup({ module: false });
+  expect((await app.request('/api/slices/CLAIM-2/learn')).status).toBe(404);
+  expect((await post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' })).status).toBe(404);
+  expect((await app.request('/api/learn?keys=CLAIM-2')).status).toBe(404);
+});
+
+test('a slice with no expectation says so', async () => {
+  const { learn } = setup();
+  const page = await learn();
+  expect(page.expectation).toBeNull();
+  expect(page.canWrite).toBe(true);
+});
+
+test("an expectation is one person's act: kept as a note of its own kind that reads on the ticket, named from their sign-in, with a line in the gate log", async () => {
+  const { post, learn, notes, deps } = setup();
+  const res = await post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' });
+  expect(res.status).toBe(200);
+  const page = LearnResponseSchema.parse(await res.json());
+  expect(page.expectation).toMatchObject({
+    lines: [LINE],
+    reviewOn: '2026-12-10',
+    by: 'Ana Lima',
+    at: NOW.toISOString(),
+    review: { state: 'to-come', days: 12 },
+    earlier: [],
+  });
+  expect(await learn()).toEqual(page);
+  const [note] = notes('CLAIM-2', EXPECTATION_MARKER);
+  expect(note?.text.split('\n').slice(0, 3)).toEqual([
+    'What we expect to see once CLAIM-2 is on for users, and when we will look: review on 2026-12-10.',
+    '- More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard.',
+    'Written by Ana Lima on 2026-11-28.',
+  ]);
+  expect((await readGateLog(deps, 'CLAIM-2'))[0]).toMatchObject({
+    by: 'Ana Lima',
+    what: 'Expectation written: 1 line, review on 2026-12-10',
+  });
+});
+
+test('a review date that is not a real date is refused; one already past is allowed, and said', async () => {
+  const { post } = setup();
+  expect((await post(EXPECT, { lines: [LINE], reviewOn: '2026-02-30' })).status).toBe(400);
+  expect((await post(EXPECT, { lines: [LINE], reviewOn: 'next week' })).status).toBe(400);
+  const res = await post(EXPECT, { lines: [LINE], reviewOn: '2026-11-01' });
+  expect(res.status).toBe(200);
+  const page = LearnResponseSchema.parse(await res.json());
+  expect(page.expectation?.review).toEqual({ state: 'passed', days: 27 });
+  expect(page.notices).toContain('The review date, 2026-11-01, is already past: it was kept as written.');
+});
+
+test('writing another never deletes: the last five earlier versions are kept, newest first, and the one let go is said', async () => {
+  const { post, learn, at } = setup();
+  for (let n = 1; n <= 6; n += 1) {
+    at(`2026-11-2${n}T09:00:00.000Z`);
+    const res = await post(EXPECT, { lines: [{ expect: `Version ${n}` }], reviewOn: '2026-12-10' });
+    expect(res.status).toBe(200);
+  }
+  expect((await learn()).expectation?.earlier.map((one) => one.lines[0]?.expect)).toEqual([
+    'Version 5',
+    'Version 4',
+    'Version 3',
+    'Version 2',
+    'Version 1',
+  ]);
+  at('2026-11-27T09:00:00.000Z');
+  const seventh = LearnResponseSchema.parse(
+    await (await post(EXPECT, { lines: [{ expect: 'Version 7' }], reviewOn: '2026-12-10' })).json(),
+  );
+  expect(seventh.expectation?.earlier.map((one) => one.lines[0]?.expect)).toEqual([
+    'Version 6',
+    'Version 5',
+    'Version 4',
+    'Version 3',
+    'Version 2',
+  ]);
+  expect(seventh.notices).toContain('The earliest of the earlier versions is no longer kept.');
+});
+
+test('a note that is damaged, or written by a newer version, is said to be so, shown as nothing and never written over', async () => {
+  for (const text of [
+    'Somebody typed over this.',
+    `A newer one.\nRangefinder keeps this.\n${JSON.stringify({ version: 2, sliceKey: 'CLAIM-2', lines: [LINE], reviewOn: '2026-12-10', by: 'x', at: NOW.toISOString(), more: 1 })}`,
+  ]) {
+    const { post, learn, notes, deps } = setup();
+    await deps.trackerWriter?.upsertNote('CLAIM-2', {
+      marker: EXPECTATION_MARKER,
+      text,
+      actor: { id: 'x', name: 'X', email: 'x@example.test' },
+    });
+    const before = notes('CLAIM-2', EXPECTATION_MARKER)[0]?.text;
+    const page = await learn();
+    expect(page.expectation).toBeNull();
+    expect(page.notices[0]).toContain('Rangefinder could not read');
+    const res = await post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe('note_unreadable');
+    expect(notes('CLAIM-2', EXPECTATION_MARKER)[0]?.text).toBe(before);
+  }
+});
+
+test('with writing to the tracker off the expectation is read and cannot be kept; a write from another site, or not JSON, is refused', async () => {
+  const off = setup({ writes: false });
+  expect((await off.learn()).canWrite).toBe(false);
+  const res = await off.post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' });
+  expect(res.status).toBe(409);
+  expect(((await res.json()) as { error: string }).error).toBe('writes_off');
+  const on = setup();
+  expect(
+    (await on.post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' }, { 'sec-fetch-site': 'cross-site' }))
+      .status,
+  ).toBe(403);
+  expect(
+    (
+      await on.app.request(EXPECT, {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: JSON.stringify({ lines: [LINE], reviewOn: '2026-12-10' }),
+      })
+    ).status,
+  ).toBe(415);
+  expect((await on.app.request('/api/slices/NOPE-1/learn')).status).toBe(404);
+});
+
+test('the expectations of several slices are read for a release page: only what is kept, bounded', async () => {
+  const { post, app } = setup();
+  await post(EXPECT, { lines: [LINE], reviewOn: '2026-12-10' });
+  const list = LearnListSchema.parse(await (await app.request('/api/learn?keys=CLAIM-2,CLAIM-3')).json());
+  expect(list.slices.map((one) => [one.key, one.expectation?.reviewOn ?? null])).toEqual([
+    ['CLAIM-2', '2026-12-10'],
+    ['CLAIM-3', null],
+  ]);
+  expect((await app.request('/api/learn')).status).toBe(400);
+  expect((await app.request('/api/learn?keys=../x')).status).toBe(400);
+  const many = Array.from({ length: 51 }, (_, n) => `CLAIM-${n + 1}`).join(',');
+  expect((await app.request(`/api/learn?keys=${many}`)).status).toBe(400);
+});

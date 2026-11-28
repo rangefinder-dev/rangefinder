@@ -1728,6 +1728,24 @@ describe('third review: a damaged note on the lead is never written over, and th
           .positionWhy?.why ?? null,
       after: ['Why 1', 'Why 2'],
     },
+    'the expectation': {
+      marker: 'learn-expectation',
+      act: async (w, n) => {
+        const answer = await w.post('/api/slices/CLAIM-12/learn/expectation', {
+          lines: [{ expect: `Expect ${n}` }],
+          reviewOn: '2030-01-10',
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        w.later();
+      },
+      read: async (w) =>
+        (
+          (await w.get('/api/slices/CLAIM-13/learn')) as {
+            expectation: { lines: Array<{ expect: string }> } | null;
+          }
+        ).expectation?.lines[0]?.expect ?? null,
+      after: ['Expect 1', 'Expect 2'],
+    },
     'the shape': {
       marker: 'shape',
       act: async (w, n) => {

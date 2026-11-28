@@ -15,6 +15,7 @@ import { useModules } from './modules';
 import { Notices } from './Notices';
 import { ReleaseList } from './ReleaseMarks';
 import { explainRelease, releaseApi } from './release-api';
+import { ReleaseLearnLine, useLearnList } from './SliceLearn';
 import { DarkMark } from './SliceProof';
 import { ReleaseTesterLines, useTesterAnswers } from './SliceProofTester';
 import { stageLabel } from './stage-label';
@@ -23,7 +24,17 @@ import './release-proof.css';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-function Item({ item, tester }: { item: ReleaseItem; tester?: TesterAnswers | undefined }) {
+type LearnLine = Parameters<typeof ReleaseLearnLine>[0]['learn'];
+
+function Item({
+  item,
+  tester,
+  learn,
+}: {
+  item: ReleaseItem;
+  tester?: TesterAnswers | undefined;
+  learn?: LearnLine | undefined;
+}) {
   // A task has no page of its own: it opens its slice's.
   const page = item.kind === 'slice' ? item.key : item.sliceKey;
   return (
@@ -65,6 +76,8 @@ function Item({ item, tester }: { item: ReleaseItem; tester?: TesterAnswers | un
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
       {/* The tester's two questions as answered on the slice. Advice: they place nothing. */}
       {item.kind === 'slice' && tester && <ReleaseTesterLines tester={tester} />}
+      {/* What the slice is expected to show once it is on, and when somebody will look. */}
+      {item.kind === 'slice' && learn && <ReleaseLearnLine learn={learn} />}
       {item.url !== null && (
         <p className="release-item-reason">
           <TrackerLink url={item.url} name={`Open ${item.key}`}>
@@ -80,10 +93,12 @@ function Group({
   group,
   items,
   testers,
+  learn,
 }: {
   group: ReleaseGroup;
   items: ReleaseItem[];
   testers?: Map<string, TesterAnswers> | null | undefined;
+  learn?: Map<string, LearnLine> | null | undefined;
 }) {
   const headingId = useId();
   return (
@@ -96,7 +111,7 @@ function Group({
       ) : (
         <ul className="release-items">
           {items.map((item) => (
-            <Item key={item.key} item={item} tester={testers?.get(item.key)} />
+            <Item key={item.key} item={item} tester={testers?.get(item.key)} learn={learn?.get(item.key)} />
           ))}
         </ul>
       )}
@@ -356,6 +371,7 @@ function Pack({
   const testers = useTesterAnswers(
     pack.items.filter((item) => item.kind === 'slice').map((item) => item.key),
   );
+  const learn = useLearnList(pack.items.filter((item) => item.kind === 'slice').map((item) => item.key));
   return (
     <>
       <h1>Release {version.name}</h1>
@@ -375,6 +391,7 @@ function Pack({
             group={group}
             items={pack.items.filter((item) => item.group === group)}
             testers={testers}
+            learn={learn}
           />
         ))}
       </div>

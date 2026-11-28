@@ -547,3 +547,52 @@ describe("the tester's two questions on a release's page", () => {
     expect(screen.queryByText(/Tests part of the automated build/)).toBeNull();
   });
 });
+
+describe("what a slice is expected to show, on a release's page", () => {
+  it('is shown beside each slice with its review date, read in one request apart from the pack', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) => {
+      if (String(url).startsWith('/api/learn?keys=')) {
+        return jsonResponse(200, {
+          slices: [
+            {
+              key: 'CLAIM-1',
+              expectation: {
+                lines: [{ expect: 'More claims are sent with a photo.', number: '30% of claims' }],
+                reviewOn: '2026-12-10',
+                by: 'Ana Lima',
+                at: '2026-11-27T09:00:00.000Z',
+                review: { state: 'to-come', days: 12 },
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse(200, pack);
+    });
+    show();
+    expect(
+      await screen.findByText(
+        'Expected: More claims are sent with a photo. Number: 30% of claims. Review on 2026-12-10, in 12 days.',
+      ),
+    ).toBeVisible();
+    const asked = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/learn?'));
+    expect(asked).toHaveLength(1);
+  });
+
+  it('says so of a slice with none, and says nothing at all when it cannot be read', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url) =>
+      String(url).startsWith('/api/learn?keys=')
+        ? jsonResponse(200, { slices: [{ key: 'CLAIM-1', expectation: null }] })
+        : jsonResponse(200, pack),
+    );
+    const first = show();
+    expect(await screen.findByText('Expected: nothing is written down.')).toBeVisible();
+    first.unmount();
+    answering(() => jsonResponse(200, pack));
+    show();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' })).toBeVisible();
+    expect(screen.queryByText(/^Expected:/)).toBeNull();
+  });
+});

@@ -1,0 +1,79 @@
+import type { Deps } from '@rangefinder-dev/compose';
+import {
+  type ErrorResponse,
+  ExpectationRequestSchema,
+  type LearnList,
+  type LearnResponse,
+  MAX_LEARN_KEYS,
+  type User,
+} from '@rangefinder-dev/core';
+import type { Context, Hono } from 'hono';
+import type { z } from 'zod';
+import { LearnRequestError, learnFor, readLearn, writeExpectation } from './learn.js';
+
+type Env = {
+  Variables: { user: User; deps: Deps };
+  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+};
+type Sent = { status: 200; body: unknown } | { status: 400 | 415 };
+
+export interface LearnRouteOptions {
+  jsonBody(c: { req: { header(name: string): string | undefined; json(): Promise<unknown> } }): Promise<Sent>;
+  fromAnotherSite(c: { req: { header(name: string): string | undefined; url: string } }): boolean;
+}
+
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+
+/**
+ * The routes of Learn. Part of proof and release: with `modules.release` off none of them is
+ * there. Every write is a signed-in person's own act, made by a POST of JSON, and refused when
+ * the browser says it came from another site.
+ */
+export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnRouteOptions): void {
+  const notThere = (c: Context<Env>) => c.json<ErrorResponse>({ error: 'not_found' }, 404);
+  const answering =
+    <T>(run: (c: Context<Env>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      if (!on) return notThere(c);
+      try {
+        return c.json(await run(c));
+      } catch (error) {
+        if (!(error instanceof LearnRequestError)) throw error;
+        return c.json(
+          { error: error.code, ...(error.reason ? { reason: error.reason } : {}), ...(error.more ?? {}) },
+          error.status,
+        );
+      }
+    };
+  const writing =
+    <S extends z.ZodType, T>(schema: S, run: (c: Context<Env>, request: z.infer<S>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      if (!on) return notThere(c);
+      if (options.fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      const sent = await options.jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = schema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return answering((inner) => run(inner, request.data))(c);
+    };
+  const key = (c: Context<Env>): string => c.req.param('key') ?? '';
+
+  app.get(
+    '/api/slices/:key/learn',
+    answering<LearnResponse>((c) => readLearn(c.get('deps'), key(c))),
+  );
+  app.post(
+    '/api/slices/:key/learn/expectation',
+    writing(ExpectationRequestSchema, (c, request) =>
+      writeExpectation(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  // What several slices hold, read beside a release's page and never as part of its pack.
+  app.get('/api/learn', async (c) => {
+    if (!on) return notThere(c);
+    const keys = (c.req.query('keys') ?? '').split(',').filter((one) => one !== '');
+    if (keys.length === 0 || keys.length > MAX_LEARN_KEYS || keys.some((one) => !KEY.test(one)))
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return answering<LearnList>((inner) => learnFor(inner.get('deps'), keys))(c);
+  });
+}

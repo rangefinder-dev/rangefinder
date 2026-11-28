@@ -9,6 +9,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
+import { registerLearnRoutes } from './learn-routes.js';
 import {
   ConfirmWordingSchema,
   FlagStepRequestSchema,
@@ -169,6 +170,8 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
       recordReleaseDecision(c.get('deps'), id(c), request, c.get('user')),
     ),
   );
+
+  registerLearnRoutes(app, on, options);
 
   // What the Release board adds to its cards: the dark label, and status against flag. Reads only.
   app.get(

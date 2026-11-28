@@ -16,6 +16,7 @@ import {
 import { proofMarker, RELEASE_DECISION_MARKER } from '@rangefinder-dev/release';
 import { SPEC_LOG_MARKER, SPEC_MARKER, specificationReads } from '@rangefinder-dev/specify';
 import { GATE_LOG_MARKER, recordGate } from './gate-log.js';
+import { EXPECTATION_MARKER } from './learn.js';
 import { PLAN_APPROVAL_MARKER, PLAN_MARKER } from './plan-page.js';
 import { POSITION_WHY_MARKER } from './position-why.js';
 import { SHAPE_MARKER } from './shape.js';
@@ -132,6 +133,13 @@ function kindsOf(environments: readonly string[]): Kind[] {
       marker: SHAPE_MARKER,
       noun: 'its shape',
       when: 'its shape was last changed',
+      recorded: inData,
+      named: true,
+    },
+    {
+      marker: EXPECTATION_MARKER,
+      noun: 'what it is expected to show',
+      when: 'what it is expected to show was written',
       recorded: inData,
       named: true,
     },

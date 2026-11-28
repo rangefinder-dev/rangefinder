@@ -1,0 +1,183 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it } from 'vitest';
+import { forgetEverything } from './cache';
+import { ModulesContext } from './modules';
+import { SliceLearn } from './SliceLearn';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const PATH = '/api/slices/CLAIM-2/learn';
+const on = { plan: false, review: true, boardSummary: true, release: true };
+const expectation = (over: Record<string, unknown> = {}) => ({
+  lines: [
+    { expect: 'More claims are sent with a photo.', number: '30% of claims', measuredIn: 'Claims dashboard' },
+  ],
+  reviewOn: '2026-12-10',
+  by: 'Ana Lima',
+  at: '2026-11-28T09:00:00.000Z',
+  review: { state: 'to-come', days: 12 },
+  earlier: [],
+  ...over,
+});
+const pageOf = (over: Record<string, unknown> = {}) => ({
+  canWrite: true,
+  expectation: null,
+  notices: [],
+  ...over,
+});
+
+function start(handler: (url: string, init?: RequestInit) => Response, modules: unknown = on) {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => handler(String(input), init));
+  let recorded = 0;
+  const view = render(
+    <ModulesContext.Provider value={modules as never}>
+      <SliceLearn sliceKey="CLAIM-2" onRecorded={() => (recorded += 1)} />
+    </ModulesContext.Provider>,
+  );
+  const posts = () =>
+    fetchMock.mock.calls
+      .filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST')
+      .map((c) => ({ url: String(c[0]), body: JSON.parse(String((c[1] as RequestInit).body)) }));
+  return { fetchMock, posts, recorded: () => recorded, view };
+}
+const heading = () => screen.findByRole('heading', { level: 2, name: 'Learn' });
+
+afterEach(() => forgetEverything());
+
+describe('the Learn section of a slice: the expectation', () => {
+  it('is not there, and asks for nothing, unless the release module is on', () => {
+    const { fetchMock, view } = start(() => jsonResponse(200, pageOf()), {
+      plan: true,
+      review: true,
+      boardSummary: true,
+    });
+    expect(view.container).toBeEmptyDOMElement();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('says when nothing is written down', async () => {
+    const { fetchMock } = start(() => jsonResponse(200, pageOf()));
+    await heading();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(PATH);
+    expect(
+      screen.getByText(
+        'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Write down what we expect to see' })).toBeVisible();
+  });
+
+  it('shows each line with its number and where it is measured, the review date against today, and who wrote it', async () => {
+    start(() => jsonResponse(200, pageOf({ expectation: expectation() })));
+    await heading();
+    expect(
+      screen.getByText(
+        'More claims are sent with a photo. Number: 30% of claims. Measured in: Claims dashboard.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('Review on 2026-12-10, in 12 days.')).toBeVisible();
+    expect(screen.getByText('Written by Ana Lima on 2026-11-28.')).toBeVisible();
+  });
+
+  it('says in words when the review date is today or has passed, and shows earlier versions as they were written', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          expectation: expectation({
+            reviewOn: '2026-11-01',
+            review: { state: 'passed', days: 27 },
+            earlier: [
+              {
+                lines: [{ expect: 'People use it.' }],
+                reviewOn: '2026-10-20',
+                by: 'Ben Okoro',
+                at: '2026-10-01T09:00:00.000Z',
+              },
+            ],
+          }),
+        }),
+      ),
+    );
+    await heading();
+    expect(screen.getByText('The review date, 2026-11-01, passed 27 days ago.')).toBeVisible();
+    const earlier = screen.getByRole('list', { name: 'Earlier expectations' });
+    expect(earlier).toHaveTextContent(
+      'People use it. Review on 2026-10-20. Written by Ben Okoro on 2026-10-01.',
+    );
+  });
+
+  it("keeps an expectation as the person's act: lines, an optional number and where, and a date; then shows what the server answered", async () => {
+    const user = userEvent.setup();
+    const { posts, recorded } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            pageOf({
+              expectation: expectation(),
+              notices: ['The review date, 2026-12-10, is already past: it was kept as written.'],
+            }),
+          )
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await user.click(screen.getByRole('button', { name: 'Write down what we expect to see' }));
+    await user.type(
+      screen.getByLabelText('What we expect to see, line 1'),
+      'More claims are sent with a photo.',
+    );
+    await user.type(screen.getByLabelText('Number, line 1 (optional)'), '30% of claims');
+    await user.type(screen.getByLabelText('Where it is measured, line 1 (optional)'), 'Claims dashboard');
+    await user.type(screen.getByLabelText('Review date'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Keep this expectation' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]).toEqual({
+      url: `${PATH}/expectation`,
+      body: {
+        lines: [
+          {
+            expect: 'More claims are sent with a photo.',
+            number: '30% of claims',
+            measuredIn: 'Claims dashboard',
+          },
+        ],
+        reviewOn: '2026-12-10',
+      },
+    });
+    expect(await screen.findByText('Review on 2026-12-10, in 12 days.')).toBeVisible();
+    expect(
+      screen.getByText('The review date, 2026-12-10, is already past: it was kept as written.'),
+    ).toBeVisible();
+    expect(recorded()).toBe(1);
+  });
+
+  it('asks for a line and a date before sending, and shows a refusal in its own words', async () => {
+    const user = userEvent.setup();
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(409, { error: 'note_unreadable', reason: 'There is a note that could not be read.' })
+        : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    await user.click(screen.getByRole('button', { name: 'Write down what we expect to see' }));
+    await user.click(screen.getByRole('button', { name: 'Keep this expectation' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Say what we expect to see, in at least one line, and the date of the review.',
+    );
+    expect(posts()).toHaveLength(0);
+    await user.type(screen.getByLabelText('What we expect to see, line 1'), 'Something.');
+    await user.type(screen.getByLabelText('Review date'), '2026-12-10');
+    await user.click(screen.getByRole('button', { name: 'Keep this expectation' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('There is a note that could not be read.');
+  });
+
+  it('offers no form where writing to the tracker is off, and says so', async () => {
+    start(() => jsonResponse(200, pageOf({ canWrite: false })));
+    await heading();
+    expect(
+      screen.getByText('Writing to the tracker is switched off here, so nothing can be kept.'),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Write down what we expect to see' })).toBeNull();
+  });
+});
