@@ -52,13 +52,18 @@ const show = (given: unknown = row) =>
   );
 
 describe('the Team board’s top row', () => {
-  it('lists the open production incidents with their count, links each to its page, and says how many are not listed', async () => {
+  it('lists the open production incidents with their count, links each to its ticket, and says how many are not listed', async () => {
     show();
     const region = await screen.findByRole('region', { name: 'Production incidents and the build' });
     expect(region).toHaveTextContent('3 open production incidents');
     const list = within(region).getByRole('list', { name: 'Open production incidents' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(list).getByRole('link', { name: 'OPS-1' })).toHaveAttribute('href', '/incidents/OPS-1');
+    // An incident has no page here: its key opens its ticket where the tracker gave an address.
+    expect(within(list).queryByRole('link', { name: /OPS-1/ })).toBeNull();
+    expect(within(list).getByRole('link', { name: /OPS-4/ })).toHaveAttribute(
+      'href',
+      'https://tracker.example/browse/OPS-4',
+    );
     expect(list).toHaveTextContent('No team: needs routing');
     expect(region).toHaveTextContent('1 more is not listed.');
     expect(region).toHaveTextContent('Read 23 Nov 2026 09:00 UTC.');

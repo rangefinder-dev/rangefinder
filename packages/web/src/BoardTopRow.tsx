@@ -1,6 +1,6 @@
 import type { BoardTopRow as TopRow } from '@rangefinder-dev/core/model';
-import { Link } from 'react-router';
 import { stageLabel } from './stage-label';
+import { TrackerLink } from './TrackerLink';
 
 /**
  * The Team board's top row, above the lanes: the open production incidents, and the state of the
@@ -32,7 +32,14 @@ function Incidents({ incidents }: { incidents: TopRow['incidents'] }) {
             <ul className="plain-list" aria-label="Open production incidents">
               {incidents.listed.map((incident) => (
                 <li key={incident.key}>
-                  <Link to={`/incidents/${encodeURIComponent(incident.key)}`}>{incident.key}</Link>{' '}
+                  {/* An incident has no page in Rangefinder yet: its key opens its ticket, where the tracker gave an address. */}
+                  {incident.url === null ? (
+                    <strong>{incident.key}</strong>
+                  ) : (
+                    <TrackerLink url={incident.url} name={`Open ${incident.key}`}>
+                      {incident.key}
+                    </TrackerLink>
+                  )}{' '}
                   {incident.title}
                   {incident.stage !== null && <span className="muted"> ({stageLabel(incident.stage)})</span>}
                   {incident.noTeam && <span className="muted"> No team: needs routing</span>}
