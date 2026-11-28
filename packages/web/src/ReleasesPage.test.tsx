@@ -192,6 +192,27 @@ describe('the release page', () => {
     expect(screen.getByText(/neither a slice, a task nor a defect/)).toBeVisible();
   });
 
+  it('with an environment map, each slice says what its proving environment talks to, and one proved only against a stand-in is pointed out as advice', async () => {
+    const mapped = {
+      ...pack,
+      items: pack.items.map((one) =>
+        one.key === 'CLAIM-1' ? { ...one, provedAgainst: 'stand-in', standInOnly: ['CLAIM-1-E2'] } : one,
+      ),
+    };
+    answering(() => jsonResponse(200, mapped));
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(within(group).getByText('Evidence in production is against a stand-in.')).toBeVisible();
+    expect(
+      within(group).getByText(
+        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+      ),
+    ).toBeVisible();
+    // Nothing is said beside a ticket the server said nothing of.
+    expect(screen.getAllByText(/Evidence in production is/)).toHaveLength(1);
+  });
+
   it('a slice shown from several stories is one ticket, with each of its stories and what it is to the release', async () => {
     const grouped: ReleasePackResponse = {
       ...pack,

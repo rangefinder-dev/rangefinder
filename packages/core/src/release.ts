@@ -19,6 +19,7 @@ import {
 } from './proof.js';
 import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
 import { StageSchema } from './stage.js';
+import { StoodAgainstSchema } from './systems.js';
 
 /**
  * A release, as the tracker names it (in Jira, a fix version), and what Rangefinder can say of it.
@@ -233,6 +234,13 @@ export const ReleaseItemSchema = z.strictObject({
   /** Status against flag, when they disagree. */
   mismatch: z.string().max(300).nullable(),
   merged: MergeStateSchema,
+  /**
+   * Only for a slice, where the config file holds an environment map: what the environment it
+   * is to be proved in talks to, and its examples proved only against a stand-in. Advice: they
+   * place nothing, and are no part of the documents or of the pack's hash.
+   */
+  provedAgainst: StoodAgainstSchema.optional(),
+  standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
   /**
    * Only for a slice the tracker shows from several stories: each of them, whether it carries
    * the release, and whether it carries the dark label (null for a story that is not in the
@@ -502,5 +510,12 @@ export const SliceProofResponseSchema = z.object({
    * Left out by a server from before the questions: the page then reads both as not said.
    */
   tester: TesterAnswersSchema.optional(),
+  /**
+   * Only where the config file holds an environment map: for each environment here, whether it
+   * talks to a stand-in or the real system by the map, or is not known (not on the map).
+   */
+  stoodAgainst: z.record(EnvironmentSchema, StoodAgainstSchema).optional(),
+  /** With a map: the examples proved only against a stand-in. Advice; nothing is gated on it. */
+  standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
 });
 export type SliceProofResponse = z.infer<typeof SliceProofResponseSchema>;

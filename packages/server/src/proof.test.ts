@@ -643,3 +643,66 @@ test('nothing here moves a ticket, creates one, or reaches a model: the code hol
     expect(source, file).not.toMatch(/trackerMoves|createTasks|\.agent\b|configuredAccount|notifier/);
   }
 });
+
+// A2: stand-in or real, by the environment map.
+const mapOf = (...talksTo: Array<[string, 'stand-in' | 'real']>) => ({
+  environmentMap: {
+    owner: 'The technical lead',
+    environments: talksTo.map(([name, to]) => ({ name, talksTo: to })),
+  },
+});
+function setupWithMap(systems: unknown) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true },
+    release: { flagLevel: 'gradual' },
+    ...(systems ? { systems } : {}),
+  });
+  const app = createApp(compose(config, {}), { ...quiet, releasePack: { keptMs: 0 } });
+  const proof = async (key = 'CLAIM-1') =>
+    SliceProofResponseSchema.parse(await (await app.request(`/api/slices/${key}/proof`)).json());
+  const release = async () =>
+    (await (await app.request('/api/releases/rel-2026-11')).json()) as {
+      hash: string;
+      items: Array<Record<string, unknown>>;
+    };
+  return { proof, release };
+}
+
+test('with an environment map, the proof says for each environment whether it is a stand-in, the real system or not known, and which examples are proved only against a stand-in', async () => {
+  const some = await setupWithMap(mapOf(['test', 'stand-in'], ['pre-production', 'real'])).proof();
+  expect(some.stoodAgainst).toEqual({ test: 'stand-in', 'pre-production': 'real', production: 'not-known' });
+  // Every example of CLAIM-1 has a pass where the real system is: none is stand-in only.
+  expect(some.standInOnly).toEqual([]);
+  const all = await setupWithMap(
+    mapOf(['test', 'stand-in'], ['pre-production', 'stand-in'], ['production', 'stand-in']),
+  ).proof();
+  expect(all.standInOnly).toEqual(all.grid.map((row) => row.exampleId));
+  // With no map nothing is said of it, and the answer is what it was.
+  const none = await setupWithMap(null).proof();
+  expect('stoodAgainst' in none).toBe(false);
+  expect('standInOnly' in none).toBe(false);
+});
+
+test('a release’s page says the same of each slice, as advice: the pack, its hash and where each slice is placed are what they were', async () => {
+  const plain = await setupWithMap(null).release();
+  const mapped = await setupWithMap(
+    mapOf(['test', 'stand-in'], ['pre-production', 'stand-in'], ['production', 'stand-in']),
+  ).release();
+  expect(mapped.hash).toBe(plain.hash);
+  const claim = mapped.items.find((item) => item.key === 'CLAIM-1');
+  expect(claim?.provedAgainst).toBe('stand-in');
+  expect(claim?.standInOnly).toEqual(['CLAIM-1-E1', 'CLAIM-1-E2']);
+  expect(claim?.group).toBe(plain.items.find((item) => item.key === 'CLAIM-1')?.group);
+  expect(plain.items.every((item) => !('provedAgainst' in item) && !('standInOnly' in item))).toBe(true);
+  // A task proves nothing of its own: nothing is said of it.
+  const real = await setupWithMap(mapOf(['production', 'real'])).release();
+  expect(real.items.find((item) => item.key === 'CLAIM-1')).toMatchObject({
+    provedAgainst: 'real',
+    standInOnly: [],
+  });
+  expect(real.items.filter((item) => item.kind === 'task').every((item) => !('provedAgainst' in item))).toBe(
+    true,
+  );
+});

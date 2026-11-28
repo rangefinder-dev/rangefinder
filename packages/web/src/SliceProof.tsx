@@ -7,6 +7,9 @@ import {
   RUNG_WORDS,
   type Rung,
   type SliceProofResponse,
+  STOOD_AGAINST_WORDS,
+  type StoodAgainst,
+  standInOnlyAdvice,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
@@ -19,6 +22,13 @@ import './release-proof.css';
 
 const day = (at: string): string => at.slice(0, 10);
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What an environment talks to, beside its name at the head of its column. */
+const COLUMN_STOOD: Record<StoodAgainst, string> = {
+  'stand-in': 'a stand-in',
+  real: 'the real system',
+  'not-known': STOOD_AGAINST_WORDS['not-known'],
+};
 
 const STATE_WORDS: Record<ProofCell['state'], string> = {
   passed: 'Passed',
@@ -47,9 +57,10 @@ const RESULT_WORDS: Record<Evidence['result'], string> = {
 };
 
 /** One result in full: what, who or which run, when, with which flag state. All of it text. */
-function resultLine(evidence: Evidence, hash: string): string {
+function resultLine(evidence: Evidence, hash: string, stood?: StoodAgainst): string {
   const what = `${RESULT_WORDS[evidence.result]}${evidence.override ? ', as an override of the failing run' : ''}`;
-  const flag = evidence.flag === 'n/a' ? ', no flag state' : `, flag ${evidence.flag}`;
+  // Stand-in or real, by the environment map: said of every result, only where there is a map.
+  const flag = `${evidence.flag === 'n/a' ? ', no flag state' : `, flag ${evidence.flag}`}${stood ? `, ${STOOD_AGAINST_WORDS[stood]}` : ''}`;
   const extra = [
     evidence.passedAt ? ` (it passed on ${day(evidence.passedAt)})` : '',
     evidence.exampleHash !== hash ? ' (for earlier wording)' : '',
@@ -68,10 +79,12 @@ function Cell({
   cell,
   row,
   onConfirm,
+  stood,
 }: {
   cell: ProofCell;
   row: { exampleId: string; hash: string };
   onConfirm: ((exampleId: string, environment: string) => void) | null;
+  stood?: StoodAgainst | undefined;
 }) {
   return (
     <td className={`proof-cell proof-${cell.state}`}>
@@ -79,7 +92,7 @@ function Cell({
       {/* Every result the cell holds is drawn: a pass never hides a failure behind it. */}
       {cell.results.map((one) => (
         <span key={`${one.kind}:${one.flag}:${one.exampleHash}:${one.at}`} className="proof-by">
-          {resultLine(one, row.hash)}
+          {resultLine(one, row.hash, stood)}
           {/* A person's note is on the page as text: a phone has no hover. */}
           {one.note && <span className="proof-note">“{one.note}”</span>}
         </span>
@@ -685,6 +698,7 @@ function Proof({
                   {proof.environments.map((name) => (
                     <th key={name} scope="col">
                       {name}
+                      {proof.stoodAgainst && ` (${COLUMN_STOOD[proof.stoodAgainst[name] ?? 'not-known']})`}
                     </th>
                   ))}
                 </tr>
@@ -701,6 +715,11 @@ function Proof({
                         key={cell.environment}
                         cell={cell}
                         row={row}
+                        stood={
+                          proof.stoodAgainst
+                            ? (proof.stoodAgainst[cell.environment] ?? 'not-known')
+                            : undefined
+                        }
                         onConfirm={
                           canRecord ? (example, environment) => void confirm(example, environment) : null
                         }
@@ -711,6 +730,9 @@ function Proof({
               </tbody>
             </table>
           </TableRegion>
+          {standInOnlyAdvice(proof.standInOnly ?? []) !== null && (
+            <p className="notice">{standInOnlyAdvice(proof.standInOnly ?? [])}</p>
+          )}
           <p className="muted">
             The letters after each example are the short hash of its wording now. A test may carry them in its
             tag, as in [{proof.grid[0]?.exampleId}@{proof.grid[0]?.hash.slice(0, 6)}], to say which wording it

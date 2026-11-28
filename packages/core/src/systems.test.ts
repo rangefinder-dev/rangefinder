@@ -3,7 +3,9 @@ import {
   EnvironmentMapSchema,
   environmentMapFindings,
   environmentMapPage,
+  provedOnlyAgainstStandIn,
   STOOD_AGAINST_WORDS,
+  standInOnlyAdvice,
   stoodAgainst,
 } from './systems.js';
 
@@ -125,4 +127,28 @@ test('the page says who owns the map, when the file says it was last changed, an
     available: 'not said',
     standInChecked: 'Checked against the real system on 2026-11-01, as the config file says.',
   });
+});
+
+test('an example is proved only against a stand-in when every environment it stands proved in is a stand-in by the map; one proved somewhere the map does not know is not said to be', () => {
+  const cell = (environment: string, state: string) => ({ environment, state, results: [] });
+  const grid = [
+    {
+      exampleId: 'E1',
+      hash: 'a'.repeat(12),
+      cells: [cell('test', 'passed'), cell('pre-production', 'passed')],
+    },
+    {
+      exampleId: 'E2',
+      hash: 'b'.repeat(12),
+      cells: [cell('test', 'overridden'), cell('pre-production', 'failed')],
+    },
+    { exampleId: 'E3', hash: 'c'.repeat(12), cells: [cell('test', 'none'), cell('pre-production', 'none')] },
+    { exampleId: 'E4', hash: 'd'.repeat(12), cells: [cell('test', 'passed'), cell('production', 'passed')] },
+  ] as never;
+  expect(provedOnlyAgainstStandIn(grid, map)).toEqual(['E2']);
+  expect(provedOnlyAgainstStandIn(grid, null)).toEqual([]);
+  expect(standInOnlyAdvice(['E2'])).toBe(
+    'Proved only against a stand-in: E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+  );
+  expect(standInOnlyAdvice([])).toBeNull();
 });

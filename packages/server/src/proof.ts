@@ -28,12 +28,14 @@ import {
   placeFlagAnswers,
   proofGrid,
   provedIn,
+  provedOnlyAgainstStandIn,
   RUNG_WORDS,
   RungSchema,
   rungsFor,
   type Slice,
   type SliceProofResponse,
   type SystemProof,
+  stoodAgainst,
   TESTER_QUESTIONS,
   type TesterAnswers,
   type User,
@@ -346,11 +348,22 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       ];
     },
   );
+  const grid = proofGrid(slice.examples.slice(0, 200), evidence, settings.environments, settings.flagLevel);
+  // Stand-in or real, by the environment map: only where the config file holds one.
+  const map = deps.config.systems?.environmentMap;
   return {
     canWrite: deps.trackerWriter !== null,
     environments: settings.environments,
     proveIn: settings.proveIn,
-    grid: proofGrid(slice.examples.slice(0, 200), evidence, settings.environments, settings.flagLevel),
+    grid,
+    ...(map
+      ? {
+          stoodAgainst: Object.fromEntries(
+            settings.environments.map((name) => [name, stoodAgainst(map, name)] as const),
+          ),
+          standInOnly: provedOnlyAgainstStandIn(grid, map, read.unreadable),
+        }
+      : {}),
     system: (evidence?.system ?? []).slice().sort((a, b) => (a.at < b.at ? 1 : -1)),
     proved: provedIn(slice.examples, evidence, settings.proveIn, settings.flagLevel),
     runs: (evidence?.runs ?? [])

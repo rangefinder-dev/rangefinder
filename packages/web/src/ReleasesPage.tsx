@@ -7,6 +7,8 @@ import {
   type ReleaseGroup,
   type ReleaseItem,
   type ReleasePackResponse,
+  STOOD_AGAINST_WORDS,
+  standInOnlyAdvice,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -31,11 +33,14 @@ type LearnLine = Parameters<typeof ReleaseLearnLine>[0]['learn'];
 
 function Item({
   item,
+  proveIn,
   tester,
   learn,
   health,
 }: {
   item: ReleaseItem;
+  /** The environment a slice is to be proved in. */
+  proveIn: string;
   tester?: TesterAnswers | undefined;
   learn?: LearnLine | undefined;
   health?: ReleaseHealth | undefined;
@@ -79,6 +84,15 @@ function Item({
         <p className="release-item-reason">Dark tasks in this release: {item.darkTasks.join(', ')}.</p>
       )}
       {item.mismatch && <p className="release-item-reason">{item.mismatch}</p>}
+      {/* Stand-in or real, by the environment map: said only where the server says it. Advice. */}
+      {item.provedAgainst !== undefined && (
+        <p className="release-item-reason">
+          Evidence in {proveIn} is {STOOD_AGAINST_WORDS[item.provedAgainst]}.
+        </p>
+      )}
+      {standInOnlyAdvice(item.standInOnly ?? []) !== null && (
+        <p className="release-item-reason">{standInOnlyAdvice(item.standInOnly ?? [])}</p>
+      )}
       {/* The tester's two questions as answered on the slice. Advice: they place nothing. */}
       {item.kind === 'slice' && tester && <ReleaseTesterLines tester={tester} />}
       {/* What the slice is expected to show once it is on, and when somebody will look. */}
@@ -98,12 +112,14 @@ function Item({
 
 function Group({
   group,
+  proveIn,
   items,
   testers,
   learn,
   health,
 }: {
   group: ReleaseGroup;
+  proveIn: string;
   items: ReleaseItem[];
   testers?: Map<string, TesterAnswers> | null | undefined;
   learn?: Map<string, LearnLine> | null | undefined;
@@ -123,6 +139,7 @@ function Group({
             <Item
               key={item.key}
               item={item}
+              proveIn={proveIn}
               tester={testers?.get(item.key)}
               learn={learn?.get(item.key)}
               health={health?.get(item.key)}
@@ -486,6 +503,7 @@ function Pack({
           <Group
             key={group}
             group={group}
+            proveIn={pack.proveIn}
             items={pack.items.filter((item) => item.group === group)}
             testers={testers}
             learn={learn}

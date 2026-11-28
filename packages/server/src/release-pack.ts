@@ -23,6 +23,7 @@ import {
   placeInRelease,
   proofGrid,
   provedIn,
+  provedOnlyAgainstStandIn,
   RELEASE_ROWS,
   type ReleaseBoardRow,
   type ReleaseDecision,
@@ -37,6 +38,7 @@ import {
   releaseDecisionGateCommentLine,
   type Slice,
   type SliceEvidence,
+  stoodAgainst,
   type Task,
   type User,
   VERSION_ID,
@@ -132,6 +134,8 @@ interface ReadSlice {
   audience: string | null;
   /** Null when the proof for the environment that matters could not be read. */
   proved: Proved | null;
+  /** With an environment map: the examples proved only against a stand-in. */
+  standInOnly?: string[];
   decisions: ReleaseDecision[];
   /** The gate answers kept beside them: the comment given with a decision that broke a gate. */
   answers: GateAnswer[];
@@ -501,6 +505,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     if (slice && !slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
   });
   const read = new Map<string, ReadSlice>();
+  // Stand-in or real, by the environment map: advice beside each slice, and no part of the pack.
+  const map = deps.config.systems?.environmentMap;
   // The notes of a slice are read once, however many of its stories carry the release.
   await inBatches([...slicesToRead], READS_AT_ONCE, async ([key, slice]) => {
     const [evidence, reading, decisions, specification, answers] = await Promise.all([
@@ -558,6 +564,20 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       proved: evidence.unreadable.includes(settings.proveIn)
         ? null
         : provedIn(slice.examples, evidence.evidence, settings.proveIn, settings.flagLevel),
+      ...(map
+        ? {
+            standInOnly: provedOnlyAgainstStandIn(
+              proofGrid(
+                slice.examples.slice(0, 200),
+                evidence.evidence,
+                settings.environments,
+                settings.flagLevel,
+              ),
+              map,
+              evidence.unreadable,
+            ),
+          }
+        : {}),
       decisions: decisions.decisions,
       answers: answers?.answers ?? [],
     });
@@ -697,6 +717,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       mismatch:
         isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
       merged,
+      ...(map && isSlice && held
+        ? { provedAgainst: stoodAgainst(map, settings.proveIn), standInOnly: held.standInOnly ?? [] }
+        : {}),
       ...(stories ? { stories } : {}),
     });
   }

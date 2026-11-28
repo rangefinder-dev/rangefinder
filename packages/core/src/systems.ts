@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EnvironmentSchema } from './proof.js';
+import { EnvironmentSchema, type ProofRow } from './proof.js';
 
 /**
  * Systems you do not control: the environment map. Which of the team's environments talks to a
@@ -176,4 +176,36 @@ export function environmentMapPage(
     })),
     findings: environmentMapFindings(map, evidence),
   };
+}
+
+/**
+ * The examples proved only against a stand-in: each stands proved (passed, or overridden) in at
+ * least one environment, and every environment it stands proved in is a stand-in by the map.
+ * An example proved somewhere the map does not name is not said to be: it is not known. Where
+ * the evidence of an environment that is no stand-in could not be read (`unread`), nothing is
+ * said of any example: a pass may be there. With no map, nothing.
+ */
+export function provedOnlyAgainstStandIn(
+  grid: readonly ProofRow[],
+  map: EnvironmentMap | null | undefined,
+  unread: readonly string[] = [],
+): string[] {
+  if (!map) return [];
+  if (unread.some((environment) => stoodAgainst(map, environment) !== 'stand-in')) return [];
+  return grid
+    .filter((row) => {
+      const proving = row.cells.filter((cell) => cell.state === 'passed' || cell.state === 'overridden');
+      return (
+        proving.length > 0 && proving.every((cell) => stoodAgainst(map, cell.environment) === 'stand-in')
+      );
+    })
+    .map((row) => row.exampleId);
+}
+
+/** The line that points it out, on a slice's proof and on a release's page. Advice: no gate reads it. */
+export function standInOnlyAdvice(exampleIds: readonly string[]): string | null {
+  if (exampleIds.length === 0) return null;
+  const shown = exampleIds.slice(0, 10).join(', ');
+  const more = exampleIds.length > 10 ? ` and ${exampleIds.length - 10} more` : '';
+  return `Proved only against a stand-in: ${shown}${more}. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.`;
 }

@@ -294,6 +294,47 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText(/CLAIM-1-E9/)).toBeVisible();
   });
 
+  it('with an environment map, every evidence line says stand-in, real or not known, the column says it too, and an example proved only against a stand-in is pointed out', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        stoodAgainst: { test: 'stand-in', 'pre-production': 'real', production: 'not-known' },
+        standInOnly: ['CLAIM-1-E2'],
+      }),
+    );
+    show();
+    const grid = await screen.findByRole('region', { name: 'Examples against environments' });
+    expect(
+      within(grid)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      'Example',
+      'test (a stand-in)',
+      'pre-production (the real system)',
+      'production (stand-in or real: not known)',
+    ]);
+    const first = within(grid).getByRole('row', { name: /CLAIM-1-E1/ });
+    expect(
+      within(first)
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      'None',
+      'PassedPassed: run 5f3a9c1, 2026-11-07, flag on, against the real system',
+      'PassedPassed: Priya <b>Nair</b>, 2026-11-07, flag on, stand-in or real: not known“A kettle.”',
+    ]);
+    const second = within(grid).getByRole('row', { name: /CLAIM-1-E2/ });
+    expect(within(second).getAllByRole('cell')[0]).toHaveTextContent(
+      'FailedFailed: run 5f3a9c1, 2026-11-07, flag on, against a stand-in',
+    );
+    expect(
+      screen.getByText(
+        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+      ),
+    ).toBeVisible();
+  });
+
   it('shows the ladder with where the flag stands, its history, and what is dark', async () => {
     mockFetch(jsonResponse(200, proof));
     show();
