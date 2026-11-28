@@ -1122,7 +1122,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const window = ChangeWindowSchema.safeParse(c.req.query('window') ?? '24h');
       if (!window.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
       return c.json<ChangesResponse>(
-        await buildChanges(c.get('deps'), chooseTeam(config, c.req.query('team')), window.data),
+        await buildChanges(c.get('deps'), chooseTeam(config, c.req.query('team')), window.data, {
+          // Refresh on the page: the history the tracker holds is forgotten, and read again.
+          fresh: c.req.query('fresh') === '1',
+        }),
       );
     });
   }

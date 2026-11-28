@@ -64,6 +64,13 @@ export const ChangesResponseSchema = z.strictObject({
   window: ChangeWindowSchema,
   since: z.iso.datetime(),
   generatedAt: z.iso.datetime(),
+  /**
+   * When the oldest reading this answer rests on was made. The tracker holds its history of
+   * status changes for a few minutes, so a move to Released may be that much behind.
+   */
+  oldestReadingAt: z.iso.datetime(),
+  /** How many minutes the tracker may hold its history. Null when it holds none: every kind is then read for each answer. */
+  historyHeldMinutes: z.number().int().min(1).max(600).nullable(),
   /** Newest first. */
   lines: z.array(ChangeLineSchema).max(MAX_CHANGE_LINES),
   /** How many older changes there are than are listed. */

@@ -140,6 +140,13 @@ export interface StageHistoryList {
    * defect in `items` then means "not read", never "none raised".
    */
   defectsRead: boolean;
+  /**
+   * When this reading was made, where the tracker holds a reading for a while and this is one it
+   * held. Left out when it was made for this asking.
+   */
+  readAt?: string;
+  /** How long the tracker may hold a reading of the history, in milliseconds. Left out when it holds none. */
+  heldForMs?: number;
 }
 
 /** The longest name a note is read as recorded for: the writer never writes a longer one. */

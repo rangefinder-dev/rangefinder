@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChangesPage } from './ChangesPage';
-import { forgetEverything } from './cache';
+import { forgetEverything, refreshEverything } from './cache';
 import { ModulesContext } from './modules';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
@@ -14,6 +14,8 @@ const changes = (more: Partial<ChangesResponse> = {}): ChangesResponse => ({
   window: '24h',
   since: '2026-11-22T12:00:00.000Z',
   generatedAt: '2026-11-23T12:00:00.000Z',
+  oldestReadingAt: '2026-11-23T12:00:00.000Z',
+  historyHeldMinutes: null,
   lines: [
     {
       at: '2026-11-23T10:05:00.000Z',
@@ -65,6 +67,34 @@ afterEach(() => {
 });
 
 describe('What changed recently', () => {
+  it('says how fresh each kind is and when its oldest reading was made, and Refresh asks the server to read afresh', async () => {
+    const fetchMock = show(() =>
+      jsonResponse(200, changes({ oldestReadingAt: '2026-11-23T11:56:00.000Z', historyHeldMinutes: 5 })),
+    );
+    expect(
+      await screen.findByText(
+        "Oldest reading: 2026-11-23 11:56 UTC. Moves to Released come from the tracker's history of status changes, which is held for up to 5 minutes, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks. Refresh reads all of it again.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/each time this page is opened/)).toBeNull();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/changes?window=24h');
+    refreshEverything();
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain(
+        '/api/changes?window=24h&fresh=1',
+      ),
+    );
+  });
+
+  it('where the tracker holds no history, every kind is said to be read each time', async () => {
+    show(() => jsonResponse(200, changes()));
+    expect(
+      await screen.findByText(
+        'Oldest reading: 2026-11-23 12:00 UTC. Every kind is read each time this page asks. Refresh reads all of it again.',
+      ),
+    ).toBeVisible();
+  });
+
   it('lists each change newest first with when, what, what it is about and a link; text from outside is only ever text', async () => {
     show(() => jsonResponse(200, changes()));
     const list = await screen.findByRole('list', { name: 'Changes, newest first' });

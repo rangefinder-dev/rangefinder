@@ -18,6 +18,9 @@ export function operateOver(
   count: number,
   options: { stage?: Stage; config?: Record<string, unknown>; tracker?: Record<string, unknown> } = {},
 ) {
+  // One clock for the server and the adapters, which a test may move on.
+  const clock = { ms: NOW.getTime() };
+  const now = () => clock.ms;
   const jira = fakeJira(
     {
       features: [],
@@ -46,7 +49,7 @@ export function operateOver(
     ...options.tracker,
   });
   const credentials = { email: 'bot@example.com', token: 'tok' };
-  const tracker = new JiraTracker(jiraConfig, credentials, { fetch: jira.fetch });
+  const tracker = new JiraTracker(jiraConfig, credentials, { fetch: jira.fetch, now });
   const base = loadConfig(DEMO);
   const composed = compose(
     RangefinderConfigSchema.parse({
@@ -62,9 +65,9 @@ export function operateOver(
     trackerWriter: null,
     // Everything Operate reads of Jira goes to the stand-in: the flags and the releases too.
     flags: new RecordedFlags(tracker, null),
-    releases: new JiraReleases(jiraConfig, credentials, { darkLabel: 'dark', fetch: jira.fetch }),
+    releases: new JiraReleases(jiraConfig, credentials, { darkLabel: 'dark', fetch: jira.fetch, now }),
     sourceControl: null,
-    clock: { now: () => NOW },
+    clock: { now: () => new Date(clock.ms) },
   };
   const app = createApp(deps, { logError: () => undefined });
   const get = async (path: string) => {
@@ -72,7 +75,7 @@ export function operateOver(
     expect(res.status, path).toBe(200);
     return res.json();
   };
-  return { jira, get, deps };
+  return { jira, get, deps, clock };
 }
 
 test.each([
@@ -109,3 +112,23 @@ test.each([
     expect(said.notes.some((note) => note.includes('20 were not read'))).toBe(slices > 40);
   },
 );
+
+test('the history is held for up to five minutes: the answer says when its oldest reading was made and how long the history may be held, and asking afresh (Refresh) reads it again', async () => {
+  const { jira, get, clock } = operateOver(2, { stage: 'in-testing' });
+  type Said = { generatedAt: string; oldestReadingAt: string; historyHeldMinutes: number | null };
+  const first = (await get('/api/changes?window=7d')) as Said;
+  expect(first.oldestReadingAt).toBe(first.generatedAt);
+  expect(first.historyHeldMinutes).toBe(5);
+  const changelogs = () => jira.calls.filter((call) => call.path.includes('changelog')).length;
+  const read = changelogs();
+  expect(read).toBeGreaterThan(0);
+  clock.ms += 3 * 60_000;
+  const second = (await get('/api/changes?window=7d')) as Said;
+  // Held: nothing more was asked of Jira's history, and the answer says how old that reading is.
+  expect(changelogs()).toBe(read);
+  expect(second.generatedAt).toBe(new Date(clock.ms).toISOString());
+  expect(second.oldestReadingAt).toBe(first.generatedAt);
+  const fresh = (await get('/api/changes?window=7d&fresh=1')) as Said;
+  expect(changelogs()).toBeGreaterThan(read);
+  expect(fresh.oldestReadingAt).toBe(fresh.generatedAt);
+});

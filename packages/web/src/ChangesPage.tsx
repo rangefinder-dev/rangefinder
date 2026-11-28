@@ -6,9 +6,10 @@ import {
   type ChangeWindow,
   changesMarkdown,
 } from '@rangefinder-dev/core/model';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
+import { useCacheStatus } from './cache';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { useTeam } from './team';
@@ -43,8 +44,16 @@ function Listed({ changes }: { changes: ChangesResponse }) {
       setSaid('It could not be copied: select the text on the page and copy it by hand.');
     }
   };
+  const at = changes.oldestReadingAt;
   return (
     <>
+      <p className="muted">
+        Oldest reading: {at.slice(0, 10)} {at.slice(11, 16)} UTC.{' '}
+        {changes.historyHeldMinutes === null
+          ? 'Every kind is read each time this page asks.'
+          : `Moves to Released come from the tracker's history of status changes, which is held for up to ${changes.historyHeldMinutes} minute${changes.historyHeldMinutes === 1 ? '' : 's'}, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks.`}{' '}
+        Refresh reads all of it again.
+      </p>
       {changes.notes.length > 0 && (
         <ul aria-label="About this reading" className="muted">
           {changes.notes.map((note) => (
@@ -89,15 +98,22 @@ function Listed({ changes }: { changes: ChangesResponse }) {
 function Changes() {
   const { query } = useTeam();
   const [window, setWindow] = useState<ChangeWindow>('24h');
-  const load = useCallback(() => api.getChanges(window, query), [window, query]);
+  // After Refresh the server is asked to read afresh too: it holds its history for some minutes.
+  const { refreshes } = useCacheStatus();
+  // Only the reading a Refresh causes: choosing another window afterwards asks in the usual way.
+  const seen = useRef(refreshes);
+  const load = useCallback(() => {
+    const fresh = refreshes !== seen.current;
+    seen.current = refreshes;
+    return api.getChanges(window, query, fresh);
+  }, [window, query, refreshes]);
   const { state, retry } = useLoad(load);
   return (
     <section>
       <h1>What changed recently</h1>
       <p className="muted">
         When something goes wrong, the first question. Merges to the main line, releases, recorded flag steps
-        and moves to Released, read from the tracker and source control each time this page is opened. It
-        lists changes, never people.
+        and moves to Released, read from the tracker and source control. It lists changes, never people.
       </p>
       <fieldset className="proof-choice">
         <legend>How far back</legend>

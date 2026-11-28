@@ -54,6 +54,8 @@ describe('what changed recently', () => {
       window: '24h',
       since: '2026-11-22T12:00:00.000Z',
       generatedAt: '2026-11-23T12:00:00.000Z',
+      oldestReadingAt: '2026-11-23T12:00:00.000Z',
+      historyHeldMinutes: null,
       lines: [line('2026-11-23T10:00:00.000Z')],
       notShown: 0,
       cannotSee: [...CHANGES_CANNOT_SEE],
@@ -78,6 +80,8 @@ describe('what changed recently', () => {
       window: '3d',
       since: '2026-11-20T12:00:00.000Z',
       generatedAt: '2026-11-23T12:00:00.000Z',
+      oldestReadingAt: '2026-11-23T12:00:00.000Z',
+      historyHeldMinutes: null,
       lines: [
         line('2026-11-23T10:05:00.000Z', { url: 'https://github.example.com/insurer/claims/pull/1' }),
         line('2026-11-22T00:00:00.000Z', {

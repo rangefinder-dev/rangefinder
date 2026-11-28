@@ -47,8 +47,16 @@ export async function buildChanges(
   deps: ChangesDeps,
   team: string | null,
   window: ChangeWindow,
+  options: {
+    /** The person asked for everything again (Refresh): what the tracker holds of earlier readings is dropped first. */
+    fresh?: boolean;
+  } = {},
 ): Promise<ChangesResponse> {
+  if (options.fresh === true) deps.tracker.forget?.();
   const now = deps.clock.now();
+  // The one reading that may be older than this answer: the tracker's history, where it holds one.
+  let oldest = now.getTime();
+  let heldMinutes: number | null = null;
   const since = changeWindowStart(window, now);
   const notes: string[] = [];
   const lines: ChangeLine[] = [];
@@ -88,6 +96,11 @@ export async function buildChanges(
     } else {
       try {
         const history = await deps.tracker.stageHistory(of, { since });
+        const readAt = history.readAt === undefined ? Number.NaN : Date.parse(history.readAt);
+        if (Number.isFinite(readAt)) oldest = Math.min(oldest, readAt);
+        if (history.heldForMs !== undefined && history.heldForMs > 0) {
+          heldMinutes = Math.min(600, Math.max(1, Math.ceil(history.heldForMs / 60_000)));
+        }
         let asked = 0;
         for (const item of history.items) {
           if (item.kind === 'defect' || item.kind === 'task') continue;
@@ -217,6 +230,8 @@ export async function buildChanges(
     window,
     since: since.toISOString(),
     generatedAt: now.toISOString(),
+    oldestReadingAt: new Date(oldest).toISOString(),
+    historyHeldMinutes: heldMinutes,
     lines: ordered.lines,
     notShown: ordered.notShown,
     cannotSee: [...CHANGES_CANNOT_SEE],
