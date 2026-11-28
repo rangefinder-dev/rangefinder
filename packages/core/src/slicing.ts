@@ -399,15 +399,18 @@ export function roughWeeks(input: RoughWeeksInput): RoughWeeks {
 
 /**
  * A feature's rough size in words: its rough count, and the weeks where there are some. Weeks
- * are a range of weeks of work, never a date. Null when there is no rough count.
+ * are a range of weeks of work, never a date, and are only ever said with whose rate they are
+ * at: weeks with no team to name are not said. Null when there is no rough count.
  */
 export function roughSizedWords(feature: {
   rough?: { low: number; high: number } | undefined;
   weeks?: { low: number; high: number } | undefined;
+  /** The team whose weekly rate the weeks were worked out from. */
+  weeksTeam?: string | undefined;
 }): string | null {
   if (!feature.rough) return null;
   const said = roughCountSaid(feature.rough);
-  if (!feature.weeks) return said;
+  if (!feature.weeks || !feature.weeksTeam) return said;
   const { low, high } = feature.weeks;
   const weeks = low === high ? `${low} ${low === 1 ? 'week' : 'weeks'}` : `${low} to ${high} weeks`;
   const n = `${feature.rough.low} ${feature.rough.low === 1 ? 'slice' : 'slices'}`;
@@ -417,7 +420,7 @@ export function roughSizedWords(feature: {
       : low === high
         ? '50% and 85% alike'
         : `50% and 85% for ${n}`;
-  return `${said}, ${weeks} at the recent rate if nothing else were in its way (${shares})`;
+  return `${said}, ${weeks} at the ${feature.weeksTeam} team’s recent rate if it did nothing else (${shares})`;
 }
 
 // --- fund notes on a feature (a note on the feature's own ticket) ---

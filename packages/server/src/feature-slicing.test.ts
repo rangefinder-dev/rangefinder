@@ -19,7 +19,15 @@ const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url)
 const JSON_TYPE = { 'content-type': 'application/json' };
 const NOW = new Date('2026-11-28T09:00:00.000Z');
 
-export function setup(options: { writes?: boolean; reporting?: boolean; realClock?: boolean } = {}) {
+export function setup(
+  options: {
+    writes?: boolean;
+    reporting?: boolean;
+    realClock?: boolean;
+    /** Slices given another owning team than the sample's. */
+    teams?: Record<string, string>;
+  } = {},
+) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
@@ -31,6 +39,31 @@ export function setup(options: { writes?: boolean; reporting?: boolean; realCloc
   // The sample's history is dated from the real day: what Reporting works out goes by it.
   if (options.realClock !== true) deps.clock = { now: () => now };
   if (options.writes === false) deps.trackerWriter = null;
+  if (options.teams) {
+    const teams = options.teams;
+    const inner = deps.tracker;
+    deps.tracker = new Proxy(inner, {
+      get(target, name) {
+        if (name === 'listSlices') {
+          return async (query: Parameters<typeof inner.listSlices>[0]) => {
+            const moved = { ...query };
+            delete (moved as { owningTeam?: string }).owningTeam;
+            const list = await target.listSlices(moved);
+            const slices = list.slices.map((slice) =>
+              teams[slice.key] ? { ...slice, owningTeam: teams[slice.key] as string } : slice,
+            );
+            const team = (query as { owningTeam?: string }).owningTeam;
+            return {
+              ...list,
+              slices: team === undefined ? slices : slices.filter((s) => s.owningTeam === team),
+            };
+          };
+        }
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }
   deps.identity = {
     identify: async ({ headers }): Promise<User | null> => {
       const who = headers['x-test-user'] ?? 'ana';
@@ -164,29 +197,61 @@ test('the roadmap’s Later band: with no rough count a feature stays "not slice
   expect(JSON.stringify(drawn)).not.toContain('Ana');
 });
 
-test('with Reporting on, a feature with a rough count is sized in weeks as a range from the team’s own weekly rate: 50% for the low count, 85% for the high, and never a date', async () => {
+test('on a team’s roadmap, with Reporting on, a rough count is sized in weeks at that team’s own rate, and the words say whose: 50% for the low count, 85% for the high, never a date', async () => {
   const { post, roadmap, later, app } = setup({ reporting: true, realClock: true });
+  const { bare } = await later();
+  await post(`/api/features/${bare}/rough-count`, { low: 4, high: 7 });
+  const weeklyOf = async (team: string) => {
+    const flow = (await (await app.request(`/api/reporting/flow?team=${team}`)).json()) as {
+      flow: { throughput: { released: { weeks: Array<number | null> } } };
+    };
+    return flow.flow.throughput.released.weeks.filter((n): n is number => n !== null);
+  };
+  const seen: Record<string, unknown> = {};
+  for (const team of ['claims', 'sales']) {
+    const drawn = await roadmap(`?team=${team}`);
+    const feature = drawn.later.features.find((one) => one.key === bare);
+    // Exactly what the stated rule gives for that team's own weekly figures.
+    const expected = roughWeeks({ weekly: await weeklyOf(team), low: 4, high: 7 });
+    expect(expected.weeks).not.toBeNull();
+    expect(feature?.weeks).toEqual(expected.weeks);
+    expect(feature?.weeksTeam).toBe(team);
+    seen[team] = feature?.weeks;
+    expect(roadmapMarkdown(drawn)).toContain(` at the ${team} team’s recent rate if it did nothing else (`);
+    // Weeks of work, never a date: nothing in Later carries a day.
+    expect(JSON.stringify(drawn.later)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(drawn.later.notes.join(' ')).toContain('not dates, and not a promise');
+  }
+});
+
+test('on the roadmap of every team a rough count is shown with no weeks, and the band says weeks are shown for one team at a time', async () => {
+  const { post, roadmap, later } = setup({ reporting: true, realClock: true });
   const { bare } = await later();
   await post(`/api/features/${bare}/rough-count`, { low: 4, high: 7 });
   const drawn = await roadmap();
   const feature = drawn.later.features.find((one) => one.key === bare);
-  // Exactly what the stated rule gives for the weekly figures Reporting shows.
-  const flow = (await (await app.request('/api/reporting/flow')).json()) as {
-    flow: { throughput: { released: { weeks: Array<number | null> } } };
-  };
-  const weekly = flow.flow.throughput.released.weeks.filter((n): n is number => n !== null);
-  const expected = roughWeeks({ weekly, low: 4, high: 7 });
-  expect(expected.weeks).not.toBeNull();
-  expect(feature?.weeks).toEqual(expected.weeks);
-  const markdown = roadmapMarkdown(drawn);
-  expect(markdown).toMatch(
-    /\(roughly 4 to 7 slices, \d+ to \d+ weeks at the recent rate if nothing else were in its way \(50% for 4 slices, 85% for 7\)\)/,
+  expect(feature?.rough).toEqual({ low: 4, high: 7 });
+  expect(feature?.weeks).toBeUndefined();
+  expect(feature?.weeksTeam).toBeUndefined();
+  expect(roadmapMarkdown(drawn)).toContain('(roughly 4 to 7 slices)');
+  expect(roadmapMarkdown(drawn)).not.toMatch(/weeks at /);
+  expect(drawn.later.notes).toContain(
+    'A rough count is sized in weeks on one team’s roadmap, at that team’s own rate: choose a team to see weeks. All teams together release more in a week than any one of them.',
   );
-  // Weeks of work, never a date: nothing in Later carries a day.
-  expect(JSON.stringify(drawn.later)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
-  expect(drawn.later.notes.join(' ')).toContain(
-    'The weeks beside a rough count are weeks of work at the rate slices have gone out lately, not dates',
-  );
+});
+
+test('a feature whose slices belong to several teams shows no weeks on any team’s roadmap, and says why', async () => {
+  // The sample's "Cancel a policy" has two proposed slices of sales: one is given to claims.
+  const { post, roadmap, later } = setup({ reporting: true, realClock: true, teams: { 'END-2': 'claims' } });
+  const { sliced } = await later();
+  await post(`/api/features/${sliced}/rough-count`, { low: 3, high: 5 });
+  for (const team of ['sales', 'claims']) {
+    const drawn = await roadmap(`?team=${team}`);
+    const feature = drawn.later.features.find((one) => one.key === sliced);
+    expect(feature, team).toMatchObject({ rough: { low: 3, high: 5 }, noWeeks: 'several-teams' });
+    expect(feature?.weeks).toBeUndefined();
+    expect(roadmapMarkdown(drawn)).toContain('its slices belong to several teams, so no weeks are shown');
+  }
 });
 
 // --- fund notes, the feature's page, and the Learn decision ---

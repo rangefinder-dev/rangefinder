@@ -125,7 +125,7 @@ Each of 2,000 trials plays the coming weeks one at a time. Each week releases as
 - n/a with fewer than 6 whole weeks of history, or when nothing was released in them.
 - It assumes the coming weeks will be like those, and that slices are much of a size. It knows nothing else about them.
 
-**The roadmap's Later band uses the same method for a rough count.** Where a person has written a rough count of slices on a feature ([slicing.md](slicing.md)), the roadmap says how many weeks of work that would be at this rate, as a range and never a date: the week by which half of the trials had released the low count, to the week by which 85 in a hundred had released the high count. Same weekly figures, same seed, same number of trials and same horizon as the forecast above; nothing else is assumed, and nothing of it is per person.
+**The roadmap's Later band uses the same method for a rough count.** Where a person has written a rough count of slices on a feature ([slicing.md](slicing.md)), one team's roadmap says how many weeks of work that would be at that team's rate, as a range and never a date (the roadmap of every team shows the count only): the week by which half of the trials had released the low count, to the week by which 85 in a hundred had released the high count. Same weekly figures, same seed, same number of trials and same horizon as the forecast above; nothing else is assumed, and nothing of it is per person.
 
 ## The report
 

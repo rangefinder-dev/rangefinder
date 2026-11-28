@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { FORECAST_SEED, FORECAST_TRIALS, mulberry32 } from './flow.js';
+import { roadmapFeatureSized } from './roadmap.js';
 import {
   DEFAULT_SLICE_NAME_FORM,
   isSliceNameForm,
@@ -214,15 +215,26 @@ test('with too little history, or nothing released in it, there are no weeks and
   expect(slow.why).toBe('more than 104 weeks away at the recent rate.');
 });
 
-test('a feature in Later says its rough count, and the weeks as a range and never a date', () => {
-  expect(roughSizedWords({ rough: { low: 4, high: 7 }, weeks: { low: 6, high: 14 } })).toBe(
-    'roughly 4 to 7 slices, 6 to 14 weeks at the recent rate if nothing else were in its way (50% for 4 slices, 85% for 7)',
+test('a feature in Later says its rough count, and weeks only with whose rate they are at: a range of weeks of work, never a date', () => {
+  expect(
+    roughSizedWords({ rough: { low: 4, high: 7 }, weeks: { low: 6, high: 14 }, weeksTeam: 'claims' }),
+  ).toBe(
+    'roughly 4 to 7 slices, 6 to 14 weeks at the claims team’s recent rate if it did nothing else (50% for 4 slices, 85% for 7)',
   );
-  expect(roughSizedWords({ rough: { low: 5, high: 5 }, weeks: { low: 5, high: 5 } })).toBe(
-    'roughly 5 slices, 5 weeks at the recent rate if nothing else were in its way (50% and 85% alike)',
+  // Weeks with nobody's rate to name are not said: on the page of every team they would be read as one team's.
+  expect(roughSizedWords({ rough: { low: 4, high: 7 }, weeks: { low: 6, high: 14 } })).toBe(
+    'roughly 4 to 7 slices',
   );
   expect(roughSizedWords({ rough: { low: 4, high: 7 } })).toBe('roughly 4 to 7 slices');
   expect(roughSizedWords({})).toBeNull();
+  expect(
+    roadmapFeatureSized({
+      slices: 2,
+      othersReleased: false,
+      rough: { low: 4, high: 7 },
+      noWeeks: 'several-teams',
+    }),
+  ).toBe('2 slices so far; roughly 4 to 7 slices; its slices belong to several teams, so no weeks are shown');
 });
 
 // --- the name form ---

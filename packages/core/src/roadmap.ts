@@ -75,6 +75,10 @@ export const RoadmapFeatureSchema = z.strictObject({
    * count, and only where Reporting has the history for it.
    */
   weeks: z.strictObject({ low: z.number().int().min(1), high: z.number().int().min(1) }).optional(),
+  /** With `weeks`: the team whose own weekly rate they were worked out from. Weeks are never shown without it. */
+  weeksTeam: z.string().min(1).max(200).optional(),
+  /** Why a roughly sliced feature carries no weeks on a team's roadmap: its slices belong to several teams. */
+  noWeeks: z.enum(['several-teams']).optional(),
 });
 export type RoadmapFeature = z.infer<typeof RoadmapFeatureSchema>;
 
@@ -127,16 +131,24 @@ export type RoadmapBandName = 'now' | 'next' | 'later';
  * rough count is its size.
  */
 export function roadmapFeatureSized(
-  feature: Pick<RoadmapFeature, 'slices' | 'othersReleased' | 'rough' | 'weeks'>,
+  feature: Pick<RoadmapFeature, 'slices' | 'othersReleased' | 'rough' | 'weeks' | 'weeksTeam' | 'noWeeks'>,
 ): string {
   const rough = roughSizedWords(feature);
   if (rough === null) return roadmapSized(feature.slices, feature.othersReleased);
-  return feature.slices === 0 ? rough : `${roadmapSized(feature.slices, feature.othersReleased)}; ${rough}`;
+  const sized =
+    feature.slices === 0 ? rough : `${roadmapSized(feature.slices, feature.othersReleased)}; ${rough}`;
+  return feature.noWeeks === 'several-teams'
+    ? `${sized}; its slices belong to several teams, so no weeks are shown`
+    : sized;
 }
+
+/** Said once under Later on the roadmap of every team, where a feature there has a rough count and Reporting is on. */
+export const ROADMAP_WEEKS_PER_TEAM =
+  'A rough count is sized in weeks on one team’s roadmap, at that team’s own rate: choose a team to see weeks. All teams together release more in a week than any one of them.';
 
 /** Said once under Later when any feature there carries weeks. */
 export const ROADMAP_WEEKS_NOTE =
-  'The weeks beside a rough count are weeks of work at the rate slices have gone out lately, not dates: the low end is when half of the forecast trials had released the low count, the high end when 85 in a hundred had released the high count, if the team did nothing else.';
+  'The weeks beside a rough count are weeks of work at the rate this team’s slices have gone out lately. They are not dates, and not a promise: the low end is when half of the forecast trials had released the low count, the high end when 85 in a hundred had released the high count, if the team did nothing else.';
 
 /** The three bands' plain headings, in the order they are read. */
 export const ROADMAP_HEADINGS: Record<RoadmapBandName, string> = { now: 'Now', next: 'Next', later: 'Later' };

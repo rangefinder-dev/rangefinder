@@ -239,7 +239,7 @@ describe('the Roadmap page', () => {
     expect(screen.queryByText(ROADMAP_NEEDED_BY_NOTE)).not.toBeInTheDocument();
   });
 
-  it('sizes a roughly sliced feature in Later by its rough count, with weeks as a range where there are some, and never a date', async () => {
+  it('sizes a roughly sliced feature in Later by its rough count, with weeks as a range at a named team’s rate where there are some, and never a date', async () => {
     const base = roadmap();
     serve(
       roadmap({
@@ -254,6 +254,7 @@ describe('the Roadmap page', () => {
               ...(base.later.features[1] as RoadmapResponse['later']['features'][number]),
               rough: { low: 4, high: 7 },
               weeks: { low: 6, high: 14 },
+              weeksTeam: 'claims',
             },
           ],
         },
@@ -264,7 +265,7 @@ describe('the Roadmap page', () => {
     const later = within(band('Later')).getAllByRole('listitem');
     expect(later[0]).toHaveTextContent('2 slices so far; roughly 3 slices');
     expect(later[1]).toHaveTextContent(
-      'roughly 4 to 7 slices, 6 to 14 weeks at the recent rate if nothing else were in its way (50% for 4 slices, 85% for 7)',
+      'roughly 4 to 7 slices, 6 to 14 weeks at the claims team’s recent rate if it did nothing else (50% for 4 slices, 85% for 7)',
     );
     expect(later[1]).not.toHaveTextContent('not sliced yet');
   });

@@ -96,14 +96,18 @@ A band says "most important first" only where that is true of it:
 
 A feature is roughly sliced early, which gives a rough count of slices: a number or a range, written by a person on the feature's page and kept on the feature's ticket ([slicing.md](slicing.md)). In Later:
 
-| The feature has                                  | It says                                                                                                                 |
-| :----------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
-| no rough count                                   | "not sliced yet", or "2 slices so far", as before                                                                       |
-| a rough count, with Reporting off                | the count only: "roughly 4 to 7 slices"                                                                                 |
-| a rough count, with Reporting on and history     | "roughly 4 to 7 slices, 6 to 14 weeks at the recent rate if nothing else were in its way (50% for 4 slices, 85% for 7)" |
-| a rough count, with Reporting on and no forecast | the count only, and the band says once why there are no weeks, in Reporting's words                                     |
+| The feature has                                                    | It says                                                                                                                      |
+| :----------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| no rough count                                                     | "not sliced yet", or "2 slices so far", as before                                                                            |
+| a rough count, on the roadmap of every team                        | the count only: "roughly 4 to 7 slices". The band says once that weeks are shown on one team's roadmap                       |
+| a rough count, on one team's roadmap, Reporting off                | the count only                                                                                                               |
+| a rough count, on one team's roadmap, Reporting on and history     | "roughly 4 to 7 slices, 6 to 14 weeks at the claims team's recent rate if it did nothing else (50% for 4 slices, 85% for 7)" |
+| a rough count, on one team's roadmap, Reporting on and no forecast | the count only, and the band says once why there are no weeks, in Reporting's words                                          |
+| a rough count, and slices that belong to several teams             | the count, and "its slices belong to several teams, so no weeks are shown"                                                   |
 
-**Weeks of work, never a date.** The low end is the week by which half of the forecast's trials had released the low count of slices; the high end is the week by which 85 in a hundred had released the high count. It is worked out by the method, the seed, the 2,000 trials and the 104-week horizon of [Reporting's forecast](reporting.md#the-forecast), from the same weekly figures: the slices released in each whole week of the history, for the team the roadmap is drawn for (every team together when none is chosen). It assumes the team does nothing else. Where any feature carries weeks the band says what they are, once. The rule is `roughWeeks` in `packages/core/src/slicing.ts`, and tests hold it: with one slice released every week, 4 to 7 slices is exactly 4 to 7 weeks.
+**Weeks are only shown where they are true as read: on one team's roadmap, at that team's own rate, saying whose rate it is.** Every team together releases more in a week than any one of them, so on the roadmap of every team a size in weeks would read as one team's and be too short: none is shown there. A feature with no slices yet has no team, so each team's roadmap sizes it at that team's rate, and says which.
+
+**Weeks of work, never a date, and not a promise.** The low end is the week by which half of the forecast's trials had released the low count of slices; the high end is the week by which 85 in a hundred had released the high count. It is worked out by the method, the seed, the 2,000 trials and the 104-week horizon of [Reporting's forecast](reporting.md#the-forecast), from the same weekly figures: the slices that team released in each whole week of the history. It assumes the team does nothing else. Where any feature carries weeks the band says what they are, once. The rule is `roughWeeks` in `packages/core/src/slicing.ts`, and tests hold it: with one slice released every week, 4 to 7 slices is exactly 4 to 7 weeks.
 
 **What it costs.** One note read from the ticket of each feature in Later, at most 30 (the band says how many were not read): with Jira two requests a feature, one for its ticket and one listing of its comments. Who wrote a count is on the feature's page and never on the roadmap.
 
@@ -151,7 +155,9 @@ RoadmapFeature = {
   othersReleased: boolean;                                          // other slices of it are out
   firstSlice: { key: string; title: string } | null;                // null: a bare noun
   rough?: { low: number; high: number };                            // the rough count a person wrote on the feature
-  weeks?: { low: number; high: number };                            // weeks of work for it, as a range. Never a date
+  weeks?: { low: number; high: number };                            // one team's roadmap only: weeks of work, as a range. Never a date
+  weeksTeam?: string;                                               // with weeks: whose rate they are at
+  noWeeks?: 'several-teams';                                        // why it has none: its slices belong to several teams
 }
 ```
 

@@ -34,7 +34,12 @@ test('the sample data, to try slicing on (config/demo.reporting.yaml): slice car
 
   const rough = roadmap.later.features.find((feature) => feature.rough !== undefined);
   expect(rough).toMatchObject({ title: 'Pay monthly', slices: 0, rough: { low: 4, high: 6 } });
-  expect(rough?.weeks?.low).toBeGreaterThan(0);
+  // Every team together has no one rate: weeks are on a team's own roadmap, at that team's rate.
+  expect(rough?.weeks).toBeUndefined();
+  const claims = RoadmapResponseSchema.parse(await get('/api/roadmap?team=claims'));
+  const sized = claims.later.features.find((feature) => feature.title === 'Pay monthly');
+  expect(sized?.weeksTeam).toBe('claims');
+  expect(sized?.weeks?.low).toBeGreaterThan(0);
 
   const card = SliceCardResponseSchema.parse(await get(`/api/slices/${late?.key}/card`));
   expect(card.card).toMatchObject({ tier: 'must-have', size: 'medium' });

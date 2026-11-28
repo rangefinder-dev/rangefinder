@@ -1,6 +1,7 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
+  isReleased,
   MAX_FEATURE_NOTES_READ,
   MAX_ROADMAP_ITEMS,
   MAX_ROADMAP_WHY,
@@ -8,6 +9,7 @@ import {
   neededByAgainstLikely,
   ROADMAP_NEEDED_BY_NOTE,
   ROADMAP_WEEKS_NOTE,
+  ROADMAP_WEEKS_PER_TEAM,
   type RoadmapFeature,
   type RoadmapResponse,
   type RoadmapSlice,
@@ -160,17 +162,42 @@ export async function buildRoadmap(
         `Rough counts were read for the first ${MAX_FEATURE_NOTES_READ} features: ${count(rough.notRead, 'more was', 'more were')} not read.`,
       );
     }
-    if (rough.counts.size > 0) {
+    if (rough.counts.size > 0 && team === null) {
+      // Every team together: their combined output is no one team's rate, so weeks would not be
+      // true as read. The count alone is shown, and the band says where weeks are.
+      sized = later.map((feature): RoadmapFeature => {
+        const held = rough.counts.get(feature.key);
+        return held ? { ...feature, rough: held } : feature;
+      });
+      if (options.reporting !== null) laterNotes.push(ROADMAP_WEEKS_PER_TEAM);
+    } else if (rough.counts.size > 0 && team !== null) {
+      // One team's roadmap: weeks at that team's own rate, said as that team's. A feature whose
+      // slices belong to more than this team is nobody's alone: it says so and shows no weeks.
       const weekly = await weeklyReleased(deps, team, options.reporting);
+      const every = everyTeam?.slices ?? flight.slices;
+      const teamsOf = (featureKey: string): Set<string | null> =>
+        new Set(
+          every
+            .filter((slice) => slice.featureKey === featureKey && !isReleased(slice.stage))
+            .map((slice) => slice.owningTeam ?? null),
+        );
       let weeksSaid = false;
       let whyNot: string | null = null;
       sized = later.map((feature): RoadmapFeature => {
         const held = rough.counts.get(feature.key);
         if (!held) return feature;
+        const owners = teamsOf(feature.key);
+        if ([...owners].some((owner) => owner !== team)) {
+          return { ...feature, rough: held, noWeeks: 'several-teams' };
+        }
         const made = weekly === null ? null : roughWeeks({ weekly, low: held.low, high: held.high });
         if (made?.weeks) weeksSaid = true;
         else if (made) whyNot = made.why;
-        return { ...feature, rough: held, ...(made?.weeks ? { weeks: made.weeks } : {}) };
+        return {
+          ...feature,
+          rough: held,
+          ...(made?.weeks ? { weeks: made.weeks, weeksTeam: team.slice(0, 200) } : {}),
+        };
       });
       if (weeksSaid) laterNotes.push(ROADMAP_WEEKS_NOTE);
       if (whyNot !== null) laterNotes.push(`No weeks beside a rough count: ${whyNot}`.slice(0, 400));
