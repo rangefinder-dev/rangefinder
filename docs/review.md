@@ -166,6 +166,7 @@ If no review has been left on the pull request yet, or the pull request has move
 
 Rangefinder holds nothing itself. The findings and the decisions live in the one summary comment Rangefinder owns on the pull request: the decisions are listed there for anyone reading the pull request, and a hidden line in the same comment carries the record the screen reads back. So everyone sees the same state, and restarting or replacing Rangefinder loses nothing.
 
+- The record also holds what the screen shows beside the findings: what was raised and disproved, what was already there before the change, the tests that look changed to pass (up to 20 of each), the rules files the change edits, and whether there was a specification. A review left before these existed reads as it did, with none of them.
 - That record is believed only in a comment written by Rangefinder's own account. The same text pasted into a comment by anyone else is ignored.
 - When the review is run again, a decision is carried over to the same finding if it is still there (same lens, file and title). A decision whose finding has gone is listed under "Decided on an earlier version".
 - Two people deciding at the same moment: the later save wins for the whole record. Reload if someone else is working on the same pull request.

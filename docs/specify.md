@@ -48,6 +48,15 @@ The book: "A requirement with no reason can only be obeyed or fought." Each exam
 
 The other choice would have been to keep such a decision's readable line as it was until the decision itself is touched. A decision is never edited, so that line would have stayed unmarked for good: the claim is made true by saying what differs instead. From the first why to the last the note is version 2. That is so that a Rangefinder from before whys says of such a note what it says of any newer version ("kept by a newer version ... Upgrade this deployment") and leaves it alone; with the version left at 1 it would have met a field it does not know and called the note unreadable. Take the last why away and the note is version 1 again. See "Upgrading" in [moves.md](moves.md).
 
+## The review holds a change against the specification
+
+When a pull request is reviewed ([review.md](review.md), "Against the specification") and can be tied to a slice with a specification, the review is given two things from it:
+
+- **The examples**, which it already had: it says which a changed test checks, and raises one the change appears to break or not to meet.
+- **The out-of-scope lines, each with its why.** The why is given marked as a reason, not a rule, as it is everywhere else. Work that a line says is not part of this slice is raised as advice at low risk, with the line quoted, for a person to say whether it is meant.
+
+Nothing is written to the specification by a review, and a review never reads the open questions, the decision log or the sessions. Where there is no specification the review says so once. Only with `modules.specify` on: with it off no specification is read for a review.
+
 ## Which examples win
 
 **Where a slice has a specification, a reading of that slice carries the specification's examples. Otherwise it carries the ones in the ticket's description, as before.**
