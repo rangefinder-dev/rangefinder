@@ -409,6 +409,16 @@ export const FlagGateAnswerSchema = z.object({
   at: z.iso.datetime(),
   comment: z.string().min(1).max(MAX_GATE_COMMENT),
   gates: z.array(GateIdSchema).max(MAX_BROKEN_GATES),
+  /**
+   * When the comment was given, where that was with an earlier try at this step that was not
+   * recorded: this later step took the answer up. Left out when it was given with this step.
+   */
+  givenAt: z.iso.datetime().optional(),
+  /**
+   * Set when the ticket holds this answer and no step it belongs to: "the step it answers was not
+   * recorded: ...". `at` is then the moment the answer names, not a step's.
+   */
+  unrecorded: z.string().min(1).max(400).optional(),
 });
 export type FlagGateAnswer = z.infer<typeof FlagGateAnswerSchema>;
 

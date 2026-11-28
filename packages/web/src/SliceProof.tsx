@@ -497,8 +497,14 @@ function stepDetail(step: FlagStep, answers: readonly FlagGateAnswer[] = []): st
     );
   // The gate comment given with this step, whole: kept in a note of its own beside the flag's record.
   for (const answer of answers) {
-    if (answer.rung === step.rung && answer.at === step.at) {
-      parts.push(`Gate comment (${answer.gates.join(', ')}): ${answer.comment}`);
+    if (answer.unrecorded === undefined && answer.rung === step.rung && answer.at === step.at) {
+      parts.push(
+        `Gate comment (${answer.gates.join(', ')})${
+          answer.givenAt
+            ? `, given on ${day(answer.givenAt)} with a try at this step that was not recorded`
+            : ''
+        }: ${answer.comment}`,
+      );
     }
   }
   return parts.join(' ');
@@ -575,6 +581,19 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
             </tbody>
           </table>
         </TableRegion>
+      )}
+      {(flag.gateAnswers ?? []).some((answer) => answer.unrecorded !== undefined) && (
+        <ul aria-label="Gate answers with no step recorded">
+          {(flag.gateAnswers ?? [])
+            .filter((answer) => answer.unrecorded !== undefined)
+            .map((answer) => (
+              <li key={`${answer.rung} ${answer.at}`}>
+                <LinkedText
+                  text={`Gate answer (${answer.gates.join(', ')}) for a step to ${RUNG_WORDS[answer.rung]}, given on ${day(answer.at)}: ${answer.unrecorded} The comment: ${answer.comment}`}
+                />
+              </li>
+            ))}
+        </ul>
       )}
       {flag.dropped > 0 && (
         <p className="muted">

@@ -15,6 +15,7 @@ import {
   flagStageMismatch,
   flagState,
   GATE_ANSWER_MARKER,
+  type GateAnswer,
   GateIdSchema,
   MAX_BROKEN_GATES,
   MAX_EVIDENCE_NAME,
@@ -22,7 +23,9 @@ import {
   MAX_FLAG_ADVICE,
   MAX_FLAG_AUDIENCE,
   MAX_FLAG_NOTE,
+  MAX_GATE_ANSWERS,
   MAX_GATE_COMMENT,
+  placeFlagAnswers,
   proofGrid,
   provedIn,
   RUNG_WORDS,
@@ -58,7 +61,7 @@ import {
   readGateAnswers,
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
-import { recordGate } from './gate-log.js';
+import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import { expectationGateBroken } from './gates.js';
 import {
   MAX_TESTER_KEYS,
@@ -284,14 +287,39 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       `There is a note of gate answers ${answered.on ? `on ${brief(answered.on, 60)}` : 'on the ticket'} that Rangefinder could not read (written by a newer version, or damaged): the comments given with flag steps are not shown, and that note is left as it is.`,
     );
   }
+  if ((answered.dropped ?? 0) > 0) notes.push(gateAnswersGone(answered.dropped ?? 0, MAX_GATE_ANSWERS));
   const shownSteps = flag.steps.slice(-40);
-  const gateAnswers: FlagGateAnswer[] = answered.answers.flatMap((answer) =>
-    answer.act.kind === 'flag-step' &&
-    shownSteps.some(
-      (step) => answer.act.kind === 'flag-step' && step.rung === answer.act.rung && step.at === answer.act.at,
-    )
-      ? [{ rung: answer.act.rung, at: answer.act.at, comment: answer.comment, gates: answer.gates }]
-      : [],
+  // Each answer with the step it was given with, or the later step that took it up. One the
+  // ticket holds with no step at all is shown too, and says so: it never reads as a step's.
+  const gateAnswers: FlagGateAnswer[] = placeFlagAnswers(answered.answers, flag.steps).flatMap(
+    ({ answer, step, exact }): FlagGateAnswer[] => {
+      if (answer.act.kind !== 'flag-step') return [];
+      const rung = answer.act.rung;
+      if (step === null) {
+        return [
+          {
+            rung,
+            at: answer.act.at,
+            comment: answer.comment,
+            gates: answer.gates,
+            unrecorded: brief(
+              `the step it answers was not recorded: the ticket holds no step of the flag to ${RUNG_WORDS[rung]} made at that moment (the tracker refused it, or it was never written). The next such step ${answer.by} records takes this answer up, without asking again.`,
+              400,
+            ),
+          },
+        ];
+      }
+      if (!shownSteps.some((one) => one.rung === step.rung && one.at === step.at)) return [];
+      return [
+        {
+          rung,
+          at: step.at,
+          comment: answer.comment,
+          gates: answer.gates,
+          ...(exact || answer.act.at === step.at ? {} : { givenAt: answer.act.at }),
+        },
+      ];
+    },
   );
   return {
     canWrite: deps.trackerWriter !== null,
@@ -675,15 +703,32 @@ export async function recordFlagStep(
   // On for users without an expectation: a gate, asked as a move's is. It asks for a comment and
   // then the step is recorded; it never prevents. One answer carries the gate and the advice.
   const gate = customers ? await expectationGateBroken(deps, slice) : null;
-  const answered =
-    gate === null || (commentCounts(request.comment) && (request.gates ?? []).includes(gate.id));
+  let answered = gate === null || (commentCounts(request.comment) && (request.gates ?? []).includes(gate.id));
+  // A gate answer this person gave for this very step, kept on the ticket when the step itself
+  // was then refused: it is taken up, and the person is not asked again. Read from the listing
+  // already made; a note that cannot be read takes nothing up, so the gate asks.
+  let takenUp: GateAnswer | null = null;
+  if (gate !== null && !answered) {
+    const held = await readGateAnswers(notesReader, slice.key);
+    takenUp =
+      placeFlagAnswers(held.answers, reading.steps).find(
+        ({ answer, step }) =>
+          step === null &&
+          answer.act.kind === 'flag-step' &&
+          answer.act.rung === request.rung &&
+          answer.email.toLowerCase() === actor.email.toLowerCase() &&
+          answer.gates.includes(gate.id) &&
+          commentCounts(answer.comment),
+      )?.answer ?? null;
+    answered = takenUp !== null;
+  }
   if (!answered) {
     throw new ReleaseRequestError('comment_needed', 409, undefined, advice, gate ? [gate] : []);
   }
   if (advice.length > 0 && request.reason === null) {
     throw new ReleaseRequestError('flag_advice', 409, undefined, advice);
   }
-  const comment = gate ? (request.comment ?? '').trim() : '';
+  const comment = gate ? (takenUp?.comment ?? request.comment ?? '').trim() : '';
   // The step's own record says the gate too, and why the person went ahead.
   const pointedOut = gate ? [...advice, gate.reason].slice(0, MAX_FLAG_ADVICE) : advice;
   const why = request.reason ?? (gate ? comment.slice(0, MAX_FLAG_NOTE) : null);
@@ -691,7 +736,7 @@ export async function recordFlagStep(
   // Every word of the gate comment, in a note of its own kind beside the flag's record, naming
   // the step it answers. Kept first: the gate log's line may be cut to fit, and this is the copy
   // that never is. The flag's record is not changed for it.
-  if (gate && comment !== '') {
+  if (gate && comment !== '' && takenUp === null) {
     const writer = deps.trackerWriter;
     if (!writer) throw new ReleaseRequestError('writes_off', 409);
     const kept = await keepGateAnswer(
@@ -716,8 +761,33 @@ export async function recordFlagStep(
         `Gate answers no longer kept on this slice, to make room: the ${kept.letGo} oldest`,
         actor,
       );
+      sayBeside(gateAnswersLetGo(slice.key, kept.letGo, MAX_GATE_ANSWERS));
     }
   }
+  // From here the ticket holds a gate answer for this step. If the step is now refused, the
+  // answer stays (nothing kept is taken back): the person is told it is kept and will be taken
+  // up, and the page shows it as an answer whose step was not recorded.
+  const answerKept = gate !== null && comment !== '';
+  const refuseStep = (error: unknown): never => {
+    if (!answerKept) return refuseUnkept(error);
+    const KEPT =
+      'Your gate comment is kept on the ticket: record the step again and it is taken up, without asking again.';
+    try {
+      refuseUnkept(error);
+    } catch (refused) {
+      if (refused instanceof ReleaseRequestError) {
+        throw new ReleaseRequestError(
+          refused.code,
+          refused.status,
+          `${refused.reason ?? 'The step of the flag was not recorded.'} ${KEPT}`,
+          refused.advice,
+          refused.gates,
+        );
+      }
+      throw refused;
+    }
+    throw error;
+  };
   const recorded = await flags
     .record(
       slice.key,
@@ -733,8 +803,16 @@ export async function recordFlagStep(
       actor,
       at,
     )
-    .catch(refuseUnkept);
+    .catch(refuseStep);
   if (!recorded) throw new ReleaseRequestError('slice_not_found', 404);
+  if (takenUp !== null) {
+    await recordGate(
+      deps,
+      slice.key,
+      `Flag step to ${RUNG_WORDS[request.rung]} recorded, taking up the gate comment given on ${takenUp.at.slice(0, 10)} with a try at this step that was not recorded`,
+      actor,
+    );
+  }
   await recordGate(
     deps,
     slice.key,

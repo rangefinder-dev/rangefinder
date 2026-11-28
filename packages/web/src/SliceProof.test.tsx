@@ -347,6 +347,48 @@ describe('the Proof section of a slice', () => {
     expect(off).not.toHaveTextContent('Gate comment');
   });
 
+  it('a gate answer whose step was not recorded is shown apart and says so; one taken up by a later step says when it was given', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        flag: {
+          ...proof.flag,
+          gateAnswers: [
+            {
+              rung: 'group',
+              at: '2026-11-17T09:30:00.000Z',
+              givenAt: '2026-11-16T08:00:00.000Z',
+              comment: 'Agreed with the product owner.',
+              gates: ['expectation-before-on'],
+            },
+            {
+              rung: 'everyone',
+              at: '2026-11-18T10:00:00.000Z',
+              comment: 'We look on Friday.',
+              gates: ['expectation-before-on'],
+              unrecorded:
+                'the step it answers was not recorded: the ticket holds no step of the flag to on for everyone made at that moment.',
+            },
+          ],
+        },
+      }),
+    );
+    show();
+    await screen.findByRole('list', { name: 'Flag ladder' });
+    const rows = screen.getAllByRole('row');
+    const group = rows.find((row) => row.textContent?.includes('Pilot: 200 policy holders'));
+    expect(group).toHaveTextContent(
+      'Gate comment (expectation-before-on), given on 2026-11-16 with a try at this step that was not recorded: Agreed with the product owner.',
+    );
+    // Never in the history as if it were a step: the table has the steps it had.
+    expect(within(screen.getByRole('region', { name: 'Flag history' })).getAllByRole('row')).toHaveLength(3);
+    const apart = screen.getByRole('list', { name: 'Gate answers with no step recorded' });
+    expect(within(apart).getAllByRole('listitem')).toHaveLength(1);
+    expect(apart).toHaveTextContent(
+      'Gate answer (expectation-before-on) for a step to on for everyone, given on 2026-11-18: the step it answers was not recorded: the ticket holds no step of the flag to on for everyone made at that moment. The comment: We look on Friday.',
+    );
+  });
+
   it('shows nothing that is empty', async () => {
     mockFetch(jsonResponse(200, empty));
     show();

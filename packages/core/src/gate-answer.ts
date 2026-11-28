@@ -71,3 +71,53 @@ export function answersDecision(
     answer.email.toLowerCase() === decision.email.toLowerCase()
   );
 }
+
+/** A gate answer given with a step of the flag, held against the steps the ticket has. */
+export interface PlacedFlagAnswer {
+  answer: GateAnswer;
+  /** The step it stands with: the one it was given with, or a later one that took it up. Null: no such step is recorded. */
+  step: { rung: string; at: string } | null;
+  /** True when `step` is the very step the answer was given with. */
+  exact: boolean;
+}
+
+/**
+ * Each flag-step answer with the step it belongs to. The step it names (same rung, same moment)
+ * where the ticket has it. Where it has not (the answer was kept and then the step was refused),
+ * the first later step onto the same rung by the same person that has no answer of its own takes
+ * it up, once. An answer with neither is one whose step was not recorded. Nothing stored changes.
+ */
+export function placeFlagAnswers(
+  answers: readonly GateAnswer[],
+  steps: ReadonlyArray<{ rung: string; at: string; by: string }>,
+): PlacedFlagAnswer[] {
+  const ofFlag = answers
+    .filter((answer) => answer.act.kind === 'flag-step')
+    .slice()
+    .sort((a, b) => (a.act.at < b.act.at ? -1 : a.act.at > b.act.at ? 1 : 0));
+  const id = (step: { rung: string; at: string }): string => `${step.rung}\u0001${step.at}`;
+  const taken = new Set<string>();
+  const placed = new Map<GateAnswer, PlacedFlagAnswer>();
+  for (const answer of ofFlag) {
+    if (answer.act.kind !== 'flag-step') continue;
+    const act = answer.act;
+    const own = steps.find((step) => step.rung === act.rung && step.at === act.at);
+    if (own) {
+      taken.add(id(own));
+      placed.set(answer, { answer, step: { rung: own.rung, at: own.at }, exact: true });
+    }
+  }
+  const later = steps.slice().sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return ofFlag.map((answer): PlacedFlagAnswer => {
+    const held = placed.get(answer);
+    if (held) return held;
+    if (answer.act.kind !== 'flag-step') return { answer, step: null, exact: false };
+    const act = answer.act;
+    const next = later.find(
+      (step) => step.rung === act.rung && step.at > act.at && step.by === answer.by && !taken.has(id(step)),
+    );
+    if (!next) return { answer, step: null, exact: false };
+    taken.add(id(next));
+    return { answer, step: { rung: next.rung, at: next.at }, exact: false };
+  });
+}

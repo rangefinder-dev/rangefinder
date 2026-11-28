@@ -2,7 +2,12 @@ import { fileURLToPath } from 'node:url';
 import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES } from '@rangefinder-dev/core';
-import { MoveRefusedError, PortUnavailableError, type TrackerMoves } from '@rangefinder-dev/ports';
+import {
+  MoveRefusedError,
+  NoteNotKeptError,
+  PortUnavailableError,
+  type TrackerMoves,
+} from '@rangefinder-dev/ports';
 import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -1452,6 +1457,91 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
     // Read again, it is still there with its step.
     const again = (await w.get('/api/slices/QUOTE-3/proof')).body;
     expect(again.flag.gateAnswers).toHaveLength(1);
+  });
+
+  test('a step Jira refused after its gate answer was kept: the page shows the answer and says its step was not recorded; the next such step by the same person takes it up without asking again', async () => {
+    const w = make(RELEASE_ON);
+    const flags = w.live.deps().flags;
+    if (!flags?.record) throw new Error('the sample records the flag');
+    const real = flags.record.bind(flags);
+    flags.record = async () => {
+      throw new NoteNotKeptError();
+    };
+    const post = async (body: unknown) => {
+      const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Body };
+    };
+    const refused = await post(step(LONG));
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('not_kept');
+    expect(refused.body.reason).toMatch(
+      /Your gate comment is kept on the ticket: record the step again and it is taken up, without asking again\.$/,
+    );
+    // The ticket holds the answer and no such step: the page says so, and never shows it as a step's.
+    const page = (await w.get('/api/slices/QUOTE-3/proof')).body;
+    expect(page.flag.steps.some((one: Body) => one.rung === 'everyone')).toBe(false);
+    expect(page.flag.gateAnswers).toHaveLength(1);
+    const orphan = page.flag.gateAnswers[0];
+    expect(orphan).toMatchObject({ rung: 'everyone', comment: LONG, gates: ['expectation-before-on'] });
+    expect(orphan.unrecorded).toMatch(/^the step it answers was not recorded: .+/);
+    flags.record = real;
+    // The same step again, with no comment: not asked again, recorded, and the answer is shown with it.
+    const again = await post({ ...step(''), comment: undefined, gates: [] });
+    expect(again.status).toBe(200);
+    const last = again.body.flag.steps.at(-1);
+    expect(last.rung).toBe('everyone');
+    expect(again.body.flag.gateAnswers).toEqual([
+      {
+        rung: 'everyone',
+        at: last.at,
+        comment: LONG,
+        gates: ['expectation-before-on'],
+        ...(orphan.at === last.at ? {} : { givenAt: orphan.at }),
+      },
+    ]);
+    // Nothing held was changed: the one answer, as it was given.
+    const kept = await readGateAnswers(w.live.deps().tracker, 'QUOTE-3');
+    expect(kept.answers).toHaveLength(1);
+    expect(kept.answers[0]?.act).toEqual({ kind: 'flag-step', rung: 'everyone', at: orphan.at });
+    expect((await w.log('QUOTE-3')).map((entry) => entry.what).join('\n')).toMatch(
+      /taking up the gate comment given on \d{4}-\d{2}-\d{2}/,
+    );
+    // Once taken up it is spent: a further such step is asked for its own comment.
+    const third = await post({ ...step(''), comment: undefined, gates: [] });
+    expect([third.status, third.body.error]).toEqual([409, 'comment_needed']);
+  });
+
+  test('the thirteenth gate answer lets the oldest go: the response says so, and so does the page from then on', async () => {
+    const w = make(RELEASE_ON);
+    const post = async (comment: string) => {
+      const res = await w.app.request('/api/slices/QUOTE-3/proof/flag', {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(step(comment)),
+      });
+      expect(res.status).toBe(200);
+      return {
+        body: (await res.json()) as Body,
+        notice: decodeURIComponent(res.headers.get('x-rangefinder-notice') ?? ''),
+      };
+    };
+    const GONE = /1 older gate answer is no longer kept on this slice: its note holds the newest 12 at most\./;
+    for (let n = 1; n <= 12; n += 1) {
+      const kept = await post(`Answer number ${n}.`);
+      expect(kept.notice).not.toMatch(/no longer kept/);
+      expect(kept.body.notes.join(' ')).not.toMatch(/gate answer/);
+    }
+    const last = await post('Answer number 13.');
+    expect(last.notice).toMatch(
+      /The oldest gate answer on QUOTE-3 is no longer kept, to make room for this one: its note holds the newest 12 at most\./,
+    );
+    expect(last.body.notes.join(' ')).toMatch(GONE);
+    expect((await w.get('/api/slices/QUOTE-3/proof')).body.notes.join(' ')).toMatch(GONE);
+    expect((await readGateAnswers(w.live.deps().tracker, 'QUOTE-3')).answers).toHaveLength(12);
   });
 
   test('the flag note holds nothing of the comment: whatever the comment says, the note is byte for byte the same', async () => {

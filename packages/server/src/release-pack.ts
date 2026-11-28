@@ -12,6 +12,7 @@ import {
   MAX_BROKEN_GATES,
   MAX_DECISION_REASON,
   MAX_DECISIONS_KEPT,
+  MAX_GATE_ANSWERS,
   MAX_GATE_COMMENT,
   MAX_RELEASE_PACK_SLICES,
   type MergeState,
@@ -60,7 +61,7 @@ import {
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
-import { recordGate, sayBeside } from './gate-log.js';
+import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
   type HealthSignalsList,
@@ -509,6 +510,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       notes.push(
         `${key}: there is a note of gate answers that could not be read, so a comment given with a decision may not be shown.`,
       );
+    }
+    if ((answers?.dropped ?? 0) > 0) {
+      notes.push(`${key}: ${gateAnswersGone(answers?.dropped ?? 0, MAX_GATE_ANSWERS)}`);
     }
     if (specification !== null) health.push(healthSignalsState(key, specification, slice));
     for (const note of evidenceNotes(evidence)) notes.push(`${key}: ${note}`);
@@ -1044,6 +1048,7 @@ export async function recordReleaseDecision(
           `Gate answers no longer kept on this slice, to make room: the ${kept.letGo} oldest`,
           actor,
         );
+        sayBeside(gateAnswersLetGo(key, kept.letGo, MAX_GATE_ANSWERS));
       }
     }
     const done = await keepDecision({ tracker: deps.tracker, writer }, key, decision, actor, {
