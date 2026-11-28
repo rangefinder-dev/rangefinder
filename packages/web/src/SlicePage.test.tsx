@@ -54,6 +54,30 @@ describe('SlicePage', () => {
     expect(within(table).getByText('None')).toBeVisible();
   });
 
+  it('shows the risk tier of each task in the task list, where any task carries one', async () => {
+    const [first, second] = sliceDetail.tasks;
+    mockFetch(
+      jsonResponse(200, {
+        ...sliceDetail,
+        tasks: [{ ...first, risk: 'high' }, second],
+      }),
+    );
+    renderPage();
+    const table = await screen.findByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Risk' })).toBeVisible();
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(within(rows[0] as HTMLElement).getByText('High')).toBeVisible();
+    // A task that carries no tier says so: it is not read as low.
+    expect(within(rows[1] as HTMLElement).getByText('Not said')).toBeVisible();
+  });
+
+  it('has no risk column when no task carries a tier', async () => {
+    mockFetch(jsonResponse(200, sliceDetail));
+    renderPage();
+    const table = await screen.findByRole('table');
+    expect(within(table).queryByRole('columnheader', { name: 'Risk' })).not.toBeInTheDocument();
+  });
+
   it('says what kind of work it is when it is a spike or enabling work, and nothing of that for a slice', async () => {
     mockFetch(jsonResponse(200, { ...sliceDetail, slice: { ...sliceDetail.slice, kind: 'spike' } }));
     const first = renderPage();

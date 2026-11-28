@@ -111,6 +111,38 @@ describe('a spike and enabling work against the ready conditions', () => {
     expect(walk.specify.unspecified).toBe(base);
   });
 
+  test('the gate log of each says the ready conditions were not asked and why, with no comment asked; the walk counts them', async () => {
+    const { move, get } = make();
+    expect((await get('/api/board?team=*')).body.gates.exempt).toBe(0);
+    const spike = await move('CLAIM-15', { toStage: 'ready' });
+    expect([spike.status, spike.body.beside ?? []]).toEqual([200, []]);
+    expect((await move('CLAIM-16', { toStage: 'ready' })).status).toBe(200);
+    const whats = async (key: string) =>
+      ((await get(`/api/slices/${key}/gate-log`)).body.entries as Array<{ what: string }>).map(
+        (entry) => entry.what,
+      );
+    expect(await whats('CLAIM-15')).toEqual([
+      'Ready conditions not asked on the move to Ready: this is a spike, and a spike is not held to them.',
+    ]);
+    expect(await whats('CLAIM-16')).toEqual([
+      'Ready conditions not asked on the move to Ready: this is enabling work, and enabling work is not held to them.',
+    ]);
+    // Not a gate comment: nothing is counted as one, and nobody was asked for words.
+    const gates = (await get('/api/board?team=*')).body.gates;
+    expect(gates.exempt).toBe(2);
+    expect(JSON.stringify(gates.sitting)).not.toMatch(/CLAIM-15|CLAIM-16/);
+    // A slice moved into Ready past the gate gets no such line.
+    await move('CLAIM-20', { toStage: 'ready', comment: 'Agreed with Ana.', gates: ['ready-conditions'] });
+    expect(JSON.stringify(await whats('CLAIM-20'))).not.toMatch(/not asked/);
+  });
+
+  test('with the Specify module off there are no ready conditions to be exempt from: no line, none counted', async () => {
+    const { move, get } = make({ specify: false, limits: { ready: null, 'in-build': null } });
+    expect((await move('CLAIM-15', { toStage: 'ready' })).status).toBe(200);
+    expect((await get('/api/slices/CLAIM-15/gate-log')).body.entries).toEqual([]);
+    expect((await get('/api/board?team=*')).body.gates.exempt).toBe(0);
+  });
+
   test('the page of one says so beside its conditions, so that eight unmet conditions are not read as a failing', async () => {
     const { get } = make();
     const spike = (await get('/api/slices/CLAIM-15/specify')).body;

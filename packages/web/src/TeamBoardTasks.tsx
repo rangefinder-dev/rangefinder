@@ -135,6 +135,8 @@ function TaskCard({ task }: { task: BoardTask }) {
         {task.repo !== null && <span className="board-feature">{task.repo}</span>}
       </div>
       <div className="board-card-title">{task.title}</div>
+      {/* Only a high-risk task is marked, in words: medium and low say nothing, to keep cards quiet. */}
+      {task.risk === 'high' && <div className="board-feature">High risk</div>}
       {blocked && <div className="board-flagged">{blocked}</div>}
       {move.control}
     </li>

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isLinkUrl } from './slice.js';
+import { hasVisibleCharacter } from './visible.js';
 
 /**
  * Shape: between slicing and specifying, a designer and a technical lead work out what a slice
@@ -116,7 +117,8 @@ export const ShapeActSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('none-needed'),
     what: z.enum(SHAPE_LINK_KINDS),
-    why: line(MAX_SHAPE_NONE_NEEDED),
+    /** One line with something in it that can be seen: the rule every reason goes by. */
+    why: line(MAX_SHAPE_NONE_NEEDED).refine(hasVisibleCharacter, 'must say why in words that can be seen'),
   }),
   z.strictObject({ type: z.literal('clear'), what: z.enum(SHAPE_LINK_KINDS) }),
   z.strictObject({

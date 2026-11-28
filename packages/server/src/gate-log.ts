@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import type { Deps } from '@rangefinder-dev/compose';
-import { brief, type GateEntry, readGateComment, type User } from '@rangefinder-dev/core';
+import { brief, type GateEntry, readGateComment, readyNotAskedLine, type User } from '@rangefinder-dev/core';
 import {
   everyNote,
   MAX_NOTE_CHARS,
@@ -359,6 +359,12 @@ export async function readGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string)
   return entries.slice(-MAX_GATE_ENTRIES).reverse();
 }
 
+/** The two fixed lines a move of a spike or enabling work into Ready leaves: read back only as exactly these. */
+const NOT_ASKED_LINES: ReadonlySet<string> = new Set([
+  readyNotAskedLine('spike'),
+  readyNotAskedLine('enabling'),
+]);
+
 /** What is shown for a gate comment whose author the tracker does not name. Never a name from its text. */
 export const AUTHOR_NOT_KNOWN = 'author not known';
 
@@ -382,7 +388,15 @@ export async function readGateComments(
    * with, and of one comment only the first line for each gate: a person's comment answers a
    * gate once, however many lines it holds, and an id that is no gate is nothing to count.
    */
-  options: { oncePerGate?: ReadonlySet<string> } = {},
+  options: {
+    oncePerGate?: ReadonlySet<string>;
+    /**
+     * For the slice's page only: also the line that says the ready conditions were not asked of
+     * a spike or enabling work, when it is exactly one of the two fixed lines. It is no gate
+     * comment, so nothing that counts or answers by gate comments asks for it.
+     */
+    withNotAsked?: boolean;
+  } = {},
 ): Promise<GateEntry[]> {
   const notes = (await deps.tracker.personGateNotes?.(sliceKey)) ?? [];
   const entries: GateEntry[] = [];
@@ -393,6 +407,10 @@ export async function readGateComments(
     const counted = new Set<string>();
     for (const line of note.text.split('\n')) {
       const what = oneLine(line, MAX_WHAT_CHARS);
+      if (options.withNotAsked === true && NOT_ASKED_LINES.has(what)) {
+        entries.push({ at: new Date(made).toISOString(), by: by === '' ? AUTHOR_NOT_KNOWN : by, what });
+        continue;
+      }
       const said = readGateComment(what);
       if (!said || said.followUp) continue;
       if (options.oncePerGate) {
@@ -416,7 +434,10 @@ export async function readGateComments(
  * `readGateComments`.
  */
 export async function readSliceGateLog(deps: Pick<Deps, 'tracker'>, sliceKey: string): Promise<GateEntry[]> {
-  const [log, comments] = await Promise.all([readGateLog(deps, sliceKey), readGateComments(deps, sliceKey)]);
+  const [log, comments] = await Promise.all([
+    readGateLog(deps, sliceKey),
+    readGateComments(deps, sliceKey, { withNotAsked: true }),
+  ]);
   return [...log, ...comments]
     .map((entry, place) => ({ entry, place }))
     .sort((a, b) => (a.entry.at < b.entry.at ? 1 : a.entry.at > b.entry.at ? -1 : a.place - b.place))

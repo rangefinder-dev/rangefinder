@@ -123,7 +123,7 @@ function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[]
     '- not_simplest: is there a plainly simpler approach that satisfies the same examples?',
     '- reuse_available: does the plan write something the guidance says already exists, or add a dependency where one is already used?',
     '- unrequested: does any task or addition go beyond what the examples ask for?',
-    '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches"?',
+    '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches", change stored data without saying so in "storedData", or give a risk tier ("low", "medium", "high") lower than what it changes calls for?',
     '- other: anything else a careful engineer would challenge before building.',
     'Say nothing about things that are fine. If there is nothing to challenge, return an empty list of findings.',
     // Described in words, not as JSON, so that this description can never be mistaken for an answer.

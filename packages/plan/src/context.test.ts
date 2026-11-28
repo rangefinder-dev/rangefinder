@@ -158,12 +158,32 @@ const packOf = (whys?: Parameters<typeof buildContextPack>[0]['whys']) =>
 test('with no whys the pack is byte for byte what it was before whys existed', async () => {
   const { createHash } = await import('node:crypto');
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-  // The hash of this pack as the version before whys built it.
+  // The hash of this pack as the version before whys built it. Risk tiers have since added five
+  // lines to "What makes a good plan" and six fields to the template's task, and nothing else:
+  // with exactly those taken out again, the pack is still that pack, byte for byte.
   const BEFORE = 'f1d40efda7e3aa0a2b775c909a0705df092e4ba0d1d1ea1746739a0fe343f0f8';
-  expect(sha(packOf())).toBe(BEFORE);
+  const TIER_LINES = [
+    '- Each task has a risk tier, ',
+    '- A task that changes stored data, touches authentication, ',
+    '- Each task says whether it changes stored data ',
+    '- Each task lists the files or directories it expects to change, ',
+    '- Each task says how it is verified, ',
+  ];
+  const TIER_FIELDS = ['risk', 'riskReason', 'storedData', 'files', 'verify', 'manualDeployStep'];
+  const withoutTiers = (pack: string): string => {
+    const lines = pack.split('\n');
+    const kept = lines.filter((line) => !TIER_LINES.some((start) => line.startsWith(start)));
+    expect(lines.length - kept.length).toBe(TIER_LINES.length);
+    return kept.join('\n').replace(/```json\n([\s\S]*?)\n```\n$/, (_all, json: string) => {
+      const template = JSON.parse(json) as { tasks: Array<Record<string, unknown>> };
+      for (const task of template.tasks) for (const field of TIER_FIELDS) delete task[field];
+      return `\`\`\`json\n${JSON.stringify(template, null, 2)}\n\`\`\`\n`;
+    });
+  };
+  expect(sha(withoutTiers(packOf()))).toBe(BEFORE);
   // A specification none of whose lines says why adds nothing either, out-of-scope lines included.
-  expect(sha(packOf({ examples: {}, outOfScope: [{ text: 'Refunds' }] }))).toBe(BEFORE);
-  expect(sha(packOf(null))).toBe(BEFORE);
+  expect(packOf({ examples: {}, outOfScope: [{ text: 'Refunds' }] })).toBe(packOf());
+  expect(packOf(null)).toBe(packOf());
 });
 
 test('a why is carried beside its example and its out-of-scope line, marked as the reason and not a requirement', () => {
@@ -211,4 +231,55 @@ test('only example whys: out-of-scope lines are not listed when none of them say
   );
   expect(pack).not.toContain('Out of scope for this slice');
   expect(pack).not.toContain('Refunds');
+});
+
+test('the pack asks for three risk tiers with a reason, stored data with its way back, files, how it is verified and any manual deployment step', () => {
+  const pack = buildContextPack({ slice, feature: null, guidance: [], marker: 'M4RK3R' });
+  expect(pack).toContain(
+    '- Each task has a risk tier, "low", "medium" or "high", and a one-line reason. The tier decides how much human attention the change gets: low is checked by the automated review with a person sampling; medium has a person read the important information; high has a named person who knows that code review it, chosen before the work starts.',
+  );
+  expect(pack).toContain(
+    '- A task that changes stored data, touches authentication, payments or permissions, or deletes data is not low.',
+  );
+  expect(pack).toContain(
+    '- Each task says whether it changes stored data (a schema, a migration, a backfill, a deletion), what changes, and how that is rolled back.',
+  );
+  expect(pack).toContain('- Each task lists the files or directories it expects to change');
+  expect(pack).toContain('how it is verified');
+  expect(pack).toContain('step somebody has to make by hand');
+  // The template shows the shape, and is itself a plan the check finds nothing wrong with on these counts.
+  const template = PlanSchema.parse(planTemplate(slice));
+  expect(template.tasks[0]).toMatchObject({
+    risk: 'medium',
+    storedData: { changes: false },
+    files: ['path/in/the/repo'],
+  });
+  expect(template.tasks[0]?.riskReason).toMatch(/one line/i);
+  expect(Object.keys(template.tasks[0] ?? {})).toEqual(
+    expect.arrayContaining(['risk', 'riskReason', 'storedData', 'files', 'verify', 'manualDeployStep']),
+  );
+});
+
+test('both ways of drafting are given the same words about risk: the pack for a harness and the pack for the server tools', () => {
+  const asked = /Each task has a risk tier, "low", "medium" or "high", and a one-line reason\./;
+  const harness = buildContextPack({
+    slice,
+    feature: null,
+    guidance: [],
+    marker: 'M4RK3R',
+    tasks: [],
+    repos: [{ name: 'insurer/claims-service', dir: '/srv/claims-service' }],
+  });
+  const server = buildContextPack({
+    slice,
+    feature: null,
+    guidance: [],
+    marker: 'M4RK3R',
+    tasks: [],
+    repoTools: ['insurer/claims-service'],
+  });
+  expect(harness).toMatch(asked);
+  expect(server).toMatch(asked);
+  expect(harness).toContain('"risk": "medium"');
+  expect(server).toContain('"risk": "medium"');
 });

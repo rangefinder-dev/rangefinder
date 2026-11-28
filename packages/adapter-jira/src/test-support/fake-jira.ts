@@ -340,7 +340,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         issuetype: { name: 'Sub-task' },
         status: { name: STAGE_TO_STATUS[t.stage] },
         parent: { key: t.sliceKey, fields: { issuetype: { name: 'Story' } } },
-        labels: t.repo ? ['backend', `repo:${t.repo}`] : [],
+        labels: [...(t.repo ? ['backend', `repo:${t.repo}`] : []), ...(t.risk ? [`risk-${t.risk}`] : [])],
         updated: jiraTime('2026-11-20T00:00:00.000Z'),
         ...blockerFields(t.blockers),
       },

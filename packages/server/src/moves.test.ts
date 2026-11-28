@@ -2586,22 +2586,38 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
     expect(h.all().length).toBe(from + 1);
   });
 
-  test('a task remembered as no slice that has since become a story is asked for the comment once the 30 seconds are over', async () => {
+  test('"not a slice" is never remembered: a task made a story a moment later is asked for the comment at once', async () => {
     const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
     const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
     await used(h);
-    // Read once, found to be a task, moved with nothing asked: and that is remembered.
+    // Read once, found to be a task, moved with nothing asked.
+    let from = h.all().length;
     const first = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-build' });
     expect(first.status).toBe(200);
-    // Somebody makes the task a story of its own, in Jira.
+    expect(itemReads(h, from, 'CLAIM-12')).toBe(1);
+    // Somebody makes the task a story of its own, in Jira. No time passes.
     const task = h.jira.issue('CLAIM-12');
     if (task) {
       task.fields.issuetype = { name: 'Story' };
       task.fields.parent = undefined;
     }
-    h.now.at += 31_000;
+    from = h.all().length;
     const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    // Its one small read was made again, and nothing more.
+    expect(itemReads(h, from, 'CLAIM-12')).toBe(1);
+    expect(h.all().length).toBe(from + 1);
+  });
+
+  test('an item that is not a slice gets its one small read each time, and only that', async () => {
+    const both = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': 1 } } };
+    const h = harness({ ...both, tracker: jira({ enabled: true, perMinute: 4 }) });
+    await used(h);
+    for (const stage of ['in-build', 'in-testing', 'in-build']) {
+      const from = h.all().length;
+      await h.as(ADA).send('POST', '/api/issues/CLAIM-12/move', { toStage: stage });
+      expect(itemReads(h, from, 'CLAIM-12')).toBe(1);
+    }
   });
 
   test('a change of type seen in a reading made for gates replaces what was remembered at once', async () => {
@@ -2619,10 +2635,12 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
     for (let i = 0; i < 18; i += 1) {
       await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' });
     }
-    // Past the bound now, inside the 30 seconds of that reading: what it saw is used, and nothing is read.
+    // Past the bound now, inside the 30 seconds of the first reading: "is a slice" is no longer
+    // held (the newer reading took it away), and "not a slice" is never held, so the item gets
+    // its one small read, is found to be no slice, and is not asked.
     const before = h.all().length;
     const after = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-build' });
     expect(JSON.stringify(after.body)).not.toMatch(/could not be checked|comment_needed/);
-    expect(itemReads(h, before, 'CLAIM-3')).toBe(0);
+    expect(itemReads(h, before, 'CLAIM-3')).toBe(1);
   });
 });

@@ -55,6 +55,11 @@ export interface TrackerSeed {
    * says them for a real tracker. Absent, the tracker has no platforms.
    */
   platforms?: Record<string, { prefixes: string[]; repos: string[] }>;
+  /**
+   * The tasks that were created from a plan before the tracker started: for each, the plan's
+   * task id it was created for. Approving that plan again then finds them and creates nothing.
+   */
+  taskRefs?: Array<{ sliceKey: string; ref: string; key: string }>;
 }
 
 /**
@@ -76,10 +81,17 @@ export const SAMPLE_TODAY = Date.parse('2026-11-23T00:00:00.000Z');
  */
 export function sampleData(
   today?: Date,
-  options: { groupedSlice?: boolean; groupedNotes?: boolean | 'retitled'; release?: boolean } = {},
+  options: {
+    groupedSlice?: boolean;
+    groupedNotes?: boolean | 'retitled';
+    release?: boolean;
+    /** The kept and approved plan of CLAIM-1, with its three tiers: where the plan module is on. */
+    plan?: boolean;
+  } = {},
 ): TrackerSeed {
   const seed = writtenSample();
   seed.history = sampleHistory(SAMPLE_TODAY);
+  if (options.plan === true) addSamplePlan(seed);
   if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
   // After the times are known: what is recorded in a note carries its own times.
@@ -635,6 +647,7 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
     );
 
   seed.notes = [
+    ...(seed.notes ?? []),
     ...proofNotes(claimProof, 'Priya Nair'),
     ...proofNotes(discountProof, 'Priya Nair'),
     ...proofNotes(savedProof, 'Priya Nair'),
@@ -679,6 +692,115 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
       }),
     ]),
   ];
+}
+
+/** The tier each task of the sample slice CLAIM-1 was created with: one high, one medium, two low. */
+const SAMPLE_TASK_TIERS = {
+  'CLAIM-11': 'high',
+  'CLAIM-12': 'medium',
+  'CLAIM-13': 'low',
+  'CLAIM-14': 'low',
+} as const;
+
+/** Who was named to review the sample plan's high and medium tasks, as its approval keeps them. */
+export const SAMPLE_REVIEWERS = { T1: 'Tom Okafor (tom-okafor)', T2: 'Priya Nair (priya-nair)' } as const;
+
+/**
+ * The plan of the sample slice CLAIM-1, kept and approved, as the notes Rangefinder would have
+ * left: all three risk tiers, a task that changes stored data with its way back, and a
+ * high-tier task with a named reviewer. Its four tasks are the slice's four tasks, each of which
+ * carries its tier.
+ */
+function addSamplePlan(seed: TrackerSeed): void {
+  const slice = seed.slices.find((s) => s.key === 'CLAIM-1');
+  if (!slice || slice.examples.length === 0) return;
+  const ids = slice.examples.map((example) => example.id);
+  const task = (id: string, title: string, repo: string, more: Record<string, unknown>) => ({
+    id,
+    title,
+    repo,
+    examples: ids,
+    mergesDark: true,
+    ...more,
+  });
+  const plan = PlanSchema.parse({
+    version: 1,
+    sliceKey: 'CLAIM-1',
+    approach:
+      'A claims table, one endpoint that records a claim and queues it, and the claim form on each app. Everything merges dark behind one flag.',
+    examples: slice.examples.map((example) => ({ id: example.id, hash: example.hash })),
+    tasks: [
+      task('T1', 'Data change: claims table', 'insurer/claims-service', {
+        changes: 'Adds the claims table. Nothing reads or writes it yet.',
+        touches: ['data'],
+        risk: 'high',
+        riskReason: 'A new table in the claims database: a mistake here is in every later task.',
+        storedData: {
+          changes: true,
+          what: 'A new claims table.',
+          rollback: 'Drop the table: nothing reads or writes it until the endpoint is released.',
+        },
+        files: ['migrations'],
+        verify: 'The migration runs forward and back on a copy of production.',
+        manualDeployStep: 'Run the migration before the service is deployed.',
+      }),
+      task('T2', 'Backend change: submit claim endpoint', 'insurer/claims-service', {
+        changes: 'POST /claims records a claim and puts it on the claims team queue.',
+        touches: ['contract'],
+        risk: 'medium',
+        riskReason: 'A new endpoint both apps will call.',
+        storedData: { changes: false },
+        files: ['src/claims/submit.ts', 'src/routes.ts'],
+        verify: 'The contract test, and both examples run against staging.',
+      }),
+      task('T3', 'iOS change: claim form and photo', 'insurer/ios-app', {
+        changes: 'The claim form, with a photo of the receipt.',
+        touches: ['ui'],
+        risk: 'low',
+        riskReason: 'A screen behind the flag, using the photo picker the app already has.',
+        storedData: { changes: false },
+        verify: 'The form tests, and a tester on a device.',
+      }),
+      task('T4', 'Android change: claim form and photo', 'insurer/android-app', {
+        changes: 'The claim form, with a photo of the receipt.',
+        touches: ['ui'],
+        risk: 'low',
+        riskReason: 'A screen behind the flag, using the photo picker the app already has.',
+        storedData: { changes: false },
+        verify: 'The form tests, and a tester on a device.',
+      }),
+    ],
+    flag: { name: 'claims.submit', description: 'Hides the claim form until the slice is released.' },
+  });
+  const hash = planHash(plan);
+  const created = { T1: 'CLAIM-11', T2: 'CLAIM-12', T3: 'CLAIM-13', T4: 'CLAIM-14' } as const;
+  const by = 'Recorded by Rangefinder on behalf of Ana Lima.';
+  seed.notes = [
+    ...(seed.notes ?? []),
+    { sliceKey: 'CLAIM-1', marker: 'plan', text: JSON.stringify(plan), attribution: by },
+    {
+      sliceKey: 'CLAIM-1',
+      marker: 'plan-approval',
+      text: [
+        `Plan ${hash} approved by Ana Lima on 2026-11-12.`,
+        'If the plan changes, this approval no longer covers it.',
+        '',
+        'Tasks:',
+        ...Object.entries(created).map(([ref, key]) => `  ${key} (${ref})`),
+        'Reviewers:',
+        `  T1 (high): ${SAMPLE_REVIEWERS.T1}`,
+        `  T2 (medium): ${SAMPLE_REVIEWERS.T2}`,
+      ].join('\n'),
+      attribution: by,
+    },
+  ];
+  seed.taskRefs = Object.entries(created).map(([ref, key]) => ({ sliceKey: 'CLAIM-1', ref, key }));
+  // The four tasks carry the tier they were created with from this plan, and only with it: with
+  // no plan to show, no task says it is high risk with nobody recorded to review it.
+  for (const [key, risk] of Object.entries(SAMPLE_TASK_TIERS)) {
+    const made = seed.tasks.find((held) => held.key === key);
+    if (made) made.risk = risk;
+  }
 }
 
 function writtenSample(): TrackerSeed {

@@ -27,6 +27,23 @@ const make = () => {
   return { tracker, writer: new InMemoryTrackerWriter(tracker) };
 };
 
+test('a new task keeps the risk tier it was created with, and a task created with none has none', async () => {
+  const { tracker, writer } = make();
+  await writer.createTasks(
+    'CLAIM-1',
+    [
+      { ref: 'T1', title: 'One', description: '', repo: null, risk: 'high' },
+      { ref: 'T2', title: 'Two', description: '', repo: null, risk: 'low' },
+      { ref: 'T3', title: 'Three', description: '', repo: null },
+    ],
+    ACTOR,
+  );
+  const { tasks } = await tracker.listTasks('CLAIM-1');
+  const risk = (key: string) => tasks.find((t) => t.key === key)?.risk;
+  expect([risk('CLAIM-21'), risk('CLAIM-22'), risk('CLAIM-23')]).toEqual(['high', 'low', undefined]);
+  expect('risk' in (tasks.find((t) => t.key === 'CLAIM-23') ?? {})).toBe(false);
+});
+
 test("new tasks start in the backlog, with keys after the highest in the slice's project", async () => {
   const { tracker, writer } = make();
   const result = await writer.createTasks(

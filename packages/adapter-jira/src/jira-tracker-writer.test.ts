@@ -229,6 +229,23 @@ describe('what it may ask of Jira', () => {
     expect(fields.labels).toEqual(['rf-task-T1', 'code=insurer/ios-app']);
   });
 
+  test('a task with a risk tier carries it as a label, and a task with none carries no such label', async () => {
+    const { jira, writer } = make();
+    await writer.createTasks(
+      SLICE,
+      [task('T1', { risk: 'high' }), task('T2', { risk: 'medium' }), task('T3')],
+      ACTOR,
+    );
+    const labels = jira.calls
+      .filter((call) => call.method === 'POST' && call.path === '/rest/api/3/issue')
+      .map((call) => call.body.fields.labels as string[]);
+    expect(labels.map((held) => held.filter((label) => label.startsWith('risk-')))).toEqual([
+      ['risk-high'],
+      ['risk-medium'],
+      [],
+    ]);
+  });
+
   test('a task with nothing to describe still says who it was created for, and nothing more', async () => {
     const { jira, writer } = make();
     await writer.createTasks(SLICE, [task('T1', { description: ' \n ' })], ACTOR);

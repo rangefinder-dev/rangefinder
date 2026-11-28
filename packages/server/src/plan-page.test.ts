@@ -39,6 +39,12 @@ const plan = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/**
+ * The plan here is one written before tiers, and its T1 touches a contract: it reads as high
+ * risk, so an approval names its reviewer (see plan-risk.test.ts for what happens without).
+ */
+const REVIEWED = { reviewers: { T1: 'Ana Lima' } };
+
 function setup(options: { plan?: boolean; writes?: boolean } = {}) {
   const base = loadConfig(DEMO);
   const deps: Deps = compose({ ...base, modules: { ...base.modules, plan: options.plan ?? true } });
@@ -82,7 +88,13 @@ test('a submitted plan is kept on the slice and read back with its check, by any
   expect(kept.plan?.plan.approach).toBe('One endpoint and one screen.');
   expect(kept.plan?.submittedBy).toBe('Demo User');
   expect(kept.plan?.hash).toMatch(/^[0-9a-f]{64}$/);
-  expect(kept.plan?.routes.find((r) => r.taskId === 'T1')?.review).toBe('second-reviewer');
+  // The plan here is one written before tiers: its tier is read from what it touches, and says so.
+  expect(kept.plan?.routes.find((r) => r.taskId === 'T1')).toMatchObject({
+    risk: 'high',
+    review: 'named-reviewer',
+    mapped: true,
+    reason: null,
+  });
   expect(kept.plan?.approval).toBeNull();
   // Read back through a fresh app over the same tracker: nothing was held in memory.
   const again = await page(await createApp(deps, quiet).request(BASE));
@@ -117,19 +129,19 @@ test('approving creates the tasks, records who approved which version, and is sa
   const hash = kept.plan?.hash ?? '';
   expect(hash).toBe(planHash(kept.plan?.plan as never));
 
-  const approved = await page(await post(`${BASE}/approve`, { hash }));
+  const approved = await page(await post(`${BASE}/approve`, { hash, ...REVIEWED }));
   expect(approved.plan?.approval).toEqual({ hash, by: 'Demo User', current: true });
   expect(await tasks()).toHaveLength(before + 2);
   expect((await tasks()).some((t) => t.title === 'Claim status endpoint')).toBe(true);
 
-  await post(`${BASE}/approve`, { hash });
+  await post(`${BASE}/approve`, { hash, ...REVIEWED });
   expect(await tasks()).toHaveLength(before + 2);
 });
 
 test('an approval is for one version: replace the plan and it no longer covers it', async () => {
   const { post, page, get } = setup();
   const kept = await page(await post(BASE, { text: JSON.stringify(plan()) }));
-  await post(`${BASE}/approve`, { hash: kept.plan?.hash });
+  await post(`${BASE}/approve`, { hash: kept.plan?.hash, ...REVIEWED });
   await post(BASE, { text: JSON.stringify(plan({ approach: 'A different approach.' })) });
   const now = await page(await get());
   expect(now.plan?.approval?.current).toBe(false);
@@ -146,7 +158,7 @@ test('approval is refused for a version other than the one kept, and for a plan 
 
   const stale = plan({ examples: examples.map((e) => ({ id: e.id, hash: 'f'.repeat(12) })) });
   const kept = await page(await post(BASE, { text: JSON.stringify(stale) }));
-  const refused = await post(`${BASE}/approve`, { hash: kept.plan?.hash });
+  const refused = await post(`${BASE}/approve`, { hash: kept.plan?.hash, ...REVIEWED });
   expect(refused.status).toBe(409);
   expect((await refused.json()).error).toBe('plan_not_for_slice');
   expect(await tasks()).toHaveLength(before);
@@ -187,7 +199,7 @@ test('a plan with characters the tracker would tidy away is kept whole, and its 
   const approach = 'One endpoint. Then one screen\u0085 and\u007f a flag. Done.';
   const kept = await page(await post(BASE, { text: JSON.stringify(plan({ approach })) }));
   expect(kept.plan?.plan.approach).toBe(approach);
-  const approved = await page(await post(`${BASE}/approve`, { hash: kept.plan?.hash }));
+  const approved = await page(await post(`${BASE}/approve`, { hash: kept.plan?.hash, ...REVIEWED }));
   expect(approved.plan?.approval?.current).toBe(true);
 });
 
@@ -235,7 +247,7 @@ test('tasks created but the approval not recorded is said, not passed over', asy
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash });
+  const res = await post(`${BASE}/approve`, { hash: kept.plan?.hash, ...REVIEWED });
   expect(res.status).toBe(502);
   expect(await res.json()).toMatchObject({ error: 'approval_not_recorded' });
   expect((await tasks()).length).toBe(before + 2);
@@ -244,12 +256,12 @@ test('tasks created but the approval not recorded is said, not passed over', asy
 test('approving a replaced plan whose task ids repeat says that nothing new was created', async () => {
   const { post, page, tasks } = setup();
   const first = await page(await post(BASE, { text: JSON.stringify(plan()) }));
-  const done = await page(await post(`${BASE}/approve`, { hash: first.plan?.hash }));
+  const done = await page(await post(`${BASE}/approve`, { hash: first.plan?.hash, ...REVIEWED }));
   expect(done.notices.join(' ')).toMatch(/Created 2 tasks/);
   const count = (await tasks()).length;
 
   const second = await page(await post(BASE, { text: JSON.stringify(plan({ approach: 'Another way.' })) }));
-  const again = await page(await post(`${BASE}/approve`, { hash: second.plan?.hash }));
+  const again = await page(await post(`${BASE}/approve`, { hash: second.plan?.hash, ...REVIEWED }));
   expect(again.plan?.approval?.current).toBe(true);
   expect(again.notices.join(' ')).toMatch(/No task was created.*Already there.*left as they are/);
   expect((await tasks()).length).toBe(count);

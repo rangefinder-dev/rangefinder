@@ -318,6 +318,8 @@ function makeBareTracker(
         groupedSlice: tracker.groupedSlice === true,
         groupedNotes: tracker.groupedNotes ?? false,
         release: release !== null,
+        // The sample plan, kept and approved, only where the plan module is on.
+        plan: config.modules.plan === true,
       });
       if (config.modules.specify === true) {
         seed.notes = [

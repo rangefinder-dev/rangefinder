@@ -34,6 +34,8 @@ const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => 
         examples: [e1.id],
         mergesDark: true,
         touches: [],
+        risk: 'medium',
+        riskReason: 'A new endpoint.',
       },
       {
         id: 'T2',
@@ -43,6 +45,8 @@ const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => 
         examples: [e1.id, e2.id],
         mergesDark: true,
         touches: [],
+        risk: 'low',
+        riskReason: 'A form.',
       },
     ],
     flag: { name: 'claims.submit', description: 'd' },
@@ -63,8 +67,15 @@ test('a plan that covers every example, adds nothing extra and names a flag has 
   const result = checkPlanRules(slice, plan());
   expect(result.findings).toEqual([]);
   expect(result.routes).toEqual([
-    { taskId: 'T1', risk: 'low', reasons: [], review: 'driver' },
-    { taskId: 'T2', risk: 'low', reasons: [], review: 'driver' },
+    {
+      taskId: 'T1',
+      risk: 'medium',
+      reasons: [],
+      review: 'person-reads',
+      reason: 'A new endpoint.',
+      mapped: false,
+    },
+    { taskId: 'T2', risk: 'low', reasons: [], review: 'automated-sampled', reason: 'A form.', mapped: false },
   ]);
 });
 
@@ -97,6 +108,8 @@ test('a task that serves no example may be something nobody asked for', () => {
         examples: [],
         mergesDark: true,
         touches: [],
+        risk: 'medium',
+        riskReason: 'A new screen.',
       } as never);
     }),
   );
@@ -264,7 +277,7 @@ test('a slice with no examples cannot be planned against', () => {
   });
 });
 
-test('risk: contracts, data, security and money need a second reviewer; everything else the driver', () => {
+test('risk: the tier the plan states decides the review, and what a task touches is kept beside it', () => {
   const result = checkPlanRules(
     slice,
     plan((p) => {
@@ -273,8 +286,15 @@ test('risk: contracts, data, security and money need a second reviewer; everythi
     }),
   );
   expect(result.routes).toEqual([
-    { taskId: 'T1', risk: 'high', reasons: ['data', 'contract'], review: 'second-reviewer' },
-    { taskId: 'T2', risk: 'low', reasons: [], review: 'driver' },
+    {
+      taskId: 'T1',
+      risk: 'medium',
+      reasons: ['data', 'contract'],
+      review: 'person-reads',
+      reason: 'A new endpoint.',
+      mapped: false,
+    },
+    { taskId: 'T2', risk: 'low', reasons: [], review: 'automated-sampled', reason: 'A form.', mapped: false },
   ]);
 });
 
@@ -368,6 +388,8 @@ test('the number of findings is bounded however large the plan', () => {
         examples: Array.from({ length: 100 }, (_, j) => `X${i}-${j}`),
         mergesDark: true,
         touches: [],
+        risk: 'medium',
+        riskReason: 'r',
       }));
     }),
   );

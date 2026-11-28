@@ -28,6 +28,8 @@ const plan = PlanSchema.parse({
       examples: [e1.id],
       mergesDark: true,
       touches: ['contract'],
+      risk: 'high',
+      riskReason: 'A public contract.',
     },
   ],
   flag: { name: 'claims.submit', description: 'd' },
@@ -58,7 +60,14 @@ test('with no agent the rules still run, and the report says the model pass was 
   });
   expect(report.planHash).toMatch(/^[0-9a-f]{64}$/);
   expect(report.routes).toEqual([
-    { taskId: 'T1', risk: 'high', reasons: ['contract'], review: 'second-reviewer' },
+    {
+      taskId: 'T1',
+      risk: 'high',
+      reasons: ['contract'],
+      review: 'named-reviewer',
+      reason: 'A public contract.',
+      mapped: false,
+    },
   ]);
 });
 

@@ -110,10 +110,13 @@ If a token is refused with 401, check what was put in the variable: a GitHub App
 - **A slice's pull requests.** The slice page lists pull requests whose title, branch name or description mentions the slice or one of its tasks, in the repos those tasks name. A task names its repo with a tracker label such as `repo:your-org/claims-service`.
 - **Review.** `rangefinder review owner/name#123` reads the pull request, its diff and the repo's `.rangefinder/*.md` guidance. See [review.md](review.md).
 
+- **Who might review a task.** When a plan is approved, the people who changed a task's files lately are suggested as its reviewer: one request for the commits of each path (`GET /repos/{repo}/commits?path=...`), at most 10 paths of a task and 30 commits of each. Shown to the person approving and nowhere else ([plan-check.md](plan-check.md)). Accounts whose name ends in `[bot]` are left out.
+- **Who reviews a pull request.** For a high-risk task with a named reviewer, the review reads who was asked to review the pull request and who has reviewed it (`GET .../requested_reviewers` and `GET .../reviews`), to point out when the named person is not among them ([review.md](review.md)). It only reads: nothing here asks anybody for a review. Both need read access to contents and pull requests, which the adapter already needs.
+
 ## How its own comments are recognised
 
 A comment is treated as Rangefinder's only if it carries Rangefinder's marker **and** was written by the configured account (for an app, `its-slug[bot]`). The marker alone is text anyone can type, so a comment by anyone else is never replaced or trusted, whatever it contains.
 
 ## Not yet proved
 
-The adapter is tested against a stand-in for GitHub's API. It has not been run against GitHub itself; that includes acting as a GitHub App, where the addresses asked for and the shape of the answers are taken from GitHub's documentation. GitHub Enterprise Server is not supported yet: its API lives under a path (`/api/v3`), and `apiUrl` accepts an origin only.
+The adapter is tested against a stand-in for GitHub's API. It has not been run against GitHub itself; that includes acting as a GitHub App, where the addresses asked for and the shape of the answers are taken from GitHub's documentation. GitHub Enterprise Server is not supported yet: its API lives under a path (`/api/v3`), and `apiUrl` accepts an origin only. The three reads added for risk tiers (the commits of a path, the reviewers asked, the reviews left) are written from memory of GitHub's REST API and have been run only against the stand-in.

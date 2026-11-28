@@ -599,6 +599,7 @@ describe('the walk points out what was moved in Jira itself', () => {
       unknown: [],
       more: 0,
       notLookedAt: 0,
+      exempt: 0,
     });
   });
 });

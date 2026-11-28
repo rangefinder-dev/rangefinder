@@ -132,7 +132,7 @@ Runs deterministic rules first, then one model pass, and writes a result to the 
 4. Is it the simplest approach that satisfies the examples?
 5. Which tasks are risky, and so who must review them?
 
-**Review route (call).** Each task is low or high risk. High risk means it touches a public contract, stored data or migrations, security or identity, money, or anything the repo's guidance marks. Low-risk tasks need only the driver. High-risk tasks name a second reviewer by role. This makes "one driver per slice, review by risk" mechanical.
+**Review route (call, revised for the 25/26 Nov draft of Build and Verify).** Each task carries a risk tier, low, medium or high, set when the plan is made, with its reason. Low is checked by the automated review with a person sampling; medium has a person read the important information; high has a named person who knows that code, decided at approval, before the work starts. The first version had two levels worked out from what a task touches (low: the driver; high: a second reviewer by role); a plan from then is read by that rule and shown as read ([plan-check.md](../plan-check.md)).
 
 The plan check advises and records. The driver approves, in their own name, and the approval is recorded with the plan's hash. If the plan changes after approval, the approval is void **(call)**. On approval, tasks are created in the tracker as sub-tasks of the slice.
 

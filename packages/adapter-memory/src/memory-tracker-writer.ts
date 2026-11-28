@@ -209,6 +209,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
         title: taskTitle(task.title, task.ref),
         stage: 'backlog',
         repo: task.repo,
+        ...(task.risk !== undefined ? { risk: task.risk } : {}),
         blockers: [],
         // Nothing held in memory has anywhere to be opened.
         url: null,
@@ -281,6 +282,7 @@ export class InMemoryTrackerWriter implements TrackerWriter {
         title: taskTitle(task.title, task.ref),
         stage: 'backlog',
         repo: task.repo,
+        ...(task.risk !== undefined ? { risk: task.risk } : {}),
         blockers: [],
         url: null,
         ...(platform !== undefined ? { platform } : {}),

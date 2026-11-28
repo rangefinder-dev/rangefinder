@@ -11,8 +11,11 @@ import {
   commentableLines,
   DiffSchema,
   DirectoryEntrySchema,
+  MAX_AUTHOR_PATHS,
+  MAX_RECENT_AUTHORS,
   PullRequestMatchListSchema,
   PullRequestSchema,
+  RecentAuthorsSchema,
   RepoCheckSchema,
   ReviewResultSchema,
   type SourceControl,
@@ -38,8 +41,13 @@ const keysIn = (pr: SeedPullRequest): Set<string> =>
     ),
   );
 
-const stripped = ({ files: _f, issueComments: _i, reviewComments: _r, ...pullRequest }: SeedPullRequest) =>
-  pullRequest;
+const stripped = ({
+  files: _f,
+  issueComments: _i,
+  reviewComments: _r,
+  reviewers: _who,
+  ...pullRequest
+}: SeedPullRequest) => pullRequest;
 
 /**
  * The behaviour every SourceControl must have. Run it against the in-memory fake and against
@@ -465,6 +473,74 @@ export function sourceControlContract(
           actor,
         }),
       );
+    });
+
+    test('recentAuthors counts who changed the paths lately, most commits first, bounded, with how many commits were read', async () => {
+      const mine = structuredClone(seed);
+      const at = mine.repos.find((r) => r.repo === repo);
+      if (!at) throw new Error('no repo');
+      at.history = [
+        { path: 'src/claims/handler.ts', author: 'Sam Reyes', login: 'sreyes' },
+        { path: 'src/claims/handler.ts', author: 'Sam Reyes', login: 'sreyes' },
+        { path: 'src/claims/store.ts', author: 'Priya Nair', login: 'pnair' },
+        { path: 'db/migrations/0042.sql', author: 'Sam Reyes', login: 'sreyes' },
+        { path: 'db/migrations/0041.sql', author: 'Lee Wong' },
+        { path: 'docs/readme.md', author: 'Somebody Else', login: 'else' },
+        ...Array.from({ length: 8 }, (_, i) => ({ path: `src/claims/part${i}.ts`, author: `Person ${i}` })),
+      ];
+      const { sourceControl } = await make(mine);
+      if (!sourceControl.recentAuthors) throw new Error('the adapter cannot say who changed a path');
+      // A file by its path, and a directory by its path: everything under it.
+      const found = await sourceControl.recentAuthors(repo, ['src/claims/handler.ts', 'db/migrations']);
+      expect(RecentAuthorsSchema.parse(found)).toEqual({
+        authors: [
+          { name: 'Sam Reyes', login: 'sreyes', commits: 3 },
+          { name: 'Lee Wong', commits: 1 },
+        ],
+        commitsRead: 4,
+        truncated: false,
+      });
+      // At most five names, however many people there are, and it says that more were left out.
+      const many = await sourceControl.recentAuthors(repo, ['src/claims']);
+      expect(many?.authors).toHaveLength(MAX_RECENT_AUTHORS);
+      expect(many?.authors[0]).toEqual({ name: 'Sam Reyes', login: 'sreyes', commits: 2 });
+      expect(many?.truncated).toBe(true);
+      // Nobody has changed the path: nobody is named.
+      expect(await sourceControl.recentAuthors(repo, ['nothing/here.ts'])).toEqual({
+        authors: [],
+        commitsRead: 0,
+        truncated: false,
+      });
+      // More paths than are read: the first ten are, and it says so.
+      const paths = Array.from({ length: MAX_AUTHOR_PATHS + 1 }, (_, i) => `x/${i}.ts`);
+      expect((await sourceControl.recentAuthors(repo, paths))?.truncated).toBe(true);
+    });
+
+    test('recentAuthors asks nothing for a repo that is not there, and skips a path that could never be one', async () => {
+      const { sourceControl } = await make(seed);
+      if (!sourceControl.recentAuthors) throw new Error('the adapter cannot say who changed a path');
+      expect(await sourceControl.recentAuthors('nobody/nothing', ['src'])).toBeNull();
+      expect(await sourceControl.recentAuthors(repo, ['../etc/passwd', '/root', ''])).toEqual({
+        authors: [],
+        commitsRead: 0,
+        truncated: false,
+      });
+    });
+
+    test('listReviewers names who was asked to review and who has reviewed, each once', async () => {
+      const mine = structuredClone(seed);
+      const pr = mine.repos.find((r) => r.repo === repo)?.pullRequests.find((p) => p.number === number);
+      if (!pr) throw new Error('no pull request');
+      pr.reviewers = { requested: ['sreyes', 'pnair'], reviewed: ['pnair', 'lwong'] };
+      const { sourceControl } = await make(mine);
+      if (!sourceControl.listReviewers) throw new Error('the adapter cannot say who reviews');
+      expect(await sourceControl.listReviewers(repo, number)).toEqual(['sreyes', 'pnair', 'lwong']);
+      expect(await sourceControl.listReviewers(repo, 999_999)).toBeNull();
+      // A pull request nobody was asked to review, and nobody has: an empty list, not null.
+      const bare = await make(seed);
+      expect(await bare.sourceControl.listReviewers?.(repo, number)).toEqual([]);
+      // Reading who reviews never asks anybody to review: nothing was written.
+      expect(bare.reviewEvents()).toEqual([]);
     });
 
     test('callers cannot change state through returned values', async () => {

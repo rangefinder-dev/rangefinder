@@ -23,6 +23,7 @@ import type {
   PlanContextResponse,
   PlanDraftResponse,
   PlanPageResponse,
+  PlanReviewerSuggestions,
   PositionWhyResponse,
   PositionWhysResponse,
   PrioritiesResponse,
@@ -71,6 +72,7 @@ import {
   PlanSubmitSchema,
   PlanTasksSchema,
   readPlanPage,
+  readReviewerSuggestions,
   submitPlan,
 } from './plan-page.js';
 import {
@@ -201,7 +203,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       return c.json<ErrorResponse>({ error: error.code }, error.status);
     if (error instanceof PlanRequestError) {
       return c.json<ErrorResponse>(
-        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
+        {
+          error: error.code,
+          ...(error.reason ? { reason: error.reason } : {}),
+          ...(error.tasks ? { tasks: [...error.tasks] } : {}),
+        },
         error.status,
       );
     }
@@ -718,9 +724,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         request.data.placing === undefined
           ? undefined
           : { placing: request.data.placing, byHand: request.data.byHand, again: request.data.again },
+        { reviewers: request.data.reviewers, noReviewer: request.data.noReviewer },
       ),
     );
   });
+
+  // Who might review each medium and high task: names from commit history, for the person
+  // approving, asked for when they are about to approve. Read by this route and by nothing else.
+  app.get('/api/slices/:key/plan/reviewers', async (c) =>
+    c.json<PlanReviewerSuggestions>(await readReviewerSuggestions(c.get('deps'), c.req.param('key'))),
+  );
 
   // The tasks of a plan that is already approved, for a slice shown from several stories: the
   // same confirmation as at approval, and no new approval.

@@ -267,7 +267,7 @@ rangefinder specify show CLAIM-1    # the specification as text, then the eight 
 rangefinder specify check CLAIM-1   # the eight conditions, each with its reason
 ```
 
-Both read only, take `--json`, and work whether or not the module is on. `specify check` exits 0 whatever the conditions say: it advises, as `plan check` does. A slice that is not there exits 5; bad usage exits 2; a tracker that cannot be reached exits 3.
+Both read only, take `--json`, and work whether or not the module is on. For a spike or enabling work `specify check` says so first ("CLAIM-15 is a spike, not a slice: the ready conditions do not apply to it. They are listed for reference."), and with `--json` it carries `kind` and `applies`; `rangefinder slices` marks such a line "(spike: the ready conditions do not apply)". `specify check` exits 0 whatever the conditions say: it advises, as `plan check` does. A slice that is not there exits 5; bad usage exits 2; a tracker that cannot be reached exits 3.
 
 `rangefinder check` says, under the config: whether the module is on; whether a specification can be kept or only drafted; whether there is an agent to gather with; the Confluence site, the spaces and that one account is used for everyone; and the limits and whether they are counted. It does not contact Confluence.
 
@@ -305,7 +305,7 @@ Every `POST` must be JSON sent as JSON, and is refused (`403 cross_site`) when t
 rangefinder serve --config config/demo.specify.yaml
 ```
 
-Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. Three of the six conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
+Open `CLAIM-1`. It carries the book's insurer example: two examples, one open question that would change what gets built, and automatic approval of small claims written down as out of scope, belonging to `CLAIM-2`. The out-of-scope line and the first example say why; the second example does not. Three of the eight conditions are not met, and the page says why. Edits are kept in memory until the server stops. That config has no `agent`, so the page says gathering is not available; add one ([agents.md](agents.md)) to try it.
 
 ## Not built
 

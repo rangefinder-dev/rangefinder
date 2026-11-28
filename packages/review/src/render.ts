@@ -245,6 +245,15 @@ export function renderSummaryComment(result: ReviewResult): string {
     );
   }
   lines.push('');
+  // Who is asked to look, by the tier of the task: said before anything else a person reads.
+  if (result.route && result.route.lines.length > 0) {
+    lines.push(
+      '**Who is asked to look**',
+      '',
+      ...result.route.lines.slice(0, 4).map((l) => cell(l, 600)),
+      '',
+    );
+  }
   if (result.diff.truncated) {
     lines.push('**The diff was too large to read whole. Part of it was not reviewed.**', '');
   } else if (c.size.large) {

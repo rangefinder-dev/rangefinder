@@ -39,6 +39,7 @@ import {
   PortUnavailableError,
   type RankSource,
   releasedWindowDays,
+  riskOfLabels,
   type SliceList,
   type SliceNotes,
   type SliceQuery,
@@ -949,6 +950,7 @@ export class JiraTracker implements Tracker {
             repo: this.#repo(issue) ?? route.repo,
             blockers: this.#blockers(issue),
             url: this.#browseUrl(issue.key),
+            ...riskOf(issue),
             ...(route.of ?? {}),
           });
         return true;
@@ -1737,6 +1739,7 @@ export class JiraTracker implements Tracker {
       blockers: this.#blockers(issue),
       url: this.#browseUrl(issue.key),
       platform: member.platform,
+      ...riskOf(issue),
     };
   }
 
@@ -2773,4 +2776,10 @@ function nearMissProblems(scan: Scan, shown: ReadonlySet<Group>): TrackerProblem
     });
   }
   return problems;
+}
+
+/** The risk tier a task's labels say, where they say one: `risk-low`, `risk-medium` or `risk-high`. */
+function riskOf(issue: Issue): { risk?: 'low' | 'medium' | 'high' } {
+  const risk = riskOfLabels(issue.fields.labels);
+  return risk === undefined ? {} : { risk };
 }

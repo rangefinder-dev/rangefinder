@@ -2,13 +2,17 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   checkPlanRules,
+  MAX_NO_REVIEWER_WHY,
   MAX_PLAN_TEXT_CHARS,
+  MAX_REVIEWER_NAME,
   type Plan,
   type PlanCheckResponse,
   type PlanDraftAvailability,
   type PlanPageResponse,
+  type PlanReviewerSuggestions,
   planHash,
   type Slice,
+  taskTier,
   type User,
 } from '@rangefinder-dev/core';
 import { parsePlanText } from '@rangefinder-dev/plan';
@@ -36,6 +40,22 @@ import {
 import { z } from 'zod';
 import { readGateLog, recordGate, sayBeside } from './gate-log.js';
 import { draftAvailability } from './plan-draft.js';
+import {
+  type NamedReviewer,
+  ReviewersRefused,
+  type ReviewersSaid,
+  readReviewers,
+  readTicketsThatDiffer,
+  reviewerLogParts,
+  reviewerNoteLines,
+  settleReviewers,
+  suggestReviewers,
+  ticketDiffersLogged,
+  ticketDiffersSaid,
+  ticketLines,
+  ticketNoteLines,
+  ticketsThatDiffer,
+} from './plan-reviewers.js';
 
 /**
  * Drafting on the server, where the config sets it up: what a plan's page asks to learn whether a
@@ -103,6 +123,16 @@ export const PlanApproveSchema = z.strictObject({
    */
   placing: PlacingSchema.optional(),
   ...SAID,
+  /**
+   * The reviewer the approving person names for a task, by the plan's task id: any name, typed
+   * or picked. For each medium and high task; a name for a low task is not kept.
+   */
+  reviewers: z.record(REF, z.string().max(MAX_REVIEWER_NAME)).optional(),
+  /**
+   * Why a task is left without a named reviewer, in a line, by the plan's task id. A high-tier
+   * task with no name needs one that can be seen; with it the approval goes ahead.
+   */
+  noReviewer: z.record(REF, z.string().max(MAX_NO_REVIEWER_WHY)).optional(),
 });
 export type Placing = Record<string, string | null>;
 /** Where each task goes and what the person chose, as an approval or a creating of tasks says it. */
@@ -142,6 +172,8 @@ type Code =
   | 'plan_not_for_slice'
   | 'placement_changed'
   | 'plan_not_approved'
+  | 'reviewer_reason_needed'
+  | 'reviewer_for_unknown_task'
   | 'tasks_not_all_created'
   | 'approval_not_recorded'
   | 'draft_not_configured'
@@ -172,6 +204,8 @@ export class PlanRequestError extends Error {
     readonly status: 400 | 404 | 409 | 429 | 502,
     /** One plain sentence a page can show, for the refusals that need explaining. */
     readonly reason?: string,
+    /** For a refusal that asks for a reviewer or a reason: the plan's ids of the tasks it asks about. */
+    readonly tasks?: readonly string[],
   ) {
     super(reason ? `${code}: ${reason}` : code);
     this.name = 'PlanRequestError';
@@ -326,6 +360,10 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
   if (stored.was !== null) {
     notices.push(wasLine(stored.was, slice.key, 'this plan was kept', 'the plan is still its plan'));
   }
+  // Tickets the approval of this plan did not change, and what each still says of its reviewer.
+  if (approval && approval.hash === hash) {
+    notices.push(...readTicketsThatDiffer(approval.text).slice(0, 10).map(ticketDiffersSaid));
+  }
   for (const other of stored.others.slice(0, 5)) {
     const whose = `${other.by ? ` by ${brief(other.by, 80)}` : ''}${other.at ? ` on ${other.at}` : ''}`;
     // An approval is never silently superseded by a newer plan that has none.
@@ -415,6 +453,10 @@ async function pageOf(deps: Deps, slice: Slice, options: PageOptions = {}): Prom
       findings,
       routes,
       approval: approval ? { hash: approval.hash, by: approval.by, current: approval.hash === hash } : null,
+      // Only of an approval of this very plan: names given for another version say nothing of this one.
+      ...(approval && approval.hash === hash && readReviewers(approval.text).length > 0
+        ? { reviewers: readReviewers(approval.text) }
+        : {}),
       ...(placement
         ? {
             placement: {
@@ -697,8 +739,13 @@ function planNote(plan: Plan): string {
   );
 }
 
-/** The tasks an approval of this plan would create. */
-function tasksOf(plan: Plan, hash: string): NewTask[] {
+/**
+ * The tasks an approval of this plan would create. Each ticket says what the task needs to be
+ * verified and deployed (`ticketLines`): its tier and reason, its reviewer, whether it is dark
+ * and behind which flag, how it is verified, stored data with its rollback, and any step made
+ * by hand. `named` is null before an approval has named anybody.
+ */
+function tasksOf(plan: Plan, hash: string, named: readonly NamedReviewer[] | null = null): NewTask[] {
   return plan.tasks.map((task) => ({
     ref: task.id,
     title: task.title,
@@ -707,16 +754,18 @@ function tasksOf(plan: Plan, hash: string): NewTask[] {
         task.changes,
         '',
         `Serves: ${task.examples.join(', ') || 'no example'}`,
-        `Merges dark: ${task.mergesDark ? 'yes' : 'no'}`,
+        ...ticketLines(plan, task, named),
         `From plan ${hash.slice(0, 12)}, task ${task.id}.`,
       ].join('\n'),
     ),
     repo: task.repo,
+    // On the task itself, so that a board can mark it without reading the plan.
+    risk: taskTier(task).tier,
   }));
 }
 
 /** Refuses a plan whose tasks the tracker could never be asked to create, saying which and why. */
-function tasksOrFail(plan: Plan, hash: string): NewTask[] {
+function tasksOrFail(plan: Plan, hash: string, named: readonly NamedReviewer[] | null = null): NewTask[] {
   if (plan.tasks.length > MAX_TASKS_PER_CALL) {
     throw new PlanRequestError(
       'bad_plan',
@@ -724,7 +773,7 @@ function tasksOrFail(plan: Plan, hash: string): NewTask[] {
       `it has ${plan.tasks.length} tasks, and no more than ${MAX_TASKS_PER_CALL} can be created for one slice: a plan this size wants splitting`,
     );
   }
-  const tasks = NewTasksSchema.safeParse(tasksOf(plan, hash));
+  const tasks = NewTasksSchema.safeParse(tasksOf(plan, hash, named));
   if (tasks.success) return tasks.data;
   const issue = tasks.error.issues[0];
   const at = typeof issue?.path[0] === 'number' ? plan.tasks[issue.path[0]]?.id : undefined;
@@ -816,6 +865,8 @@ export interface ApprovalResult {
   noTasks?: boolean;
   /** For a slice shown from several stories whose tasks were placed: which went under which story. */
   placed?: PlacedTasks;
+  /** For each existing task whose ticket says another reviewer than this approval names: a sentence saying so. */
+  ticketsDiffer?: string[];
 }
 
 const refused = (reason: string = PLACEMENT_CHANGED): PlanRequestError =>
@@ -1078,11 +1129,22 @@ export async function approvePlan(
   /** True when the plan is the one kept on the slice, which the tracker vouches was made for it. */
   kept = false,
   said?: PlacingSaid,
+  /** Who reviews each medium and high task, as the approving person says: see `settleReviewers`. */
+  reviewers: ReviewersSaid = {},
 ): Promise<ApprovalResult> {
   const writer = writerOrFail(deps);
   forSliceOrFail(slice, plan, kept);
   const hash = planHash(plan);
-  const wanted = tasksOrFail(plan, hash);
+  // Before anything is created: a high-tier task with no named reviewer asks for a line saying
+  // why. With the line the approval goes ahead; it is asked for, and never prevents.
+  let named: NamedReviewer[];
+  try {
+    named = settleReviewers(plan, reviewers);
+  } catch (error) {
+    if (!(error instanceof ReviewersRefused)) throw error;
+    throw new PlanRequestError(error.code, 409, error.reason, error.tasks);
+  }
+  const wanted = tasksOrFail(plan, hash, named);
   // For a slice shown from several stories no task is created by the plain way: which story
   // owns each is said by the approval, or nothing is created. The tracker's writer refuses too,
   // should the stories have changed since.
@@ -1114,8 +1176,16 @@ export async function approvePlan(
   const beside = (await storedPlan(deps, slice))?.on ?? undefined;
   // A note under the approval's marker that does not read as an approval is somebody's, or
   // damaged: it is never the one this approval is written over, whatever plan it says it is of.
-  const spare = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).flatMap((one) =>
+  const approvalsNow = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER));
+  const spare = approvalsNow.flatMap((one) =>
     one.id !== undefined && !/^Plan [0-9a-f]{64} approved\b/.test(one.text) ? [one.id] : [],
+  );
+  // A task that was already there keeps the ticket it was created with: where that says another
+  // reviewer than this approval names, it is said, task by task, and the ticket is left as it is.
+  const differs = ticketsThatDiffer(
+    approvalsNow.map((one) => one.text),
+    result.existing,
+    named,
   );
   const tasksSaid = (): string[] => {
     if (noTasks) return [GROUPED_TASKS_REFUSED];
@@ -1161,6 +1231,10 @@ export async function approvePlan(
         'If the plan changes, this approval no longer covers it.',
         '',
         ...tasksSaid(),
+        // Who reviews each medium and high task, decided now: the names are kept here.
+        ...reviewerNoteLines(named),
+        // What each ticket that was not changed still says: read by the next approval, and by the page.
+        ...ticketNoteLines(differs),
       ].join('\n'),
     ),
   });
@@ -1179,6 +1253,15 @@ export async function approvePlan(
       person,
     );
   }
+  // Who was named, and why a task has nobody, where the approver said: in the gate log too.
+  if (approval !== null && named.length > 0) {
+    for (const line of linesOf(`Plan ${hash.slice(0, 12)} reviewers: `, reviewerLogParts(named))) {
+      await recordGate(deps, slice.key, line, person);
+    }
+  }
+  for (const one of differs.slice(0, 10)) {
+    await recordGate(deps, slice.key, `Plan ${hash.slice(0, 12)}: ${ticketDiffersLogged(one)}`, person);
+  }
   // The tasks that were created are logged whether or not the approval was recorded: the page
   // must know of them if their story later leaves the slice.
   if (placed !== null) placed.logged = await logPlaced(deps, slice, hash, placed, person);
@@ -1189,6 +1272,7 @@ export async function approvePlan(
     recorded: approval !== null,
     ...(noTasks ? { noTasks: true } : {}),
     ...(placed !== null ? { placed } : {}),
+    ...(differs.length > 0 ? { ticketsDiffer: differs.map(ticketDiffersSaid) } : {}),
   };
 }
 
@@ -1199,8 +1283,8 @@ export function approvalNotices(result: ApprovalResult): string[] {
   const { placed } = result;
   const keys = (tasks: TaskRefKey[]) =>
     placed ? keysUnder(tasks as PlacedRefKey[]) : tasks.map((task) => `${task.key} (${task.ref})`).join(', ');
-  const lines: string[] = [];
-  if (result.noTasks === true) return [GROUPED_TASKS_REFUSED];
+  const lines: string[] = [...(result.ticketsDiffer ?? [])];
+  if (result.noTasks === true) return [GROUPED_TASKS_REFUSED, ...lines];
   if (result.created.length > 0)
     lines.push(`Created ${plural(result.created.length)}: ${keys(result.created)}.`);
   if (result.existing.length > 0) {
@@ -1237,6 +1321,7 @@ export async function approveStoredPlan(
   story?: string | null,
   /** For a slice shown from several stories: where each task goes, as the page showed and the person chose. */
   said?: PlacingSaid,
+  reviewers: ReviewersSaid = {},
 ): Promise<PlanPageResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
   writerOrFail(deps);
@@ -1249,7 +1334,7 @@ export async function approveStoredPlan(
   if (story != null && stored.on !== null && story !== stored.on) {
     throw new PlanRequestError('plan_changed', 409, PLAN_CHANGED);
   }
-  const result = await approvePlan(deps, slice, stored.plan, actor, stored.vouched, said);
+  const result = await approvePlan(deps, slice, stored.plan, actor, stored.vouched, said, reviewers);
   if (!result.recorded) {
     throw new PlanRequestError(
       'approval_not_recorded',
@@ -1260,7 +1345,8 @@ export async function approveStoredPlan(
     );
   }
   const page = await pageOf(deps, slice, { ...options, user: actor });
-  return { ...page, notices: [...approvalNotices(result), ...page.notices] };
+  // Said once: the page reads the same of the tickets from the approval note just written.
+  return { ...page, notices: [...new Set([...approvalNotices(result), ...page.notices])] };
 }
 
 /**
@@ -1287,9 +1373,10 @@ export async function createStoredPlanTasks(
   if (story != null && stored.on !== null && story !== stored.on) {
     throw new PlanRequestError('plan_changed', 409, PLAN_CHANGED);
   }
-  const approvedIt = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).some(
+  const approvalOf = everyNote(await deps.tracker.getNote(slice.key, PLAN_APPROVAL_MARKER)).find(
     (one) => one.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1] === hash,
   );
+  const approvedIt = approvalOf !== undefined;
   if (!approvedIt) {
     throw new PlanRequestError(
       'plan_not_approved',
@@ -1298,7 +1385,8 @@ export async function createStoredPlanTasks(
     );
   }
   forSliceOrFail(slice, stored.plan, stored.vouched);
-  const wanted = tasksOrFail(stored.plan, hash);
+  // The reviewers are those the approval named: nobody is named, or asked, by creating tasks.
+  const wanted = tasksOrFail(stored.plan, hash, readReviewers(approvalOf.text));
   const placed = await createPlaced(deps, slice, stored.plan, hash, wanted, said, actor, {
     unfinished: 'tasks not all created',
     then: 'Create the tasks again',
@@ -1314,4 +1402,20 @@ export async function createStoredPlanTasks(
     placed,
   };
   return { ...page, notices: [...approvalNotices(result), ...page.notices] };
+}
+
+/**
+ * Who might review each medium and high task of the plan kept on the slice: for the person about
+ * to approve it, and only where a plan can be approved at all. Reads source control; writes nothing.
+ */
+export async function readReviewerSuggestions(
+  deps: Deps,
+  sliceKey: string,
+): Promise<PlanReviewerSuggestions> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  writerOrFail(deps);
+  const stored = await storedPlan(deps, slice);
+  if (!stored) throw new PlanRequestError('no_plan', 409);
+  // Kept for a minute by the plan's hash: a reload, or a second look, asks source control nothing more.
+  return suggestReviewers(deps, stored.plan, planHash(stored.plan));
 }

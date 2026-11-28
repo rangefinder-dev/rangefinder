@@ -249,7 +249,17 @@ function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['sha
  * recorded: what was moved in Jira itself. Words and links only: there is nothing in it to press.
  */
 function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']>; level: Level }) {
-  if (gates.sitting.length === 0 && gates.unknown.length === 0) return null;
+  // A spike or enabling work in Ready was not asked the ready conditions: counted, and no more.
+  const exempt = gates.exempt ?? 0;
+  const exemptLine =
+    exempt > 0 ? (
+      <p className="muted">
+        {exempt === 1
+          ? '1 item in Ready is a spike or enabling work: the ready conditions were not asked of it.'
+          : `${exempt} items in Ready are a spike or enabling work: the ready conditions were not asked of them.`}
+      </p>
+    ) : null;
+  if (gates.sitting.length === 0 && (gates.unknown ?? []).length === 0) return exemptLine;
   const label = (stage: string): string => {
     const known = StageSchema.safeParse(stage);
     return known.success ? inStage(stageLabel(known.data)) : `in ${stage}`;
@@ -279,6 +289,7 @@ function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']
         A move made in Jira itself is not seen when it is made. This advises: nothing is blocked or moved by
         it.
       </p>
+      {exemptLine}
     </section>
   );
 }
