@@ -67,7 +67,7 @@ import {
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
-import { openReleaseDefects, readBoardDefects } from './defects.js';
+import { defectsUnreadable, openReleaseDefects, readBoardDefects } from './defects.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
@@ -1269,6 +1269,15 @@ export async function releaseOpenDefects(
   const read = await readBoardDefects(deps.tracker, null, { logError: () => undefined });
   const found = openReleaseDefects(read.listed, version.name);
   const n = found.count;
+  // Could not be read: said, and never the same as none open.
+  if (defectsUnreadable(read)) {
+    return {
+      ...found,
+      unreadable: true,
+      release,
+      words: `The defects could not be read, so it is not known whether any raised against ${brief(release, 100)} is still open.`,
+    };
+  }
   return {
     ...found,
     release,

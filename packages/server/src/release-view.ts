@@ -19,6 +19,7 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf } from './board-views.js';
 import {
   defectCard,
+  defectsUnreadable,
   openReleaseDefects,
   type ReadDefectsOptions,
   readBoardDefects,
@@ -213,7 +214,9 @@ export async function buildReleaseView(
     defectCounts,
     teamsKnown: read.teamsKnown,
     // Raised against a release and still open: from the defects this board already read.
-    ...(read.read ? { openDefects: openReleaseDefects(read.listed) } : {}),
+    ...(read.read
+      ? { openDefects: { ...openReleaseDefects(read.listed), unreadable: defectsUnreadable(read) } }
+      : {}),
     released: {
       withinDays: config.board.releasedWithinDays,
       notListed: everyReleased.length - released.length,

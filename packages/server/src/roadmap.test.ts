@@ -172,9 +172,10 @@ test('with reporting on, each slice in delivery carries the range Reporting fore
     expect((one.forecast?.safelyBy ?? '9') >= (one.forecast?.likelyBy ?? '')).toBe(true);
   }
   // A slice Reporting did not reach says why in its own line; nothing is said of "slices in line".
-  for (const one of drawn.now.slices.filter((slice) => slice.forecast === undefined)) {
-    expect(one.undated).toMatch(/^no forecast/);
-  }
+  // Each team's own forecast reaches every one of its slices in the sample: none is without dates.
+  expect(
+    drawn.now.slices.filter((slice) => slice.forecast === undefined).map((slice) => slice.undated),
+  ).toEqual([]);
   expect(drawn.now.datesNote).toBeNull();
   // Next and Later never carry a date.
   expect(drawn.next.slices.every((one) => one.forecast === undefined)).toBe(true);
@@ -726,4 +727,27 @@ test('the longest why with the longest title beside it is carried whole: nothing
   expect(said).toBe(
     `${why} (Written when this was ahead of "${'T'.repeat(99)}…". The order has changed since.)`,
   );
+});
+
+test('on the roadmap of every team a row whose own team has no forecast says exactly that, in its own line, while another team’s rows keep their dates', async () => {
+  // claims has released a slice a week for nine weeks; sales has released nothing: no rate.
+  const { roadmap } = own(
+    {
+      features: [],
+      slices: [
+        seeded('A-1', 'in-build', { rank: 'a', owningTeam: 'claims' }),
+        seeded('B-1', 'in-build', { rank: 'b', owningTeam: 'sales' }),
+      ],
+      tasks: [],
+      history: steady(),
+    },
+    { reporting: true },
+  );
+  const drawn = await roadmap();
+  const at = (key: string) => drawn.now.slices.find((one) => one.key === key);
+  expect(at('A-1')?.forecast?.likelyBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(at('A-1')?.forecastOf).toBe('claims');
+  expect(at('B-1')?.forecast).toBeUndefined();
+  expect(at('B-1')?.undated).toBe('no forecast: the sales team’s forecast has no dates');
+  expect(drawn.now.datesNote).toBeNull();
 });

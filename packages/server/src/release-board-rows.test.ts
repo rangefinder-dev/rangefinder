@@ -6,6 +6,7 @@ import {
   ReleaseOpenDefectsSchema,
   ReleaseResponseSchema,
 } from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 
@@ -28,7 +29,7 @@ const defect = (key: string, over: Partial<Defect> = {}): Defect => ({
   ...over,
 });
 
-function setup(options: { defects?: Defect[]; release?: boolean } = {}) {
+function setup(options: { defects?: Defect[]; release?: boolean; failDefects?: boolean } = {}) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
@@ -44,6 +45,7 @@ function setup(options: { defects?: Defect[]; release?: boolean } = {}) {
         if (name === 'listDefects') {
           return async (query: { owningTeam?: string }) => {
             calls.listDefects += 1;
+            if (options.failDefects) throw new PortUnavailableError('tracker', new Error('boom'));
             if (!options.defects) return target.listDefects?.(query);
             return {
               defects: options.defects.filter(
@@ -179,4 +181,17 @@ test('a release with open defects raised against it is pointed out beside its pa
   const none = ReleaseOpenDefectsSchema.parse((await get('/api/releases/rel-2026-10/open-defects')).body);
   expect(none).toMatchObject({ count: 0, words: null });
   expect((await get('/api/releases/no-such/open-defects')).status).toBe(404);
+});
+
+test('defects that could not be read are not "none open": the release’s page and the board’s column each say they could not be read', async () => {
+  const { get } = setup({ failDefects: true });
+  const said = ReleaseOpenDefectsSchema.parse((await get('/api/releases/rel-2026-11/open-defects')).body);
+  expect(said).toMatchObject({
+    count: 0,
+    unreadable: true,
+    words:
+      'The defects could not be read, so it is not known whether any raised against 2026.11 is still open.',
+  });
+  const board = ReleaseResponseSchema.parse((await get('/api/release')).body);
+  expect(board.openDefects).toMatchObject({ count: 0, unreadable: true });
 });

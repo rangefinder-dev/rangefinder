@@ -31,6 +31,7 @@ const open: OpenReleaseDefects = {
   ],
   defects: [card('D-2', { priority: 'Highest', urgent: true }), card('D-1', { priority: null })],
   notListed: 10,
+  unreadable: false,
 };
 
 afterEach(() => forgetEverything());
@@ -56,7 +57,9 @@ describe('the Release board’s Open release defects column', () => {
 
   it('says there are none where defects are read, and is not there at all where they are not', () => {
     const { container, rerender } = render(
-      <OpenReleaseDefectsColumn open={{ count: 0, urgent: 0, byPriority: [], defects: [], notListed: 0 }} />,
+      <OpenReleaseDefectsColumn
+        open={{ count: 0, urgent: 0, byPriority: [], defects: [], notListed: 0, unreadable: false }}
+      />,
     );
     expect(screen.getByRole('region', { name: 'Open release defects' })).toHaveTextContent(
       'No defect raised against a release is open.',
@@ -167,5 +170,29 @@ describe('a release with open defects raised against it', () => {
     const { container } = render(<ReleaseOpenDefectsNote versionId="rel-2026-12" />);
     await new Promise((done) => setTimeout(done, 20));
     expect(container.textContent).toBe('');
+  });
+
+  it('says so when the defects could not be read, on the page and in the column: never the same as none open', async () => {
+    const none = { count: 0, urgent: 0, byPriority: [], defects: [], notListed: 0, unreadable: true };
+    mockFetch(
+      jsonResponse(200, {
+        ...none,
+        release: '2026.11',
+        words:
+          'The defects could not be read, so it is not known whether any raised against 2026.11 is still open.',
+      }),
+    );
+    render(<ReleaseOpenDefectsNote versionId="rel-2026-11" />);
+    expect(
+      await screen.findByText(
+        'The defects could not be read, so it is not known whether any raised against 2026.11 is still open.',
+      ),
+    ).toBeVisible();
+    render(<OpenReleaseDefectsColumn open={none} />);
+    const column = screen.getByRole('region', { name: 'Open release defects' });
+    expect(column).toHaveTextContent(
+      'The defects could not be read, so it is not known whether any is open.',
+    );
+    expect(column).not.toHaveTextContent('No defect raised against a release is open.');
   });
 });

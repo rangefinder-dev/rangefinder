@@ -407,6 +407,8 @@ export const OpenReleaseDefectsSchema = z.object({
     .max(MAX_OPEN_RELEASE_DEFECTS),
   defects: z.array(OpenReleaseDefectSchema).max(MAX_OPEN_RELEASE_DEFECTS),
   notListed: z.number().int().min(0),
+  /** True when the defects could not be read: the count is then not known, which is not "none open". */
+  unreadable: z.boolean().default(false),
 });
 export type OpenReleaseDefects = z.infer<typeof OpenReleaseDefectsSchema>;
 

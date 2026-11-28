@@ -45,7 +45,9 @@ export function OpenReleaseDefectsColumn({ open }: { open: OpenReleaseDefects | 
   return (
     <section className="board-note" aria-labelledby={headingId}>
       <h2 id={headingId}>Open release defects</h2>
-      {open.count === 0 ? (
+      {open.unreadable ? (
+        <p className="muted">The defects could not be read, so it is not known whether any is open.</p>
+      ) : open.count === 0 ? (
         <p className="muted">No defect raised against a release is open.</p>
       ) : (
         <>

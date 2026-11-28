@@ -210,5 +210,10 @@ export function openReleaseDefects(listed: readonly Defect[], release?: string):
     byPriority,
     defects,
     notListed: open.length - defects.length,
+    unreadable: false,
   };
 }
+
+/** Whether a reading of defects failed altogether: nothing is then known of them, which is not "none". */
+export const defectsUnreadable = (read: BoardDefects): boolean =>
+  [...read.problems.team, ...read.problems.release].some((problem) => problem.code === 'defects_unavailable');
