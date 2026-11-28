@@ -22,6 +22,8 @@ import {
   type Slice,
   type SliceProofResponse,
   type SystemProof,
+  TESTER_QUESTIONS,
+  type TesterAnswers,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -46,6 +48,14 @@ import {
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { recordGate } from './gate-log.js';
+import {
+  MAX_TESTER_KEYS,
+  readTesterAnswers,
+  TESTER_MARKER,
+  type TesterAnswerRequest,
+  type TesterAnswersList,
+  testerNoteText,
+} from './proof-tester.js';
 
 /**
  * The Proof section of a slice: its examples against the environments, the flag ladder and the
@@ -213,10 +223,11 @@ export function evidenceNotes(read: {
 async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const settings = releaseSettings(deps.config);
   const notesReader = releaseNotesOnce(deps);
-  const [read, flag, taskList] = await Promise.all([
+  const [read, flag, taskList, asked] = await Promise.all([
     readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
     deps.flags ? deps.flags.read(slice.key, notesReader) : UNKNOWN_FLAG,
     deps.tracker.listTasks(slice.key),
+    readTesterAnswers(deps.tracker, slice.key),
   ]);
   const { evidence } = read;
   const notes = evidenceNotes(read);
@@ -275,8 +286,62 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       tasks: taskKeys.filter((key) => dark.includes(key)),
       known,
     },
-    notes: notes.slice(0, 20),
+    notes: [...notes, ...(asked.unreadable ? [TESTER_UNREADABLE] : [])].slice(0, 20),
+    tester: asked.tester,
   };
+}
+
+const TESTER_UNREADABLE =
+  'There is a note of the tester\u2019s two questions on the ticket that Rangefinder could not read. Its answers are not shown, and it is replaced when somebody answers again.';
+
+/**
+ * One person's answer to one of the tester's two questions, or its taking back ("not said").
+ * Kept on the slice's ticket beside its proof notes. It advises: nothing here reads the answers
+ * to decide anything.
+ */
+export async function recordTesterAnswer(
+  deps: Deps,
+  sliceKey: string,
+  request: TesterAnswerRequest,
+  actor: User,
+): Promise<SliceProofResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  const writer = writerOrFail(deps);
+  const { field, asks } = TESTER_QUESTIONS[request.question];
+  const { tester } = await readTesterAnswers(deps.tracker, slice.key);
+  const next: TesterAnswers = {
+    ...tester,
+    [field]:
+      request.answer === 'not-said'
+        ? null
+        : {
+            answer: request.answer,
+            line: request.line.trim(),
+            by: who(actor),
+            at: deps.clock.now().toISOString(),
+          },
+  };
+  const kept = await writer
+    .upsertNote(slice.key, { marker: TESTER_MARKER, text: testerNoteText(next), actor })
+    .catch(refuseUnkept);
+  if (!kept) throw new ReleaseRequestError('slice_not_found', 404);
+  deps.tracker.forgetNotes?.();
+  await recordGate(
+    deps,
+    slice.key,
+    `The tester's question "${asks}" ${request.answer === 'not-said' ? 'taken back to not said' : `answered: ${request.answer}`}`,
+    actor,
+  );
+  return pageOf(deps, slice);
+}
+
+/** The two questions as answered for several slices at once: for a release's page. Reads only. */
+export async function readTesterAnswersFor(deps: Deps, keys: readonly string[]): Promise<TesterAnswersList> {
+  const slices: TesterAnswersList['slices'] = [];
+  for (const key of keys.slice(0, MAX_TESTER_KEYS)) {
+    slices.push({ key, ...(await readTesterAnswers(deps.tracker, key)) });
+  }
+  return { slices };
 }
 
 /** The Proof section of a slice. Reads only. */

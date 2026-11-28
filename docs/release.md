@@ -122,6 +122,20 @@ Where a slice must be proved depends on the flag (`release.proveIn` overrides it
 
 Rangefinder never invents a number. A slice with no acceptance examples is "n/a: the slice has no acceptance examples, so there is nothing to prove it against", not 0 of 0.
 
+## The tester's two questions
+
+The Proof section of a slice asks two questions that the evidence cannot answer for itself:
+
+1. **Are the tests part of the automated build?**
+2. **Is anything left to test by hand?**
+
+- Each has a recorded answer: **yes**, **no** or **not said**, with one line in the person's own words (up to 300 characters). Until somebody answers, a question is "not said".
+- **An answer is a person's act.** It is recorded from the slice's page by a signed-in person, carries their name and the day, can be changed, and can be taken back to "not said". It is kept as one note on the slice's ticket, beside the proof notes, readable there in plain words; each answer also leaves a line in the slice's gate log.
+- **Shown on a release's page beside the slice**, as two plain lines: "Tests part of the automated build: yes. ..." and "Anything left to test by hand: not said." They are read apart from the release pack and are not part of it, so answering one does not change the pack's hash or a decision made on it.
+- **They advise. Nothing is gated on them:** they do not change whether a slice is proved, which group it falls in, or whether a release can be decided. A slice where both are "not said" is treated exactly as before.
+- Cost: one more note read for each slice's Proof section, and one read per slice (at most 50 slices) when a release's page is opened.
+- A note that is there and cannot be read is said to be so on the slice's page, its answers are not shown, and it is replaced when somebody answers again.
+
 ## The dark marker
 
 A ticket carrying the label in `release.darkLabel` (default `dark`) is merged and inactive. Rangefinder reads the label and shows it: on the slice's Proof section (the slice and its tasks), on the Release board's cards, and in the release groups. **It does not add or remove the label.** That is done in Jira, by the person who merged the work dark and the person who switched it on. Moving a card in Rangefinder ([moves.md](moves.md)) does not touch it either: a move changes a status, a rank or a priority, and the dark label is none of those.
@@ -225,6 +239,8 @@ That is all it does. Marking the version released, switching the flag and moving
 Every request that writes anything in this module is refused when the browser says it came from another site.
 
 ## On the pages
+
+The Proof section also carries the tester's two questions (above), and a release's page shows their answers beside each slice.
 
 - **A slice's page** has a **Proof** section: whether the slice is proved and why not, and what is worth a look; the examples against the environments, each with its short hash and every result held (Passed, Overridden, Failed, Failed since it passed, Run and person disagree, Unconfirmed wording, Flag not said, Not run, None or Void, with who or which run, and a person's note as text); the system with the flag off and its numbers; every run reported; the flag ladder with where it stands and its history; and what is dark. It shows nothing that is empty.
 - **The Release board** shows the dark marker on slices and tasks, lists the releases, and points out status against flag.

@@ -13,6 +13,7 @@ import { LinkedText } from './LinkedText';
 import { TableRegion, useLoad } from './load';
 import { useModules } from './modules';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
+import { TesterQuestions } from './SliceProofTester';
 import './release-proof.css';
 
 const day = (at: string): string => at.slice(0, 10);
@@ -710,6 +711,13 @@ function Proof({
           {note}
         </p>
       ))}
+      {/* The tester's two questions: a person's recorded answers. Advice; nothing is held back by them. */}
+      <TesterQuestions
+        sliceKey={sliceKey}
+        tester={proof.tester ?? { automatedBuild: null, leftByHand: null }}
+        canWrite={canRecord}
+        onDone={(next) => onDone({ ...proof, ...next })}
+      />
       {canRecord && proof.grid.length > 0 && <ProofForm sliceKey={sliceKey} proof={proof} onDone={onDone} />}
       {canRecord && proof.flag.level === 'all-or-nothing' && (
         <SystemForm sliceKey={sliceKey} proof={proof} onDone={onDone} />
