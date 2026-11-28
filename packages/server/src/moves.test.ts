@@ -2846,4 +2846,46 @@ describe('an incident on Jira is never closed past its own gate by a slice\u2019
       expect(h.writes()).toEqual([]);
     },
   );
+
+  // L2: the incident page's own route reads the item once before the move, to refuse what is no
+  // incident. That one read is a reading for gates: counted against the same bound, and pinned.
+  const sharedReads = (h: Harness) =>
+    h.all().filter((call) => call.headers.authorization === authOf('bot@example.com', SHARED_TOKEN)).length;
+  const costOf = async (h: Harness, path: string, body: unknown) => {
+    const before = sharedReads(h);
+    const answer = await h.as(ADA).send('POST', path, body);
+    return { answer, cost: sharedReads(h) - before };
+  };
+
+  test('the incident route costs Jira exactly 1 request more than the same move by the ordinary route: its one read of the item', async () => {
+    const { h } = await world(false);
+    // Once first, so that what is asked once only (who the account is, the fields) is not counted.
+    await costOf(h, '/api/issues/CLAIM-900/move', { toStage: 'closed' });
+    const ordinary = await costOf(h, '/api/issues/CLAIM-900/move', { toStage: 'closed' });
+    const own = await costOf(h, '/api/incidents/CLAIM-900/move', { toStage: 'closed' });
+    expect([own.answer.status, own.answer.body.error]).toEqual([409, 'comment_needed']);
+    expect(own.answer.body.gates.map((gate: Body) => gate.id)).toEqual(['incident-leaves-something']);
+    expect(own.cost - ordinary.cost).toBe(1);
+    // And a key that is read to be no incident is refused for that one request, with nothing moved.
+    const slice = await costOf(h, '/api/incidents/CLAIM-2/move', { toStage: 'closed' });
+    expect([slice.answer.status, slice.answer.body.error]).toEqual([404, 'incident_not_found']);
+    expect(slice.cost).toBe(1);
+  });
+
+  test('past the bound on gate readings the incident route reads nothing of its own: it costs what the ordinary route costs, and the gate is still asked', async () => {
+    const { h } = await world(false, 1);
+    // Five readings a minute for one person at perMinute 1: the route's reads use them up too.
+    for (let n = 0; n < 5; n += 1) await costOf(h, '/api/incidents/CLAIM-900/move', { toStage: 'closed' });
+    const ordinary = await costOf(h, '/api/issues/CLAIM-900/move', { toStage: 'closed' });
+    const own = await costOf(h, '/api/incidents/CLAIM-900/move', { toStage: 'closed' });
+    expect(own.cost).toBe(ordinary.cost);
+    expect([own.answer.status, own.answer.body.error]).toEqual([409, 'comment_needed']);
+    expect(own.answer.body.gates).toEqual([
+      { id: 'incident-leaves-something', name: NAME, reason: `${NAME} could not be checked just now.` },
+    ]);
+    // Asking again and again never reads more: the cost stays what it was.
+    const again = await costOf(h, '/api/incidents/CLAIM-900/move', { toStage: 'closed' });
+    expect(again.cost).toBe(ordinary.cost);
+    expect(h.writes()).toEqual([]);
+  });
 });

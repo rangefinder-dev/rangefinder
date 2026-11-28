@@ -75,13 +75,7 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
-import {
-  boardIncidents,
-  incidentPage,
-  isIncidentOrUnread,
-  OperateItemError,
-  recordLeftBehind,
-} from './incidents.js';
+import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
@@ -1298,10 +1292,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
       const deps = c.get('deps');
       const key = c.req.param('key');
-      if (!(await isIncidentOrUnread(deps, key))) {
-        return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
-      }
-      return c.json<MoveSaid>(await moves.move(deps, c.get('user'), key, sent.body));
+      // One read of the item, inside the person's bound on readings for gates: see `moveIncident`.
+      const said = await moves.moveIncident(deps, c.get('user'), key, sent.body);
+      if (said === null) return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
+      return c.json<MoveSaid>(said);
     });
     app.post('/api/incidents/:key/left-behind', async (c) => {
       const sent = await jsonBody(c);
