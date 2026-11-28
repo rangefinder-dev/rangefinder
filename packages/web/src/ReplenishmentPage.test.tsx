@@ -98,4 +98,14 @@ describe('the replenishment view', () => {
     );
     expect(await screen.findByText(/The slices before Ready were looked at too/)).toBeVisible();
   });
+
+  it('says how many slices before Ready were not looked at when the box is ticked and the reading was cut', async () => {
+    mockFetch(jsonResponse(200, { ...view, shapedRead: true, shapedNotLookedAt: 12 }));
+    show();
+    expect(
+      await screen.findByText(
+        'The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition. 12 slices before Ready were not looked at: at most 30 are read, nearest to Ready first, and a reading that fails stops there.',
+      ),
+    ).toBeVisible();
+  });
 });

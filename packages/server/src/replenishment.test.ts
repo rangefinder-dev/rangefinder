@@ -156,3 +156,41 @@ test('no note is read for the view, with Specify on too: what is shaped before R
   expect(notes).toBeGreaterThan(0);
   expect(notes).toBeLessThanOrEqual(30);
 });
+
+test('with the box ticked the view says how many slices before Ready were not looked at, also when no team is over', async () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, specify: true },
+    // A limit no team reaches: nothing is over, and the cut must be said all the same.
+    board: { countBy: 'slice', shapedLimit: 500 },
+  });
+  const deps = compose(config, {});
+  const tracker = new Proxy(deps.tracker, {
+    get(target, name) {
+      if (name === 'listSlices') {
+        return async (query: Parameters<Deps['tracker']['listSlices']>[0]) => {
+          const list = await target.listSlices(query);
+          const one = list.slices.find((slice) => slice.kind === undefined) ?? list.slices[0];
+          if (!one) return list;
+          const many = Array.from({ length: 42 }, (_, at) => ({
+            ...one,
+            key: `MANY-${at + 1}`,
+            stage: 'committed' as const,
+          }));
+          return { ...list, slices: many };
+        };
+      }
+      const value = Reflect.get(target, name, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const app = createApp({ ...deps, tracker }, { logError: () => undefined });
+  const asked = ReplenishmentSchema.parse(await (await app.request('/api/replenishment?shaped=1')).json());
+  expect(asked.shapedRead).toBe(true);
+  expect(asked.shapedAhead).toBeUndefined();
+  expect(asked.shapedNotLookedAt).toBe(12);
+  // Not asked: nothing before Ready was to be looked at, so nothing is said of a cut.
+  const plain = ReplenishmentSchema.parse(await (await app.request('/api/replenishment')).json());
+  expect(plain.shapedNotLookedAt).toBe(0);
+});

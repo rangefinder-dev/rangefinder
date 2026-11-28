@@ -53,6 +53,11 @@ export const ReplenishmentSchema = z.object({
    * it reads their specifications. False: only the slices in Ready are counted, and no note is read.
    */
   shapedRead: z.boolean().default(false),
+  /**
+   * How many slices before Ready were not looked at for being shaped: past the most one reading
+   * looks at, or after the tracker failed part way. Said whether or not any team is over.
+   */
+  shapedNotLookedAt: z.number().int().min(0).default(0),
   /** Teams with more slices shaped and not started than the limit: the existing advice. */
   shapedAhead: ShapedAheadSchema.optional(),
   notes: z.array(z.string().max(600)).max(10),

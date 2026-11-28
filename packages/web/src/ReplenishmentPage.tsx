@@ -1,4 +1,4 @@
-import type { Replenishment } from '@rangefinder-dev/core/model';
+import { MAX_SHAPED_READ, type Replenishment } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
@@ -72,7 +72,11 @@ function View({ view }: { view: Replenishment }) {
       </div>
       <p className="muted">
         {view.shapedRead
-          ? 'The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition.'
+          ? `The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition.${
+              view.shapedNotLookedAt > 0
+                ? ` ${view.shapedNotLookedAt} ${view.shapedNotLookedAt === 1 ? 'slice' : 'slices'} before Ready ${view.shapedNotLookedAt === 1 ? 'was' : 'were'} not looked at: at most ${MAX_SHAPED_READ} are read, nearest to Ready first, and a reading that fails stops there.`
+                : ''
+            }`
           : 'Shaped and not started counts the slices in Ready only.'}
       </p>
       <p className="muted">Read {utcTime(view.asOf)}. Nothing is moved from here.</p>
