@@ -86,6 +86,8 @@ export const RoadmapFeatureSchema = z.strictObject({
   weeks: z.strictObject({ low: z.number().int().min(1), high: z.number().int().min(1) }).optional(),
   /** With `rough`: how many slices of the feature exist, where that is more than the rough count says. Pointed out. */
   existing: z.number().int().min(1).optional(),
+  /** With `rough`: how many are released, where none is open and the rough count has been met. No size and no weeks are shown. */
+  passed: z.number().int().min(1).optional(),
   /** With `rough`: the slices still to do (never those released), where that is not the rough count itself. What weeks are for. */
   toDo: z.strictObject({ low: z.number().int().min(1), high: z.number().int().min(1) }).optional(),
   /** With `weeks`: the team whose own weekly rate they were worked out from. Weeks are never shown without it. */
@@ -146,7 +148,7 @@ export type RoadmapBandName = 'now' | 'next' | 'later';
 export function roadmapFeatureSized(
   feature: Pick<
     RoadmapFeature,
-    'slices' | 'othersReleased' | 'rough' | 'existing' | 'toDo' | 'weeks' | 'weeksTeam' | 'noWeeks'
+    'slices' | 'othersReleased' | 'rough' | 'existing' | 'toDo' | 'passed' | 'weeks' | 'weeksTeam' | 'noWeeks'
   >,
 ): string {
   const rough = roughSizedWords(feature);

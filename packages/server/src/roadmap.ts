@@ -199,6 +199,8 @@ export async function buildRoadmap(
         const held = rough.counts.get(feature.key);
         if (!held) return feature;
         const as = sizing(feature, held);
+        // The rough count has been passed: nothing is known to be still to do, so no weeks.
+        if (as.passed !== undefined) return { ...feature, rough: held, ...as };
         const owners = teamsOf(feature.key);
         if ([...owners].some((owner) => owner !== team)) {
           return { ...feature, rough: held, ...as, noWeeks: 'several-teams' };
