@@ -184,3 +184,19 @@ test('C3: the other cut lists say so too: notes on the run, the reading of the e
   );
   expect(wide.specification).toEqual({ status: 'used', outOfScope: 50, examples: 0 });
 });
+
+test('the summary and the record carry which slice was used and why', async () => {
+  const result = await reviewDiff({
+    diff: GIT_DIFF,
+    pullRequest,
+    agent: null,
+    sliceTie: 'Checked against CLAIM-1: the first slice the pull request names (in its title).',
+  });
+  expect(result.sliceTie).toBe(
+    'Checked against CLAIM-1: the first slice the pull request names (in its title).',
+  );
+  expect(renderSummaryComment(result)).toContain(
+    'Checked against CLAIM-1: the first slice the pull request names (in its title).',
+  );
+  expect(recordOf(result).sliceTie).toBe(result.sliceTie);
+});

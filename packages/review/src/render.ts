@@ -399,6 +399,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     lines.push('');
   }
 
+  if (result.sliceTie) lines.push(cell(result.sliceTie, 400), '');
   if (result.specification?.status === 'used') {
     const { examples, outOfScope } = result.specification;
     lines.push(

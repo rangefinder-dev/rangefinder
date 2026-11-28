@@ -81,6 +81,11 @@ export interface ReviewInput {
    * no specification, and the review says so once. Left out: nothing is said either way.
    */
   specification?: ReviewSpecification | null | undefined;
+  /**
+   * Which slice the change was tied to and why, in one sentence written by whoever tied it: shown
+   * so that a wrong tie (the author's text happened to name another slice first) can be seen.
+   */
+  sliceTie?: string | undefined;
 }
 
 /** The part of a slice's specification the review holds a change against, beside the examples. */
@@ -130,6 +135,8 @@ export interface ReviewResult {
   rulesUnread?: string[];
   /** Whether the change was held against a specification. Left out when the caller did not say. */
   specification?: SpecificationUse;
+  /** Which slice the change was tied to, and why. Left out when the caller did not say. */
+  sliceTie?: string;
   /**
    * By rule, no model: tests that look changed so that they pass (tests-changed.ts). Present when
    * there are any. Each is worded as what it looks like, and asks to be told if it is not so.
@@ -158,6 +165,7 @@ function notShownOf(counts: Record<keyof NotShown, number>): { notShown?: NotSho
 export const MAX_TITLE_CHARS = 300;
 export const MAX_BODY_CHARS = 20_000;
 const MAX_REASON_CHARS = 200;
+export const MAX_SLICE_TIE_CHARS = 400;
 /** Out-of-scope lines given to the model. A specification holds few. */
 export const MAX_OUT_OF_SCOPE_LINES = 50;
 
@@ -240,6 +248,9 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     ...(rulesEdited.length > 0 ? { rulesEdited } : {}),
     ...(rulesUnread.length > 0 ? { rulesUnread } : {}),
     ...(specification ? { specification } : {}),
+    ...(typeof input.sliceTie === 'string' && input.sliceTie.trim() !== ''
+      ? { sliceTie: input.sliceTie.replace(/\s+/g, ' ').trim().slice(0, MAX_SLICE_TIE_CHARS) }
+      : {}),
     ...(changedTests.length > 0 ? { testsChanged: changedTests } : {}),
   };
   const without = (modelPass: ModelPass): ReviewResult => ({

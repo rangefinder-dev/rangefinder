@@ -116,6 +116,8 @@ const ReviewPageSchema = z.object({
           rulesEdited: z.number().optional(),
         })
         .default({}),
+      /** Which slice the change was tied to, and why. */
+      sliceTie: z.string().nullable().default(null),
       /** Whether the change was held against a specification. */
       specification: z.enum(['used', 'none']).nullable().default(null),
     })
@@ -482,6 +484,12 @@ export function ReviewPage() {
         </p>
       )}
 
+      {/* Which slice it was checked against, and why: a tie made from the author's words can be wrong. */}
+      {review?.sliceTie && (
+        <p className="muted">
+          <LinkedText text={review.sliceTie} />
+        </p>
+      )}
       {review?.specification === 'none' && (
         <p className="notice">
           This pull request could not be tied to a slice with a specification, so the change was not checked

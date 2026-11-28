@@ -274,4 +274,19 @@ describe('the review screen and the second check', () => {
       screen.queryByText(/The review judged the change by these files as they stood before it\./),
     ).toBeNull();
   });
+
+  it('says which slice the change was checked against, and why, so that a wrong tie can be seen', async () => {
+    start(
+      page({
+        specification: 'used',
+        sliceTie:
+          'Checked against CLAIM-1: the first slice the pull request names (in its title). If that is the wrong slice, run the review again and name the right one.',
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /Checked against CLAIM-1: the first slice the pull request names \(in its title\)\./,
+      ),
+    ).toBeVisible();
+  });
 });

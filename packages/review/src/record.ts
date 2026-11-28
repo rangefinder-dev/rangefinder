@@ -139,6 +139,8 @@ export const ReviewRecordSchema = z
       .optional(),
     /** Whether the change was held against a specification. Left out when the review did not say. */
     specification: z.enum(['used', 'none']).optional(),
+    /** Which slice the change was tied to, and why. */
+    sliceTie: z.string().min(1).max(400).optional(),
     /** For each list above that was cut, how many it holds beyond those kept here. */
     notShown: z
       .strictObject({
@@ -258,6 +260,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.testsChanged?.length
       ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
       : {}),
+    ...(result.sliceTie ? { sliceTie: result.sliceTie } : {}),
     ...notShownIn(result),
   };
 }

@@ -97,16 +97,26 @@ async function readRepoGuidance(
  * The slice a pull request belongs to: the first key it mentions that is a slice, or the slice of the
  * first task it mentions. Never guessed beyond that; when nothing matches the review runs without one.
  */
-async function findSlice(deps: Deps, pullRequest: PullRequest): Promise<Slice | null> {
+async function findSlice(
+  deps: Deps,
+  pullRequest: PullRequest,
+): Promise<{ slice: Slice; why: string } | null> {
   const text = `${pullRequest.title}\n${pullRequest.headRef}\n${pullRequest.body}`.slice(0, 50_000);
   const candidates = [
     ...new Set(Array.from(text.matchAll(/[A-Za-z][A-Za-z0-9_]*-\d+/g), (m) => m[0].toUpperCase())),
   ];
   const keys = findMentions(text, candidates).slice(0, MAX_KEYS_TRIED);
   if (keys.length === 0) return null;
+  // Where the key was named: said with the tie, so that a person can see how thin it is.
+  const where = (key: string): string =>
+    findMentions(pullRequest.title, [key]).length > 0
+      ? 'in its title'
+      : findMentions(pullRequest.headRef, [key]).length > 0
+        ? 'in its branch name'
+        : 'in its description';
   for (const key of keys) {
     const slice = await deps.tracker.getSlice(key);
-    if (slice) return slice;
+    if (slice) return { slice, why: `the first slice the pull request names (${where(key)})` };
   }
   const { slices } = await deps.tracker.listSlices({});
   const { tasks } = await deps.tracker.listTasksFor(slices.map((s) => s.key));
@@ -114,7 +124,14 @@ async function findSlice(deps: Deps, pullRequest: PullRequest): Promise<Slice | 
   const task = tasks.find((t) => wanted.has(t.key.toUpperCase()));
   // Read by its key, not taken from the list: a slice read on its own carries the examples of its
   // specification where it has one, and a list is as the tracker gives it.
-  return task && slices.some((s) => s.key === task.sliceKey) ? deps.tracker.getSlice(task.sliceKey) : null;
+  if (!task || !slices.some((s) => s.key === task.sliceKey)) return null;
+  const slice = await deps.tracker.getSlice(task.sliceKey);
+  return slice
+    ? {
+        slice,
+        why: `the slice of ${brief(task.key, 60)}, the first task the pull request names (${where(task.key.toUpperCase())})`,
+      }
+    : null;
 }
 
 /** Reads one pull request and reviews it. Writes nothing. */
@@ -142,15 +159,21 @@ export async function runReview(
   if (!diff) throw new ReviewInputError(`Pull request ${repo}#${number} has no diff that could be read.`);
 
   let slice: Slice | null = null;
+  let sliceTie: string | undefined;
   if (deps.config.tracker.kind === 'none') {
     // Nothing to look in. The change is reviewed on its own, and nobody is told to name a slice.
     if (options.slice) throw new ReviewInputError('A slice needs a tracker, and no tracker is configured.');
   } else if (options.slice) {
     slice = await deps.tracker.getSlice(options.slice);
     if (!slice) throw new ReviewInputError(`Slice ${brief(options.slice, 60)} was not found.`);
+    sliceTie = `Checked against ${brief(slice.key, 60)}: the slice named by whoever ran the review.`;
   } else {
     try {
-      slice = await findSlice(deps, pullRequest);
+      const found = await findSlice(deps, pullRequest);
+      slice = found?.slice ?? null;
+      if (found) {
+        sliceTie = `Checked against ${brief(found.slice.key, 60)}: ${found.why}. If that is the wrong slice, run the review again and name the right one.`;
+      }
       if (!slice) {
         notes.push(
           'No slice was found from the pull request: name one to check the change against its examples.',
@@ -234,6 +257,7 @@ export async function runReview(
     // The disproving pass: one more call for each finding, up to the cap the config gives.
     rulesBefore,
     specification,
+    sliceTie,
     disprove: deps.config.review.disprove,
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {

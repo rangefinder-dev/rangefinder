@@ -92,6 +92,8 @@ export const ReviewPageResponseSchema = z.object({
           rulesEdited: z.number().optional(),
         })
         .default({}),
+      /** Which slice the change was tied to, and why: so that a wrong tie can be seen. */
+      sliceTie: z.string().nullable().default(null),
       /** Whether the change was held against a specification. Null: a review made before it said. */
       specification: z.enum(['used', 'none']).nullable().default(null),
     })
@@ -196,6 +198,7 @@ function pageOf(
       specification: record.specification ?? null,
       testsChanged: record.testsChanged ?? [],
       notShown: record.notShown ?? {},
+      sliceTie: record.sliceTie ?? null,
     },
   };
 }

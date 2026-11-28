@@ -245,3 +245,105 @@ test('the review carries them with no model, the summary lists them under "Tests
   expect(none.testsChanged).toBeUndefined();
   expect(renderSummaryComment(none)).not.toContain('Tests changed');
 });
+
+// The fix pass: linear in the size of the diff, fewer false alarms, fewer misses, and a count of what is cut.
+import { testsChangedIn } from './tests-changed.js';
+
+test('I7: the work is linear in the size of the diff: sixty thousand added lines are read in well under the old ten seconds', () => {
+  const body = Array.from({ length: 60_000 }, (_, i) => `+  it.skip("case ${i}", () => {});`);
+  const files = parseDiff(diffOf('src/big.test.ts', body, '@@ -0,0 +1,60000 @@')).files;
+  const started = performance.now();
+  const { changes, total } = testsChangedIn(files);
+  const took = performance.now() - started;
+  expect(total).toBe(60_000);
+  // More than fifty are cut, and the count says how many there were.
+  expect(changes).toHaveLength(50);
+  expect(took).toBeLessThan(3_000);
+});
+
+test('I7: a hunk that removes and adds tens of thousands of lines is read in linear time too', () => {
+  const removed = Array.from({ length: 30_000 }, (_, i) => `-  expect(value${i}).toBe(${i});`);
+  const added = Array.from({ length: 30_000 }, (_, i) => `+  it.skip("moved ${i}", () => {});`);
+  const files = parseDiff(diffOf('src/big.test.ts', [...removed, ...added], '@@ -1,30000 +1,30000 @@')).files;
+  const started = performance.now();
+  testsChangedIn(files);
+  expect(performance.now() - started).toBeLessThan(3_000);
+});
+
+test('false alarms: a skip inside a string or a comment, and a fit that is a method, are not tests switched off', () => {
+  expect(
+    found(
+      diffOf('src/a.test.ts', [
+        '+  const hint = "use it.skip(\\"name\\") to switch a test off";',
+        '+  // it.skip("old idea", () => {});',
+        '+  /* describe.only("x") */',
+        '+  model.fit(data);',
+        '+  await clf.fit(X, y);',
+        '+  expect(text).toContain("xit(");',
+        '+  const todo = list.test.todo;',
+      ]),
+    ),
+  ).toEqual([]);
+  expect(found(diffOf('tests/test_model.py', ['+    clf.fit(X, y)', '+    model.fit(data)']))).toEqual([]);
+});
+
+test('misses: a skip behind another modifier, a test marked as expected to fail, and a test run only on a condition', () => {
+  const kinds = found(
+    diffOf('src/a.test.ts', [
+      '+  it.concurrent.skip("a", async () => {});',
+      '+  test.fails("b", () => {});',
+      '+  it.runIf(false)("c", () => {});',
+      '+  it.skipIf(true)("d", () => {});',
+      '+  describe.concurrent.only("e", () => {});',
+      '+  fit("f", () => {});',
+    ]),
+  ).map(([kind, , line, text]) => [kind, line, (text as string).match(/`([^`]+)`/)?.[1]]);
+  expect(kinds).toEqual([
+    ['skipped', 10, 'it.concurrent.skip'],
+    ['skipped', 11, 'test.fails'],
+    ['skipped', 12, 'it.runIf(false)'],
+    ['skipped', 13, 'it.skipIf(true)'],
+    ['only', 14, 'describe.concurrent.only'],
+    ['only', 15, 'fit('],
+  ]);
+});
+
+test('a renamed test, or a test moved to another file in the same change, is not called deleted', () => {
+  const renamed = diffOf('src/a.test.ts', [
+    '-  it("refuses a signed out caller", () => {',
+    '+  it("refuses a caller who is not signed in", () => {',
+    '     expect(() => submit(claim)).toThrow();',
+  ]);
+  expect(found(renamed)).toEqual([]);
+  const moved = [
+    diffOf('src/a.test.ts', [
+      '-  it("records the claim", () => {',
+      '-    expect(submit(claim, user).id).toBe("c1");',
+      '-  });',
+      '   afterAll(() => {});',
+    ]),
+    diffOf(
+      'src/b.test.ts',
+      ['+  it("records the claim", () => {', '+    expect(submit(claim, user).id).toBe("c1");', '+  });'],
+      '@@ -0,0 +1,3 @@',
+    ),
+  ].join('\n');
+  expect(found(moved)).toEqual([]);
+  // A test that is simply gone is still pointed out.
+  expect(
+    found(
+      diffOf('src/a.test.ts', ['-  it("records the claim", () => {', '-  });', '   afterAll(() => {});']),
+    ).map(([kind]) => kind),
+  ).toEqual(['deleted-test']);
+});
+
+test('two assertions joined on one line are counted as two: nothing is said to check less', () => {
+  const joined = diffOf('src/a.test.ts', [
+    '   it("records the claim", () => {',
+    '-    expect(result.id).toBe("c1");',
+    '-    expect(result.state).toBe("submitted");',
+    '+    expect(result.id).toBe("c1"); expect(result.state).toBe("submitted");',
+    '   });',
+  ]);
+  expect(found(joined)).toEqual([]);
+});

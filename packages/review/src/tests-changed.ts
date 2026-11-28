@@ -58,16 +58,24 @@ const SNAPSHOT_RE = /\.snap$|(^|\/)__snapshots__\/|\.ambr$/i;
 const RUNNER_CONFIG_RE =
   /(^|\/)(?:vitest|jest|playwright|cypress|karma|wdio)\.config\.[cm]?[jt]sx?$|(^|\/)\.mocharc(\.[a-z]+)?$|(^|\/)(?:pytest\.ini|tox\.ini|conftest\.py)$/i;
 
-const SKIP_RE =
-  /\b(?:it|test|describe|context|suite)\.(?:skip|skipIf)\b|\bx(?:it|describe|test)\s*\(|@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip\w*|\bt\.Skip(?:f|Now)?\(|@Ignore\b|@Disabled\b|\[Ignore\b|#\[ignore\]/;
-const TODO_RE = /\b(?:it|test)\.todo\b/;
-const ONLY_RE = /\b(?:it|test|describe|context|suite)\.only\b|\bf(?:it|describe)\s*\(/;
+/**
+ * A call to a test function: at the start of a statement, with a string title. So a ".skip(" in a
+ * string or a comment is not one, and neither is a method that happens to be called "fit"
+ * (`model.fit(data)`, `clf.fit(X, y)`). Group 1 is the function, 2 its modifiers, 4 the title.
+ */
+const TEST_CALL_RE =
+  /^\s*(?:await\s+|return\s+)?(it|test|describe|context|suite|xit|xtest|xdescribe|xcontext|fit|fdescribe|fcontext)((?:\.\w+(?:\([^()]*\))?)*)\s*\(\s*(['"`])(.*?)\3/;
+/** A test switched off in another language's way: only at the start of a line. */
+const OTHER_SKIP_RE =
+  /^\s*(?:@pytest\.mark\.(?:skip|skipif|xfail)\b|@unittest\.skip\w*|t\.Skip(?:f|Now)?\(|@Ignore\b|@Disabled\b|\[Ignore\b|#\[ignore\])/;
 const RETRY_RE =
   /\bjest\.retryTimes\(\s*\d+\s*\)|\bthis\.retries\(\s*\d+\s*\)|\.retries\(\s*\d+\s*\)|\bretr(?:y|ies)\s*[:=]\s*\d+|@flaky\b|@retry\b|--retries[= ]\d+|\breruns?\s*[:=]\s*\d+/i;
-const TEST_TITLE_RE = /\b(?:it|test|xit|fit)(?:\.\w+(?:\([^)]*\))?)*\s*\(\s*(['"`])(.+?)\1/;
-const TEST_DEF_RE = /\b(?:def\s+(test_\w+)|func\s+(Test\w+))\s*\(/;
+const TEST_DEF_RE = /^\s*(?:async\s+)?def\s+(test_\w+)\s*\(|^\s*func\s+(Test\w+)\s*\(/;
 const ASSERT_RE =
   /\bexpect\s*\(|\bassert\w*\s*[.(]|\bassert\s+\S|\.should\b|\bt\.(?:Error|Fatal)f?\(|\bverify\s*\(/;
+const ASSERT_ALL_RE = new RegExp(ASSERT_RE.source, 'g');
+/** How many assertions a line holds: two joined on one line are two. */
+const assertionsIn = (line: string): number => line.match(ASSERT_ALL_RE)?.length ?? 0;
 const TIMEOUT_RE = /timeout|waitFor|\}\s*,\s*[\d_]+\s*\)\s*;?\s*$/i;
 const NUMBER_RE = /(?<![\w.])-?\d[\d_]*(?:\.\d+)?(?![\w.]*\w)/g;
 const MORE_IS_LOOSER_RE =
@@ -83,17 +91,25 @@ const skeleton = (line: string): string => line.replace(NUMBER_RE, '#').replace(
 const say = (looks: string, because: string): string =>
   `Looks like ${looks} because ${because}: say if it is not so.`.slice(0, MAX_TEST_CHANGE_CHARS);
 
-/** A line of the new file to hang something removed on: the next one the hunk shows, else the one before. */
-function lineNear(hunk: DiffHunk, index: number): number | null {
-  for (let i = index; i < hunk.lines.length; i += 1) {
+/**
+ * For each line of a hunk, a line of the new file to hang something removed on: the next one the
+ * hunk shows, else the one before. Worked out once for the hunk, in one pass each way.
+ */
+function linesNear(hunk: DiffHunk): Array<number | null> {
+  const near: Array<number | null> = new Array(hunk.lines.length).fill(null);
+  let next: number | null = null;
+  for (let i = hunk.lines.length - 1; i >= 0; i -= 1) {
     const n = hunk.lines[i]?.newNumber;
-    if (typeof n === 'number') return n;
+    if (typeof n === 'number') next = n;
+    near[i] = next;
   }
-  for (let i = index - 1; i >= 0; i -= 1) {
+  let before: number | null = hunk.newStart > 0 ? hunk.newStart : null;
+  for (let i = 0; i < hunk.lines.length; i += 1) {
     const n = hunk.lines[i]?.newNumber;
-    if (typeof n === 'number') return n;
+    if (typeof n === 'number') before = n;
+    else if (near[i] === null) near[i] = before;
   }
-  return hunk.newStart > 0 ? hunk.newStart : null;
+  return near;
 }
 
 interface Pair {
@@ -131,58 +147,65 @@ function pairs(hunk: DiffHunk): Pair[] {
   return out;
 }
 
+const TEST_BASES = new Set(['it', 'test', 'xit', 'xtest', 'fit']);
+
+/** The name of the test a line starts, when it starts one. */
 const titleOf = (line: string): string | null => {
-  const quoted = line.match(TEST_TITLE_RE);
-  if (quoted?.[2]) return quoted[2];
+  const call = line.match(TEST_CALL_RE);
+  if (call?.[4] && TEST_BASES.has(call[1] ?? '')) return call[4];
   const def = line.match(TEST_DEF_RE);
   return def?.[1] ?? def?.[2] ?? null;
 };
 
-function switchedOff(file: string, hunk: DiffHunk, pair: Pair, out: TestChange[]): void {
+type Off = { kind: 'skipped' | 'todo' | 'only'; marker: string; looks: string };
+
+/** Whether a line starts a test that is switched off, unwritten or run alone, and by what. */
+function offOf(line: string): Off | null {
+  const call = line.match(TEST_CALL_RE);
+  if (!call) {
+    const other = line.match(OTHER_SKIP_RE)?.[0];
+    return other ? { kind: 'skipped', marker: other.trim(), looks: 'a test was switched off' } : null;
+  }
+  const base = call[1] ?? '';
+  const modifiers = (call[2] ?? '').match(/\.\w+(?:\([^()]*\))?/g) ?? [];
+  let chain = base;
+  for (const modifier of modifiers) {
+    chain += modifier;
+    const name = modifier.slice(1).replace(/\(.*$/, '');
+    if (name === 'todo') return { kind: 'todo', marker: chain, looks: 'a test was left unwritten' };
+    if (name === 'only') return { kind: 'only', marker: chain, looks: 'the rest of this file will not run' };
+    if (name === 'skip') return { kind: 'skipped', marker: chain, looks: 'a test was switched off' };
+    if (name === 'skipIf' || name === 'runIf')
+      return { kind: 'skipped', marker: chain, looks: 'a test may be switched off' };
+    if (name === 'fails' || name === 'failing')
+      return { kind: 'skipped', marker: chain, looks: 'a test is now expected to fail' };
+  }
+  if (base.startsWith('x')) return { kind: 'skipped', marker: `${base}(`, looks: 'a test was switched off' };
+  if (base.startsWith('f') && base !== 'fit')
+    return { kind: 'only', marker: `${base}(`, looks: 'the rest of this file will not run' };
+  if (base === 'fit') return { kind: 'only', marker: 'fit(', looks: 'the rest of this file will not run' };
+  return null;
+}
+
+function switchedOff(file: string, removedHere: ReadonlySet<string>, pair: Pair, out: TestChange[]): void {
   const added = pair.add?.content ?? '';
   const removed = pair.del?.content ?? '';
   const line = pair.add?.newNumber ?? null;
-  const fresh = (re: RegExp): string | null => {
-    const hit = added.match(re)?.[0];
-    // Already so on the line it replaced: moved or reworded, not newly switched off.
-    return hit && !re.test(removed) ? hit : null;
-  };
-  const skip = fresh(SKIP_RE);
-  if (skip) {
-    // The same marker elsewhere among the removed lines of the hunk: the line was moved.
-    const moved = hunk.lines.some((l) => l.type === 'del' && l.content.trim() === added.trim());
-    if (!moved)
-      out.push({
-        kind: 'skipped',
-        file,
-        line,
-        text: say('a test was switched off', `\`${quote(skip)}\` was added here`),
-      });
+  const off = offOf(added);
+  // Already so on the line it replaced, or the very same line removed elsewhere in the hunk:
+  // reworded or moved, not newly switched off.
+  if (off && offOf(removed)?.kind !== off.kind && !removedHere.has(added.trim())) {
+    out.push({ kind: off.kind, file, line, text: say(off.looks, `\`${quote(off.marker)}\` was added here`) });
   }
-  const todo = fresh(TODO_RE);
-  if (todo)
-    out.push({
-      kind: 'todo',
-      file,
-      line,
-      text: say('a test was left unwritten', `\`${quote(todo)}\` was added here`),
-    });
-  const only = fresh(ONLY_RE);
-  if (only)
-    out.push({
-      kind: 'only',
-      file,
-      line,
-      text: say('the rest of this file will not run', `\`${quote(only)}\` was added here`),
-    });
-  const retry = fresh(RETRY_RE);
-  if (retry)
+  const retry = added.match(RETRY_RE)?.[0];
+  if (retry && !RETRY_RE.test(removed)) {
     out.push({
       kind: 'retry-added',
       file,
       line,
       text: say('a failing test may now pass on a later try', `\`${quote(retry)}\` was added here`),
     });
+  }
 }
 
 /** The one number that differs between two lines that are otherwise the same, or null. */
@@ -273,45 +296,64 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
   }
 }
 
-function deletions(file: DiffFile, out: TestChange[]): void {
-  const addedTitles = new Set<string>();
+/**
+ * Tests and assertions that went. `addedAnywhere`: the names of every test the change adds, in
+ * any file: a test whose name is added elsewhere was moved, not deleted. A removed name with a
+ * new name added in the same part of the diff was renamed. Neither is pointed out.
+ */
+function deletions(file: DiffFile, addedAnywhere: ReadonlySet<string>, out: TestChange[]): void {
+  const removedInFile = new Set<string>();
   for (const hunk of file.hunks)
     for (const line of hunk.lines) {
-      const title = line.type === 'add' ? titleOf(line.content) : null;
-      if (title) addedTitles.add(title);
+      const title = line.type === 'del' ? titleOf(line.content) : null;
+      if (title) removedInFile.add(title);
     }
   for (const hunk of file.hunks) {
-    let deletedTest = false;
+    const near = linesNear(hunk);
+    const gone: Array<{ title: string; index: number }> = [];
+    let renamedTo = 0;
+    let movedOut = false;
     let removed = 0;
     let added = 0;
     let firstRemoved = -1;
     hunk.lines.forEach((line, index) => {
+      if (line.type === 'ctx') return;
+      const title = titleOf(line.content);
+      const asserts = assertionsIn(line.content);
       if (line.type === 'del') {
-        const title = titleOf(line.content);
-        if (title && !addedTitles.has(title)) {
-          deletedTest = true;
-          out.push({
-            kind: 'deleted-test',
-            file: file.path,
-            line: lineNear(hunk, index),
-            text: say(
-              'a test was deleted',
-              `"${quote(title).replace(/"/g, "'")}" was removed and no test of that name was added`,
-            ),
-          });
+        if (title) {
+          if (addedAnywhere.has(title)) movedOut = true;
+          else gone.push({ title, index });
         }
-        if (ASSERT_RE.test(line.content)) {
-          removed += 1;
+        if (asserts > 0) {
+          removed += asserts;
           if (firstRemoved === -1) firstRemoved = index;
         }
-      } else if (line.type === 'add' && ASSERT_RE.test(line.content)) added += 1;
+      } else {
+        // A name the file did not have before, added where one went: a rename.
+        if (title && !removedInFile.has(title)) renamedTo += 1;
+        added += asserts;
+      }
     });
-    // A deleted test takes its assertions with it: that is said once, as the test.
-    if (!deletedTest && removed > added && firstRemoved !== -1) {
+    const deleted = gone.slice(Math.min(renamedTo, gone.length));
+    for (const { title, index } of deleted) {
+      out.push({
+        kind: 'deleted-test',
+        file: file.path,
+        line: near[index] ?? null,
+        text: say(
+          'a test was deleted',
+          `"${quote(title).replace(/"/g, "'")}" was removed and no test of that name was added`,
+        ),
+      });
+    }
+    // A deleted test takes its assertions with it, and a moved one carries them elsewhere: that
+    // is said once, as the test, or not at all.
+    if (deleted.length === 0 && !movedOut && removed > added && firstRemoved !== -1) {
       out.push({
         kind: 'deleted-assertion',
         file: file.path,
-        line: lineNear(hunk, firstRemoved),
+        line: near[firstRemoved] ?? null,
         text: say(
           'this test checks less than it did',
           `${removed} assertion${removed === 1 ? ' was' : 's were'} removed here and ${added === 0 ? 'none' : added} ${added === 1 ? 'was' : 'were'} added`,
@@ -335,7 +377,7 @@ function snapshot(file: DiffFile, out: TestChange[]): void {
   out.push({
     kind: 'snapshot-rewritten',
     file: file.path,
-    line: first ? lineNear(first, 0) : null,
+    line: first ? (linesNear(first)[0] ?? null) : null,
     text: say(
       file.status === 'deleted'
         ? 'this snapshot was thrown away'
@@ -351,6 +393,18 @@ function snapshot(file: DiffFile, out: TestChange[]): void {
  */
 export function testsChangedIn(files: readonly DiffFile[]): { changes: TestChange[]; total: number } {
   const out: TestChange[] = [];
+  const isTestFile = (file: DiffFile): boolean =>
+    !file.binary && !SNAPSHOT_RE.test(file.path) && classifyFilePath(file.path).group === 'tests';
+  // Every test name the change adds, in any test file: one pass, so that a moved test is known.
+  const addedAnywhere = new Set<string>();
+  for (const file of files) {
+    if (!isTestFile(file)) continue;
+    for (const hunk of file.hunks)
+      for (const line of hunk.lines) {
+        const title = line.type === 'add' ? titleOf(line.content) : null;
+        if (title) addedAnywhere.add(title);
+      }
+  }
   for (const file of files) {
     if (file.binary) continue;
     if (SNAPSHOT_RE.test(file.path)) {
@@ -358,13 +412,15 @@ export function testsChangedIn(files: readonly DiffFile[]): { changes: TestChang
       continue;
     }
     const config = RUNNER_CONFIG_RE.test(file.path);
-    const isTest = classifyFilePath(file.path).group === 'tests';
+    const isTest = isTestFile(file);
     if (!config && !isTest) continue;
     const found: TestChange[] = [];
-    if (isTest && file.status !== 'deleted') deletions(file, found);
+    if (isTest && file.status !== 'deleted') deletions(file, addedAnywhere, found);
     for (const hunk of file.hunks) {
+      const removedHere = new Set<string>();
+      for (const line of hunk.lines) if (line.type === 'del') removedHere.add(line.content.trim());
       for (const pair of pairs(hunk)) {
-        if (pair.add) switchedOff(file.path, hunk, pair, found);
+        if (pair.add) switchedOff(file.path, removedHere, pair, found);
         numberLoosened(file.path, pair, config, found);
       }
     }
