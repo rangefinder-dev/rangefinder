@@ -347,3 +347,31 @@ test('beside the Learn decision of a slice, its feature’s fund note is shown t
   // Read these again: the words are the feature's, and who wrote them is on the feature's page.
   expect(JSON.stringify(learn.fund)).not.toContain('Ana');
 });
+
+test('a rough count below the slices that exist is pointed out on the roadmap and sized from the larger; the weeks are for what is still to do', async () => {
+  const { post, roadmap, later, app } = setup({ reporting: true, realClock: true });
+  const { sliced } = await later();
+  // "Cancel a policy" has two proposed slices, both of sales, and the rough count says one.
+  await post(`/api/features/${sliced}/rough-count`, { low: 1, high: 1 });
+  const drawn = await roadmap('?team=sales');
+  const feature = drawn.later.features.find((one) => one.key === sliced);
+  expect(feature).toMatchObject({
+    slices: 2,
+    rough: { low: 1, high: 1 },
+    existing: 2,
+    toDo: { low: 2, high: 2 },
+  });
+  const flow = (await (await app.request('/api/reporting/flow?team=sales')).json()) as {
+    flow: { throughput: { released: { weeks: Array<number | null> } } };
+  };
+  const weekly = flow.flow.throughput.released.weeks.filter((n): n is number => n !== null);
+  // Sized from the two that exist, not from the one the count says.
+  expect(feature?.weeks).toEqual(roughWeeks({ weekly, low: 2, high: 2 }).weeks);
+  expect(roadmapMarkdown(drawn)).toContain(
+    '2 slices so far; roughly 1 slice, which is fewer than the 2 slices that exist, so it is sized from 2; the 2 slices still to do, not counting those released: ',
+  );
+  // On the roadmap of every team it is pointed out all the same, with no weeks.
+  expect(roadmapMarkdown(await roadmap())).toContain(
+    'roughly 1 slice, which is fewer than the 2 slices that exist, so it is sized from 2; 2 slices still to do)',
+  );
+});

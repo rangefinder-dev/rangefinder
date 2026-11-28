@@ -398,29 +398,76 @@ export function roughWeeks(input: RoughWeeksInput): RoughWeeks {
 }
 
 /**
- * A feature's rough size in words: its rough count, and the weeks where there are some. Weeks
- * are a range of weeks of work, never a date, and are only ever said with whose rate they are
- * at: weeks with no team to name are not said. Null when there is no rough count.
+ * A rough count held against the slices that exist. A count that says fewer slices than exist
+ * is pointed out (`existing`), and the larger of the two is what is sized. What is released is
+ * done, so it is taken off: `toDo` is the slices still to do, which is what weeks are for. Each
+ * is left out where it adds nothing: nothing exists past the count, and nothing is released.
+ */
+export function roughSizing(
+  rough: { low: number; high: number },
+  exists: { open: number; released: number },
+): { existing?: number; toDo?: { low: number; high: number } } {
+  const released = Math.max(0, Math.floor(exists.released));
+  const existing = Math.max(0, Math.floor(exists.open)) + released;
+  const toDo = {
+    low: Math.max(1, Math.max(rough.low, existing) - released),
+    high: Math.max(1, Math.max(rough.high, existing) - released),
+  };
+  return {
+    ...(rough.high < existing ? { existing } : {}),
+    ...(toDo.low !== rough.low || toDo.high !== rough.high ? { toDo } : {}),
+  };
+}
+
+const slicesSaid = (n: number): string => `${n} ${n === 1 ? 'slice' : 'slices'}`;
+const rangeSaid = (one: { low: number; high: number }): string =>
+  one.low === one.high ? slicesSaid(one.low) : `${one.low} to ${one.high} slices`;
+
+/**
+ * A feature's rough size in words: its rough count, what is pointed out of it, and the weeks
+ * where there are some. Weeks are a range of weeks of work for the slices still to do, never a
+ * date, and are only ever said with whose rate they are at: weeks with no team to name are not
+ * said. They are never said as one number: where the 50% figure and the 85% figure fall in the
+ * same week it says "about", keeps both percentages, and says that the history is too even to
+ * give a range. Null when there is no rough count.
  */
 export function roughSizedWords(feature: {
   rough?: { low: number; high: number } | undefined;
+  /** How many slices exist, where that is more than the rough count says. */
+  existing?: number | undefined;
+  /** The slices still to do, where that is not the rough count itself. */
+  toDo?: { low: number; high: number } | undefined;
   weeks?: { low: number; high: number } | undefined;
   /** The team whose weekly rate the weeks were worked out from. */
   weeksTeam?: string | undefined;
 }): string | null {
   if (!feature.rough) return null;
-  const said = roughCountSaid(feature.rough);
-  if (!feature.weeks || !feature.weeksTeam) return said;
+  const head = `${roughCountSaid(feature.rough)}${
+    feature.existing === undefined
+      ? ''
+      : `, which is fewer than the ${slicesSaid(feature.existing)} that exist, so it is sized from ${feature.existing}`
+  }`;
+  if (!feature.weeks || !feature.weeksTeam) {
+    return feature.toDo ? `${head}; ${rangeSaid(feature.toDo)} still to do` : head;
+  }
+  const basis = feature.toDo ?? feature.rough;
   const { low, high } = feature.weeks;
-  const weeks = low === high ? `${low} ${low === 1 ? 'week' : 'weeks'}` : `${low} to ${high} weeks`;
-  const n = `${feature.rough.low} ${feature.rough.low === 1 ? 'slice' : 'slices'}`;
+  const one = basis.low === basis.high;
+  const weeks = low === high ? `about ${low} ${low === 1 ? 'week' : 'weeks'}` : `${low} to ${high} weeks`;
   const shares =
-    feature.rough.low !== feature.rough.high
-      ? `50% for ${n}, 85% for ${feature.rough.high}`
-      : low === high
-        ? '50% and 85% alike'
-        : `50% and 85% for ${n}`;
-  return `${said}, ${weeks} at the ${feature.weeksTeam} team’s recent rate if it did nothing else (${shares})`;
+    low === high
+      ? `${
+          one
+            ? `the 50% and the 85% figure for ${slicesSaid(basis.low)} are`
+            : `the 50% figure for ${slicesSaid(basis.low)} and the 85% figure for ${basis.high} are`
+        } the same week: the history is too even to give a range`
+      : one
+        ? `50% and 85% for ${slicesSaid(basis.low)}`
+        : `50% for ${slicesSaid(basis.low)}, 85% for ${basis.high}`;
+  const sized = `${weeks} at the ${feature.weeksTeam} team’s recent rate if it did nothing else (${shares})`;
+  return feature.toDo
+    ? `${head}; the ${rangeSaid(feature.toDo)} still to do, not counting those released: ${sized}`
+    : `${head}, ${sized}`;
 }
 
 // --- fund notes on a feature (a note on the feature's own ticket) ---

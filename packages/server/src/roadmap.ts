@@ -14,6 +14,7 @@ import {
   type RoadmapResponse,
   type RoadmapSlice,
   roadmapBands,
+  roughSizing,
   roughWeeks,
   type TrackerProblem,
   workKind,
@@ -162,19 +163,30 @@ export async function buildRoadmap(
         `Rough counts were read for the first ${MAX_FEATURE_NOTES_READ} features: ${count(rough.notRead, 'more was', 'more were')} not read.`,
       );
     }
+    // Every team's slices: what exists of a feature, and whose it is, is the feature's own.
+    const every = everyTeam?.slices ?? flight.slices;
+    const outOf = new Map((listed ?? []).map((one) => [one.feature.key, one.released ?? 0]));
+    /** The rough count as it is sized: held against what exists, less what is released. */
+    const sizing = (feature: RoadmapFeature, held: { low: number; high: number }) =>
+      roughSizing(held, {
+        open: feature.slices,
+        released: Math.max(
+          every.filter((slice) => slice.featureKey === feature.key && isReleased(slice.stage)).length,
+          outOf.get(feature.key) ?? 0,
+        ),
+      });
     if (rough.counts.size > 0 && team === null) {
       // Every team together: their combined output is no one team's rate, so weeks would not be
       // true as read. The count alone is shown, and the band says where weeks are.
       sized = later.map((feature): RoadmapFeature => {
         const held = rough.counts.get(feature.key);
-        return held ? { ...feature, rough: held } : feature;
+        return held ? { ...feature, rough: held, ...sizing(feature, held) } : feature;
       });
       if (options.reporting !== null) laterNotes.push(ROADMAP_WEEKS_PER_TEAM);
     } else if (rough.counts.size > 0 && team !== null) {
       // One team's roadmap: weeks at that team's own rate, said as that team's. A feature whose
       // slices belong to more than this team is nobody's alone: it says so and shows no weeks.
       const weekly = await weeklyReleased(deps, team, options.reporting);
-      const every = everyTeam?.slices ?? flight.slices;
       const teamsOf = (featureKey: string): Set<string | null> =>
         new Set(
           every
@@ -186,16 +198,20 @@ export async function buildRoadmap(
       sized = later.map((feature): RoadmapFeature => {
         const held = rough.counts.get(feature.key);
         if (!held) return feature;
+        const as = sizing(feature, held);
         const owners = teamsOf(feature.key);
         if ([...owners].some((owner) => owner !== team)) {
-          return { ...feature, rough: held, noWeeks: 'several-teams' };
+          return { ...feature, rough: held, ...as, noWeeks: 'several-teams' };
         }
-        const made = weekly === null ? null : roughWeeks({ weekly, low: held.low, high: held.high });
+        // Weeks are for the slices still to do: what is released is done.
+        const basis = as.toDo ?? held;
+        const made = weekly === null ? null : roughWeeks({ weekly, low: basis.low, high: basis.high });
         if (made?.weeks) weeksSaid = true;
         else if (made) whyNot = made.why;
         return {
           ...feature,
           rough: held,
+          ...as,
           ...(made?.weeks ? { weeks: made.weeks, weeksTeam: team.slice(0, 200) } : {}),
         };
       });

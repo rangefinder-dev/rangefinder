@@ -109,6 +109,12 @@ A feature is roughly sliced early, which gives a rough count of slices: a number
 
 **Weeks of work, never a date, and not a promise.** The low end is the week by which half of the forecast's trials had released the low count of slices; the high end is the week by which 85 in a hundred had released the high count. It is worked out by the method, the seed, the 2,000 trials and the 104-week horizon of [Reporting's forecast](reporting.md#the-forecast), from the same weekly figures: the slices that team released in each whole week of the history. It assumes the team does nothing else. Where any feature carries weeks the band says what they are, once. The rule is `roughWeeks` in `packages/core/src/slicing.ts`, and tests hold it: with one slice released every week, 4 to 7 slices is exactly 4 to 7 weeks.
 
+**Never one number, and held against what exists.**
+
+- **Never one number.** Where the 50% figure and the 85% figure fall in the same week, the words say "about 5 weeks ... (the 50% and the 85% figure for 5 slices are the same week: the history is too even to give a range)": both percentages stay in the wording, and nothing is widened by guesswork. The band's line still says the weeks are not dates and not a promise.
+- **A rough count below the slices that exist is pointed out**, and the larger of the two is what is sized: "6 slices so far; roughly 1 slice, which is fewer than the 6 slices that exist, so it is sized from 6" (`existing`).
+- **Weeks are for the slices still to do**, never for those released: "roughly 4 to 7 slices; the 2 to 5 slices still to do, not counting those released: 3 to 8 weeks at the claims team's recent rate ..." (`toDo`). Released is counted from the released slices the board reads and, where the tracker says how many of a feature's slices are out, from that, whichever is more.
+
 **What it costs.** One note read from the ticket of each feature in Later, at most 30 (the band says how many were not read): with Jira two requests a feature, one for its ticket and one listing of its comments. Who wrote a count is on the feature's page and never on the roadmap.
 
 ## For people who do not read boards
@@ -155,6 +161,8 @@ RoadmapFeature = {
   othersReleased: boolean;                                          // other slices of it are out
   firstSlice: { key: string; title: string } | null;                // null: a bare noun
   rough?: { low: number; high: number };                            // the rough count a person wrote on the feature
+  existing?: number;                                                // slices that exist, where the rough count says fewer
+  toDo?: { low: number; high: number };                             // slices still to do, where that is not the rough count
   weeks?: { low: number; high: number };                            // one team's roadmap only: weeks of work, as a range. Never a date
   weeksTeam?: string;                                               // with weeks: whose rate they are at
   noWeeks?: 'several-teams';                                        // why it has none: its slices belong to several teams

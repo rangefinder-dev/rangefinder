@@ -18,6 +18,7 @@ import {
   roughCountNoteLines,
   roughCountSaid,
   roughSizedWords,
+  roughSizing,
   roughWeeks,
   SliceCardNoteSchema,
   SliceCardRequestSchema,
@@ -428,4 +429,77 @@ test('the fund note reads on the feature’s ticket, with who and when and the e
     'Earlier versions, newest first:',
     '- 2026-10-01, Tom Okafor: 6 to 10 weeks of one team (0 assumptions, 0 stop conditions).',
   ]);
+});
+
+// --- fix pass: never one number as a forecast; a rough count below what exists; weeks for what is still to do ---
+
+test('a forecast is never one number: where the 50% and the 85% figure are the same week it says "about", keeps both percentages, and says the history is too even to give a range', () => {
+  expect(
+    roughSizedWords({ rough: { low: 5, high: 5 }, weeks: { low: 5, high: 5 }, weeksTeam: 'claims' }),
+  ).toBe(
+    'roughly 5 slices, about 5 weeks at the claims team’s recent rate if it did nothing else (the 50% and the 85% figure for 5 slices are the same week: the history is too even to give a range)',
+  );
+  expect(
+    roughSizedWords({ rough: { low: 1, high: 2 }, weeks: { low: 1, high: 1 }, weeksTeam: 'claims' }),
+  ).toBe(
+    'roughly 1 to 2 slices, about 1 week at the claims team’s recent rate if it did nothing else (the 50% figure for 1 slice and the 85% figure for 2 are the same week: the history is too even to give a range)',
+  );
+  // A single count that does give a range keeps both percentages too.
+  expect(
+    roughSizedWords({ rough: { low: 5, high: 5 }, weeks: { low: 4, high: 7 }, weeksTeam: 'claims' }),
+  ).toBe(
+    'roughly 5 slices, 4 to 7 weeks at the claims team’s recent rate if it did nothing else (50% and 85% for 5 slices)',
+  );
+});
+
+test('a rough count is held against the slices that exist: fewer is pointed out and the larger is used; what is released is taken off what is still to do', () => {
+  // Nothing exists yet: the rough count is the size, and all of it is still to do.
+  expect(roughSizing({ low: 4, high: 7 }, { open: 0, released: 0 })).toEqual({});
+  // Two exist and none is out: within the count, nothing to say.
+  expect(roughSizing({ low: 4, high: 7 }, { open: 2, released: 0 })).toEqual({});
+  // Two of them are already out: 2 to 5 are still to do.
+  expect(roughSizing({ low: 4, high: 7 }, { open: 1, released: 2 })).toEqual({ toDo: { low: 2, high: 5 } });
+  // Six exist and the rough count says one: pointed out, and sized from six.
+  expect(roughSizing({ low: 1, high: 1 }, { open: 6, released: 0 })).toEqual({
+    existing: 6,
+    toDo: { low: 6, high: 6 },
+  });
+  // Six exist, two of them out, and the count says three to five: four are still to do.
+  expect(roughSizing({ low: 3, high: 5 }, { open: 4, released: 2 })).toEqual({
+    existing: 6,
+    toDo: { low: 4, high: 4 },
+  });
+  // More exist than the low end, fewer than the high: the low end is lifted, and nothing is pointed out.
+  expect(roughSizing({ low: 3, high: 8 }, { open: 5, released: 0 })).toEqual({ toDo: { low: 5, high: 8 } });
+});
+
+test('the words say what the weeks are for: the slices still to do, never those released; and that a rough count is below what exists', () => {
+  expect(
+    roughSizedWords({
+      rough: { low: 4, high: 7 },
+      toDo: { low: 2, high: 5 },
+      weeks: { low: 3, high: 8 },
+      weeksTeam: 'claims',
+    }),
+  ).toBe(
+    'roughly 4 to 7 slices; the 2 to 5 slices still to do, not counting those released: 3 to 8 weeks at the claims team’s recent rate if it did nothing else (50% for 2 slices, 85% for 5)',
+  );
+  expect(
+    roughSizedWords({
+      rough: { low: 1, high: 1 },
+      existing: 6,
+      toDo: { low: 6, high: 6 },
+      weeks: { low: 6, high: 9 },
+      weeksTeam: 'claims',
+    }),
+  ).toBe(
+    'roughly 1 slice, which is fewer than the 6 slices that exist, so it is sized from 6; the 6 slices still to do, not counting those released: 6 to 9 weeks at the claims team’s recent rate if it did nothing else (50% and 85% for 6 slices)',
+  );
+  // With no weeks to give, what is pointed out is still pointed out.
+  expect(roughSizedWords({ rough: { low: 1, high: 1 }, existing: 6, toDo: { low: 6, high: 6 } })).toBe(
+    'roughly 1 slice, which is fewer than the 6 slices that exist, so it is sized from 6; 6 slices still to do',
+  );
+  expect(roughSizedWords({ rough: { low: 4, high: 7 }, toDo: { low: 2, high: 5 } })).toBe(
+    'roughly 4 to 7 slices; 2 to 5 slices still to do',
+  );
 });
