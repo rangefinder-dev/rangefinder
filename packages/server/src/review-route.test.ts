@@ -138,12 +138,36 @@ test('a pull request that cannot be tied to a task says so and is treated as bef
 });
 
 test('a task with a tier and no approval that names it: the tier stands, and no reviewer is recorded', async () => {
-  // With the plan module off the sample has no plan note; the task still carries its tier.
-  const { page } = setup({ plan: false });
+  const { page, deps } = setup();
+  // The approval note is gone from the ticket; the task still carries the tier it was created with.
+  (deps.tracker as { getNote: unknown }).getNote = async () => null;
   const route = (await page(HIGH)).route;
   expect(route).toMatchObject({ tier: 'high', taskKey: 'CLAIM-11', reviewer: null, reviewerMissing: false });
   expect(route?.lines).toEqual([
     'CLAIM-11 is a high-risk task, and no reviewer is recorded for it: a named person who knows that code is expected to review it.',
+  ]);
+});
+
+test('with the plan module off the sample tasks carry no tier, so the sample review page says nothing of a high-risk task with no reviewer', async () => {
+  const { page, deps, app } = setup({ plan: false });
+  expect((await deps.tracker.listTasks('CLAIM-1')).tasks.map((task) => task.risk)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  const route = (await page(HIGH)).route;
+  expect(route?.tier).toBeNull();
+  expect(route?.lines.join(' ')).not.toMatch(/high-risk|no reviewer is recorded/);
+  // And no board marks a task there.
+  expect(await (await app.request('/api/board/columns?team=*')).text()).not.toMatch(/"risk"/);
+  // With it on they carry them: one high, one medium, two low.
+  const on = setup();
+  expect((await on.deps.tracker.listTasks('CLAIM-1')).tasks.map((task) => task.risk)).toEqual([
+    'high',
+    'medium',
+    'low',
+    'low',
   ]);
 });
 

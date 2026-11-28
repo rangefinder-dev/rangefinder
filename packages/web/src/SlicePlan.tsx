@@ -586,6 +586,27 @@ function filled(given: Record<string, string>): Record<string, string> | undefin
 }
 
 /**
+ * What an approval says of reviewers, from what is in the boxes: only for the medium and high
+ * tasks of the plan shown, so a name left over from a plan since replaced, or one for a low
+ * task, is never sent (the server refuses an approval that names a task the plan does not
+ * have). A reason counts only for a task nobody is named for.
+ */
+export function reviewersToSend(
+  routes: ReadonlyArray<{ taskId: string; risk: 'low' | 'medium' | 'high' }>,
+  names: Record<string, string>,
+  whys: Record<string, string>,
+): ReviewersSaid {
+  const asked = new Set(routes.filter((route) => route.risk !== 'low').map((route) => route.taskId));
+  const only = (given: Record<string, string>) =>
+    Object.fromEntries(Object.entries(given).filter(([id]) => asked.has(id)));
+  const reviewers = filled(only(names));
+  const noReviewer = filled(
+    Object.fromEntries(Object.entries(only(whys)).filter(([id]) => !hasVisibleCharacter(names[id]))),
+  );
+  return { ...(reviewers ? { reviewers } : {}), ...(noReviewer ? { noReviewer } : {}) };
+}
+
+/**
  * For the person approving: a reviewer for each medium and high task, named before the work
  * starts. Any name may be typed. Names of people who changed the task's files lately are
  * offered where source control is connected, and the page says so where it is not. A high task
@@ -682,17 +703,101 @@ export function highTierRollup(stored: Pick<Stored, 'routes' | 'reviewers' | 'ap
   const high = stored.routes.filter((route) => route.risk === 'high');
   if (high.length === 0) return null;
   const count = `${high.length} high-tier ${high.length === 1 ? 'task' : 'tasks'}.`;
-  if (stored.approval?.current !== true || stored.reviewers === undefined) {
+  if (stored.approval?.current !== true) {
     return `${count} ${high.length === 1 ? 'A reviewer is named for it' : 'A reviewer is named for each'} when the plan is approved.`;
   }
   const said = high.map((route) => {
     const named = stored.reviewers?.find((one) => one.taskId === route.taskId);
     if (named?.name) return `${route.taskId} has a named reviewer: ${named.name}.`;
-    return named?.why
-      ? `${route.taskId} has no named reviewer. The approver\u2019s reason: ${named.why}`
-      : `${route.taskId} has no named reviewer.`;
+    if (named?.why) return `${route.taskId} has no named reviewer. The approver\u2019s reason: ${named.why}`;
+    // Approved, and its approval says nothing of who reviews this task: a plan approved before
+    // reviewers were named, or from somewhere that named none.
+    return `${route.taskId} has no reviewer recorded: this plan was approved without one being named. Approve it again to record one.`;
   });
   return `${count} ${said.join(' ')}`;
+}
+
+/** The high-tier tasks of an approved plan whose approval records neither a reviewer nor a reason. */
+const unrecorded = (stored: Pick<Stored, 'routes' | 'reviewers'>): Stored['routes'] =>
+  stored.routes.filter((route) => {
+    if (route.risk !== 'high') return false;
+    const named = stored.reviewers?.find((one) => one.taskId === route.taskId);
+    return !named?.name && !named?.why;
+  });
+
+/**
+ * For a plan that is approved with no reviewer recorded for a high-tier task: approving it again
+ * records one. Nothing is created twice by it, and no ticket is rewritten.
+ */
+function NameReviewersAgain({
+  stored,
+  onApprove,
+  onSuggest,
+}: {
+  stored: Stored;
+  onApprove: (said?: PlacingSaid, reviewers?: ReviewersSaid) => Promise<void>;
+  onSuggest: () => Promise<PlanReviewerSuggestions>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [whys, setWhys] = useState<Record<string, string>>({});
+  const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed'>('loading');
+  if (unrecorded(stored).length === 0) return null;
+  const begin = () => {
+    setOpen(true);
+    onSuggest().then(setSuggestions, () => setSuggestions('failed'));
+  };
+  const act = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await onApprove(undefined, reviewersToSend(stored.routes, names, whys));
+    } catch (error) {
+      setFailure(explain(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      {!open && (
+        <p>
+          <button type="button" className="button" onClick={begin}>
+            Approve again to name a reviewer
+          </button>
+        </p>
+      )}
+      {open && (
+        <div>
+          <ReviewersAsk
+            routes={stored.routes}
+            suggestions={suggestions}
+            names={names}
+            whys={whys}
+            onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
+            onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
+          />
+          <p>
+            Approving again records who reviews each task. No task is created twice, and a ticket that already
+            exists is not changed.{' '}
+            <button type="button" className="button" disabled={busy} onClick={act}>
+              Yes, approve again and record the reviewers
+            </button>{' '}
+            <button type="button" className="button" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </p>
+        </div>
+      )}
+      {failure && (
+        <p role="alert" className="field-error">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function Approval({
@@ -726,7 +831,12 @@ function Approval({
   const isApproved = approval?.current === true;
 
   if (isApproved && !placement?.approved) {
-    return <p className="notice">Approved by {approval.by ?? 'someone'}.</p>;
+    return (
+      <>
+        <p className="notice">Approved by {approval.by ?? 'someone'}.</p>
+        {canWrite && <NameReviewersAgain stored={stored} onApprove={onApprove} onSuggest={onSuggest} />}
+      </>
+    );
   }
   // For a slice shown from several stories: where each task goes, as the page was told and as
   // chosen here. A task held back (already created under a story that has left; or any task
@@ -770,15 +880,7 @@ function Approval({
     try {
       if (isApproved && said) await onCreate(said);
       else {
-        const reviewers = filled(names);
-        // A reason counts only for a task nobody is named for.
-        const noReviewer = filled(
-          Object.fromEntries(Object.entries(whys).filter(([id]) => !hasVisibleCharacter(names[id]))),
-        );
-        await onApprove(
-          said,
-          asksReviewers ? { ...(reviewers ? { reviewers } : {}), ...(noReviewer ? { noReviewer } : {}) } : {},
-        );
+        await onApprove(said, asksReviewers ? reviewersToSend(stored.routes, names, whys) : {});
       }
     } catch (error) {
       setFailure(explain(error));

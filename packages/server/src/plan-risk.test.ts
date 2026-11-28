@@ -502,3 +502,120 @@ test('a name typed as "none named. Why: x" is kept as the name typed: no reviewe
     expect(asked.find((one) => one.ref === 'T1')?.description).toContain(`Reviewer: ${typed}\n`);
   }
 });
+
+/** A plan of `count` high tasks, each naming `files` files of its own. */
+const wide = (count: number, files: number) =>
+  plan(
+    {},
+    Array.from({ length: count }, (_, t) =>
+      task(`T${t + 1}`, `Task ${t + 1}`, {
+        risk: 'high',
+        riskReason: 'r',
+        storedData: { changes: false },
+        files: Array.from({ length: files }, (_, f) => `src/part${t + 1}/file${f + 1}.ts`),
+      }),
+    ),
+  );
+/** Counts what suggestions ask of source control: each path asked about is one read. */
+function counting(deps: Deps) {
+  const sourceControl = deps.sourceControl;
+  if (!sourceControl?.recentAuthors) throw new Error('no history');
+  const real = sourceControl.recentAuthors.bind(sourceControl);
+  const seen = { calls: 0, paths: 0, atOnce: 0, most: 0 };
+  sourceControl.recentAuthors = async (repo, paths) => {
+    seen.calls += 1;
+    seen.paths += paths.length;
+    seen.atOnce += 1;
+    seen.most = Math.max(seen.most, seen.atOnce);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    try {
+      return await real(repo, paths);
+    } finally {
+      seen.atOnce -= 1;
+    }
+  };
+  return seen;
+}
+
+test('suggestions read at most 30 paths for one plan, a few tasks at a time, and say how many files were not looked at', async () => {
+  const { deps, keep, get } = setup();
+  const seen = counting(deps);
+  // Six tasks of twelve files each: 72 files named.
+  await keep(wide(6, 12));
+  const body = PlanReviewerSuggestionsSchema.parse(await (await get(`${BASE}/reviewers`)).json());
+  expect(seen.paths).toBe(30);
+  expect(seen.most).toBeLessThanOrEqual(3);
+  expect(seen.most).toBeGreaterThan(1);
+  // Ten files of each of the first three tasks were read; the rest were not, and each task says so.
+  expect(body.tasks.map((one) => one.note)).toEqual([
+    'Nobody is recorded as having changed the 10 files looked at. 2 of its 12 files were not looked at.',
+    'Nobody is recorded as having changed the 10 files looked at. 2 of its 12 files were not looked at.',
+    'Nobody is recorded as having changed the 10 files looked at. 2 of its 12 files were not looked at.',
+    'Not looked up: at most 30 files are read for one plan, and the tasks before this one used them. Type a name.',
+    'Not looked up: at most 30 files are read for one plan, and the tasks before this one used them. Type a name.',
+    'Not looked up: at most 30 files are read for one plan, and the tasks before this one used them. Type a name.',
+  ]);
+});
+
+test('suggestions are kept for a minute for each plan: three reads in a row cost one, and a changed plan is read afresh', async () => {
+  const { deps, keep, get } = setup();
+  const now = { at: Date.parse('2026-11-28T09:00:00.000Z') };
+  deps.clock = { now: () => new Date(now.at) };
+  const seen = counting(deps);
+  await keep();
+  const first = await (await get(`${BASE}/reviewers`)).json();
+  const paths = seen.paths;
+  expect(paths).toBe(3);
+  expect(await (await get(`${BASE}/reviewers`)).json()).toEqual(first);
+  now.at += 59_000;
+  expect(await (await get(`${BASE}/reviewers`)).json()).toEqual(first);
+  expect(seen.paths).toBe(paths);
+  // Past the minute: read again.
+  now.at += 2_000;
+  await get(`${BASE}/reviewers`);
+  expect(seen.paths).toBe(paths * 2);
+  // Another plan is another answer: nothing kept for one plan is given for another.
+  await keep(plan({ approach: 'Another way.' }));
+  await get(`${BASE}/reviewers`);
+  expect(seen.paths).toBe(paths * 3);
+});
+
+test('an answer in which source control could not be reached is not kept: the next read asks again', async () => {
+  const { deps, keep, get } = setup();
+  const { PortUnavailableError } = await import('@rangefinder-dev/ports');
+  const sourceControl = deps.sourceControl;
+  if (!sourceControl?.recentAuthors) throw new Error('no history');
+  const real = sourceControl.recentAuthors.bind(sourceControl);
+  let down = true;
+  sourceControl.recentAuthors = async (repo, paths) => {
+    if (down) throw new PortUnavailableError('source-control', new Error('down'));
+    return real(repo, paths);
+  };
+  await keep();
+  const failed = PlanReviewerSuggestionsSchema.parse(await (await get(`${BASE}/reviewers`)).json());
+  expect(failed.tasks[0]?.note).toBe('Source control could not be reached, so nobody is suggested.');
+  down = false;
+  const again = PlanReviewerSuggestionsSchema.parse(await (await get(`${BASE}/reviewers`)).json());
+  expect(again.tasks[0]?.suggestions.length).toBeGreaterThan(0);
+});
+
+test('a reviewer sent for a task the plan does not have refuses the whole approval, names the task, and writes nothing', async () => {
+  const { post, keep, tasks, approvalNote, log } = setup();
+  const hash = await keep();
+  const before = await log();
+  const refused = await post(`${BASE}/approve`, {
+    hash,
+    reviewers: { T1: 'Ana Lima', T9: 'Somebody' },
+    noReviewer: { T8: 'why' },
+  });
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({
+    error: 'reviewer_for_unknown_task',
+    reason:
+      'A reviewer, or a reason for none, was sent for tasks this plan does not have: T9, T8. The plan has changed since the page was read. Nothing was written: no task was created and the plan was not approved. Read the plan again and name the reviewers there.',
+    tasks: ['T9', 'T8'],
+  });
+  expect(await tasks()).toEqual([]);
+  expect(await approvalNote()).toBe('');
+  expect(await log()).toEqual(before);
+});

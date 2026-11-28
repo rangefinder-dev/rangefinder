@@ -1416,5 +1416,6 @@ export async function readReviewerSuggestions(
   writerOrFail(deps);
   const stored = await storedPlan(deps, slice);
   if (!stored) throw new PlanRequestError('no_plan', 409);
-  return suggestReviewers(deps, stored.plan);
+  // Kept for a minute by the plan's hash: a reload, or a second look, asks source control nothing more.
+  return suggestReviewers(deps, stored.plan, planHash(stored.plan));
 }

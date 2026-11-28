@@ -91,11 +91,6 @@ export function sampleData(
 ): TrackerSeed {
   const seed = writtenSample();
   seed.history = sampleHistory(SAMPLE_TODAY);
-  // The tasks of CLAIM-1 carry the tier they were created with, plan or no plan to show.
-  for (const [key, risk] of Object.entries(SAMPLE_TASK_TIERS)) {
-    const task = seed.tasks.find((held) => held.key === key);
-    if (task) task.risk = risk;
-  }
   if (options.plan === true) addSamplePlan(seed);
   if (options.groupedSlice === true) addGroupedSlice(seed);
   const moved = today === undefined ? Number.NaN : today.getTime() - SAMPLE_TODAY;
@@ -800,6 +795,12 @@ function addSamplePlan(seed: TrackerSeed): void {
     },
   ];
   seed.taskRefs = Object.entries(created).map(([ref, key]) => ({ sliceKey: 'CLAIM-1', ref, key }));
+  // The four tasks carry the tier they were created with from this plan, and only with it: with
+  // no plan to show, no task says it is high risk with nobody recorded to review it.
+  for (const [key, risk] of Object.entries(SAMPLE_TASK_TIERS)) {
+    const made = seed.tasks.find((held) => held.key === key);
+    if (made) made.risk = risk;
+  }
 }
 
 function writtenSample(): TrackerSeed {

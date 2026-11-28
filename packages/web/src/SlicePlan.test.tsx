@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ModulesContext } from './modules';
-import { SlicePlan } from './SlicePlan';
+import { reviewersToSend, SlicePlan } from './SlicePlan';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const HASH = 'a'.repeat(64);
@@ -249,6 +249,48 @@ describe('the plan on a slice', () => {
     ).toBeVisible();
   });
 
+  it('an approved plan with no reviewer recorded for a high task says so and how to record one, and lets the person approve again to name one', async () => {
+    const old = stored({ approval: { hash: HASH, by: 'Ana Lima', current: true } });
+    const named = stored({
+      approval: { hash: HASH, by: 'Demo User', current: true },
+      reviewers: [{ taskId: 'T1', tier: 'high', name: 'Tom Okafor (tom-okafor)', why: null }],
+    });
+    const { posts } = start((url, init) =>
+      url.endsWith('/reviewers')
+        ? jsonResponse(200, { connected: true, note: null, tasks: [] })
+        : init?.method === 'POST'
+          ? jsonResponse(200, named)
+          : jsonResponse(200, old),
+    );
+    expect(
+      await screen.findByText(
+        '1 high-tier task. T1 has no reviewer recorded: this plan was approved without one being named. Approve it again to record one.',
+      ),
+    ).toBeVisible();
+    // Not the words for a plan that is yet to be approved.
+    expect(screen.queryByText(/when the plan is approved/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Approve again to name a reviewer' }));
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: 'Reviewer for T1 (high risk)' }),
+      'Tom Okafor (tom-okafor)',
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Yes, approve again and record the reviewers' }),
+    );
+    expect(posts()).toEqual([
+      {
+        url: `${BASE}/approve`,
+        body: { hash: HASH, story: null, reviewers: { T1: 'Tom Okafor (tom-okafor)' } },
+      },
+    ]);
+    expect(
+      await screen.findByText('1 high-tier task. T1 has a named reviewer: Tom Okafor (tom-okafor).'),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Approve again to name a reviewer' }),
+    ).not.toBeInTheDocument();
+  });
+
   it('says what an approval did, and when no task was created because they were already there', async () => {
     const approved = {
       ...stored({ approval: { hash: HASH, by: 'Demo User', current: true } }),
@@ -398,5 +440,31 @@ describe('addresses in a plan', () => {
       'The plan this was made from is no longer this slice’s plan.',
     );
     expect(posts()).toHaveLength(1);
+  });
+});
+
+describe('what the approval form sends of reviewers', () => {
+  const routes = [
+    { taskId: 'T1', risk: 'high' as const },
+    { taskId: 'T2', risk: 'medium' as const },
+    { taskId: 'T3', risk: 'low' as const },
+  ];
+
+  it('only ever names tasks the plan shown has, and only its medium and high ones', () => {
+    // Left over from a plan that was replaced under the form (T9), and a low task (T3): never sent.
+    expect(
+      reviewersToSend(
+        routes,
+        { T1: ' Ana Lima ', T3: 'Low Task', T9: 'Gone' },
+        { T2: 'Away.', T9: 'x', T3: 'y' },
+      ),
+    ).toEqual({ reviewers: { T1: 'Ana Lima' }, noReviewer: { T2: 'Away.' } });
+  });
+
+  it('a reason counts only for a task nobody is named for, and what cannot be seen is not sent', () => {
+    expect(reviewersToSend(routes, { T1: 'Ana Lima', T2: '\u3164' }, { T1: 'unused', T2: '  ' })).toEqual({
+      reviewers: { T1: 'Ana Lima' },
+    });
+    expect(reviewersToSend(routes, {}, {})).toEqual({});
   });
 });

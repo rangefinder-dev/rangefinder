@@ -62,15 +62,16 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
     (id) => !ids.has(id),
   );
   if (stray.length > 0) {
+    const which = [...new Set(stray)];
     throw new ReviewersRefused(
       'reviewer_for_unknown_task',
-      `A reviewer was sent for ${stray.length === 1 ? 'a task' : 'tasks'} this plan does not have (${stray
+      `A reviewer, or a reason for none, was sent for ${which.length === 1 ? 'a task' : 'tasks'} this plan does not have: ${which
         .slice(0, 5)
         .map((id) => brief(id, 40))
         .join(
           ', ',
-        )}): the plan has changed since the page was read. Nothing was created. Read the plan again.`,
-      stray.slice(0, 20),
+        )}${which.length > 5 ? ' and others' : ''}. The plan has changed since the page was read. Nothing was written: no task was created and the plan was not approved. Read the plan again and name the reviewers there.`,
+      which.slice(0, 20),
     );
   }
   const named: NamedReviewer[] = [];
@@ -211,66 +212,147 @@ export function ticketLines(
   ];
 }
 
-/** How many tasks of one plan are asked about: a plan holds at most a hundred. */
-const MAX_TASKS_ASKED = 20;
+/**
+ * The most paths read for one set of suggestions, over every task of the plan. With GitHub a
+ * path is one request, so one press of "Approve this plan" costs at most this many.
+ */
+export const MAX_SUGGESTION_PATHS = 30;
+/** How many tasks are asked about at once. */
+const TASKS_AT_ONCE = 3;
+/** How long one plan's suggestions are kept: a page, its reload and a second look cost one reading. */
+export const SUGGESTIONS_KEPT_MS = 60_000;
+const MAX_KEPT = 50;
+
+type Kept = { at: number; answer: Promise<PlanReviewerSuggestions> };
+/** What was answered lately, for each source control, by the plan's hash. Held in memory only. */
+const kept = new WeakMap<object, Map<string, Kept>>();
 
 /**
  * Who has changed the files of each medium and high task lately: commit authors, with a count,
- * from source control through its port. Bounded: so many tasks, so many paths of each, so many
- * commits of each path, and five names. Nothing where source control is not connected, and the
- * answer says so. These are names from commit history: they go to the plan's page for the
- * person approving, and are read by nothing else.
+ * from source control through its port.
+ *
+ * Bounded hard: at most MAX_SUGGESTION_PATHS paths are read for one plan, the first files of
+ * each task in the plan's order (at most MAX_AUTHOR_PATHS of a task); a task whose files were
+ * not all read, or not read at all, says how many were not looked at. Tasks are asked about a
+ * few at a time. The answer for one plan (by its hash) is kept for a minute, so reading it
+ * three times in a row costs one reading; an answer in which source control could not be
+ * reached is not kept.
+ *
+ * Nothing where source control is not connected, and the answer says so. These are names from
+ * commit history: they go to the plan's page for the person approving, and are read by nothing else.
  */
 export async function suggestReviewers(
+  deps: Pick<Deps, 'sourceControl'> & Partial<Pick<Deps, 'clock'>>,
+  plan: Plan,
+  /** The plan's hash: what a kept answer is known by. Left out, nothing is kept. */
+  hash?: string,
+): Promise<PlanReviewerSuggestions> {
+  const sourceControl = deps.sourceControl;
+  if (!sourceControl?.recentAuthors || hash === undefined) return readSuggestions(deps, plan);
+  const now = deps.clock?.now().getTime() ?? Date.now();
+  let held = kept.get(sourceControl);
+  if (!held) {
+    held = new Map();
+    kept.set(sourceControl, held);
+  }
+  const before = held.get(hash);
+  if (before && now - before.at < SUGGESTIONS_KEPT_MS && now >= before.at) return before.answer;
+  const answer = readSuggestions(deps, plan);
+  const entry: Kept = { at: now, answer };
+  held.delete(hash);
+  held.set(hash, entry);
+  if (held.size > MAX_KEPT) {
+    const oldest = held.keys().next().value;
+    if (oldest !== undefined) held.delete(oldest);
+  }
+  // Only a whole answer is kept: one that failed, or could not reach source control, is asked for again.
+  const forget = () => {
+    if (held?.get(hash) === entry) held.delete(hash);
+  };
+  try {
+    const read = await answer;
+    if (read.tasks.some((task) => task.note === UNREACHED)) forget();
+    return read;
+  } catch (error) {
+    forget();
+    throw error;
+  }
+}
+
+const UNREACHED = 'Source control could not be reached, so nobody is suggested.';
+const files = (count: number): string => `${count} ${count === 1 ? 'file' : 'files'}`;
+
+async function readSuggestions(
   deps: Pick<Deps, 'sourceControl'>,
   plan: Plan,
 ): Promise<PlanReviewerSuggestions> {
   const wanted = plan.tasks
     .map((task) => ({ task, tier: taskTier(task).tier }))
     .filter((one) => one.tier !== 'low');
-  const none = (note: string | null) =>
-    wanted.map(({ task, tier }) => ({ taskId: task.id, tier, suggestions: [], commitsRead: 0, note }));
   const sourceControl = deps.sourceControl;
   if (!sourceControl?.recentAuthors) {
     return {
       connected: false,
       note: 'Source control is not connected, so nobody can be suggested from who changed these files. Type a name.',
-      tasks: none(null),
+      tasks: wanted.map(({ task, tier }) => ({
+        taskId: task.id,
+        tier,
+        suggestions: [],
+        commitsRead: 0,
+        note: null,
+      })),
     };
   }
-  const tasks: PlanReviewerSuggestions['tasks'] = [];
-  for (const [index, { task, tier }] of wanted.entries()) {
+  // Which files of which task are read is settled first, in the plan's order, within the bound.
+  let left = MAX_SUGGESTION_PATHS;
+  const asks = wanted.map(({ task, tier }) => {
+    const named = task.files ?? [];
+    const read = named.slice(0, Math.min(MAX_AUTHOR_PATHS, left));
+    left -= read.length;
+    return { task, tier, named, read };
+  });
+  const one = async ({ task, tier, named, read }: (typeof asks)[number]) => {
     const base = { taskId: task.id, tier, suggestions: [], commitsRead: 0 };
-    const files = task.files ?? [];
-    if (index >= MAX_TASKS_ASKED) {
-      tasks.push({ ...base, note: 'Not looked up: suggestions are made for the first 20 tasks only.' });
-      continue;
+    if (named.length === 0) {
+      return { ...base, note: 'The plan names no files for this task, so there is nothing to go by.' };
     }
-    if (files.length === 0) {
-      tasks.push({ ...base, note: 'The plan names no files for this task, so there is nothing to go by.' });
-      continue;
+    if (read.length === 0) {
+      return {
+        ...base,
+        note: `Not looked up: at most ${MAX_SUGGESTION_PATHS} files are read for one plan, and the tasks before this one used them. Type a name.`,
+      };
     }
+    const skipped = named.length - read.length;
+    const notLooked = skipped > 0 ? ` ${skipped} of its ${files(named.length)} were not looked at.` : '';
     try {
-      const found = await sourceControl.recentAuthors(task.repo, files.slice(0, MAX_AUTHOR_PATHS));
-      if (found === null) {
-        tasks.push({ ...base, note: `${brief(task.repo, 100)} is not a repo that can be read here.` });
-      } else if (found.authors.length === 0) {
-        tasks.push({ ...base, note: 'Nobody is recorded as having changed these files lately.' });
-      } else {
-        tasks.push({
-          ...base,
-          suggestions: found.authors,
-          commitsRead: found.commitsRead,
-          note:
-            found.truncated || files.length > MAX_AUTHOR_PATHS
-              ? 'Only part of the history was read, so the counts may be short.'
-              : null,
-        });
+      const found = await sourceControl.recentAuthors?.(task.repo, read);
+      if (found === null || found === undefined) {
+        return { ...base, note: `${brief(task.repo, 100)} is not a repo that can be read here.` };
       }
+      if (found.authors.length === 0) {
+        return {
+          ...base,
+          note:
+            skipped > 0
+              ? `Nobody is recorded as having changed the ${files(read.length)} looked at.${notLooked}`
+              : 'Nobody is recorded as having changed these files lately.',
+        };
+      }
+      const cut = found.truncated ? 'Only part of the history was read, so the counts may be short.' : '';
+      return {
+        ...base,
+        suggestions: found.authors,
+        commitsRead: found.commitsRead,
+        note: `${cut}${notLooked}`.trim() || null,
+      };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      tasks.push({ ...base, note: 'Source control could not be reached, so nobody is suggested.' });
+      return { ...base, note: UNREACHED };
     }
+  };
+  const tasks: PlanReviewerSuggestions['tasks'] = [];
+  for (let at = 0; at < asks.length; at += TASKS_AT_ONCE) {
+    tasks.push(...(await Promise.all(asks.slice(at, at + TASKS_AT_ONCE).map(one))));
   }
   return { connected: true, note: null, tasks };
 }

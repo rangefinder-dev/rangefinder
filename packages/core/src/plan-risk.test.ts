@@ -151,20 +151,52 @@ test('and a task with a tier and no reason: a reason nobody can see is no reason
   }
 });
 
-test('a low tier is questioned, as advice, on a task that changes stored data, touches authentication, payments or permissions, or deletes data', () => {
+test('a low tier is questioned, as advice, on a task that looks like it changes stored data, touches authentication, payments or permissions, or deletes data: and it says why it looks so', () => {
   const low = { risk: 'low', riskReason: 'Small.' };
   const cases: Array<[Raw, string]> = [
-    [{ storedData: { changes: true, what: 'A new column.', rollback: 'Drop it.' } }, 'changes stored data'],
-    [{ touches: ['data'] }, 'changes stored data'],
-    [{ touches: ['security'] }, 'touches authentication or permissions'],
+    [
+      { storedData: { changes: true, what: 'A new column.', rollback: 'Drop it.' } },
+      'changes stored data (because its "storedData" says so)',
+    ],
+    [{ touches: ['data'] }, 'changes stored data (because it says it touches data)'],
+    [
+      { files: ['db/migrations/0042_claims.sql'], storedData: { changes: true, rollback: 'Drop it.' } },
+      'changes stored data (because its "storedData" says so)',
+    ],
+    [
+      { touches: ['security'] },
+      'touches authentication or permissions (because it says it touches security)',
+    ],
     [
       { changes: 'Checks the permission of the caller before the claim is read.' },
-      'touches authentication or permissions',
+      'touches authentication or permissions (because of the word "permission")',
     ],
-    [{ title: 'Sign-in with a one-time password' }, 'touches authentication or permissions'],
-    [{ touches: ['money'] }, 'touches payments'],
-    [{ changes: 'Sends the refund to the payment provider.' }, 'touches payments'],
-    [{ changes: 'Deletes claims older than seven years.' }, 'deletes data'],
+    [
+      { title: 'Sign-in with a one-time password' },
+      'touches authentication or permissions (because of the word "Sign-in")',
+    ],
+    [
+      { files: ['src/auth/session.ts'] },
+      'touches authentication or permissions (because it names the file src/auth/session.ts)',
+    ],
+    [{ touches: ['money'] }, 'touches payments (because it says it touches money)'],
+    [
+      { changes: 'Sends the refund to the payment provider.' },
+      'touches payments (because of the word "refund")',
+    ],
+    [
+      { files: ['src/billing/invoice.ts'] },
+      'touches payments (because it names the file src/billing/invoice.ts)',
+    ],
+    [
+      { changes: 'Deletes claims older than seven years.' },
+      'deletes data (because of the words "Deletes claims older than")',
+    ],
+    [
+      { changes: 'Purges the records of closed accounts.' },
+      'deletes data (because of the words "Purges the records")',
+    ],
+    [{ changes: 'Drops the column nobody reads.' }, 'deletes data (because of the words "Drops the column")'],
   ];
   for (const [over, why] of cases) {
     const p = plan([task('T1', { ...low, ...over }), task('T2')]);
@@ -172,7 +204,7 @@ test('a low tier is questioned, as advice, on a task that changes stored data, t
     expect(said, why).toHaveLength(1);
     expect(said[0]).toMatchObject({ severity: 'medium', taskId: 'T1' });
     expect(said[0]?.message).toBe(
-      `Task T1 ("${String(over.title ?? 'Task T1')}") says its risk is low, and it ${why}. Low means the automated review with a person sampling. Its reason: "Small." This is advice: you decide.`,
+      `Task T1 ("${String(over.title ?? 'Task T1')}") says its risk is low, and it looks like it ${why}. Low means the automated review with a person sampling. Its reason: "Small." Say if it is not so. This is advice: you decide.`,
     );
   }
   // The same task at medium or high is not questioned, and neither is a plain low task.
@@ -182,6 +214,29 @@ test('a low tier is questioned, as advice, on a task that changes stored data, t
     );
   }
   expect(codes(plan([task('T1', low), task('T2')]))).toEqual([]);
+});
+
+test('what only looks like it by a part of a word, or in documentation, is not pointed out', () => {
+  const low = { risk: 'low', riskReason: 'Small.' };
+  const quiet: Raw[] = [
+    // "authors" is not authentication.
+    { files: ['src/authors/list.ts'], changes: 'Lists the authors of a claim note.' },
+    // An import is not data.
+    { changes: 'Deletes the unused import.' },
+    { changes: 'Removes the dead code and erases the old comment.' },
+    // Documentation about migrations is not a migration.
+    { files: ['docs/migrations/README.md'] },
+    { files: ['docs/auth/overview.md', 'README.md'] },
+    // Words that only contain the signal words.
+    { changes: 'Adds a signing-off line and a carded layout for discards.' },
+    { files: ['src/authority/map.ts', 'src/paymentsummary.ts', 'src/security-notes.md'] },
+  ];
+  for (const over of quiet) {
+    expect(codes(plan([task('T1', { ...low, ...over }), task('T2')])), JSON.stringify(over)).toEqual([]);
+  }
+  expect(
+    storedDataFiles(['docs/migrations/README.md', 'doc/migrations/0001.sql', 'migrations/notes.md']),
+  ).toEqual([]);
 });
 
 test('a plan where every task is low is pointed out, stated or mapped', () => {
@@ -230,7 +285,7 @@ test('a task whose files look like a change to stored data and that does not say
         severity: 'medium',
         taskId: 'T1',
         message:
-          'Task T1 ("Task T1") names a file that looks like a change to stored data (db/migrations/0042_add_claims.sql) and does not say that it changes stored data. Say what changes and how it is rolled back.',
+          'Task T1 ("Task T1") looks like it changes stored data, because it names the file db/migrations/0042_add_claims.sql, and it does not say so. Say what changes and how it is rolled back, or say that it does not change stored data.',
       },
     ]);
   }
