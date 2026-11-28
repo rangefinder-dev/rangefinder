@@ -35,7 +35,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig } from './config.js';
+import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig, recognisedAs } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
 import { noteMarkerLine } from './notes.js';
@@ -111,7 +111,7 @@ const STAGE_WORDS: Record<LabelStage, string> = {
   closed: 'Closed',
 };
 
-type Kind = 'slice' | 'task' | 'defect';
+type Kind = 'slice' | 'task' | 'defect' | 'incident';
 interface Transition {
   id: string;
   name: string;
@@ -128,6 +128,8 @@ interface Site {
   blocked: ReadonlySet<string>;
   statusName: ReadonlyMap<string, string>;
   kindOf: ReadonlyMap<string, Kind>;
+  /** The site's own name for each issue type, by its id. */
+  typeName: ReadonlyMap<string, string>;
   priorityName: ReadonlyMap<string, string>;
 }
 interface Answer {
@@ -324,7 +326,14 @@ export class JiraMoves implements TrackerMoves {
       else if (same(name, issueTypes.task)) kindOf.set(id, 'task');
       else if (defects && same(name, defects.issueType)) kindOf.set(id, 'defect');
     }
-    return { stageOf, blocked, statusName: names.statuses, kindOf, priorityName: names.priorities };
+    return {
+      stageOf,
+      blocked,
+      statusName: names.statuses,
+      kindOf,
+      typeName: names.types,
+      priorityName: names.priorities,
+    };
   }
 
   tokenCredential(account: { email: string; token: string }): PersonCredential {
@@ -1248,7 +1257,14 @@ export class JiraMoves implements TrackerMoves {
   /** By the id of its type, against the site's own list: the name it comes with is the asker's Jira's. */
   #kind(issue: Issue, site: Site): Kind | null {
     const type = IdSchema.safeParse(issue.fields.issuetype);
-    return type.success ? (site.kindOf.get(type.data.id) ?? null) : null;
+    if (!type.success) return null;
+    // An incident or a toil item is that and nothing else, by the one decision every list goes
+    // by (`recognisedAs`): an incident is moved as itself, and a toil item is not moved from here.
+    const name = site.typeName.get(type.data.id);
+    const as = name === undefined ? null : recognisedAs(this.#config, name, issue.fields.labels);
+    if (as === 'incident') return 'incident';
+    if (as === 'toil') return null;
+    return site.kindOf.get(type.data.id) ?? null;
   }
 
   /** The site's own name for the issue's status, as one bounded line. Null when it has none the site lists. */

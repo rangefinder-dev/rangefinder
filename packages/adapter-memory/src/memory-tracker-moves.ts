@@ -3,6 +3,7 @@ import {
   GROUP_MOVE_CAP,
   groupMemberPart,
   type IssueNow,
+  isReleased,
   type MoveKind,
   moveAllowed,
   platformTitle,
@@ -75,6 +76,14 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (to.hold === true) throw new MoveRefusedError('comment_needed');
     this.#entered(key, found.kind, found.issue.stage, to.stage);
     found.issue.stage = to.stage;
+    // An incident is closed in a done stage and open in any other, with when, as a tracker says it.
+    const incident = (this.#seed.incidents ?? []).find((held) => held.key === key);
+    if (incident) {
+      const at = new Date(this.#store.now()).toISOString();
+      incident.open = !isReleased(to.stage);
+      incident.closedAt = incident.open ? null : at;
+      incident.updatedAt = at;
+    }
     return { now: this.#now(key), written: `The sample data now has it at ${to.stage}.` };
   }
 
@@ -141,7 +150,8 @@ export class InMemoryTrackerMoves implements TrackerMoves {
    * real tracker's changelog would say it. A task has no history here.
    */
   #entered(key: string, kind: MoveKind, from: Stage, to: Stage): void {
-    if (kind === 'task') return;
+    // A task has no history here, and an incident is in no history of slices and defects.
+    if (kind === 'task' || kind === 'incident') return;
     const at = this.#store.now();
     this.#seed.history ??= [];
     const history = this.#seed.history;
@@ -279,6 +289,11 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (task) return { issue: task, kind: 'task' };
     const defect = (this.#seed.defects ?? []).find((held) => held.key === key);
     if (defect) return { issue: defect, kind: 'defect' };
+    // An incident stands in a stage like anything else, where it has one; a toil item is not moved from here.
+    const incident = (this.#seed.incidents ?? []).find((held) => held.key === key);
+    if (incident && incident.stage !== null) {
+      return { issue: incident as { stage: Stage }, kind: 'incident' };
+    }
     throw new MoveRefusedError('issue_not_found');
   }
 

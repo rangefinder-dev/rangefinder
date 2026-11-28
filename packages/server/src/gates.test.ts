@@ -508,6 +508,12 @@ describe('never prevented', () => {
         key: 'QUOTE-3',
         to: 'released',
       },
+      // An incident's own gate: asked of an incident, the sample's open one.
+      'incident-leaves-something': {
+        over: { modules: { operate: true }, board: { limits: { ready: null, 'in-build': null } } },
+        key: 'OPS-1',
+        to: 'closed',
+      },
     };
     // Every gate in the registry is tried: a gate added later has to be added here.
     expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
@@ -519,7 +525,9 @@ describe('never prevented', () => {
       expect(asked.body.gates.map((held: Body) => held.id)).toEqual([gate.id]);
       const done = await move(key, { toStage: to, comment: 'because', gates: [gate.id] });
       expect(done.status).toBe(200);
-      expect(await stageOf(key)).toBe(to);
+      // Where it now stands, as the tracker says: an incident is no slice, and is read as itself.
+      expect(done.body.now?.stage).toBe(to);
+      if (gate.id !== 'incident-leaves-something') expect(await stageOf(key)).toBe(to);
     }
   });
 
@@ -561,8 +569,15 @@ describe('never prevented', () => {
 
   test('a gate has no way to refuse, and no setting names a gate', () => {
     for (const gate of GATES) {
-      // All a gate can do is say whether it guards a move and, if so, why the move breaks it.
-      expect(Object.keys(gate).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+      // All a gate can do is say which kinds of work it applies to, whether it guards a move and,
+      // if so, why the move breaks it (`brokenIncident` for the one gate that is an incident's).
+      expect(Object.keys(gate).sort()).toEqual([
+        'appliesTo',
+        gate.id === 'incident-leaves-something' ? 'brokenIncident' : 'broken',
+        'guards',
+        'id',
+        'name',
+      ]);
     }
     const base = {
       modules: { plan: false, review: false, boardSummary: true },
@@ -983,7 +998,7 @@ describe('on for users without an expectation', () => {
     expect(gate?.guards(on, 'ready')).toBe(false);
     expect(gate?.guards(off, 'released')).toBe(false);
     // A gate has two parts only: whether it is there, and why a slice breaks it. Nothing refuses.
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('a move to Released with no expectation asks for a comment and then moves; with one written it moves at once', async () => {
@@ -1135,7 +1150,7 @@ describe('to Closed without a Learn decision', () => {
     expect(gate?.guards(on, 'closed')).toBe(true);
     expect(gate?.guards(on, 'released')).toBe(false);
     expect(gate?.guards(make().live.deps().config, 'closed')).toBe(false);
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('it asks for a comment and then moves; once a decision is recorded the move asks nothing; and recording a decision moves nothing', async () => {
@@ -1324,7 +1339,7 @@ describe('released without health signals', () => {
     expect(gate?.guards(on, 'ready-for-release')).toBe(false);
     expect(gate?.guards(on, 'closed')).toBe(false);
     expect(gate?.guards(off, 'released')).toBe(false);
-    expect(Object.keys(gate ?? {}).sort()).toEqual(['broken', 'guards', 'id', 'name']);
+    expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
   });
 
   test('a move to Released with no health signal asks for a comment and then moves; with one written it moves at once', async () => {

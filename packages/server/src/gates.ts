@@ -7,9 +7,11 @@ import {
   type GateCommentsResponse,
   type GateEntry,
   gateCommentsByWeek,
+  type Incident,
   isActiveSlice,
   isFlagStepComment,
   isReleaseDecisionComment,
+  isReleased,
   MAX_BROKEN_GATES,
   MAX_GATE_REASON,
   notReadyWords,
@@ -27,6 +29,7 @@ import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { readSpecification } from '@rangefinder-dev/specify';
 import { buildBoardColumns } from './board-views.js';
 import { readGateComments, readGateLog } from './gate-log.js';
+import { leftSomething, readLeftBehind } from './incidents.js';
 import { readDecisionNote, readExpectationNote } from './learn.js';
 import { shapeForReady } from './shape.js';
 import { readSliceCardNote } from './slicing.js';
@@ -39,6 +42,10 @@ import { readSliceCardNote } from './slicing.js';
  * saying why; with it the move goes ahead. So a gate can do two things only: say whether it
  * guards a stage here, and say why a slice breaks it. It has no way to refuse a move, and there
  * is no setting that gives it one.
+ *
+ * Every gate declares the kinds of work it applies to (`appliesTo`): a slice, a spike, enabling
+ * work, or an incident. Seven are for work read as a slice; one is for incidents, and no slice
+ * is ever asked it, as no incident is ever asked a slice's.
  *
  * To add a gate, add it to `GATES`. What it needs to read, it reads in `broken`: a gate into In
  * build (right-sizing, the team's active slices) reads the slice and the board; one into
@@ -65,21 +72,57 @@ export interface GateCase {
   sitting: boolean;
 }
 
-export interface Gate {
+/**
+ * The kinds of work a gate can apply to. A slice, a spike and enabling work are all read as
+ * slices (`workKind`); an incident is not a slice at all, and is asked no slice's gate.
+ */
+export const GATED_KINDS = ['slice', 'spike', 'enabling', 'incident'] as const;
+export type GatedKind = (typeof GATED_KINDS)[number];
+
+/** One incident against one stage: on its way there by a move. */
+export interface IncidentCase {
+  incident: Incident;
+  stage: Stage;
+}
+
+interface GateBase {
   /** Stable: what a request answers by, and what the gate log and the report count by. */
   readonly id: string;
   /** Its plain name, as a page says it. */
   readonly name: string;
+  /**
+   * The kinds of work the gate applies to: it is never asked of any other. Declared, so that
+   * what a gate is for is read here and not worked out from what its `broken` happens to pass.
+   */
+  readonly appliesTo: readonly GatedKind[];
   /** Whether this gate is there at all for that stage, by the config alone: nothing is read. */
   guards(config: Deps['config'], stage: Stage): boolean;
+}
+
+/** A gate for work read as a slice: a slice, and a spike or enabling work where it says so. */
+export interface SliceGate extends GateBase {
+  readonly appliesTo: ReadonlyArray<Exclude<GatedKind, 'incident'>>;
   /** Why the slice breaks the gate, in a sentence made from what was read. Null when it does not. */
   broken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null>;
 }
 
+/** A gate for incidents, and nothing else. */
+export interface IncidentGate extends GateBase {
+  readonly appliesTo: readonly ['incident'];
+  /** Why the incident breaks the gate. Null when it does not. */
+  brokenIncident(deps: GateDeps, at: IncidentCase): Promise<string | null>;
+}
+
+export type Gate = SliceGate | IncidentGate;
+const isIncidentGate = (gate: Gate): gate is IncidentGate =>
+  (gate.appliesTo as readonly GatedKind[]).includes('incident');
+const isSliceGate = (gate: Gate): gate is SliceGate => !isIncidentGate(gate);
+
 /** Into Ready without Specify's ready conditions. Only where the Specify module is on. */
-const readyConditionsGate: Gate = {
+const readyConditionsGate: SliceGate = {
   id: 'ready-conditions',
   name: 'Ready conditions',
+  appliesTo: ['slice'],
   guards: (config, stage) => config.modules.specify === true && stage === 'ready',
   broken: async (deps, at) => {
     // A spike or enabling work is not held to the ready conditions: a spike has no examples.
@@ -112,9 +155,10 @@ export function readyExemption(
 }
 
 /** Into a column at or over its limit: the limit in force, set or suggested, counted as the board counts. */
-const columnLimitGate: Gate = {
+const columnLimitGate: SliceGate = {
   id: 'column-limit',
   name: 'Column limit',
+  appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) =>
     ((config.board.limits as Partial<Record<Stage, number | null>>)[stage] ?? null) !== null,
   broken: async (_deps, at, reading) => {
@@ -158,9 +202,10 @@ const NO_EXPECTATION =
  * On for users without an expectation: to Released, or a step of the flag onto a rung users see,
  * while the slice has no expectation written down. Only where the release module is on.
  */
-const expectationGate: Gate = {
+const expectationGate: SliceGate = {
   id: 'expectation-before-on',
   name: 'On for users without an expectation',
+  appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) => config.modules.release === true && stage === 'released',
   broken: async (deps, at) => {
     const kept = await readExpectationNote(deps, at.slice.key);
@@ -176,9 +221,10 @@ const expectationGate: Gate = {
  * Closed with none recorded is asked why. Only where the release module is on. Rangefinder never
  * closes a card by itself.
  */
-const learnDecisionGate: Gate = {
+const learnDecisionGate: SliceGate = {
   id: 'learn-decision',
   name: 'Closed without a Learn decision',
+  appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) => config.modules.release === true && stage === 'closed',
   broken: async (deps, at) => {
     const kept = await readDecisionNote(deps, at.slice.key);
@@ -199,9 +245,10 @@ const learnDecisionGate: Gate = {
  * team's slices came in last is not what it knows, and the team over its number is pointed out
  * by the advice on the Team board and in the walk.
  */
-const activeSlicesGate: Gate = {
+const activeSlicesGate: SliceGate = {
   id: 'two-active-slices',
   name: 'More than two active slices',
+  appliesTo: ['slice'],
   guards: (config, stage) => config.board.activeSlicesLimit !== null && stage === 'in-build',
   broken: async (deps, at, reading) => {
     const limit = deps.config.board.activeSlicesLimit;
@@ -225,9 +272,10 @@ const activeSlicesGate: Gate = {
  * Too big to start: a slice marked too big on its slice card, moving into In build. The book: a
  * slice that is too big is sliced again. It asks for a comment and never prevents the move.
  */
-const tooBigGate: Gate = {
+const tooBigGate: SliceGate = {
   id: 'too-big',
   name: 'Too big to start',
+  appliesTo: ['slice'],
   guards: (_config, stage) => stage === 'in-build',
   broken: async (deps, at) => {
     if (workKind(at.slice) !== 'slice') return null;
@@ -270,9 +318,10 @@ export function healthSignalsMissing(kept: Awaited<ReturnType<typeof readSpecifi
  * the move to Released, and of a release owner's decision to release. Only where the Specify
  * module is on: the signals are a part of the specification. A spike or enabling work is not asked.
  */
-const healthSignalsGate: Gate = {
+const healthSignalsGate: SliceGate = {
   id: 'health-signals-before-release',
   name: 'Released without health signals',
+  appliesTo: ['slice'],
   guards: (config, stage) => config.modules.specify === true && stage === 'released',
   broken: async (deps, at) => {
     if (workKind(at.slice) !== 'slice') return null;
@@ -296,6 +345,38 @@ export function healthExemption(
   return kind === 'slice' ? null : kind;
 }
 
+/** What the incident gate says of an incident with nothing recorded. */
+export const NOTHING_LEFT_BEHIND =
+  'Nothing is recorded of what this incident left behind: no test, alert, changed instruction, toil item or slice, and no reason why nothing.';
+
+/** Whether the config has incidents at all: the sample data always, Jira where the file says how to recognise one. */
+const recognisesIncidents = (config: Deps['config']): boolean =>
+  config.tracker.kind === 'memory' ||
+  (config.tracker.kind === 'jira' && config.tracker.incidents !== undefined);
+
+/**
+ * An incident leaves something (the book's chapter 13): a test, an alert, a changed instruction,
+ * a toil item or a slice, or "nothing, because ...". Asked when an incident is moved to its done
+ * stage (Released or Closed) through Rangefinder with nothing recorded. For incidents only, and
+ * only where Operate is on and the tracker recognises incidents. A note that cannot be read
+ * makes it ask. Like every gate it asks for a comment and never prevents.
+ */
+const incidentLeavesSomethingGate: IncidentGate = {
+  id: 'incident-leaves-something',
+  name: 'Incident closed with nothing left behind',
+  appliesTo: ['incident'],
+  guards: (config, stage) =>
+    config.modules.operate === true && recognisesIncidents(config) && isReleased(stage),
+  brokenIncident: async (deps, at) => {
+    const kept = await readLeftBehind(deps, at.incident.key);
+    if (kept.state === 'unreadable') {
+      return 'The note of what this incident left behind cannot be read, so it is not known to have left anything.';
+    }
+    return leftSomething(kept) ? null : NOTHING_LEFT_BEHIND;
+  },
+};
+export const INCIDENT_GATE = { id: incidentLeavesSomethingGate.id, name: incidentLeavesSomethingGate.name };
+
 /** Every gate there is, in the order they are named. The registry is made for more. */
 export const GATES: readonly Gate[] = [
   readyConditionsGate,
@@ -307,14 +388,18 @@ export const GATES: readonly Gate[] = [
   healthSignalsGate,
   expectationGate,
   learnDecisionGate,
+  // An incident to its done stage: no slice is ever asked it.
+  incidentLeavesSomethingGate,
 ];
+/** The gates for work read as a slice: the seven. Everything that looks at slices goes by these. */
+const SLICE_GATES: readonly SliceGate[] = GATES.filter(isSliceGate);
 
 /** The gates that come with the release module: with it off they do not exist, and nothing names them. */
 const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id, learnDecisionGate.id]);
 
 /** The gates there are here at all, by the config: what a report names, so that a gate with no comment can be said to have none. */
-export const gatesThere = (config: Deps['config']): Gate[] =>
-  GATES.filter(
+export const gatesThere = (config: Deps['config']): SliceGate[] =>
+  SLICE_GATES.filter(
     (gate) =>
       (!OF_RELEASE.has(gate.id) || config.modules.release === true) &&
       // With `board.activeSlicesLimit` null the advice and the gate are both off: it is not there.
@@ -344,9 +429,37 @@ export async function expectationGateBroken(deps: GateDeps, slice: Slice): Promi
   return reason === null ? null : { id: expectationGate.id, name: expectationGate.name, reason };
 }
 
-/** The gates that are there for a stage, by the config alone. With none, nothing need be read. */
-export const gatesGuarding = (config: Deps['config'], stage: Stage): Gate[] =>
-  GATES.filter((gate) => gate.guards(config, stage));
+/**
+ * The gates that are there for a stage for work read as a slice, by the config alone. With
+ * none, nothing need be read. Never a gate for incidents: see `incidentGatesGuarding`.
+ */
+export const gatesGuarding = (config: Deps['config'], stage: Stage): SliceGate[] =>
+  SLICE_GATES.filter((gate) => gate.guards(config, stage));
+
+/** The gates that are there for a stage for an incident, by the config alone. */
+export const incidentGatesGuarding = (config: Deps['config'], stage: Stage): IncidentGate[] =>
+  GATES.filter(isIncidentGate).filter((gate) => gate.guards(config, stage));
+
+/**
+ * The gates an incident breaks on its way to a stage, each with its reason. A reading that
+ * fails asks for the comment all the same, and says it could not be checked.
+ */
+export async function brokenIncidentGates(deps: GateDeps, at: IncidentCase): Promise<BrokenGate[]> {
+  const broken: BrokenGate[] = [];
+  for (const gate of incidentGatesGuarding(deps.config, at.stage)) {
+    let reason: string | null;
+    try {
+      reason = await gate.brokenIncident(deps, at);
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      reason = `${gate.name} could not be checked just now: the tracker could not be read.`;
+    }
+    if (reason !== null) {
+      broken.push({ id: gate.id, name: gate.name, reason: reason.slice(0, MAX_GATE_REASON) });
+    }
+  }
+  return broken.slice(0, MAX_BROKEN_GATES);
+}
 
 /** A reading for one request: each team's board is read once, however many gates and slices ask. */
 export function gateReading(deps: GateDeps): GateReading {
@@ -384,7 +497,10 @@ export async function brokenGates(
   reading: GateReading = gateReading(deps),
 ): Promise<BrokenGate[]> {
   const broken: BrokenGate[] = [];
+  const kind = workKind(at.slice);
   for (const gate of gatesGuarding(deps.config, at.stage)) {
+    // Only the gates that apply to this kind of work are asked at all.
+    if (!gate.appliesTo.includes(kind)) continue;
     let reason: string | null;
     try {
       reason = await gate.broken(deps, at, reading);

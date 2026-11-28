@@ -88,6 +88,8 @@ test('the registry holds the two new gates, by their ids, each guarding the move
     'health-signals-before-release',
     'expectation-before-on',
     'learn-decision',
+    // An incident's own, and no slice's.
+    'incident-leaves-something',
   ]);
   const guarding = gatesGuarding(deps.config, 'in-build').map((gate) => gate.id);
   expect(guarding).toContain('two-active-slices');

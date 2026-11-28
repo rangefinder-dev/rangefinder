@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
 import { IncidentPage } from './IncidentPage';
+import { MovesEnabledContext } from './moves';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const page = {
@@ -132,5 +133,78 @@ describe('the incident page', () => {
     expect(await screen.findByText('There is a note that Rangefinder could not read.')).toBeVisible();
     expect(screen.queryByText('Nothing is recorded yet.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+  });
+
+  it('where moves are on and the person is connected, the incident is moved from its page: a gate asks for the comment in the same place, and with it the move is made', async () => {
+    const open = {
+      ...page,
+      incident: { ...page.incident, key: 'OPS-1', open: true, stage: 'in-build', closedAt: null },
+      leftBehind: { state: 'none', entries: [] },
+    };
+    const closed = { ...open, incident: { ...open.incident, open: false, stage: 'closed' } };
+    const sent: unknown[] = [];
+    let moved = false;
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (url, init) => {
+      const path = String(url);
+      if (path === '/api/connection') {
+        return jsonResponse(200, { enabled: true, connected: true, via: 'token', displayName: 'Ana' });
+      }
+      if (path === '/api/issues/OPS-1/move') {
+        const body = JSON.parse(String(init?.body));
+        sent.push(body);
+        if (body.comment === undefined) {
+          return jsonResponse(409, {
+            error: 'comment_needed',
+            message: 'This move needs a comment saying why.',
+            gates: [
+              {
+                id: 'incident-leaves-something',
+                name: 'Incident closed with nothing left behind',
+                reason: 'Nothing is recorded of what this incident left behind.',
+              },
+            ],
+          });
+        }
+        moved = true;
+        return jsonResponse(200, {
+          now: { key: 'OPS-1', stage: 'closed', status: 'Closed', priority: null, rank: null },
+          written: 'Jira now has it in Closed.',
+          beside: [],
+        });
+      }
+      return jsonResponse(200, moved ? closed : open);
+    });
+    render(
+      <MovesEnabledContext.Provider value={true}>
+        <MemoryRouter initialEntries={['/incidents/OPS-1']}>
+          <Routes>
+            <Route path="/incidents/:key" element={<IncidentPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MovesEnabledContext.Provider>,
+    );
+    await userEvent.selectOptions(await screen.findByLabelText('Move this incident to'), 'closed');
+    await userEvent.click(screen.getByRole('button', { name: 'Move' }));
+    expect(await screen.findByText(/Nothing is recorded of what this incident left behind\./)).toBeVisible();
+    expect(screen.getByText('This move breaks a gate. Say why, and the move goes ahead.')).toBeVisible();
+    await userEvent.type(
+      screen.getByLabelText('Why this move is made all the same'),
+      'The supplier was down.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Move with this comment' }));
+    expect(await screen.findByText('A production incident. Closed. Stage: Closed.')).toBeVisible();
+    expect(sent).toEqual([
+      { toStage: 'closed' },
+      { toStage: 'closed', comment: 'The supplier was down.', gates: ['incident-leaves-something'] },
+    ]);
+    expect(screen.getByText('Jira now has it in Closed.')).toBeVisible();
+  });
+
+  it('with moves off, or for a person not connected, nothing on the page moves it', async () => {
+    mockFetch(jsonResponse(200, page));
+    show();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByLabelText('Move this incident to')).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { utcTime } from './BoardTopRow';
 import { forgetAfterWrite, remembered } from './cache';
+import { IncidentMove } from './IncidentMove';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { dayOf, explainRefusal, noteRequest } from './note-api';
@@ -110,7 +111,15 @@ function Record({ incidentKey, onDone }: { incidentKey: string; onDone: (page: I
   );
 }
 
-function View({ page, onDone }: { page: IncidentPageData; onDone: (page: IncidentPageData) => void }) {
+function View({
+  page,
+  onDone,
+  onMoved,
+}: {
+  page: IncidentPageData;
+  onDone: (page: IncidentPageData) => void;
+  onMoved: (said: string) => void;
+}) {
   const leftId = useId();
   const { incident, leftBehind } = page;
   usePageTitle(`${incident.key} ${incident.title}`);
@@ -137,6 +146,7 @@ function View({ page, onDone }: { page: IncidentPageData; onDone: (page: Inciden
           </TrackerLink>
         </p>
       )}
+      <IncidentMove incidentKey={incident.key} stage={incident.stage} onMoved={onMoved} />
       {page.notes.map((note) => (
         <p key={note} className="board-note">
           {note}
@@ -177,9 +187,12 @@ export function IncidentPage() {
   const { state, retry } = useLoad(load);
   // What a write answered with is what the ticket now holds: shown in place of what was loaded.
   const [written, setWritten] = useState<IncidentPageData | null>(null);
+  // What a move said of itself: kept while the page is read again.
+  const [moved, setMoved] = useState<string | null>(null);
   useEffect(() => {
     void key;
     setWritten(null);
+    setMoved(null);
   }, [key]);
   return (
     <section>
@@ -196,7 +209,23 @@ export function IncidentPage() {
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
-      {state.status === 'loaded' && <View page={written ?? state.data} onDone={setWritten} />}
+      {state.status === 'loaded' && (
+        <View
+          page={written ?? state.data}
+          onDone={setWritten}
+          onMoved={(said) => {
+            // What the tracker now holds is read again: the stage is never shown as moved until it says so.
+            setWritten(null);
+            setMoved(said);
+            retry();
+          }}
+        />
+      )}
+      {moved !== null && (
+        <p role="status" className="muted">
+          {moved}
+        </p>
+      )}
     </section>
   );
 }

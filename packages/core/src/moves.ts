@@ -16,7 +16,7 @@ export const MOVE_BOARDS = ['team', 'upstream', 'release'] as const;
 export type MoveBoard = (typeof MOVE_BOARDS)[number];
 
 /** What kind of issue a card stands for. What may be moved where depends on it. */
-export const MOVE_KINDS = ['slice', 'task', 'defect'] as const;
+export const MOVE_KINDS = ['slice', 'task', 'defect', 'incident'] as const;
 export type MoveKind = (typeof MOVE_KINDS)[number];
 
 interface Lane {
@@ -102,6 +102,9 @@ export function moveTargets(board: MoveBoard, from: Stage, kind: MoveKind = 'sli
 /** Whether some one board has a column for both, for an issue of that kind: the only moves there are. */
 export function moveAllowed(from: Stage, to: Stage, kind: MoveKind = 'slice'): boolean {
   if (!isStage(from) || !isStage(to) || from === to) return false;
+  // An incident is on no board's columns: it is moved from its own page, to any stage its
+  // workflow has. Whether the tracker lets it go there is the tracker's to say.
+  if (kind === 'incident') return true;
   return MOVE_BOARDS.some((board) => moveTargets(board, from, kind).includes(to));
 }
 

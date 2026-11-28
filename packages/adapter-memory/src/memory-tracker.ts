@@ -211,7 +211,8 @@ export class InMemoryTracker implements Tracker {
 
   async isSlice(key: string): Promise<boolean> {
     this.#maybeFail();
-    return this.#seed.slices.some((s) => s.key === key) || storiesOf(this.#seed, key) !== undefined;
+    // `storiesOf` answers null for a key of no slice: a task, a defect, an incident and a toil item are none.
+    return this.#seed.slices.some((s) => s.key === key) || storiesOf(this.#seed, key) !== null;
   }
 
   async getSlice(key: string): Promise<Slice | null> {
