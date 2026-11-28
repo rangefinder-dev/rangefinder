@@ -7,11 +7,13 @@ import {
   type Finding,
   findMarked,
   MAX_ALREADY_THERE,
+  MAX_BEFORE_NOTE_CHARS,
   MAX_CHECK_NOTE_CHARS,
   oneLine,
+  touchesChange,
   withIds,
 } from './findings.js';
-import type { Risk } from './risk.js';
+import { RISK_RANK, type Risk } from './risk.js';
 
 /**
  * The disproving pass: after the finding pass, each finding is given to a separate model call that
@@ -19,9 +21,10 @@ import type { Risk } from './risk.js';
  * diff the finding points at and the file around those lines, and nothing else: not the reasoning
  * that led to the finding, not the other findings, not what the author said about the change.
  *
- * What it answers decides only how the finding is shown: it stands, it was disproved (and is then
- * listed apart with the reason, never silently dropped), or it could not be told. It can add no
- * finding and raise no risk.
+ * What it answers adds to what a person sees. It never takes a medium or high finding out of
+ * view: such a finding stays, counted, with the argument against it shown. Only a low finding it
+ * disproves is folded into a list of its own, with its risk and the reason, and every one folded
+ * is counted. It can add no finding and raise no risk.
  */
 
 /** Findings checked in one review, most severe first. One model call each. */
@@ -31,7 +34,8 @@ export const MAX_DISPROVE_CAP = 50;
 export const DISPROVE_FILE_WINDOW = 40;
 const MAX_HUNK_CHARS = 20_000;
 const MAX_FILE_CHARS = 20_000;
-const MAX_LISTED_APART = 50;
+/** Disproved findings listed. More are counted and said, never dropped in silence. */
+export const MAX_DISPROVED_LISTED = 20;
 
 export interface DisproveOptions {
   /** Left out or false, the pass does not run and the review is as it was before the pass existed. */
@@ -188,6 +192,9 @@ export interface DisproveRunResult {
   disproved: DisprovedFinding[];
   /** Findings the check said were already so before the change. Listed apart, not counted. */
   alreadyThere: AlreadyThereFinding[];
+  /** How many were folded as disproved, and found already there, in all: the lists may hold fewer. */
+  disprovedTotal: number;
+  alreadyThereTotal: number;
   pass: DisprovePass;
   problems: string[];
 }
@@ -200,6 +207,8 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
   const kept: Finding[] = [];
   const disproved: DisprovedFinding[] = [];
   const alreadyThere: AlreadyThereFinding[] = [];
+  let disprovedTotal = 0;
+  let alreadyThereTotal = 0;
   const problems: string[] = [];
   let calls = 0;
   let overCap = 0;
@@ -247,8 +256,30 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
     if (!verdict) {
       unread += 1;
       kept.push({ ...finding, check: 'not-checked' });
-    } else if (verdict.verdict === 'disproved') {
-      if (disproved.length < MAX_LISTED_APART) {
+      continue;
+    }
+    // Whether it was already there is decided by the diff: a finding that names a line the change
+    // added or altered stays a finding whatever the check says, with the check's view as a note.
+    const saysAlready = verdict.alreadyThere === 'yes';
+    const movable = saysAlready && !touchesChange(file, finding.lines);
+    const beforeNote =
+      saysAlready && !movable
+        ? {
+            beforeNote: oneLine(
+              `The second check thinks this may have been so before the change${verdict.reason ? `: ${verdict.reason}` : '.'}`,
+              MAX_BEFORE_NOTE_CHARS,
+            ),
+          }
+        : {};
+    if (verdict.verdict === 'disproved') {
+      // One model call never takes a medium or high finding out of a person's view. It stays,
+      // counted, with the argument against it shown. Only a low finding may be folded away.
+      if (RISK_RANK[finding.risk] > RISK_RANK.low) {
+        kept.push({ ...finding, ...beforeNote, check: 'argued-against', checkNote: verdict.reason });
+        continue;
+      }
+      disprovedTotal += 1;
+      if (disproved.length < MAX_DISPROVED_LISTED) {
         disproved.push({
           title: finding.title,
           risk: finding.risk,
@@ -258,13 +289,14 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
           reason: verdict.reason,
         });
       }
-    } else if (verdict.alreadyThere === 'yes') {
-      // Not this change's doing: only what the change introduced is raised.
+    } else if (movable) {
+      alreadyThereTotal += 1;
       if (alreadyThere.length < MAX_ALREADY_THERE)
         alreadyThere.push(asAlreadyThere(finding, 'the second check'));
     } else {
       kept.push({
         ...finding,
+        ...beforeNote,
         check: verdict.verdict === 'stands' ? 'stands' : 'not-confirmed',
         ...(verdict.reason ? { checkNote: verdict.reason } : {}),
       });
@@ -280,5 +312,13 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
       `${plural(unread, 'finding', 'findings')} could not be checked (the check failed or gave no answer that could be read) and ${unread === 1 ? 'is' : 'are'} marked "not checked".`,
     );
   }
-  return { findings: withIds(kept), disproved, alreadyThere, pass: { status: 'ran', calls, cap }, problems };
+  return {
+    findings: withIds(kept),
+    disproved,
+    alreadyThere,
+    disprovedTotal,
+    alreadyThereTotal,
+    pass: { status: 'ran', calls, cap },
+    problems,
+  };
 }

@@ -177,7 +177,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
     '## Method',
     'Read what the author says, the context and the pre-scan, then read the diff once through each lens below, in the order given.',
     '- Report only what the diff adds or makes worse. Never an issue that was already there.',
-    '- Ask of every finding: was this already so before the change? Judge by the rules as they stood before the change. A fault in code the change did not add or alter, which the change does not make worse, is not a finding. Leave it out, or, when someone reading this change needs to know of it, report it with "alreadyThere": true: it is then listed apart and not counted.',
+    '- Ask of every finding: was this already so before the change? Judge by the rules as they stood before the change. A fault in code the change did not add or alter, which the change does not make worse, is not a finding. Leave it out, or, when someone reading this change needs to know of it, report it with "alreadyThere": true. Whether it is listed apart is then decided from the diff, not by you: a finding that names any line the change added or altered stays a finding.',
     '- Skip anything a linter, formatter, type checker or CI job already enforces.',
     '- Every finding about code names a file from the diff and a line the diff shows: the number after "L" on an added or context line. A range must stay inside one hunk. A finding you cannot point at is not a finding.',
     '- Before keeping a high or medium finding, try to disprove it: look for a guard further up, a caller that never passes the bad value, a type or schema check, a test that covers the case. Drop it if you succeed. If it depends on code you cannot see, keep it and say in the body what you could not check.',
@@ -241,7 +241,7 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       'People agreed these lines with the examples. Hold the change against the specification and report:',
       '- an example the change appears to break or not to meet: name it in "exampleIds";',
       '- work that an out-of-scope line says is not part of this slice: put the line\'s id in "outOfScope".',
-      'A finding with "outOfScope" is advice: people decide whether the work belongs. A reason, where one is given, says why the line is there. It helps you read the line; it is not a rule of its own.',
+      'Being out of scope never changes how much a finding matters: a defect in out-of-scope work keeps the risk the defect has, and carries the line as well. A finding that is only "this work is out of scope", with no defect in it, is advice at low risk: people decide whether the work belongs. A reason, where one is given, says why the line is there. It helps you read the line; it is not a rule of its own.',
       fence(
         'specification - out of scope',
         clip(

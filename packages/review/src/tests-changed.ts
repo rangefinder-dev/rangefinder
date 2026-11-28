@@ -345,8 +345,11 @@ function snapshot(file: DiffFile, out: TestChange[]): void {
   });
 }
 
-/** Everything in the diff that looks like a test changed so that it passes. Deterministic. */
-export function testsChanged(files: readonly DiffFile[]): TestChange[] {
+/**
+ * Everything in the diff that looks like a test changed so that it passes, and how many there
+ * are in all: at most MAX_TEST_CHANGES are listed, and the rest are counted. Deterministic.
+ */
+export function testsChangedIn(files: readonly DiffFile[]): { changes: TestChange[]; total: number } {
   const out: TestChange[] = [];
   for (const file of files) {
     if (file.binary) continue;
@@ -376,5 +379,10 @@ export function testsChanged(files: readonly DiffFile[]): TestChange[] {
     found.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
     out.push(...found);
   }
-  return out.slice(0, MAX_TEST_CHANGES);
+  return { changes: out.slice(0, MAX_TEST_CHANGES), total: out.length };
+}
+
+/** The listed ones alone: at most MAX_TEST_CHANGES. */
+export function testsChanged(files: readonly DiffFile[]): TestChange[] {
+  return testsChangedIn(files).changes;
 }

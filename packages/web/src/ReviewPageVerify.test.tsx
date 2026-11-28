@@ -195,4 +195,61 @@ describe('the review screen and the second check', () => {
     expect(await screen.findByText('1 finding to decide')).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Tests changed' })).toBeNull();
   });
+
+  it('keeps a medium or high finding the second check argued against among the findings, to decide, with the argument shown', async () => {
+    start(
+      page({
+        findings: [finding({ check: 'argued-against', checkNote: 'A guard above covers it.' })],
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /A second check argued against this: A guard above covers it\. It is still a finding: you decide\./,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('1 finding to decide')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Must fix' })).toBeVisible();
+  });
+
+  it("shows a model's view that a finding may have been so before the change as a note on the finding", async () => {
+    start(
+      page({
+        findings: [finding({ beforeNote: 'The review thinks this may have been so before the change.' })],
+      }),
+    );
+    expect(
+      await screen.findByText('The review thinks this may have been so before the change.'),
+    ).toBeVisible();
+    expect(screen.getByText('1 finding to decide')).toBeVisible();
+  });
+
+  it('says the risk of each folded finding, and how many of a cut list are not shown', async () => {
+    start(
+      page({
+        disproved: [
+          {
+            title: 'Wrong',
+            risk: 'low',
+            lens: 'correctness',
+            file: 'a.ts',
+            line: 2,
+            reason: 'Guarded above.',
+          },
+        ],
+        alreadyThere: [{ title: 'Old', file: 'a.ts', line: 9, body: 'b', saidBy: 'the review' }],
+        testsChanged: [
+          { kind: 'skipped', file: 'a.test.ts', line: 4, text: 'Looks like x: say if it is not so.' },
+        ],
+        rulesEdited: ['biome.json'],
+        notShown: { disproved: 10, alreadyThere: 3, testsChanged: 31, rulesEdited: 2 },
+      }),
+    );
+    const folded = (await screen.findByText('Raised and disproved (11)')).closest('details') as HTMLElement;
+    expect(within(folded).getByText(/Low/)).toBeInTheDocument();
+    expect(within(folded).getByText('And 10 more that are not listed here.')).toBeInTheDocument();
+    const old = screen.getByText('Already there before this change (4)').closest('details') as HTMLElement;
+    expect(within(old).getByText('And 3 more that are not listed here.')).toBeInTheDocument();
+    expect(screen.getByText('And 31 more that are not listed here.')).toBeVisible();
+    expect(screen.getByText('And 2 more that are not listed here.')).toBeVisible();
+  });
 });

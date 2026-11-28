@@ -35,7 +35,9 @@ export const MAX_EXAMPLE_NOTE_CHARS = 300;
 export const MAX_CHECK_NOTE_CHARS = 400;
 /** An out-of-scope line as a finding quotes it. */
 export const MAX_OUT_OF_SCOPE_CHARS = 300;
-export const FINDING_CHECKS = ['stands', 'not-confirmed', 'not-checked'] as const;
+export const FINDING_CHECKS = ['stands', 'argued-against', 'not-confirmed', 'not-checked'] as const;
+/** What a model thinks of whether the fault was there before the change, as a note on a finding. */
+export const MAX_BEFORE_NOTE_CHARS = 600;
 export type FindingCheck = (typeof FINDING_CHECKS)[number];
 const MAX_PROBLEMS = 50;
 const MAX_DEPTH = 6;
@@ -74,6 +76,11 @@ export const FindingSchema = z.strictObject({
   outOfScope: z
     .strictObject({ id: z.string().min(1).max(20), text: z.string().min(1).max(MAX_OUT_OF_SCOPE_CHARS) })
     .optional(),
+  /**
+   * A model's view that this may have been so before the change, on a finding that names a line
+   * the change added or altered. Such a finding stays a finding: only code may say otherwise.
+   */
+  beforeNote: z.string().max(MAX_BEFORE_NOTE_CHARS).optional(),
   check: z.enum(FINDING_CHECKS).optional(),
   /** The evidence that it stands, or why it could not be told. In the checker's words: untrusted. */
   checkNote: z.string().max(MAX_CHECK_NOTE_CHARS).optional(),
@@ -122,6 +129,19 @@ export function asAlreadyThere(
   };
 }
 
+/** Whether any line a finding names was added or altered by the change. Decided from the diff. */
+export function touchesChange(file: DiffFile, lines: { start: number; end: number }): boolean {
+  return file.hunks.some((hunk) =>
+    hunk.lines.some(
+      (line) =>
+        line.type === 'add' &&
+        line.newNumber !== null &&
+        line.newNumber >= lines.start &&
+        line.newNumber <= lines.end,
+    ),
+  );
+}
+
 export interface ParseContext {
   /** The parsed diff the model was shown. */
   files: readonly DiffFile[];
@@ -150,6 +170,8 @@ export type ParsedAnswer =
        * Findings the model itself said were already so before the change. Listed apart, not counted.
        */
       alreadyThere: AlreadyThereFinding[];
+      /** How many there were in all: the list holds at most MAX_ALREADY_THERE of them. */
+      alreadyThereTotal: number;
       /** What was dropped or cut, in our own words. Never quotes the model. */
       problems: string[];
     }
@@ -202,6 +224,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
   const seen = new Set<string>();
   const kept: Omit<Finding, 'id'>[] = [];
   const already: AlreadyThereFinding[] = [];
+  let alreadyTotal = 0;
 
   for (const [index, item] of raw.slice(0, MAX_RAW_FINDINGS).entries()) {
     const label = `Finding ${index + 1}`;
@@ -281,10 +304,15 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       typeof item.outOfScope === 'string'
         ? (context.outOfScope ?? []).find((o) => o.id === item.outOfScope)
         : undefined;
-    const allowed = allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`);
+    // Whether the fault was "already there" is decided by the diff, never by the model alone: a
+    // finding that names any line this change added or altered stays a finding, and one that
+    // names no lines is about the change as a whole. The model's view is then kept as a note.
+    const saidAlready = item.alreadyThere === true;
+    const named = path === null ? undefined : context.files.find((f) => f.path === path);
+    const movable = saidAlready && named !== undefined && range !== null && !touchesChange(named, range);
     const built = {
-      // Work the specification leaves out is advice: whether it belongs is for people to say.
-      risk: scopeLine && RISK_RANK[allowed] > RISK_RANK.low ? ('low' as const) : allowed,
+      // Being out of scope adds the quoted line. It never changes the risk.
+      risk: allowedRisk(lens, risk, `${cleanTitle}\n${cleanBody}`),
       layer: isLayer(layer) ? layer : defaultLayer(lens, path),
       lens,
       file: path,
@@ -297,9 +325,12 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
       ...(scopeLine
         ? { outOfScope: { id: scopeLine.id, text: oneLine(scopeLine.text, MAX_OUT_OF_SCOPE_CHARS) } }
         : {}),
+      ...(saidAlready && !movable
+        ? { beforeNote: 'The review thinks this may have been so before the change.' }
+        : {}),
     };
-    // Only what this change introduced is a finding. What the model says was already so is kept apart.
-    if (item.alreadyThere === true) {
+    if (movable) {
+      alreadyTotal += 1;
       if (already.length < MAX_ALREADY_THERE) already.push(asAlreadyThere(built, 'the review'));
       continue;
     }
@@ -323,6 +354,7 @@ export function parseReviewAnswer(text: unknown, context: ParseContext): ParsedA
     findings: withIds(ranked),
     examples: exampleNotes(answer.examples, exampleIds),
     alreadyThere: already,
+    alreadyThereTotal: alreadyTotal,
     problems,
   };
 }

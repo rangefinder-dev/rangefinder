@@ -45,14 +45,25 @@ export function rulesKindOf(path: string): RulesKind | null {
   return null;
 }
 
-/** The rules files a change touches, in the order the diff has them. A renamed file counts under either name. */
+/** The rules files a change touches, in the order the diff has them, and how many there are in all. */
+export function rulesEditedIn(files: readonly { path: string; oldPath?: string | null | undefined }[]): {
+  rules: RulesEdited[];
+  total: number;
+} {
+  const found: RulesEdited[] = [];
+  let total = 0;
+  for (const file of files) {
+    const kind = rulesKindOf(file.path) ?? (file.oldPath ? rulesKindOf(file.oldPath) : null);
+    if (!kind) continue;
+    total += 1;
+    if (found.length < MAX_RULES_EDITED) found.push({ file: file.path, kind });
+  }
+  return { rules: found, total };
+}
+
+/** The rules files a change touches: at most MAX_RULES_EDITED. A renamed file counts under either name. */
 export function rulesEditedBy(
   files: readonly { path: string; oldPath?: string | null | undefined }[],
 ): RulesEdited[] {
-  const found: RulesEdited[] = [];
-  for (const file of files) {
-    const kind = rulesKindOf(file.path) ?? (file.oldPath ? rulesKindOf(file.oldPath) : null);
-    if (kind && found.length < MAX_RULES_EDITED) found.push({ file: file.path, kind });
-  }
-  return found;
+  return rulesEditedIn(files).rules;
 }

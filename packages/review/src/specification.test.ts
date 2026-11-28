@@ -28,8 +28,9 @@ function agentWith(findings: unknown[]) {
   };
   return { agent, prompts };
 }
+// Work that is only out of scope, with no defect: the model is told to report it as low.
 const scopeFinding = {
-  risk: 'high',
+  risk: 'low',
   lens: 'intent',
   file: 'src/claims/submit.ts',
   line: 23,
@@ -62,11 +63,10 @@ test('the model is given the out-of-scope lines with their reasons marked as rea
   expect(fenced.indexOf('O1: Withdrawing')).toBeLessThan(fenced.indexOf('<<<END'));
 });
 
-// The intent lens may report medium at most; a finding against an out-of-scope line is held to low.
 test('work an out-of-scope line rules out is raised as advice, at low risk, with the line quoted', async () => {
   const { agent } = agentWith([
     scopeFinding,
-    { ...scopeFinding, title: 'Unknown line', line: 4, outOfScope: 'O9' },
+    { ...scopeFinding, risk: 'medium', title: 'Unknown line', line: 4, outOfScope: 'O9' },
   ]);
   const result = await reviewDiff({ diff: GIT_DIFF, pullRequest, slice: SLICE, specification, agent });
 

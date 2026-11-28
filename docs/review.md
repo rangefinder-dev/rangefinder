@@ -64,11 +64,13 @@ A test changed so that the build passes is a finding in itself. These are found 
 
 After the finding pass, each finding is given to a **separate model call that is asked to prove it wrong**. That call starts fresh. It is given the one finding, the part of the diff the finding points at, and the file around those lines as the change leaves it (40 lines either side, when the file can be read). It is not given the reasoning behind the finding, the other findings, the pull request's description, the slice, the plan or the guidance. It answers one of three things:
 
-| Answer      | What happens to the finding                                                                                                                                   |
-| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| stands      | Shown, with "Checked: it stands" and the evidence the check named.                                                                                            |
-| disproved   | Not shown as a finding and not counted. Listed in a folded **Raised and disproved** section with the reason, in the summary comment and on the review screen. |
-| cannot tell | Shown, marked **not confirmed**, with what the check would have needed to see.                                                                                |
+| Answer      | What happens to the finding                                                                                                                                                                                                                                          |
+| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stands      | Shown, with "Checked: it stands" and the evidence the check named.                                                                                                                                                                                                   |
+| disproved   | **A medium or high finding stays a finding**, counted and decided on like any other, with "A second check argued against this: ..." shown on it. Only a **low** finding (low, design or nit) is folded under **Raised and disproved**, with its risk and the reason. |
+| cannot tell | Shown, marked **not confirmed**, with what the check would have needed to see.                                                                                                                                                                                       |
+
+**A model may add to what a person sees. It never takes a medium or high finding out of view.** One model call arguing that a high finding is wrong is information for the person deciding, not a reason to hide the finding. The summary says how many findings the second check argued against and how many low ones were folded.
 
 - **The cap.** At most 10 findings are checked in one review, most severe first (`review.disprove.cap`, 0 to 50). Findings beyond the cap are kept and marked **not checked**, and a note says how many.
 - **Not checked** also covers a finding about the change as a whole (it names no lines to hold it against; no call is made), and a check that failed or gave an answer that could not be read. A finding is never taken away because its check failed.
@@ -81,8 +83,10 @@ After the finding pass, each finding is given to a **separate model call that is
 A finding has to point at lines the diff shows, and both passes are asked the same question: **was this already so before the change?**
 
 - The finding pass is told to leave such a fault out, or to mark it when a reader needs to know of it. The second check answers the question for every finding it tests.
-- A finding that either pass says was already so is moved to **Already there before this change**: a folded list of its own in the summary comment and on the review screen, saying which pass said so. It is not a finding of this change: it is not counted in any total, not in the roll-up across a slice, not posted as an inline comment, and there is nothing to decide on it. At most 20 are kept.
-- A finding that was both disproved and said to be already there is listed as disproved.
+- **Whether a finding is moved is decided by code, from the diff, never on a model's word.** A finding goes to **Already there before this change** only when a model says it was already so AND none of the lines it names were added or altered by this change. A finding that names any added or altered line always stays a finding, whatever either pass says; the model's view is then shown on it as a note ("The second check thinks this may have been so before the change: ..."). A finding about the change as a whole, which names no lines, is never moved.
+- That list is folded, in the summary comment and on the review screen, and says which pass said so. What is in it is not counted in any total, not posted inline, and has nothing to decide.
+
+**Nothing is dropped without being counted and said.** Every list the review cuts says how many it holds and how many are not shown, in the comment, on the screen and in the record: disproved (20 listed), already there (20), tests changed (20 in the comment and on the screen), rules files (20), notes on the run (20), the model's reading of the examples (20), and out-of-scope lines given to the model (50, with a note).
 
 **Rules as they stood before the change.** The change is judged by the rules it started from:
 
@@ -96,7 +100,7 @@ A finding has to point at lines the diff shows, and both passes are asked the sa
 Where the pull request can be tied to a slice (below) and that slice has a specification ([specify.md](specify.md), with `modules.specify` on), the change is held against it:
 
 - **The examples**, as before: the model says which examples a changed test checks, and raises an example the change appears to break or not to meet.
-- **What the specification says is out of scope.** Each out-of-scope line is given to the model with its why, marked as a reason and not a rule. Work that a line says is not part of this slice is raised as a finding that **quotes the line**: 'The specification says this is out of scope (O1): "...". Advice: say if it is meant.' Such a finding is held to low risk whatever the model asked for: whether the work belongs is for people to say. It is decided on like any other finding.
+- **What the specification says is out of scope.** Each out-of-scope line is given to the model with its why, marked as a reason and not a rule. Work that a line says is not part of this slice is raised as a finding that **quotes the line**: 'The specification says this is out of scope (O1): "...". Advice: say if it is meant.' **Being out of scope never changes a finding's risk:** a defect in out-of-scope work keeps the risk the defect has and carries the quoted line as well. The model is told to report a finding that is only "this work is out of scope", with no defect, as advice at low risk. It is decided on like any other finding.
 - At most 50 out-of-scope lines are given. A finding that names a line the specification does not have keeps its words and loses the quote.
 - The summary comment says what the change was checked against: "Checked against the specification: 4 examples and 2 out-of-scope lines."
 - **Without a specification** (no slice was found, the slice has none, or Specify is off), the review says so once, in the summary comment and on the review screen: "This pull request could not be tied to a slice with a specification, so the change was not checked against one." The rest of the review is as it was.

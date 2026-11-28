@@ -137,6 +137,15 @@ export const ReviewRecordSchema = z
       .optional(),
     /** Whether the change was held against a specification. Left out when the review did not say. */
     specification: z.enum(['used', 'none']).optional(),
+    /** For each list above that was cut, how many it holds beyond those kept here. */
+    notShown: z
+      .strictObject({
+        disproved: z.number().int().min(1).optional(),
+        alreadyThere: z.number().int().min(1).optional(),
+        testsChanged: z.number().int().min(1).optional(),
+        rulesEdited: z.number().int().min(1).optional(),
+      })
+      .optional(),
   })
   .superRefine((record, ctx) => {
     const known = new Set(record.findings.map((f) => f.fingerprint));
@@ -153,6 +162,20 @@ export class RecordError extends Error {
     super(message);
     this.name = 'RecordError';
   }
+}
+
+/** What the record's lists do not hold: what the result already counted as cut, and what is cut here. */
+function notShownIn(result: ReviewResult): Pick<ReviewRecord, 'notShown'> {
+  const over = (list: readonly unknown[] | undefined, kept: number, more: number | undefined): number =>
+    Math.max(0, (list?.length ?? 0) - kept) + (more ?? 0);
+  const counts = {
+    disproved: over(result.disproved, MAX_RECORDED_DISPROVED, result.notShown?.disproved),
+    alreadyThere: over(result.alreadyThere, MAX_ALREADY_THERE, result.notShown?.alreadyThere),
+    testsChanged: over(result.testsChanged, MAX_RECORDED_TEST_CHANGES, result.notShown?.testsChanged),
+    rulesEdited: over(result.rulesEdited, MAX_RULES_EDITED, result.notShown?.rulesEdited),
+  };
+  const cut = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+  return Object.keys(cut).length > 0 ? { notShown: cut } : {};
 }
 
 const sha16 = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
@@ -232,6 +255,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.testsChanged?.length
       ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
       : {}),
+    ...notShownIn(result),
   };
 }
 

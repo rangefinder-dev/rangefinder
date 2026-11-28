@@ -177,6 +177,8 @@ function footer(finding: Finding): string {
 function checkLine(finding: Finding): string {
   if (finding.check === 'stands')
     return `Checked: it stands.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
+  if (finding.check === 'argued-against')
+    return `A second check argued against this: ${cell(finding.checkNote ?? 'no reason was given', 400)} It is still a finding: the second check does not remove a medium or high finding. You decide.`;
   if (finding.check === 'not-confirmed')
     return `Not confirmed: a second check could not tell.${finding.checkNote ? ` ${cell(finding.checkNote, 400)}` : ''}`;
   if (finding.check === 'not-checked') return 'Not checked: no second check was made of this finding.';
@@ -192,6 +194,7 @@ function findingText(finding: Finding): string[] {
       '',
     );
   }
+  if (finding.beforeNote) lines.push(cell(finding.beforeNote, 600), '');
   const checked = checkLine(finding);
   if (checked) lines.push(checked, '');
   lines.push(footer(finding));
@@ -230,19 +233,38 @@ export function renderInlineComments(result: ReviewResult): InlineComment[] {
   return comments;
 }
 
+/** A cut list says what it does not show. */
+const andMore = (n: number | undefined): string[] =>
+  n !== undefined && n > 0 ? [`- ...and ${n} more that ${n === 1 ? 'is' : 'are'} not listed here.`] : [];
+
+/** What the second check did, in one sentence: how many it argued against, and how many low ones were folded. */
+function secondCheckSaid(result: ReviewResult): string {
+  const argued = result.findings.filter((f) => f.check === 'argued-against').length;
+  const folded = (result.disproved?.length ?? 0) + (result.notShown?.disproved ?? 0);
+  const parts: string[] = [];
+  if (argued > 0)
+    parts.push(
+      `the second check argued against ${argued} of them, which ${argued === 1 ? 'is' : 'are'} still shown`,
+    );
+  if (folded > 0) parts.push(`${folded} low finding${folded === 1 ? ' was' : 's were'} folded as disproved`);
+  if (parts.length === 0) return '';
+  const said = parts.join(', and ');
+  return ` ${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+}
+
 /** Tests that look changed so that they pass: by rule, and said before anything else. */
 function testsChangedLines(result: ReviewResult): string[] {
   const changes = result.testsChanged ?? [];
   if (changes.length === 0) return [];
+  const listed = changes.slice(0, MAX_LISTED);
+  const unlisted = changes.length - listed.length + (result.notShown?.testsChanged ?? 0);
   return [
-    `### Tests changed (${changes.length})`,
+    `### Tests changed (${changes.length + (result.notShown?.testsChanged ?? 0)})`,
     '',
     'Found by rule, with no model. A test changed so that the build passes is worth a look in itself.',
     '',
-    ...changes
-      .slice(0, MAX_LISTED)
-      .map((t) => `- ${code(t.line ? `${t.file}:${t.line}` : t.file)}: ${cell(t.text, 400)}`),
-    ...(changes.length > MAX_LISTED ? [`- ...and ${changes.length - MAX_LISTED} more`] : []),
+    ...listed.map((t) => `- ${code(t.line ? `${t.file}:${t.line}` : t.file)}: ${cell(t.text, 400)}`),
+    ...andMore(unlisted),
     '',
   ];
 }
@@ -293,9 +315,10 @@ export function renderSummaryComment(result: ReviewResult): string {
   // By rule: a change that edits what it is judged by. Said early, because it colours everything below.
   if (result.rulesEdited?.length) {
     lines.push(
-      `**This change edits its own rules (${result.rulesEdited.length})**`,
+      `**This change edits its own rules (${result.rulesEdited.length + (result.notShown?.rulesEdited ?? 0)})**`,
       '',
       ...result.rulesEdited.slice(0, MAX_LISTED).map((r) => `- ${code(r.file)} (${r.kind})`),
+      ...andMore(Math.max(0, result.rulesEdited.length - MAX_LISTED) + (result.notShown?.rulesEdited ?? 0)),
       '',
       'The review judged the change by these files as they stood before it. Looks like the change alters the rules it is held to: say if that is meant.',
       '',
@@ -353,6 +376,10 @@ export function renderSummaryComment(result: ReviewResult): string {
         `- ${code(n.exampleId, 100)}: ${n.covered ? 'checked by a changed test' : 'not checked'}${n.note ? `. ${cell(n.note, 300)}` : ''}`,
       );
     }
+    if (result.exampleNotes.length > MAX_LISTED)
+      lines.push(
+        `- ...and ${result.exampleNotes.length - MAX_LISTED} more examples that are not listed here.`,
+      );
     lines.push('');
   }
 
@@ -375,9 +402,7 @@ export function renderSummaryComment(result: ReviewResult): string {
   );
   lines.push(
     modelPass.status === 'ran'
-      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.${
-          result.disproved?.length ? ` ${result.disproved.length} raised and disproved.` : ''
-        }`
+      ? `**Model pass:** ran. ${findings.length} finding(s), each one advice to check.${secondCheckSaid(result)}`
       : `**Model pass:** ${modelPass.status}. ${cell(modelPass.reason, 300)}`,
     '',
   );
@@ -428,16 +453,17 @@ export function renderSummaryComment(result: ReviewResult): string {
   // Nothing is silently dropped: what the second check disproved is listed, folded away, with why.
   if (result.disproved?.length) {
     lines.push(
-      `<details><summary>Raised and disproved (${result.disproved.length})</summary>`,
+      `<details><summary>Raised and disproved (${result.disproved.length + (result.notShown?.disproved ?? 0)})</summary>`,
       '',
-      'The review raised these, and a second check with a fresh start showed each to be wrong. They are not findings and are not counted.',
+      'The review raised these low findings, and a second check with a fresh start argued each to be wrong. They are folded here and not counted among the findings. A medium or high finding is never folded: it stays above with the argument shown.',
       '',
       ...result.disproved
         .slice(0, MAX_LISTED)
         .map(
           (d) =>
-            `- ${cell(d.title)} (${d.file ? code(d.line ? `${d.file}:${d.line}` : d.file) : 'whole change'}). Why it is not so: ${cell(d.reason, 400)}`,
+            `- **${RISK_LABEL[d.risk]}** ${cell(d.title)} (${d.file ? code(d.line ? `${d.file}:${d.line}` : d.file) : 'whole change'}). Why it is not so: ${cell(d.reason, 400)}`,
         ),
+      ...andMore(Math.max(0, result.disproved.length - MAX_LISTED) + (result.notShown?.disproved ?? 0)),
       '',
       '</details>',
       '',
@@ -447,9 +473,9 @@ export function renderSummaryComment(result: ReviewResult): string {
   // Only what this change introduced is a finding. The rest is here so that nothing is silently dropped.
   if (result.alreadyThere?.length) {
     lines.push(
-      `<details><summary>Already there before this change (${result.alreadyThere.length})</summary>`,
+      `<details><summary>Already there before this change (${result.alreadyThere.length + (result.notShown?.alreadyThere ?? 0)})</summary>`,
       '',
-      'These were raised about code this change did not add or alter. They are not findings of this change: they are not counted and nobody is asked to decide on them here.',
+      "These name only lines this change did not add or alter (checked against the diff, not taken on a model's word). They are not findings of this change: they are not counted and nobody is asked to decide on them here.",
       '',
       ...result.alreadyThere
         .slice(0, MAX_LISTED)
@@ -457,6 +483,7 @@ export function renderSummaryComment(result: ReviewResult): string {
           (a) =>
             `- ${cell(a.title)} (${a.file ? code(a.line ? `${a.file}:${a.line}` : a.file) : 'whole change'}; said by ${a.saidBy}). ${cell(a.body, 400)}`,
         ),
+      ...andMore(Math.max(0, result.alreadyThere.length - MAX_LISTED) + (result.notShown?.alreadyThere ?? 0)),
       '',
       '</details>',
       '',
@@ -468,6 +495,9 @@ export function renderSummaryComment(result: ReviewResult): string {
       '**Notes on this run**',
       '',
       ...result.problems.slice(0, MAX_LISTED).map((p) => `- ${cell(p, 300)}`),
+      ...(result.problems.length > MAX_LISTED
+        ? [`- ...and ${result.problems.length - MAX_LISTED} more notes that are not listed here.`]
+        : []),
       '',
     );
   }

@@ -26,13 +26,16 @@ const FindingSchema = z.object({
   action: z.string(),
   decision: DecisionSchema.nullable(),
   /** What the second pass, asked to disprove it, made of the finding. Left out when there was none. */
-  check: z.enum(['stands', 'not-confirmed', 'not-checked']).optional(),
+  check: z.enum(['stands', 'argued-against', 'not-confirmed', 'not-checked']).optional(),
+  /** A model's view that this may have been so before the change. The finding stays a finding. */
+  beforeNote: z.string().optional(),
   checkNote: z.string().optional(),
   /** The out-of-scope line of the specification the finding says the change goes against. */
   outOfScope: z.object({ id: z.string(), text: z.string() }).optional(),
 });
 const CHECK_TEXT = {
   stands: 'Checked by a second pass: it stands.',
+  'argued-against': 'A second check argued against this:',
   'not-confirmed': 'Not confirmed: a second pass could not tell whether this is so.',
   'not-checked': 'Not checked: no second pass was made of this finding.',
 } as const;
@@ -77,6 +80,7 @@ const ReviewPageSchema = z.object({
         .array(
           z.object({
             title: z.string(),
+            risk: z.enum(['high', 'medium', 'low', 'design', 'nit']).optional(),
             file: z.string().nullable(),
             line: z.number().nullable(),
             reason: z.string(),
@@ -101,6 +105,15 @@ const ReviewPageSchema = z.object({
       testsChanged: z
         .array(z.object({ file: z.string(), line: z.number().nullable(), text: z.string() }))
         .default([]),
+      /** For each list that was cut, how many it holds beyond those listed. */
+      notShown: z
+        .object({
+          disproved: z.number().optional(),
+          alreadyThere: z.number().optional(),
+          testsChanged: z.number().optional(),
+          rulesEdited: z.number().optional(),
+        })
+        .default({}),
       /** Whether the change was held against a specification. */
       specification: z.enum(['used', 'none']).nullable().default(null),
     })
@@ -224,6 +237,11 @@ function FindingCard({
           />
         </p>
       )}
+      {finding.beforeNote && (
+        <p className="muted">
+          <LinkedText text={finding.beforeNote} />
+        </p>
+      )}
       {finding.check && (
         <p className="muted">
           {CHECK_TEXT[finding.check]}
@@ -233,6 +251,7 @@ function FindingCard({
               <LinkedText text={finding.checkNote} />
             </>
           )}
+          {finding.check === 'argued-against' && ' It is still a finding: you decide.'}
         </p>
       )}
 
@@ -296,6 +315,16 @@ function FindingCard({
         </p>
       )}
     </article>
+  );
+}
+
+/** A cut list says what it does not show. */
+function AndMore({ count }: { count: number | undefined }) {
+  if (!count || count <= 0) return null;
+  return (
+    <p className="muted">
+      And {count} more that {count === 1 ? 'is' : 'are'} not listed here.
+    </p>
   );
 }
 
@@ -387,6 +416,7 @@ export function ReviewPage() {
               </li>
             ))}
           </ul>
+          <AndMore count={review.notShown.testsChanged} />
         </section>
       )}
 
@@ -466,6 +496,7 @@ export function ReviewPage() {
               </li>
             ))}
           </ul>
+          <AndMore count={review.notShown.rulesEdited} />
           <p>
             The review judged the change by these files as they stood before it. Looks like the change alters
             the rules it is held to: say if that is meant.
@@ -496,14 +527,18 @@ export function ReviewPage() {
           </section>
           {review.disproved.length > 0 && (
             <details>
-              <summary>Raised and disproved ({review.disproved.length})</summary>
+              <summary>
+                Raised and disproved ({review.disproved.length + (review.notShown.disproved ?? 0)})
+              </summary>
               <p className="muted">
-                The review raised these, and a second pass with a fresh start showed each to be wrong. They
-                are not findings and there is nothing to decide.
+                The review raised these low findings, and a second pass with a fresh start argued each to be
+                wrong. They are folded here and there is nothing to decide. A medium or high finding is never
+                folded: it stays among the findings with the argument shown.
               </p>
               <ul>
                 {review.disproved.map((item) => (
                   <li key={`${item.title}:${item.file}:${item.line}`}>
+                    {item.risk && <span className="pill">{RISK_LABEL[item.risk]}</span>}{' '}
                     <LinkedText text={item.title} />
                     {item.file && (
                       <>
@@ -515,14 +550,18 @@ export function ReviewPage() {
                   </li>
                 ))}
               </ul>
+              <AndMore count={review.notShown.disproved} />
             </details>
           )}
           {review.alreadyThere.length > 0 && (
             <details>
-              <summary>Already there before this change ({review.alreadyThere.length})</summary>
+              <summary>
+                Already there before this change (
+                {review.alreadyThere.length + (review.notShown.alreadyThere ?? 0)})
+              </summary>
               <p className="muted">
-                These were raised about code this change did not add or alter. They are not findings of this
-                change: they are not counted and there is nothing to decide here.
+                These name only lines this change did not add or alter, checked against the diff. They are not
+                findings of this change: they are not counted and there is nothing to decide here.
               </p>
               <ul>
                 {review.alreadyThere.map((item) => (
@@ -538,6 +577,7 @@ export function ReviewPage() {
                   </li>
                 ))}
               </ul>
+              <AndMore count={review.notShown.alreadyThere} />
             </details>
           )}
           {review.earlier.length > 0 && (

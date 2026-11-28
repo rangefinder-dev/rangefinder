@@ -81,6 +81,15 @@ export const ReviewPageResponseSchema = z.object({
           }),
         )
         .default([]),
+      /** For each list here that was cut, how many it holds beyond those listed. Nothing is dropped unsaid. */
+      notShown: z
+        .object({
+          disproved: z.number().optional(),
+          alreadyThere: z.number().optional(),
+          testsChanged: z.number().optional(),
+          rulesEdited: z.number().optional(),
+        })
+        .default({}),
       /** Whether the change was held against a specification. Null: a review made before it said. */
       specification: z.enum(['used', 'none']).nullable().default(null),
     })
@@ -183,6 +192,7 @@ function pageOf(
       rulesEdited: record.rulesEdited ?? [],
       specification: record.specification ?? null,
       testsChanged: record.testsChanged ?? [],
+      notShown: record.notShown ?? {},
     },
   };
 }

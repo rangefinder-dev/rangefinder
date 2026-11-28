@@ -36,6 +36,7 @@ export {
 } from './render.js';
 export {
   type ModelPass,
+  type NotShown,
   type PullRequest,
   type ReviewInput,
   type ReviewResult,

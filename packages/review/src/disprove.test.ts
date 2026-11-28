@@ -62,9 +62,9 @@ const input: Omit<ReviewInput, 'agent'> = {
   disprove: { enabled: true },
 };
 
-test('each finding gets a call of its own: one that stands is kept with its evidence, one disproved is listed apart with the reason, one that cannot be told is kept as not confirmed', async () => {
+test('each finding gets a call of its own: one that stands is kept with its evidence, a low one disproved is listed apart with its risk and the reason, one that cannot be told is kept as not confirmed', async () => {
   const { agent, prompts } = agentWith(
-    [finding('STANDS-TITLE', 4), finding('WRONG-TITLE', 5), finding('UNSURE-TITLE', 23)],
+    [finding('STANDS-TITLE', 4), finding('WRONG-TITLE', 5, { risk: 'low' }), finding('UNSURE-TITLE', 23)],
     (prompt) =>
       prompt.includes('STANDS-TITLE')
         ? { verdict: 'stands', reason: 'src/claims/submit.ts:4 throws with no user.', alreadyThere: 'no' }
@@ -82,7 +82,7 @@ test('each finding gets a call of its own: one that stands is kept with its evid
   expect(result.disproved).toEqual([
     {
       title: 'WRONG-TITLE',
-      risk: 'high',
+      risk: 'low',
       lens: 'correctness',
       file: 'src/claims/submit.ts',
       line: 5,

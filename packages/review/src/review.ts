@@ -18,7 +18,7 @@ import {
 } from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import type { ReviewRoute } from './route.js';
-import { type RulesEdited, rulesEditedBy } from './rules-edited.js';
+import { type RulesEdited, rulesEditedIn } from './rules-edited.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
 import {
   type ExampleCoverage,
@@ -26,7 +26,7 @@ import {
   hardRuleFindings,
   matchExampleCoverage,
 } from './test-matrix.js';
-import { type TestChange, testsChanged } from './tests-changed.js';
+import { type TestChange, testsChangedIn } from './tests-changed.js';
 
 /**
  * The review of one change. The deterministic part (parse, classify, test matrix, lens pick) always
@@ -130,6 +130,24 @@ export interface ReviewResult {
    * there are any. Each is worded as what it looks like, and asks to be told if it is not so.
    */
   testsChanged?: TestChange[];
+  /**
+   * How many of each list are not in it: a list here holds a bounded number, and what is past
+   * the bound is counted and said, never dropped in silence. Present when anything was cut.
+   */
+  notShown?: NotShown;
+}
+
+/** For each list that was cut, how many it holds beyond those listed. */
+export interface NotShown {
+  disproved?: number;
+  alreadyThere?: number;
+  testsChanged?: number;
+  rulesEdited?: number;
+}
+
+function notShownOf(counts: Record<keyof NotShown, number>): { notShown?: NotShown } {
+  const cut = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0)) as NotShown;
+  return Object.keys(cut).length > 0 ? { notShown: cut } : {};
 }
 
 export const MAX_TITLE_CHARS = 300;
@@ -169,9 +187,21 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const exampleIds = slice ? slice.examples.map((e) => e.id) : [];
   const exampleCoverage = slice ? matchExampleCoverage(exampleIds, classification.testMatrix) : null;
 
-  const rulesEdited = rulesEditedBy(parsed.files);
-  const changedTests = testsChanged(parsed.files);
-  const outOfScope = (input.specification?.outOfScope ?? []).slice(0, MAX_OUT_OF_SCOPE_LINES);
+  const rules = rulesEditedIn(parsed.files);
+  const rulesEdited = rules.rules;
+  const tests = testsChangedIn(parsed.files);
+  const changedTests = tests.changes;
+  const cutByRule = {
+    testsChanged: tests.total - changedTests.length,
+    rulesEdited: rules.total - rulesEdited.length,
+  };
+  const everyOutOfScope = input.specification?.outOfScope ?? [];
+  const outOfScope = everyOutOfScope.slice(0, MAX_OUT_OF_SCOPE_LINES);
+  if (everyOutOfScope.length > outOfScope.length) {
+    problems.push(
+      `The specification has ${everyOutOfScope.length} out-of-scope lines; only the first ${MAX_OUT_OF_SCOPE_LINES} were given to the model.`,
+    );
+  }
   const specification: SpecificationUse | undefined =
     input.specification === undefined
       ? undefined
@@ -208,6 +238,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     exampleNotes: [],
     modelPass,
     problems,
+    ...notShownOf({ disproved: 0, alreadyThere: 0, ...cutByRule }),
   });
 
   if (parsed.files.length === 0)
@@ -265,6 +296,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     });
     problems.push(...checked.problems);
     const already = [...read.alreadyThere, ...checked.alreadyThere].slice(0, MAX_ALREADY_THERE);
+    const alreadyTotal = read.alreadyThereTotal + checked.alreadyThereTotal;
     return {
       ...base,
       findings: checked.findings,
@@ -274,6 +306,11 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       disproved: checked.disproved,
       disprovePass: checked.pass,
       ...(already.length > 0 ? { alreadyThere: already } : {}),
+      ...notShownOf({
+        disproved: checked.disprovedTotal - checked.disproved.length,
+        alreadyThere: alreadyTotal - already.length,
+        ...cutByRule,
+      }),
     };
   }
   return {
@@ -283,6 +320,11 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     modelPass: { status: 'ran' },
     problems,
     ...(read.alreadyThere.length > 0 ? { alreadyThere: read.alreadyThere } : {}),
+    ...notShownOf({
+      disproved: 0,
+      alreadyThere: read.alreadyThereTotal - read.alreadyThere.length,
+      ...cutByRule,
+    }),
   };
 }
 
