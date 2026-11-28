@@ -1300,3 +1300,36 @@ describe('released without health signals', () => {
     expect(await listed()).toEqual([]);
   });
 });
+
+describe('a gate comment at a flag step is kept whole', () => {
+  test('the step itself holds every word of it, beside the reason; the gate log line may be cut, and is never the only copy', async () => {
+    const { app, log } = make({
+      modules: { release: true },
+      board: { limits: { ready: null, 'in-build': null } },
+    });
+    const LONG = `${'The expectation is written on Monday, once the numbers are agreed. '.repeat(14)}END`;
+    expect(LONG.length).toBeGreaterThan(900);
+    const res = await app.request('/api/slices/QUOTE-3/proof/flag', {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        rung: 'everyone',
+        audience: null,
+        note: '',
+        rehearsed: true,
+        rehearsalNote: '',
+        reason: 'Go.',
+        comment: LONG,
+        gates: ['expectation-before-on'],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const last = ((await res.json()) as Body).flag.steps.at(-1);
+    expect(last.reason).toBe('Go.');
+    expect(last.gateComment).toBe(LONG);
+    const line = (await log('QUOTE-3'))
+      .map((entry) => entry.what)
+      .find((what) => what.startsWith('Gate comment'));
+    expect(line?.endsWith('END')).toBe(false);
+  });
+});

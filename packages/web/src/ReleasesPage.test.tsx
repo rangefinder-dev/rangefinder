@@ -682,6 +682,10 @@ describe("health signals on a release's page", () => {
       '1 of the 3 slices of this release has no health signal written: QUOTE-4.',
     );
     expect(asked).toHaveTextContent('Nothing was recorded. With your comment the decision is recorded.');
+    // The page says where the comment is kept: whole, with the decision, and shown on this page.
+    expect(asked).toHaveTextContent(
+      'Your comment is kept whole with the decision, on each slice of the release, and shown here with it. The gate log of each slice it is about points to it.',
+    );
     // A comment nobody can see is not sent.
     await user.click(screen.getByRole('button', { name: 'Record my decision with this comment' }));
     expect(posts).toHaveLength(1);
@@ -699,5 +703,33 @@ describe("health signals on a release's page", () => {
     await waitFor(() =>
       expect(screen.queryByRole('group', { name: 'A comment is needed to go on' })).toBeNull(),
     );
+  });
+});
+
+describe('the gate comment of a decision', () => {
+  it('is shown whole with the decision it was given with, saying which gate and which slices', async () => {
+    const LONG = `${'Signals come with the next slice. '.repeat(25)}END`;
+    const decided = {
+      release: '2026.11',
+      versionId: 'rel-2026-11',
+      decision: 'release',
+      reason: 'Proved.',
+      by: 'Ana Lima',
+      email: 'ana@example.test',
+      at: '2026-11-24T09:00:00.000Z',
+      packHash: pack.hash,
+      tickets: pack.tickets,
+      gateComment: { comment: LONG, gates: ['health-signals-before-release'], slices: ['QUOTE-4'] },
+      current: true,
+      samePack: true,
+      slices: 3,
+      of: 3,
+    };
+    answering(() => jsonResponse(200, { ...pack, decisions: [decided] }));
+    show();
+    const line = within(await screen.findByRole('list', { name: 'Decisions recorded' })).getByRole(
+      'listitem',
+    );
+    expect(line).toHaveTextContent(`Gate comment (health-signals-before-release; about QUOTE-4): ${LONG}`);
   });
 });

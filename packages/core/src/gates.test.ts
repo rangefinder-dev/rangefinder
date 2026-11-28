@@ -192,7 +192,7 @@ describe('health signals before release: what the gate log says', () => {
     expect(readGateComment(healthNotAskedLine('spike'))).toBeNull();
   });
 
-  it('a comment given with a release decision is a gate comment for no stage, counted like any other', () => {
+  it('a comment given with a release decision leaves a pointer in the gate log, never the words cut: the decision note holds them whole', () => {
     const line = releaseDecisionGateCommentLine({
       gate: {
         id: 'health-signals-before-release',
@@ -200,10 +200,9 @@ describe('health signals before release: what the gate log says', () => {
         reason: 'No health\nsignal.',
       },
       release: 'Claims 1.4',
-      comment: '  We will write\nthem on Monday.  ',
     });
     expect(line).toBe(
-      'Gate comment [health-signals-before-release] on the release decision for Claims 1.4: No health signal. Comment: We will write them on Monday.',
+      'Gate comment [health-signals-before-release] on the release decision for Claims 1.4: No health signal. Comment: see the release decision for Claims 1.4 on this ticket, which holds it in full.',
     );
     expect(readGateComment(line)).toEqual({
       gate: 'health-signals-before-release',
@@ -219,7 +218,6 @@ describe('health signals before release: what the gate log says', () => {
     const odd = releaseDecisionGateCommentLine({
       gate: { id: 'health-signals-before-release', name: 'n', reason: 'r' },
       release: 'v2: the\nbig one [final] '.padEnd(200, 'x'),
-      comment: 'ok',
     });
     expect(odd).not.toContain('\n');
     expect(odd.length).toBeLessThanOrEqual(300);

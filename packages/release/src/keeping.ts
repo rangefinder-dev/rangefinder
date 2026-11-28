@@ -487,6 +487,9 @@ function standing(held: readonly ReleaseDecision[]): ReleaseDecision[] {
  * with NoteUnreadableError when the note there cannot be read, and NoteNotKeptError when the
  * write never stayed.
  */
+/** How much of a gate comment one readable line of the note carries. */
+const READABLE_LINE = 500;
+
 export async function keepDecision(
   { tracker, writer }: Keeper,
   sliceKey: string,
@@ -499,6 +502,27 @@ export async function keepDecision(
 ): Promise<boolean> {
   let gone: ReleaseDecision[] = [];
   const words = `Release decision for ${decision.release}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${decision.by} on ${decision.at.slice(0, 10)}.`;
+  // The gate comment is said in the part people read too, every word of it: on lines of its own
+  // under the first, split between words, since one readable line holds only so much.
+  const more: string[] = [];
+  if (decision.gateComment) {
+    more.push(
+      `Gate comment (${decision.gateComment.gates.join(', ')}; about ${decision.gateComment.slices.join(', ')}):`,
+    );
+    let line = '';
+    for (const word of decision.gateComment.comment.split(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/u)) {
+      // A word longer than a line holds is split: nothing of it is dropped.
+      for (let rest = word; rest !== ''; rest = rest.slice(READABLE_LINE)) {
+        const part = rest.slice(0, READABLE_LINE);
+        if (line !== '' && line.length + 1 + part.length > READABLE_LINE) {
+          more.push(line);
+          line = '';
+        }
+        line = line === '' ? part : `${line} ${part}`;
+      }
+    }
+    if (line !== '') more.push(line);
+  }
   const spare: string[] = [];
   let triedBeside = false;
   let droppedBefore = 0;
@@ -550,12 +574,11 @@ export async function keepDecision(
         let text: string;
         for (;;) {
           try {
-            text = structuredNoteText(words, {
-              version: 1,
-              sliceKey,
-              decisions,
-              ...(dropped > 0 ? { dropped } : {}),
-            });
+            text = structuredNoteText(
+              words,
+              { version: 1, sliceKey, decisions, ...(dropped > 0 ? { dropped } : {}) },
+              more,
+            );
             break;
           } catch (error) {
             if (!(error instanceof StructuredNoteTooLongError)) throw error;

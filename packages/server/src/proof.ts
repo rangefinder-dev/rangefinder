@@ -676,6 +676,8 @@ export async function recordFlagStep(
         rehearsalNote: customers ? request.rehearsalNote.trim() : '',
         advice: pointedOut,
         reason: pointedOut.length > 0 ? why : null,
+        // Every word of the gate comment, with the step: the gate log's line may be cut to fit.
+        ...(gate && comment !== '' ? { gateComment: comment } : {}),
       },
       actor,
       deps.clock.now(),

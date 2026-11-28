@@ -130,7 +130,7 @@ test('a decision to release slices with no health signal asks for a comment, nam
   const whats = async (key: string) => (await readGateLog(deps, key)).map((entry) => entry.what);
   expect(await whats('QUOTE-4')).toContainEqual(
     expect.stringMatching(
-      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: This slice has no specification, so no health signal is written: .* Comment: We will write it on Monday\.$/,
+      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: This slice has no specification, so no health signal is written: .* Comment: see the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
     ),
   );
   // A slice that has its signals gets no gate comment: it broke nothing.
@@ -190,4 +190,50 @@ test('a slice that sits in Released after such a decision is not listed by the w
   await deps.trackerMoves.moveToStage('QUOTE-4', { stage: 'released' }, deps.configuredAccount);
   deps.tracker.forget?.();
   expect(await sitting()).not.toContain('QUOTE-4');
+});
+
+test('the whole comment is kept, in the release decision note on each slice, with the gates it answers and the slices it was about; the gate log points there', async () => {
+  const { post, pack, deps, act } = setup();
+  await act('QUOTE-3', SIGNAL);
+  const LONG = `${'We release without them because the dashboards are not built yet. '.repeat(14)}END`;
+  expect(LONG.length).toBeGreaterThan(900);
+  const done = await post(`${RELEASE}/decision`, {
+    decision: 'release',
+    reason: 'Proved.',
+    packHash: (await pack()).hash,
+    comment: `  ${LONG}  `,
+    gates: [ID],
+  });
+  expect(done.status).toBe(200);
+  const answered = { comment: LONG, gates: [ID], slices: ['QUOTE-4'] };
+  // Shown with the decision on the page, whole.
+  expect(ReleasePackResponseSchema.parse(await done.json()).decisions[0]?.gateComment).toEqual(answered);
+  expect((await pack()).decisions[0]?.gateComment).toEqual(answered);
+  for (const key of ['CLAIM-1', 'QUOTE-3', 'QUOTE-4']) {
+    expect((await readDecisions(deps.tracker, key)).decisions[0]?.gateComment).toEqual(answered);
+    // And readable on the ticket by a person, in the part of the note people read.
+    const note = await deps.tracker.getNote(key, 'release-decision');
+    const readable = (note?.text ?? '').split('\n').slice(0, -2).join(' ');
+    expect(readable).toContain(`Gate comment (health-signals-before-release; about QUOTE-4): ${LONG}`);
+  }
+  const whats = (await readGateLog(deps, 'QUOTE-4')).map((entry) => entry.what);
+  expect(whats).toContainEqual(
+    expect.stringMatching(
+      /^Gate comment \[health-signals-before-release\] on the release decision for 2026\.11: .* Comment: see the release decision for 2026\.11 on this ticket, which holds it in full\.$/,
+    ),
+  );
+  expect(whats.join(' ')).not.toContain('dashboards');
+});
+
+test('a decision that broke no gate holds no gate comment, whatever was sent', async () => {
+  const { post, pack, deps } = setup();
+  const done = await post(`${RELEASE}/decision`, {
+    decision: 'do-not-release',
+    reason: 'Not proved.',
+    packHash: (await pack()).hash,
+    comment: 'Not asked for.',
+    gates: [ID],
+  });
+  expect(done.status).toBe(200);
+  expect('gateComment' in ((await readDecisions(deps.tracker, 'QUOTE-4')).decisions[0] ?? {})).toBe(false);
 });

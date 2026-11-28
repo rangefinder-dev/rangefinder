@@ -332,6 +332,12 @@ function Decision({
                 {decision.replaced && <strong>Replaced by a later decision of {decision.by}. </strong>}
                 {decision.decision === 'release' ? 'Release' : 'Do not release'}, by {decision.by} on{' '}
                 {decision.at.slice(0, 10)}. <span className="muted">{decision.reason}</span>{' '}
+                {decision.gateComment && (
+                  <span className="muted">
+                    Gate comment ({decision.gateComment.gates.join(', ')}; about{' '}
+                    {decision.gateComment.slices.join(', ')}): {decision.gateComment.comment}{' '}
+                  </span>
+                )}
                 {decision.current
                   ? 'Recorded on every slice of the release, on this pack.'
                   : `${
@@ -401,8 +407,9 @@ function Decision({
                 ))}
               </ul>
               <p className="muted">
-                Nothing was recorded. With your comment the decision is recorded. The comment is kept in the
-                gate log of each slice it is about.
+                Nothing was recorded. With your comment the decision is recorded. Your comment is kept whole
+                with the decision, on each slice of the release, and shown here with it. The gate log of each
+                slice it is about points to it.
               </p>
               <label htmlFor={`${id}-comment`}>Your comment</label>
               <textarea

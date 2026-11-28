@@ -8,6 +8,7 @@ import {
   type Rung,
   RungSchema,
 } from './flags.js';
+import { GateIdSchema, MAX_BROKEN_GATES, MAX_GATE_COMMENT } from './gates.js';
 import {
   EnvironmentSchema,
   EvidenceRunSchema,
@@ -288,6 +289,18 @@ export const ReleaseDecisionSchema = z.strictObject({
    * changed and never removed to make way for another: it stays as it was made, with this mark.
    */
   replaced: z.literal(true).optional(),
+  /**
+   * The owner's comment where the decision broke a gate: every word of it, the gates it answers
+   * and the slices of the release it was about. This is where the comment is kept; the gate log
+   * of each such slice holds a line that points here. Left out when no gate was broken.
+   */
+  gateComment: z
+    .strictObject({
+      comment: z.string().min(1).max(MAX_GATE_COMMENT),
+      gates: z.array(GateIdSchema).min(1).max(MAX_BROKEN_GATES),
+      slices: z.array(z.string().min(1).max(100)).min(1).max(MAX_RELEASE_PACK_SLICES),
+    })
+    .optional(),
 });
 export type ReleaseDecision = z.infer<typeof ReleaseDecisionSchema>;
 

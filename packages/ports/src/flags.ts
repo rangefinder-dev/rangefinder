@@ -35,6 +35,8 @@ export interface FlagStepInput {
   /** What was pointed out before they confirmed, and why they went ahead. */
   advice: string[];
   reason: string | null;
+  /** The person's comment where the step broke a gate, whole. Left out when none was broken. */
+  gateComment?: string;
 }
 
 /**

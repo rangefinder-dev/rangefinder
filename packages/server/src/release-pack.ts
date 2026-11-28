@@ -919,6 +919,16 @@ export async function recordReleaseDecision(
   }
   const lacking = new Map((health?.lacking ?? []).map((slice) => [slice.key, slice.reason]));
   const decision: ReleaseDecision = {
+    // The comment whole, with the decision: the one place it is kept. Never cut.
+    ...(health
+      ? {
+          gateComment: {
+            comment: (request.comment ?? '').trim(),
+            gates: [health.gate.id],
+            slices: health.lacking.map((slice) => slice.key).slice(0, MAX_RELEASE_PACK_SLICES),
+          },
+        }
+      : {}),
     release: pack.response.version.name,
     versionId: pack.response.version.id,
     decision: request.decision,
@@ -957,7 +967,8 @@ export async function recordReleaseDecision(
       throw error;
     });
     if (done) await recordGate(deps, key, words, actor);
-    // The gate comment, on each slice that broke the gate: a gate is never skipped for a slice.
+    // The gate's line, on each slice that broke the gate: a gate is never skipped for a slice.
+    // It points to the decision note just written on the same ticket, which holds the comment.
     const broke = lacking.get(key);
     if (done && health && broke !== undefined) {
       await recordGate(
@@ -966,7 +977,6 @@ export async function recordReleaseDecision(
         releaseDecisionGateCommentLine({
           gate: { ...health.gate, reason: broke },
           release: decision.release,
-          comment: (request.comment ?? '').trim(),
         }),
         actor,
       );

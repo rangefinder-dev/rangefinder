@@ -112,18 +112,17 @@ const MAX_LINE_RELEASE = 60;
 
 /**
  * What a gate comment leaves in the gate log when the act was not a move but a release owner's
- * decision to release: the same line, saying the decision and for which release. It is for no
- * stage. The release's name is the tracker's: it is made one line, without a colon, and cut.
+ * decision to release: a line for the gate that points to the decision, which holds the comment
+ * whole. It is for no stage. The release's name is the tracker's: one line, no colon, and cut.
  */
-export function releaseDecisionGateCommentLine(input: {
-  gate: BrokenGate;
-  release: string;
-  comment: string;
-}): string {
-  const reason = cut(flat(input.gate.reason), MAX_LINE_REASON);
+export function releaseDecisionGateCommentLine(input: { gate: BrokenGate; release: string }): string {
   const release = cut(flat(input.release.replace(/:/g, ' ')), MAX_LINE_RELEASE);
-  const head = `Gate comment [${input.gate.id}] on the release decision for ${release}: ${reason} Comment: `;
-  return cut(`${head}${cut(flat(input.comment), Math.max(1, MAX_LINE - head.length))}`, MAX_LINE);
+  // The person's words are not here, cut or whole: the release decision note on the same ticket
+  // holds every one of them, and this line says so. What gives way to fit the line is the reason.
+  const tail = ` Comment: see the release decision for ${release} on this ticket, which holds it in full.`;
+  const head = `Gate comment [${input.gate.id}] on the release decision for ${release}: `;
+  const room = Math.max(1, Math.min(MAX_LINE_REASON, MAX_LINE - head.length - tail.length));
+  return `${head}${cut(flat(input.gate.reason), room)}${tail}`;
 }
 
 const GATE_LINE =

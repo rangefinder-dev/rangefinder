@@ -494,6 +494,7 @@ function stepDetail(step: FlagStep): string {
     parts.push(
       `Pointed out first: ${step.advice.join(' ')} Went ahead because: ${step.reason ?? 'no reason given'}`,
     );
+  if (step.gateComment) parts.push(`Gate comment: ${step.gateComment}`);
   return parts.join(' ');
 }
 

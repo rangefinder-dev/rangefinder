@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_GATE_COMMENT } from './gates.js';
 import { isReleased, type Stage } from './stage.js';
 
 /**
@@ -61,6 +62,11 @@ export const FlagStepSchema = z.strictObject({
   advice: z.array(z.string().max(600)).max(MAX_FLAG_ADVICE),
   /** Why they went ahead all the same. Null when nothing was pointed out. */
   reason: z.string().min(1).max(MAX_FLAG_NOTE).nullable(),
+  /**
+   * The person's comment where the step broke a gate: every word of it. The gate log's line may
+   * be cut to fit; this is the copy that never is. Left out when no gate was broken.
+   */
+  gateComment: z.string().min(1).max(MAX_GATE_COMMENT).optional(),
 });
 export type FlagStep = z.infer<typeof FlagStepSchema>;
 
