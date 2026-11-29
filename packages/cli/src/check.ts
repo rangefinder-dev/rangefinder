@@ -54,6 +54,7 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import {
+  diagnosisRestrictions,
   gitVersion,
   handoffRestrictions,
   listSliceSummaries,
@@ -1466,6 +1467,12 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
   }
   const drafting = await describeDrafting(parts, runtime);
   const handoff = await describeHandoff(parts);
+  // A first diagnosis is only asked for where the Operate module is on. Nothing is run for it here.
+  if (parts.config.modules.operate === true) {
+    handoff.lines.push(
+      ...diagnosisRestrictions(parts.config.agent).map((text) => `First diagnosis: ${text}`),
+    );
+  }
   if (
     drafting.lines.length === 0 &&
     drafting.problems.length === 0 &&

@@ -505,3 +505,31 @@ export async function diagnose(
     canSave: incident && canSaveWords(deps),
   };
 }
+
+/**
+ * What the agent asked for a first diagnosis is given and kept from, in words: said by
+ * `rangefinder check` and the same as docs/diagnosis.md. The agent is asked through `run`, with
+ * the pack in the prompt and nothing else: no repo, no directory. Only a preset's own command is
+ * spoken for, since Rangefinder keeps that; a command written out is the word of whoever wrote it.
+ */
+export function diagnosisRestrictions(agent: Deps['config']['agent']): string[] {
+  if (agent.kind === 'none') return ['no agent is configured, so only the pack is shown, with no model.'];
+  const given =
+    'It is given only the pack in its prompt: no repo, no directory, no ticket beyond what is in the pack.';
+  if (agent.kind === 'api') {
+    return [`the model API is called with the pack and has no tools to call. ${given}`];
+  }
+  if (agent.preset === 'claude-code') {
+    return [
+      `the claude-code preset runs Claude Code with --tools "" (no tools at all), permission prompts denied, and no CLAUDE.md, skills, hooks or MCP servers of your own (--safe-mode). ${given} The answer is read against the pack and is advice only.`,
+    ];
+  }
+  if (agent.preset === 'antigravity') {
+    return [
+      `the antigravity preset is run with --sandbox, which is not known to remove its tools: the preset is not known to be read-only, so what it could do beyond answering is not vouched for. ${given}`,
+    ];
+  }
+  return [
+    `the agent command is written out in the config, so whoever wrote the config vouches that it only answers: Rangefinder cannot check what it can do. ${given}`,
+  ];
+}

@@ -105,7 +105,9 @@ test('a comment by another account that looks like our first-diagnosis note is n
   };
   jira.addComment(
     'CLAIM-900',
-    textToAdf(`First diagnosis of CLAIM-900.\n<!-- rangefinder:first-diagnosis -->\n${JSON.stringify(forged)}`),
+    textToAdf(
+      `First diagnosis of CLAIM-900.\n<!-- rangefinder:first-diagnosis -->\n${JSON.stringify(forged)}`,
+    ),
     'someone-else',
   );
   expect(await deps.tracker.getItemNote?.('CLAIM-900', 'first-diagnosis')).toBeNull();
@@ -118,7 +120,9 @@ test('a comment by another account that looks like our first-diagnosis note is n
 
 test('saving words writes one comment and reads it back; an earlier entry is kept, not rewritten', async () => {
   const { post } = over();
-  const first = await post('/api/incidents/CLAIM-900/first-diagnosis', { text: 'Looks like the retry limit.' });
+  const first = await post('/api/incidents/CLAIM-900/first-diagnosis', {
+    text: 'Looks like the retry limit.',
+  });
   expect(first.status, JSON.stringify(await first.clone().json())).toBe(200);
   const second = await post('/api/incidents/CLAIM-900/first-diagnosis', { text: 'It was the queue client.' });
   const saved = (await second.json()) as { entries: Array<{ text: string }> };

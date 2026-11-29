@@ -150,3 +150,33 @@ test('a config that serve would refuse is said here, not first met there', async
     /Hand to agent: rangefinder serve will not start with this config/,
   );
 });
+
+const operateConfig = (agent: Record<string, unknown>, modules: Record<string, unknown> = {}) =>
+  config({ modules: { plan: false, review: false, boardSummary: false, operate: true, ...modules }, agent });
+
+test('first diagnosis: with Operate on, each agent says what it is given and kept from, and nothing is run for it', async () => {
+  const claude = await agentSection(operateConfig({ kind: 'command', preset: 'claude-code' }));
+  expect(claude.text).toMatch(/First diagnosis: .*claude-code preset.*no tools at all/s);
+  expect(claude.text).toMatch(/only the pack/i);
+  expect(claude.ran).toEqual([]);
+  const anti = await agentSection(operateConfig({ kind: 'command', preset: 'antigravity' }));
+  expect(anti.text).toMatch(
+    /First diagnosis: .*antigravity preset.*--sandbox.*not known to remove its tools/s,
+  );
+  const written = await agentSection(operateConfig({ kind: 'command', command: ['my-agent'] }));
+  expect(written.text).toMatch(/First diagnosis: .*written out.*vouches/s);
+  const api = await agentSection(
+    operateConfig({ kind: 'api', provider: 'anthropic', model: 'm', apiKeyEnv: 'KEY' }),
+  );
+  expect(api.text).toMatch(/First diagnosis: .*no tools/s);
+});
+
+test('first diagnosis: said nowhere without the Operate module or without an agent', async () => {
+  const off = await agentSection(
+    operateConfig({ kind: 'command', preset: 'claude-code' }, { operate: false }),
+  );
+  expect(off.text).not.toMatch(/First diagnosis/);
+  const none = await agentSection(operateConfig({ kind: 'none' }));
+  expect(none.text).not.toMatch(/First diagnosis: the/);
+  expect(none.text).toMatch(/First diagnosis: no agent is configured/);
+});
