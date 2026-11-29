@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CHANGE_WINDOWS } from './operate.js';
-import { hasVisibleCharacter } from './visible.js';
+import { hasVisibleCharacter, withoutHiddenCharacters } from './visible.js';
 
 /**
  * The first ten minutes of an incident or a red main-line build: what changed recently, when it
@@ -283,7 +283,7 @@ export function addFirstDiagnosis(
   text: string,
   at: string,
 ): FirstDiagnosisRecord {
-  const words = text.replace(/\r\n?/g, '\n').trim();
+  const words = withoutHiddenCharacters(text.replace(/\r\n?/g, '\n')).trim();
   if (!hasVisibleCharacter(words)) throw new Error('Write something that can be seen.');
   if (words.length > MAX_FIRST_DIAGNOSIS_CHARS) {
     throw new Error(`That is too long: at most ${MAX_FIRST_DIAGNOSIS_CHARS} characters are kept.`);

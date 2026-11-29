@@ -1,6 +1,11 @@
 import { open } from 'node:fs/promises';
 import type { Deps } from '@rangefinder-dev/compose';
-import { brief, CHANGE_WINDOW_WORDS, type DiagnosisResponse } from '@rangefinder-dev/core';
+import {
+  brief,
+  CHANGE_WINDOW_WORDS,
+  type DiagnosisResponse,
+  withoutHiddenCharacters,
+} from '@rangefinder-dev/core';
 import { DiagnosisRequestError, diagnose } from '@rangefinder-dev/server';
 import { InputError, type Lines } from './plan-commands.js';
 
@@ -113,11 +118,11 @@ export async function diagnoseCommand(deps: Deps, options: DiagnoseOptions): Pro
         ...(got.prompt && !options.noModel
           ? ['', 'The prompt, to give to your own agent (this agent is not asked):', got.prompt]
           : []),
-      ],
+      ].map(withoutHiddenCharacters),
       err: [
         ...(got.ask.reason ? [got.ask.reason] : []),
         'Reads only. Nothing was kept: save your own words on the incident from its page.',
-      ],
+      ].map(withoutHiddenCharacters),
     };
   } catch (error) {
     if (!(error instanceof DiagnosisRequestError)) throw error;

@@ -1,5 +1,5 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, type HandoffView } from '@rangefinder-dev/core';
+import { brief, type HandoffView, withoutHiddenCharacters } from '@rangefinder-dev/core';
 import { DraftGate, discardHandoff, HandoffRequestError, startHandoff } from '@rangefinder-dev/server';
 import { InputError, type Lines, personAtKeyboard } from './plan-commands.js';
 
@@ -94,7 +94,7 @@ export async function handoffCommand(deps: Deps, options: HandoffCommandOptions)
     const err = view.notes.map((note) => `Note: ${brief(note, 600)}`);
     if (view.result?.mode === 'paste') {
       return {
-        out: [view.result.pack ?? ''],
+        out: [withoutHiddenCharacters(view.result.pack ?? '')],
         err: [
           ...summary(view).filter((row) => !row.startsWith('Commits') && !row.startsWith('State')),
           'No agent was started: give the pack to your own, in the worktree.',
@@ -104,7 +104,7 @@ export async function handoffCommand(deps: Deps, options: HandoffCommandOptions)
       };
     }
     return {
-      out: summary(view),
+      out: summary(view).map(withoutHiddenCharacters),
       err: ['Rangefinder did not push, open a pull request or move a ticket.', ...err],
     };
   } catch (error) {

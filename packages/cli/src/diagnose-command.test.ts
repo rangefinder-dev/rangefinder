@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -115,4 +115,29 @@ test('an agent not vouched for as read-only is not asked: the prompt is printed 
   expect(t.out()).toMatch(/The prompt, to give to your own agent/);
   expect(t.out()).toContain('queue timeout');
   expect(t.err()).toMatch(/not known to be read-only/);
+});
+
+test('what is printed from a model or from pasted text has no character that hides or reorders it', async () => {
+  const w = world();
+  writeFileSync(w.errors, 'ERROR queue timeout \u202Egnirts evil\u200B\nsecond\u2066 line\n');
+  const t = io(w.path);
+  expect(await run(['diagnose', 'OPS-1', '--file', w.errors], t.value)).toBe(0);
+  const printed = `${t.out()}\n${t.err()}`;
+  expect(printed).toContain('queue timeout');
+  expect(printed).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/);
+});
+
+test('a model that answers with reordering characters has them taken out of what is printed', async () => {
+  const w = world();
+  const config = JSON.parse(readFileSync(w.path, 'utf8'));
+  config.agent.command = [
+    process.execPath,
+    '-e',
+    "console.log(JSON.stringify({hypotheses:[{title:'Retry \\u202Elimit',evidence:['E1'],confirms:'c\\u200B',disproves:'d',firstCheck:'f'}]}))",
+  ];
+  writeFileSync(w.path, JSON.stringify(config));
+  const t = io(w.path);
+  expect(await run(['diagnose', 'OPS-1'], t.value)).toBe(0);
+  expect(t.out()).toContain('Retry limit');
+  expect(t.out()).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/);
 });

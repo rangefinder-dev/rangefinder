@@ -9,6 +9,7 @@ import {
   MAX_FIRST_DIAGNOSIS_CHARS,
   MAX_FIRST_DIAGNOSIS_ENTRIES,
   parseDiagnosisAnswer,
+  withoutHiddenCharacters,
 } from './diagnosis.js';
 
 const ids = new Set(['E1', 'E2', 'E3']);
@@ -151,4 +152,18 @@ test('words with nothing to see, or longer than the bound, are refused', () => {
   expect(() =>
     addFirstDiagnosis(null, 'OPS-1', 'x'.repeat(MAX_FIRST_DIAGNOSIS_CHARS + 1), '2026-11-29T10:00:00.000Z'),
   ).toThrow(/long/);
+});
+
+test('saved words keep no control or bidi format character, and words that are only those are refused', () => {
+  const sneaky =
+    'It is the retry limit\u202E.gnirts\u202C\u200B\u2066x\u2069\u0007\u0085 and the\ttab and\nline';
+  const held = addFirstDiagnosis(null, 'OPS-1', sneaky, '2026-11-29T10:00:00.000Z');
+  expect(held.entries[0]?.text).toBe('It is the retry limit.gnirtsx and the\ttab and\nline');
+  expect(() => addFirstDiagnosis(null, 'OPS-1', '\u202E\u200B\u2066', '2026-11-29T10:00:00.000Z')).toThrow(
+    /seen/,
+  );
+});
+
+test('withoutHiddenCharacters takes out what hides or reorders text and keeps a line break and a tab', () => {
+  expect(withoutHiddenCharacters('a\u200Bb\u202Ec\u2067d\u0000e\u009ff\tg\nh')).toBe('abcdef\tg\nh');
 });
