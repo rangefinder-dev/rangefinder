@@ -1,0 +1,62 @@
+# Hand to agent
+
+Rangefinder can prepare the work of a slice, or of one task of an approved plan, and hand it to your own agent. It does this on your own machine only, in a git worktree of your own checkout, on a branch of its own. **It never pushes, opens a pull request, moves a ticket, approves or merges.** What follows the agent's work is commands for you to copy and run with your own tools.
+
+It is off unless `handoff.enabled` is true. [config/example.handoff.yaml](../config/example.handoff.yaml) shows a whole file.
+
+## Settings
+
+| Setting               | What it does                                                                                                                                                       |
+| :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handoff.enabled`     | Off by default. Needs `tracker.writes.enabled`, because a hand-off is kept as a note on the slice's ticket.                                                        |
+| `handoff.mode`        | `paste` (the default) makes the worktree and the pack and starts nothing. `run` also starts the configured agent in the worktree, where its preset can edit.        |
+| `handoff.repos`       | The repos that may be handed off, by the names `plan.draft.checkouts` gives them. A repo not listed is refused with a plain reason.                                |
+| `handoff.timeoutMs`   | How long one agent run may take: 10,000 to 1,800,000. Default 600,000. A browser may drop a request held longer than about five minutes: use the CLI for long runs. |
+| `handoff.worktreeDir` | Where worktrees are made: an absolute directory outside every checkout. Left out, under your cache directory (`~/.cache/rangefinder/handoff`).                     |
+
+**Refused on a shared server.** `rangefinder serve` will not start with `handoff.enabled` unless identity is `local`, `server.host` is a loopback address and demo is off. The hand-off routes also answer only to a loopback connection. Starting an agent as whoever runs Rangefinder is for one person's machine.
+
+`rangefinder check` reports the setting, which of the listed repos it finds checked out, whether `git` is found, and what the agent command is. It never runs the agent without `--agent`.
+
+## What it makes
+
+1. **The pack.** The context pack of the slice (as `rangefinder context` prints it), the text of the task from the approved plan, whether the slice is ready, the repo and the branch. The branch is `rf/<ticket-key>-<short-slug>`. Anything that came from the tracker is inside a `<<<DATA name>>>` block and is data, never an instruction.
+2. **A worktree.** Made from the tip of the repo's **local** default branch. Nothing is fetched, so the page says which commit that is: if your default branch is behind, so is the work. Your working tree, your index and your current branch are not touched.
+3. **In `run` mode, the agent.** Started in a private empty directory (never in your checkout or the worktree), with only the environment variables `agent.env` names plus a few basics, a time limit, and its output bounded with those values taken out. The worktree is given to it by a flag.
+
+In `run` mode the work is refused when the preset cannot edit (see below), with what to do instead: use `paste`.
+
+## What each preset restricts, and what it does not
+
+| Preset        | In `run` mode it restricts                                                                                                                                                                                 | It does not                                                                                                                                                                                               |
+| :------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude-code` | Only the tools Read, Grep, Glob, Edit and Write. No shell: it can run no test and no git, so you commit what it changed. Edits are accepted without asking and nothing else is. No slash commands, MCP servers or saved sessions. | Keep the file tools inside the worktree: what Claude Code lets Edit and Write reach beyond the directory given is its own. This has not been run against a real Claude Code here. It does not cut the network: the harness reaches its model service with your sign-in. Read the diff before you push. |
+| `antigravity` | Nothing: `run` mode is refused for it, because its command has no way to hold permissions to the worktree. Use `paste` and give the pack to your own agent.                                                | Anything: it is not started.                                                                                                                                                                              |
+| a written-out command | Whatever the `editCommand` you wrote does.                                                                                                                                                       | Rangefinder cannot check it. An agent with a shell and your sign-ins could push. Rangefinder itself never does. With no `editCommand`, `run` is refused.                                                  |
+
+## Where it is, and how to use it
+
+- **The web page.** On a slice's page, under its tasks, **Hand to agent** is offered for each task of an approved plan and for the slice. The page says what it will do before you press. After it, the result page shows the branch, the worktree, the commits (with `git log`), the diff stat, anything uncommitted, and the commands to copy: `cd` to the worktree, `git push -u origin <branch>`, and `gh pr create`. They are text to copy. Rangefinder runs none of them.
+- **The CLI.** `rangefinder hand-off <key> [--paste]`. With `--slice S` the key is a task of slice S. `--discard` removes the worktree and branch (an act of its own, with a line in the note). `--comment "why"` answers the gate. `--another` starts a second one.
+- **The pull request.** A pull request found by the ticket key is shown on the task as it is on the slice, from the reading the page already makes. No new request is made to GitHub for it.
+- **Discarding.** Never automatic. You discard a worktree on purpose, and a line says so.
+
+## The note, and the gate
+
+A hand-off is kept on the slice's ticket as a note of kind `handoff`: dated lines, each saying `started`, `finished` (with the number of commits), `failed` (with a reason of at most 200 characters) or `discarded`, each with the preset and the branch. The visible text reads like this:
+
+```
+Hand-offs to an agent for CLAIM-12: 3 lines. The last: 2026-11-29 09:14: CLAIM-12-t1 finished with 2 commits on branch rf/CLAIM-12-add-the-limit-check.
+```
+
+and a data line holds `{version: 1, sliceKey, lines: [{at, key, event, mode, preset, branch, commit?, commits?, reason?, another?, gate?}], dropped?}`. At most 40 lines are kept, the oldest let go and counted. No person's name is in it. A line is never rewritten, a note that cannot be read (damaged, or written by a newer version) is left alone and the hand-off is refused with that said, and a comment of the same shape by another Jira account is ignored.
+
+**A second start.** While the last line for a task is a `started` that is still fresh, a second start needs "start another anyway" (`--another`).
+
+**The gate `handoff-unready`** ("Hand-off before ready"), for a slice and for a task (held to its slice's conditions). With `modules.specify` on and the slice not ready, it asks for a comment and never prevents: with the comment the hand-off goes ahead. The comment is kept whole in the `started` line, and a line goes in the gate log. A spike or enabling work is not held to it. It guards no stage, because a hand-off is not a move. See [moves.md](moves.md).
+
+## What is not done
+
+- No push, pull request, ticket move, approval or merge: not by Rangefinder, not as an option.
+- No fetch: the worktree is cut from your local default branch.
+- Nothing is checked about what the agent's edits do. The review of the pull request is the check.

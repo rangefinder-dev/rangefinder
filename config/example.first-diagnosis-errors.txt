@@ -1,0 +1,4 @@
+2026-11-29 08:02:11Z ERROR intake-worker queue.consume timeout after 30000 ms (queue: claims-intake)
+2026-11-29 08:02:41Z ERROR intake-worker queue.consume timeout after 30000 ms (queue: claims-intake)
+2026-11-29 08:03:12Z WARN  intake-worker retry 3 of 3 failed, giving up on message 7c1e
+2026-11-29 08:05:00Z ERROR gateway upstream intake-worker returned 503 for POST /claims
