@@ -50,7 +50,9 @@ const MAX_UNCOMMITTED_SHOWN = 50;
 
 /** Text from git (a commit's subject, a file name) as plain text a page may show. */
 const plain = (text: string): string =>
-  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
+  text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, (char) =>
+    char === '\n' || char === '\t' ? char : '',
+  );
 
 function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...extra };

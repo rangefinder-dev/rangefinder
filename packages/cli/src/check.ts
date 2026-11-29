@@ -1469,6 +1469,12 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
   }
   const drafting = await describeDrafting(parts, runtime);
   const handoff = await describeHandoff(parts);
+  const configured = parts.config.agent;
+  if (configured.kind === 'command' && configured.preset !== undefined && configured.readOnly === true) {
+    handoff.lines.push(
+      'Note: agent.readOnly is ignored with a preset: the preset says for itself whether it is read-only. Take readOnly out, or write the command out in place of the preset.',
+    );
+  }
   // A first diagnosis is only asked for where the Operate module is on. Nothing is run for it here.
   if (parts.config.modules.operate === true) {
     handoff.lines.push(

@@ -1,3 +1,4 @@
+import { withoutHiddenCharacters } from './visible.js';
 /**
  * Prompts to copy: for steps the app has and makes no model call for. Each is plain text a person
  * pastes into their own agent, filled with what Rangefinder holds (a slice, a feature, a flag's
@@ -37,8 +38,7 @@ const dataBlock = (name: string, lines: readonly string[]): string =>
   [COPY_PROMPT_DATA_RULE, `<<<DATA ${name}>>>`, ...lines, `<<<END DATA ${name}>>>`].join('\n');
 /** One line of a context pack, kept inside a data block: no control character, and no line that could end the block. */
 const packLine = (text: string): string =>
-  text
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+  withoutHiddenCharacters(text)
     .replace(/<<<(END )?DATA\b/g, '[$1DATA')
     .trimEnd()
     .slice(0, 2000);

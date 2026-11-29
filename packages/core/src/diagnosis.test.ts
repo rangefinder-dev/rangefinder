@@ -167,3 +167,20 @@ test('saved words keep no control or bidi format character, and words that are o
 test('withoutHiddenCharacters takes out what hides or reorders text and keeps a line break and a tab', () => {
   expect(withoutHiddenCharacters('a\u200Bb\u202Ec\u2067d\u0000e\u009ff\tg\nh')).toBe('abcdef\tg\nh');
 });
+
+test('a model answer is clean of hiding and reordering characters before it reaches any page', () => {
+  const answer = JSON.stringify({
+    hypotheses: [
+      {
+        title: 'Retry\u202E limit',
+        evidence: ['E1'],
+        confirms: 'c\u200B',
+        disproves: 'd\u2066',
+        firstCheck: 'f',
+      },
+    ],
+  });
+  const got = parseDiagnosisAnswer(answer, new Set(['E1']));
+  expect(JSON.stringify(got.hypotheses)).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/);
+  expect(got.hypotheses[0]?.title).toBe('Retry limit');
+});

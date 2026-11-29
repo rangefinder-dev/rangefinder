@@ -296,3 +296,18 @@ test('what git says of the branch is scrubbed of the values it is told to remove
   expect(all).not.toContain('hunter2hunter2');
   expect(all).toContain('[removed]');
 });
+
+test('a commit subject has hiding and reordering characters taken out', async () => {
+  const dir = repo();
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
+  writeFileSync(join(made.path, 'b.txt'), 'x\n');
+  git(made.path, 'add', '.');
+  git(made.path, 'commit', '-q', '-m', 'safe\u202E gnirts\u200B');
+  const seen = await inspectWorktree({ path: made.path, baseCommit: made.commit, repoDir: dir });
+  expect(seen.commits[0]?.subject).toBe('safe gnirts');
+});

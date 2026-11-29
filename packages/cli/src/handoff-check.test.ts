@@ -196,3 +196,11 @@ test('a worktree directory that is a link into a checkout is a problem check nam
   expect(found?.message).toMatch(/outside every checkout/);
   expect(found?.fix).toMatch(/handoff\.worktreeDir/);
 });
+
+test('readOnly set beside a preset is said to be ignored', async () => {
+  const w = world({ agent: { kind: 'command', preset: 'claude-code', readOnly: true } });
+  const { text } = await agentSection(w.config, { PATH: join(w.root, 'bin') });
+  expect(text).toMatch(/readOnly is ignored with a preset/);
+  const none = await agentSection(operateConfig({ kind: 'command', preset: 'claude-code' }));
+  expect(none.text).not.toMatch(/readOnly is ignored/);
+});

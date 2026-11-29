@@ -104,7 +104,7 @@ export async function handoffCommand(deps: Deps, options: HandoffCommandOptions)
       actor,
       run,
     );
-    const err = view.notes.map((note) => `Note: ${brief(note, 600)}`);
+    const err = view.notes.map((note) => withoutHiddenCharacters(`Note: ${brief(note, 600)}`));
     if (view.result?.mode === 'paste') {
       return {
         out: [withoutHiddenCharacters(view.result.pack ?? '')],

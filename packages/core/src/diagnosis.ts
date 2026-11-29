@@ -202,8 +202,14 @@ export function parseDiagnosisAnswer(text: string, known: ReadonlySet<string>): 
     const record = item as Record<string, unknown>;
     const wanted = ['title', 'evidence', 'confirms', 'disproves', 'firstCheck'];
     const extra = Object.keys(record).filter((name) => !wanted.includes(name)).length;
+    const clean = (value: unknown): unknown =>
+      typeof value === 'string'
+        ? withoutHiddenCharacters(value)
+        : Array.isArray(value)
+          ? value.map(clean)
+          : value;
     const picked = Object.fromEntries(
-      wanted.filter((name) => name in record).map((name) => [name, record[name]]),
+      wanted.filter((name) => name in record).map((name) => [name, clean(record[name])]),
     );
     const read = HypothesisSchema.safeParse(picked);
     if (!read.success) {
