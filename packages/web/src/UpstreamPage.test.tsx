@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { refreshEverything } from './cache';
 import { ModulesContext } from './modules';
+import { TeamProvider } from './team';
 import { jsonResponse, mockFetch } from './test/fixtures';
 import { card, featureCard, sixColumns, upstream, wholeBoard } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
@@ -269,6 +270,33 @@ describe('Committed', () => {
     expect(screen.queryByText('Next')).not.toBeInTheDocument();
     expect(screen.getByText('In key order: the tracker gave no rank')).toBeVisible();
     expect(screen.queryByRole('radio', { name: 'Rank' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Selected, on a team’s page', () => {
+  afterEach(() => localStorage.removeItem('rangefinder.team'));
+
+  it('says its count covers only the features that team has slices in', async () => {
+    localStorage.setItem('rangefinder.team', 'sales');
+    mockFetch(jsonResponse(200, upstream()));
+    render(
+      <MemoryRouter>
+        <TeamProvider>
+          <UpstreamPage />
+        </TeamProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByRole('heading', { level: 2, name: 'Discovery' });
+    expect(
+      screen.getByText(
+        'On this page Selected counts only the features sales has slices in, not every feature on the board.',
+      ),
+    ).toBeVisible();
+  });
+
+  it('says nothing of the kind when no team is chosen', async () => {
+    await renderUpstream();
+    expect(screen.queryByText(/counts only the features/)).toBeNull();
   });
 });
 

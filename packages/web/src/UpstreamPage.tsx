@@ -712,7 +712,7 @@ function Board({ board }: { board: UpstreamResponse }) {
       current = false;
     };
   }, [whyKeys]);
-  const { query } = useTeam();
+  const { query, choice } = useTeam();
   const [cards, setCards] = useState<{
     keys: string;
     found: CardsShown;
@@ -850,6 +850,12 @@ function Board({ board }: { board: UpstreamResponse }) {
       <div key={column.id} className="upstream-head">
         <h3>{heading(column, board.releasedWithinDays)}</h3>
         <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>{count.text}</span>
+        {column.id === 'being-sliced' && choice !== null && choice !== '*' && (
+          <span className="upstream-head-note">
+            On this page Selected counts only the features {choice} has slices in, not every feature on the
+            board.
+          </span>
+        )}
         {column.id === 'being-sliced' && selected?.suggested === true && (
           <span className="upstream-head-note">
             The limit of {selected.limit} is the book’s suggestion: nobody has set one.
