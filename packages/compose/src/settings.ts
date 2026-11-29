@@ -1,5 +1,6 @@
 import { StageLabelsFileSchema, StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
+import { stageWritten } from '@rangefinder-dev/core';
 import type {
   Actor,
   SecretPurpose,
@@ -111,7 +112,9 @@ const wholeLimits = z.strictObject(
 /** Why the labels cannot be changed in the app while moves are on, with what the file has, so the page still shows them. */
 function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   const held = Object.entries(labels).flatMap(([stage, label]) =>
-    label === undefined ? [] : [`${stage === 'being-sliced' ? 'being-shaped' : stage} is ${label}`],
+    label === undefined
+      ? []
+      : [`${stage === 'being-sliced' ? stageWritten('being-sliced') : stage} is ${label}`],
   );
   return `It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: ${
     held.length === 0 ? 'no label for any stage' : held.join(', ')
@@ -198,8 +201,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
       'A Jira label for each upstream stage the workflow has no status for; empty means no label says it.',
     // As it is held, by the stage's identifier, which is what the form is made from.
     schema: StageLabelsSchema,
-    // A value kept by the app may name the stage either way, as a file may: being-shaped, or
-    // being-sliced from before the rename. It is read as the one above.
+    // A value kept by the app may name the stage either way, as a file may: selected, or
+    // being-shaped or being-sliced from before the renames. It is read as the one above.
     stored: StageLabelsFileSchema,
     read: (config) => {
       if (config.tracker.kind !== 'jira') return { whyNot: NOT_JIRA };

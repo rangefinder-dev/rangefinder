@@ -6,6 +6,7 @@ import { refineStage, StageLabelsSchema, stagesByLabel } from './stage-labels.js
 const setting = StageLabelsSchema.parse({
   proposed: 'rf-proposed',
   'being-sliced': 'rf-shaping',
+  sliced: 'rf-sliced',
   committed: 'rf-committed',
   closed: 'rf-closed',
 });
@@ -22,6 +23,9 @@ describe('a label refines the stage a status gives', () => {
   test.each([
     ['backlog', ['rf-proposed'], 'proposed'],
     ['backlog', ['rf-shaping'], 'being-sliced'],
+    ['backlog', ['rf-sliced'], 'sliced'],
+    ['being-sliced', ['rf-sliced'], 'sliced'],
+    ['sliced', ['rf-committed'], 'committed'],
     ['backlog', ['rf-committed'], 'committed'],
     ['backlog', ['rf-proposed', 'rf-committed', 'rf-shaping'], 'committed'],
     ['proposed', ['rf-committed'], 'committed'],
@@ -35,6 +39,7 @@ describe('a label refines the stage a status gives', () => {
   test('a label never moves anything backwards', () => {
     expect(refineStage('committed', ['rf-proposed'], setting)).toBe('committed');
     expect(refineStage('being-sliced', ['rf-proposed'], setting)).toBe('being-sliced');
+    expect(refineStage('sliced', ['rf-shaping'], setting)).toBe('sliced');
     expect(refineStage('closed', ['rf-committed'], setting)).toBe('closed');
   });
 
@@ -75,6 +80,7 @@ describe('tracker.stageLabels in the config', () => {
     expect(parse({}).success).toBe(true);
     expect(parse({ committed: 'committed' }).data?.stageLabels).toEqual({ committed: 'committed' });
     expect(parse(setting).success).toBe(true);
+    expect(parse({ sliced: 'rf-sliced' }).data?.stageLabels).toEqual({ sliced: 'rf-sliced' });
   });
 
   test('no other stage, and no unknown setting, can be given a label', () => {
@@ -148,5 +154,42 @@ describe('tracker.stageLabels in the config', () => {
     );
     // A label for two stages is still refused when one is given by the new spelling.
     expect(parse({ 'being-shaped': 'same', committed: 'Same' }).success).toBe(false);
+  });
+});
+
+describe('selected is how the stage is written; the earlier spellings still read', () => {
+  const base = {
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'CLAIM',
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+    statusMap: { Backlog: 'backlog' },
+  };
+  const parse = (stageLabels: unknown) => JiraTrackerConfigSchema.safeParse({ ...base, stageLabels });
+
+  test('selected is held as the stage it always was, as is every earlier spelling', () => {
+    for (const spelling of ['selected', 'being-shaped', 'being-sliced']) {
+      expect(parse({ [spelling]: 'rf-sel' }).data?.stageLabels).toEqual({ 'being-sliced': 'rf-sel' });
+    }
+    const status = (name: string) =>
+      JiraTrackerConfigSchema.parse({ ...base, statusMap: { Backlog: 'backlog', Sel: name } }).statusMap.Sel;
+    for (const name of ['selected', 'being-shaped', 'being-sliced'])
+      expect(status(name)).toBe('being-sliced');
+    expect(status('sliced')).toBe('sliced');
+  });
+
+  test('two spellings of the one stage are refused, and a clash is said as the person wrote it', () => {
+    expect(parse({ selected: 'a', 'being-sliced': 'b' }).success).toBe(false);
+    expect(parse({ selected: 'a', 'being-shaped': 'b' }).success).toBe(false);
+    const clash = parse({ selected: 'same', sliced: 'Same' }).error?.issues.map((i) => [
+      i.path.at(-1),
+      i.message,
+    ]);
+    expect(clash).toEqual([
+      [
+        'sliced',
+        'the same label is also given for selected: a label names one stage (labels ignore letter case)',
+      ],
+    ]);
   });
 });

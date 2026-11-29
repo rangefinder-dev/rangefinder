@@ -709,7 +709,7 @@ async function checkDefects(
 }
 
 /** The upstream board's own stages: a workflow may have none of them, and a label may say one. */
-const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'committed', 'closed'] as const;
+const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] as const;
 
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
@@ -736,7 +736,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // A stage a label can say is reached too: that is what tracker.stageLabels is for. But a label
     // only refines what a status says, so it reaches nothing unless a status can put a ticket where
     // the label applies: released, for closed; any stage before ready, for the other three.
-    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'committed'];
+    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed'];
     const labelApplies = (stage: Stage) =>
       stage === 'closed' ? reached.has('released') : before.some((early) => reached.has(early));
     const byLabel = OPTIONAL_STAGES.filter(
@@ -764,6 +764,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     if (optional.length > 0) {
       lines.push(
         `Optional stages with no status or label: ${optional.map(stageWritten).join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
+      );
+    }
+    // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
+    if (!got('sliced')) {
+      lines.push(
+        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.",
       );
     }
   }

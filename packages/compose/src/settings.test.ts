@@ -136,7 +136,7 @@ test('the form hints come from the schemas themselves', () => {
   });
   expect(hints['tracker.stageLabels']).toEqual({
     kind: 'text-map',
-    keys: ['proposed', 'being-sliced', 'committed', 'closed'],
+    keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'],
   });
   expect(hintOf(z.strictObject({ a: z.boolean() }))).toEqual({ kind: 'json' });
 });
@@ -275,7 +275,7 @@ test('a kept tracker.stageLabels that names the stage being-shaped is read as th
     expect(find(settings, 'tracker.stageLabels')).toMatchObject({
       source: 'app',
       value: { 'being-sliced': 'rf-shaping', committed: 'rf-committed' },
-      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] },
     });
   }
   // Both at once is still left out and said.

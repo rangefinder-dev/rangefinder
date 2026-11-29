@@ -56,7 +56,8 @@ export function healthNotAskedLine(kind: 'spike' | 'enabling'): string {
 const STAGE_SAID: Record<Stage, string> = {
   backlog: 'Backlog',
   proposed: 'Proposed',
-  'being-sliced': 'Being shaped',
+  'being-sliced': 'Selected',
+  sliced: 'Sliced',
   committed: 'Committed',
   ready: 'Ready',
   'in-build': 'In build',

@@ -193,6 +193,7 @@ test('the column board has every stage but released and closed, in workflow orde
     'backlog',
     'proposed',
     'being-sliced',
+    'sliced',
     'committed',
     'ready',
     'in-build',

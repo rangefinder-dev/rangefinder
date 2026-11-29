@@ -627,7 +627,7 @@ describe("the book's upstream stages", () => {
     const summary = summariseBoard({ slices: [held, sliced], tasks: [], now: NOW });
     const text = renderBoardSummary(summary, { format: 'text' });
     expect(text).toContain('committed');
-    expect(text).toContain('being shaped');
+    expect(text).toContain('selected');
     expect(text).not.toContain('being sliced');
     expect(text).not.toContain('being-sliced');
   });

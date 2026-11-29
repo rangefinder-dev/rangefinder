@@ -1948,7 +1948,7 @@ test('for Jira with every stage mapped, it says so; a stage reached only by a bl
   expect(lines.join('\n')).not.toContain('Stages with no Jira status mapped');
   // The upstream stages are optional, and are said on a line of their own.
   expect(lines).toContain(
-    "Optional stages with no status or label: proposed, being-shaped, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, selected, sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
 });
 
@@ -1978,16 +1978,23 @@ test('the optional stages are never listed among the stages with no status, and 
     stageLabels: { proposed: 'rf-proposed' },
   });
   expect(some).toContain(
-    "Optional stages with no status or label: being-shaped, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: selected, sliced, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
   const all = await linesFor({
     statusMap: { ...every, Committed: 'committed', Closed: 'closed' },
-    stageLabels: { proposed: 'rf-proposed', 'being-sliced': 'rf-shaping' },
+    stageLabels: { proposed: 'rf-proposed', 'being-sliced': 'rf-shaping', sliced: 'rf-sliced' },
   });
   expect(all).toContain('Every stage has a Jira status or a label mapped to it.');
   expect(all.join('\n')).not.toContain('Optional stages');
   const statuses = await linesFor({
-    statusMap: { ...every, P: 'proposed', S: 'being-sliced', Committed: 'committed', Closed: 'closed' },
+    statusMap: {
+      ...every,
+      P: 'proposed',
+      S: 'being-sliced',
+      Sl: 'sliced',
+      Committed: 'committed',
+      Closed: 'closed',
+    },
   });
   expect(statuses).toContain('Every stage has a Jira status mapped to it.');
   // A stage that is missing and is not optional is still said as before, with the optional ones apart.
@@ -1997,18 +2004,38 @@ test('the optional stages are never listed among the stages with no status, and 
   );
   // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
-    "Optional stages with no status or label: proposed, being-shaped, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
+    "Optional stages with no status or label: proposed, selected, sliced, committed, closed. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.",
   );
   // A label for an early stage reaches nothing either when no status puts a ticket before ready.
   const { Backlog: _none, ...noBacklog } = every;
   const stranded = await linesFor({ statusMap: noBacklog, stageLabels: { committed: 'rf-committed' } });
   expect(stranded.join('\n')).toMatch(
-    /Optional stages with no status or label: proposed, being-shaped, committed, closed\./,
+    /Optional stages with no status or label: proposed, selected, sliced, committed, closed\./,
   );
   // A workflow that says "proposed" needs no plain backlog as well.
   const book = await linesFor({ statusMap: { ...noBacklog, Proposed: 'proposed' } });
   expect(book.join('\n')).not.toContain('Stages with no Jira status mapped');
   expect(book).toContain('Every stage the boards need has a Jira status mapped to it.');
+});
+
+test('a Jira with nothing that says sliced is told that a sliced slice reads as selected; one that has it is not', async () => {
+  const linesFor = async (tracker: Record<string, unknown>) =>
+    section(
+      await checkSetup(
+        parts(config({ tracker: { ...jira, ...tracker } }), {
+          tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+        }),
+      ),
+      'tracker',
+    ).lines;
+  const SAID =
+    "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.";
+  const base = { Backlog: 'backlog', 'To Do': 'ready', 'In Dev': 'in-build', Sel: 'being-shaped' };
+  expect(await linesFor({ statusMap: base })).toContain(SAID);
+  // Written the other ways, and said by a label, it is there: nothing to say.
+  expect(await linesFor({ statusMap: { ...base, Sl: 'sliced' } })).not.toContain(SAID);
+  expect(await linesFor({ statusMap: base, stageLabels: { sliced: 'rf-sliced' } })).not.toContain(SAID);
+  expect(await linesFor({ statusMap: { ...base, Sel: 'selected' } })).toContain(SAID);
 });
 
 test('the sample tracker says nothing of Jira statuses', async () => {

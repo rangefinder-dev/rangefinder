@@ -106,7 +106,8 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 
 const STAGE_WORDS: Record<LabelStage, string> = {
   proposed: 'Proposed',
-  'being-sliced': 'Being shaped',
+  'being-sliced': 'Selected',
+  sliced: 'Sliced',
   committed: 'Committed',
   closed: 'Closed',
 };
