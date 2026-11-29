@@ -128,8 +128,10 @@ export function placeFeatureCards<S extends PlacedSlice>(
     } else if (committed) {
       column = null;
     } else if (own !== null) {
-      column = own;
-      basis = 'feature';
+      // An epic still at Proposed or Backlog with a slice already selected is in Selected: the
+      // furthest of the two, so the limit on Selected is held against what is there.
+      column = furthest([own, ...(fromSlices === null ? [] : [fromSlices])]);
+      basis = column === own ? 'feature' : 'slices';
     } else {
       column = fromSlices;
       // A feature past discovery by its own stage, with nothing to say otherwise, is not for this board.

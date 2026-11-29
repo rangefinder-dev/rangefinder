@@ -60,6 +60,23 @@ describe('placing the feature cards', () => {
     ]);
   });
 
+  test('an epic whose status says Proposed or Backlog, with a slice already in Selected, is in Selected and counted there', () => {
+    const { cards, selected } = place(
+      [feature('F-1', 'proposed'), feature('F-2', 'backlog'), feature('F-3', 'being-sliced')],
+      [
+        slice('S-1', 'being-sliced', 'F-1'),
+        slice('S-2', 'being-sliced', 'F-2'),
+        slice('S-3', 'proposed', 'F-3'),
+      ],
+    );
+    expect(cards.map((c) => [c.feature.key, c.stage])).toEqual([
+      ['F-1', 'being-sliced'],
+      ['F-2', 'being-sliced'],
+      ['F-3', 'being-sliced'],
+    ]);
+    expect(selected).toBe(3);
+  });
+
   test('a feature with a slice in Sliced is in Sliced, whatever its own stage says; the slices not committed are listed on it, in order', () => {
     const { cards, onCards } = place(
       [feature('F-1', 'being-sliced')],
