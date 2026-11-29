@@ -29,6 +29,23 @@ import { PlanRequestError } from './plan-page.js';
 /** How many drafts may run at once, across every slice: each is an agent reading repos on this machine. */
 export const MAX_DRAFTS_AT_ONCE = 2;
 
+/** What a gate says when it has no place: in the words of what it holds. */
+interface GateWords {
+  running: string;
+  busy: (most: number) => string;
+}
+const PLAN_WORDS: GateWords = {
+  running: 'A plan is already being drafted for this slice. Wait for it to finish.',
+  busy: (most) =>
+    `${most} plans are being drafted already, and that is as many as run at once. Try again when one has finished.`,
+};
+/** For hand-offs to an agent, which this gate also holds. */
+export const HANDOFF_WORDS: GateWords = {
+  running: 'A hand-off is already running for this ticket. Wait for it to finish.',
+  busy: (most) =>
+    `${most} hand-offs are running already, and that is as many as run at once. Try again when one has finished.`,
+};
+
 /**
  * Which drafts are running. One per slice, so two presses of the button do not start two agents on
  * the same work, and a few at once overall. Held by whoever serves: one for an app's lifetime.
@@ -36,6 +53,12 @@ export const MAX_DRAFTS_AT_ONCE = 2;
 export class DraftGate {
   readonly #running = new Set<string>();
   readonly #people = new Map<string, string>();
+  readonly #words: GateWords;
+
+  /** What is being held, named in what is said when there is no place: plans by default. */
+  constructor(words: Partial<GateWords> = {}) {
+    this.#words = { ...PLAN_WORDS, ...words };
+  }
 
   /**
    * Takes a place for the slice, or says why there is none. Not asynchronous, so two cannot both
@@ -51,18 +74,10 @@ export class DraftGate {
       );
     }
     if (this.#running.has(sliceKey)) {
-      throw new PlanRequestError(
-        'draft_running',
-        409,
-        'A plan is already being drafted for this slice. Wait for it to finish.',
-      );
+      throw new PlanRequestError('draft_running', 409, this.#words.running);
     }
     if (this.#running.size >= MAX_DRAFTS_AT_ONCE) {
-      throw new PlanRequestError(
-        'draft_busy',
-        429,
-        `${MAX_DRAFTS_AT_ONCE} plans are being drafted already, and that is as many as run at once. Try again when one has finished.`,
-      );
+      throw new PlanRequestError('draft_busy', 429, this.#words.busy(MAX_DRAFTS_AT_ONCE));
     }
     this.#running.add(sliceKey);
     if (person !== undefined) this.#people.set(sliceKey, person);

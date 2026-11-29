@@ -93,7 +93,7 @@ import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
-import { DraftGate, draftPlan, readContextPack } from './plan-draft.js';
+import { DraftGate, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
   checkPlanText,
@@ -861,7 +861,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // Handing work to an agent of the person's own, on this machine. The request names the ticket,
   // a task of it and a mode: the repo, the directories and the command come from the config.
-  const handoffs = new DraftGate();
+  const handoffs = new DraftGate(HANDOFF_WORDS);
   const handoffOptions = (c: { req: { raw: Request } }) => ({
     gate: handoffs,
     logError,

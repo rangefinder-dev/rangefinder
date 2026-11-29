@@ -553,3 +553,16 @@ test('a hand-off start or discard sent from another site is refused with nothing
   expect(git(w.repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
   expect(await w.noteText('CLAIM-2')).toBeNull();
 });
+
+test('when a hand-off is already running for the ticket, the refusal says a hand-off is running, not a plan', async () => {
+  const w = world({ script: 'hang' });
+  const first = w.post(SLICE, {});
+  // Let the first take its place before the second asks.
+  await new Promise((done) => setTimeout(done, 300));
+  const second = await w.post(SLICE, { startAnother: true });
+  expect(second.status).toBe(409);
+  const refusal = (await second.json()) as { error: string; reason?: string };
+  expect(refusal.reason ?? '').toMatch(/hand-off is already running for this ticket/);
+  expect(refusal.reason ?? '').not.toMatch(/plan/i);
+  await first;
+});
