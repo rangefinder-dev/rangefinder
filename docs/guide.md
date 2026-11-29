@@ -16,22 +16,22 @@ Rangefinder points things out. It never approves, blocks or merges, and it never
 
 ## What is where
 
-| You want to                                      | In the web app                                | On the command line                               |
-| :----------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
-| See the slices in flight                         | **Slices** (the home page)                    | `rangefinder slices`                              |
-| Read one slice, its tasks and pull requests      | Click a slice                                 |                                                   |
+| You want to                                                             | In the web app                                | On the command line                               |
+| :---------------------------------------------------------------------- | :-------------------------------------------- | :------------------------------------------------ |
+| See the slices in flight                                                | **Slices** (the home page)                    | `rangefinder slices`                              |
+| Read one slice, its tasks and pull requests                             | Click a slice                                 |                                                   |
 | See what is committed to, in what order, and what each team has claimed | **Upstream**                                  |                                                   |
-| Look across the board, column by column          | **Team board**                                |                                                   |
-| See what is ready for release or nearly so       | **Release**                                   |                                                   |
-| Walk the board at stand-up                       | **Team board**, then **Walk the board**       | `rangefinder board`                               |
-| Post the morning summary to chat                 |                                               | `rangefinder board --send`                        |
-| Get what to hand your agent for a plan           |                                               | `rangefinder context <slice>`                     |
-| Have your agent draft a plan from the repos      | **Draft a plan** in the slice's Plan section  | `rangefinder plan draft <slice>`                  |
-| Check the plan that came back                    |                                               | `rangefinder plan check <slice> --file F`         |
-| Create the plan's tasks, recording your approval |                                               | `rangefinder plan tasks <slice> --file F --apply` |
-| Review a pull request                            | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |
-| Leave that review on the pull request            |                                               | add `--publish`                                   |
-| Find tickets that may not need to be open        |                                               | `rangefinder audit` ([audit.md](audit.md))        |
+| Look across the board, column by column                                 | **Team board**                                |                                                   |
+| See what is ready for release or nearly so                              | **Release**                                   |                                                   |
+| Walk the board at stand-up                                              | **Team board**, then **Walk the board**       | `rangefinder board`                               |
+| Post the morning summary to chat                                        |                                               | `rangefinder board --send`                        |
+| Get what to hand your agent for a plan                                  |                                               | `rangefinder context <slice>`                     |
+| Have your agent draft a plan from the repos                             | **Draft a plan** in the slice's Plan section  | `rangefinder plan draft <slice>`                  |
+| Check the plan that came back                                           |                                               | `rangefinder plan check <slice> --file F`         |
+| Create the plan's tasks, recording your approval                        |                                               | `rangefinder plan tasks <slice> --file F --apply` |
+| Review a pull request                                                   | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |
+| Leave that review on the pull request                                   |                                               | add `--publish`                                   |
+| Find tickets that may not need to be open                               |                                               | `rangefinder audit` ([audit.md](audit.md))        |
 
 Every command takes `--config <file>` (or reads `RANGEFINDER_CONFIG`) and `--json` where it prints a report. With no config, every command except `serve` uses the sample data, so you can try each one safely.
 

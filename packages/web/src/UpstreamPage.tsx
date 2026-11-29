@@ -34,7 +34,7 @@ import {
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
-import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
+import { ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
 import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream';
@@ -42,7 +42,6 @@ import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
-import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 import './upstream.css';
 
@@ -76,7 +75,6 @@ const COLUMNS: readonly ColumnSpec[] = [
 /** The board's two sections: the first four columns are Discovery, the last three Delivery. */
 const DISCOVERY: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced', 'committed'];
 const DELIVERY: readonly ColumnId[] = ['claimed', 'released', 'closed'];
-const specOf = (id: ColumnId): ColumnSpec => COLUMNS.find((column) => column.id === id) ?? COLUMNS[0]!;
 
 /** The columns each tick box shows or hides: what is not yet promised, and what has gone out. */
 const BEFORE_COMMITTED: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced'];

@@ -10,12 +10,12 @@ It is part of Specify: off unless the config says `modules.specify: true`. With 
 
 Where an organisation calls the work before delivery "discovery", it maps onto four of the book's steps, and onto what Rangefinder shows of each:
 
-| The book's step | What happens                                                                                  | Here                                                                                            |
-| :-------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
-| Idea            | Someone asks for something. Nothing is promised.                                              | The slice is in Proposed on the Upstream board.                                                 |
-| Slice           | The feature is cut into versions that could each be released on its own.                      | The slices under the feature, in the tracker's rank order.                                      |
+| The book's step | What happens                                                                                  | Here                                                                                                                                                                    |
+| :-------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Idea            | Someone asks for something. Nothing is promised.                                              | The slice is in Proposed on the Upstream board.                                                                                                                         |
+| Slice           | The feature is cut into versions that could each be released on its own.                      | The slices under the feature, in the tracker's rank order.                                                                                                              |
 | Shape           | A designer and a technical lead work out what one slice looks like, and how it will be built. | The slice is in Selected (rough design, with the feature) or Committed (being prepared for the team). Its design and solution design are linked, and the two are named. |
-| Specify         | Examples, what is out of scope, open questions, the three perspectives.                       | The slice's specification ([specify.md](specify.md)).                                           |
+| Specify         | Examples, what is out of scope, open questions, the three perspectives.                       | The slice's specification ([specify.md](specify.md)).                                                                                                                   |
 
 **Discovery ends with one slice that is ready, not with a document about the whole feature.** That is why the links are kept on the slice, why the ready conditions are answered slice by slice, and why shaping several slices ahead is pointed out. The feature carries only what is true of all its slices: its journey, and the decisions already made.
 

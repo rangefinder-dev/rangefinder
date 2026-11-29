@@ -28,10 +28,10 @@ Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`
 
 ## The three bands
 
-| Band      | Holds                                                                                                                                                                                   | Dates                                 |
-| :-------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------ |
-| **Now**   | Slices claimed by a team: exactly what the Upstream board counts in its Claimed column (in build until it is out).                                                                     | A forecast range for each, see below. |
-| **Next**  | Slices that are committed, in the order of the Committed list (ready to start counts as committed, as on the Upstream board).                                                           | None.                                 |
+| Band      | Holds                                                                                                                                                                                                                            | Dates                                 |
+| :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------ |
+| **Now**   | Slices claimed by a team: exactly what the Upstream board counts in its Claimed column (in build until it is out).                                                                                                               | A forecast range for each, see below. |
+| **Next**  | Slices that are committed, in the order of the Committed list (ready to start counts as committed, as on the Upstream board).                                                                                                    | None.                                 |
 | **Later** | **Slices** that are sliced and not yet committed, in order, then **features** that are selected or proposed (those whose open slices are all still proposed or selected, and those the tracker lists that have no slice at all). | None.                                 |
 
 - **Released and closed work is not on the roadmap.**

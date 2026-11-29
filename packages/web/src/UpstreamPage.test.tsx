@@ -5,16 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { refreshEverything } from './cache';
 import { ModulesContext } from './modules';
-import { quote } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
-import {
-  card,
-  featureCard,
-  rankedUpstream,
-  sixColumns,
-  upstream,
-  wholeBoard,
-} from './test/upstream-fixtures';
+import { card, featureCard, sixColumns, upstream, wholeBoard } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
 
 const STORAGE_KEY = 'rangefinder.upstream-view';
@@ -53,15 +45,6 @@ const rankedAll = (board: ReturnType<typeof wholeBoard>): ReturnType<typeof whol
   cards: board.cards.map((c, i) => ({ ...c, rank: c.rank ?? `0|z${String(i).padStart(2, '0')}:` })),
 });
 
-/** Makes the page believe it is on a phone. */
-function narrow() {
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-  }));
-}
 /** What the filter says it shows. The line that says the board's order is a status too. */
 const shownSaid = () => document.querySelector('.board-shown');
 const filterBy = (text: string) => userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), text);
