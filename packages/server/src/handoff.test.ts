@@ -422,3 +422,10 @@ test('the routes answer only to a loopback name', async () => {
   });
   expect(res.status).toBe(403);
 });
+
+test('the app is told hand-off is on only where it is, so a page asks nothing otherwise', async () => {
+  const on = world({ mode: 'paste' });
+  expect(((await (await on.app.request('/api/me')).json()) as { handoff?: true }).handoff).toBe(true);
+  const off = world({ withHandoff: false });
+  expect('handoff' in ((await (await off.app.request('/api/me')).json()) as object)).toBe(false);
+});

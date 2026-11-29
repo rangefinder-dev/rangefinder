@@ -421,6 +421,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
+      ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
     }),
   );
 
