@@ -35,6 +35,7 @@ import {
 } from './check.js';
 import { useColour } from './check-draw.js';
 import { describeSettings, exportSettings } from './check-settings.js';
+import { handoffCommand } from './handoff-command.js';
 import {
   contextCommand,
   InputError,
@@ -72,6 +73,11 @@ Commands:
                                started from the slice's page). Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
+  hand-off <ticket>            Hand a slice (or, with --slice S, one of its tasks) to your own agent, in a
+                               worktree of your checkout on a branch of its own. --paste writes the
+                               pack for you to give to your agent and starts none. --discard removes
+                               the worktree and branch. --comment "why" answers the gate; --another
+                               starts a second one. Never pushes, opens a pull request or moves a ticket
   specify show <slice>         Print the slice's specification and the eight ready conditions
   specify check <slice>        Say which of the eight ready conditions the slice meets, and why.
                                Advises; changes nothing
@@ -238,6 +244,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
           useModel: !values['no-model'],
           json: values.json,
           record: values.record,
+        }),
+      );
+    }
+    if (command === 'hand-off') {
+      const [key, ...extra] = rest;
+      if (!key || extra.length > 0) return usage('hand-off needs exactly one ticket key.');
+      return emit(
+        await handoffCommand(demoDeps(), {
+          key,
+          slice: values.slice,
+          paste: values.paste,
+          discard: values.discard,
+          another: values.another,
+          comment: values.comment,
         }),
       );
     }
@@ -608,6 +628,10 @@ function parse(argv: string[]) {
       reviewer: { type: 'string', multiple: true },
       'no-reviewer': { type: 'string', multiple: true },
       slice: { type: 'string' },
+      paste: { type: 'boolean', default: false },
+      discard: { type: 'boolean', default: false },
+      another: { type: 'boolean', default: false },
+      comment: { type: 'string' },
       junit: { type: 'string', multiple: true },
       environment: { type: 'string' },
       flag: { type: 'string' },

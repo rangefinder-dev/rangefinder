@@ -1,4 +1,5 @@
-import { lstat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, lstat, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   apiBaseUrl,
@@ -52,7 +53,12 @@ import {
   type Tracker,
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
-import { listSliceSummaries, resolveCheckout } from '@rangefinder-dev/server';
+import {
+  gitVersion,
+  handoffRestrictions,
+  listSliceSummaries,
+  resolveCheckout,
+} from '@rangefinder-dev/server';
 import { drawCheck } from './check-draw.js';
 import { describeSettings, type SettingsCheck } from './check-settings.js';
 
@@ -156,6 +162,8 @@ export interface CheckParts {
   sectionTimeoutMs?: number;
   /** Send the agent one small prompt. Off unless asked for: it costs money and time. */
   testAgent?: boolean;
+  /** The environment programs are looked for in. Left out, this process's own. */
+  env?: Record<string, string | undefined>;
   /** The time in milliseconds, for saying how long the agent took. Tests pass their own. */
   now?: () => number;
 }
@@ -1457,14 +1465,122 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
     // Already said by the part above.
   }
   const drafting = await describeDrafting(parts, runtime);
-  if (drafting.lines.length === 0 && drafting.problems.length === 0) return answers;
-  const problems = [...answers.problems, ...drafting.problems];
+  const handoff = await describeHandoff(parts);
+  if (
+    drafting.lines.length === 0 &&
+    drafting.problems.length === 0 &&
+    handoff.lines.length === 0 &&
+    handoff.problems.length === 0
+  ) {
+    return answers;
+  }
+  const problems = [...answers.problems, ...drafting.problems, ...handoff.problems];
   return {
     ...answers,
-    lines: [...answers.lines, ...drafting.lines],
+    lines: [...answers.lines, ...drafting.lines, ...handoff.lines],
     problems,
     status: problems.length > 0 ? 'problem' : answers.status,
   };
+}
+
+/** The first of a program's places on the PATH where it is an executable file, or null. */
+async function programFound(program: string, env: Record<string, string | undefined>): Promise<boolean> {
+  const candidates = program.includes('/')
+    ? [program]
+    : (env.PATH ?? '')
+        .split(':')
+        .filter((dir) => dir !== '')
+        .map((dir) => join(dir, program));
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK);
+      if ((await stat(candidate)).isFile()) return true;
+    } catch {
+      // Not there, or not runnable: the next.
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether work can be handed to an agent here: the setting, each listed repo found or not, git, and
+ * the agent's program, and what the agent in run mode is and is not kept from. Nothing is run for
+ * this: not the agent, with --agent or without, and not git beyond asking its version.
+ */
+async function describeHandoff(parts: CheckParts): Promise<{ lines: string[]; problems: CheckProblem[] }> {
+  const settings = parts.config.handoff;
+  if (settings?.enabled !== true) {
+    return {
+      lines: ['Hand to agent is off: handoff.enabled is not set. docs/handoff.md says how to set it.'],
+      problems: [],
+    };
+  }
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const shown = (text: string) => shownLine(text).slice(0, 300);
+  const dir = settings.worktreeDir ?? 'the Rangefinder folder in your cache directory';
+  lines.push(
+    `Hand to agent: on, mode ${settings.mode}, up to ${Math.round(settings.timeoutMs / 1000)} seconds for an agent; worktrees go under ${shown(dir)}. Rangefinder never pushes, opens a pull request or moves a ticket.`,
+  );
+  try {
+    assertSafeToServe(parts.config);
+  } catch (error) {
+    if (error instanceof ConfigError && error.message.includes('handoff.enabled')) {
+      problems.push({
+        message: `Hand to agent: rangefinder serve will not start with this config. ${error.message}`,
+        fix: 'Handing work to an agent is for your own machine only: identity.kind local, server.host a loopback address, demo off.',
+      });
+    }
+  }
+  for (const repo of settings.repos) {
+    const path = parts.config.plan.draft?.checkouts[repo];
+    const state = path === undefined ? null : await resolveCheckout(path);
+    if (state?.ok) lines.push(`Hand to agent: ${shown(repo)} is checked out at ${shown(path ?? '')}.`);
+    else {
+      lines.push(
+        `Warning: Hand to agent: the checkout for ${shown(repo)} is not a directory on this machine (${shown(path ?? 'none configured')}). Nothing can be handed off in it until it is.`,
+      );
+    }
+  }
+  const version = await gitVersion();
+  if (version === null) {
+    problems.push({
+      message: 'Hand to agent: git was not found, so no worktree can be made.',
+      fix: 'Install git, or put it on the PATH of the environment Rangefinder runs in.',
+    });
+  } else lines.push(`Hand to agent: git was found (${shown(version)}).`);
+  const agent = parts.config.agent;
+  const env = parts.env ?? process.env;
+  if (agent.kind !== 'command') {
+    if (settings.mode === 'run') {
+      problems.push({
+        message:
+          'Hand to agent: mode is run, and the configured agent is not a command that can be run with edits enabled.',
+        fix: 'Set handoff.mode to paste, or configure agent.kind command with the claude-code preset or an editCommand.',
+      });
+    } else lines.push('Hand to agent: paste mode starts no agent, so none is needed.');
+    return { lines, problems };
+  }
+  const restrictions = handoffRestrictions(agent);
+  lines.push(...restrictions.lines.map((text) => `Hand to agent: ${text}`));
+  if (settings.mode === 'run' && !restrictions.canRun) {
+    problems.push({
+      message: 'Hand to agent: mode is run, and the agent cannot run with edits enabled.',
+      fix: 'Set handoff.mode to paste, or use the claude-code preset or an editCommand.',
+    });
+  }
+  if (restrictions.program !== null) {
+    const found = await programFound(restrictions.program, env);
+    const label = `the agent command "${shown(restrictions.program)}"`;
+    if (found) lines.push(`Hand to agent: ${label} was found. It was not run.`);
+    else if (settings.mode === 'run') {
+      problems.push({
+        message: `Hand to agent: ${label} was not found on the PATH.`,
+        fix: 'Install the program, or give it by absolute path: it is looked for on the PATH of the environment Rangefinder runs in.',
+      });
+    } else lines.push(`Note: Hand to agent: ${label} was not found. Paste mode does not need it.`);
+  }
+  return { lines, problems };
 }
 
 async function checkAgentAnswers(parts: CheckParts): Promise<CheckSection> {

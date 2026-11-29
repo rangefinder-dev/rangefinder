@@ -180,7 +180,7 @@ export const AUTOMATION: User = {
 };
 
 /** The person running the command, when the config names one. A pipeline has nobody. */
-function personAtKeyboard(deps: Deps): User | null {
+export function personAtKeyboard(deps: Deps): User | null {
   return deps.config.identity.kind === 'local' ? deps.config.identity.user : null;
 }
 

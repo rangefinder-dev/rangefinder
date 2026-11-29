@@ -10,6 +10,7 @@ import {
   worktreePath,
 } from '@rangefinder-dev/checkouts';
 import type { Deps } from '@rangefinder-dev/compose';
+import { canEdit, editRunsCommands, resolveEditCommand } from '@rangefinder-dev/compose';
 import {
   type BrokenGate,
   brief,
@@ -656,10 +657,59 @@ export async function startHandoff(
 
 const commandsAllowed = (deps: Deps): boolean => {
   const agent = deps.config.agent;
-  if (agent.kind === 'command' && agent.preset === 'claude-code' && agent.editCommand === undefined)
-    return false;
-  return true;
+  return agent.kind === 'command' ? editRunsCommands(agent) : true;
 };
+
+type CommandAgentConfig = Extract<Deps['config']['agent'], { kind: 'command' }>;
+
+/**
+ * What the agent, started in run mode, is kept from and what it is not, in words: said by
+ * `rangefinder check`, and the same as docs/handoff.md. Only the preset's own command is spoken
+ * for, since Rangefinder keeps that; a command written out is the word of whoever wrote it.
+ */
+export function handoffRestrictions(agent: CommandAgentConfig): {
+  canRun: boolean;
+  program: string | null;
+  lines: string[];
+} {
+  const canRun = canEdit(agent);
+  const program = canRun
+    ? (resolveEditCommand(agent, '/worktree')?.[0] ?? null)
+    : (agent.command?.[0] ?? null);
+  const always = [
+    'Rangefinder starts the agent in a private empty directory, never in your checkout or the worktree, with only the environment variables agent.env names (and PATH, HOME and the like), a time limit, and bounded output with those values taken out.',
+  ];
+  if (agent.preset === 'claude-code') {
+    return {
+      canRun,
+      program,
+      lines: [
+        'the claude-code preset in run mode gives the agent only these tools: Read, Grep, Glob, Edit and Write. It has no shell, so it can run no test and no git: you commit what it changed. Edits are accepted without asking (permission mode acceptEdits) and nothing else is, with slash commands, MCP servers and saved sessions off. The worktree is given with --add-dir.',
+        'It does not keep the file tools inside the worktree: what Claude Code lets Edit and Write reach beyond --add-dir is its own, and this has not been run against a real Claude Code here. It does not cut the network: the harness still reaches its model service with your sign-in. Read the diff before you push.',
+        ...always,
+      ],
+    };
+  }
+  if (agent.preset === 'antigravity') {
+    return {
+      canRun,
+      program,
+      lines: [
+        'the antigravity preset cannot be run with edits enabled (its command has no way to hold permissions to the worktree), so run mode is refused for it: use paste, and give the pack to your own agent.',
+      ],
+    };
+  }
+  return {
+    canRun,
+    program,
+    lines: canRun
+      ? [
+          'the editCommand is written out in the config, so whoever wrote the config vouches for what it can do: Rangefinder cannot check it. An agent with a shell and your sign-ins could push; Rangefinder itself never does.',
+          ...always,
+        ]
+      : ['no editCommand is written out, so run mode is refused for this agent: use paste.'],
+  };
+}
 
 async function readyLines(deps: Deps, _target: Target, gate: BrokenGate | null): Promise<string[]> {
   if (deps.config.modules.specify !== true)
@@ -744,4 +794,5 @@ export async function discardHandoff(
   return readHandoffView(deps, sliceKey, taskKey, options);
 }
 
+export { gitVersion } from '@rangefinder-dev/checkouts';
 export { HANDOFF_GATE };

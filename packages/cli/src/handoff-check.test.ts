@@ -1,0 +1,152 @@
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  InMemorySourceControl,
+  InMemoryTracker,
+  sampleData,
+  sampleSourceControl,
+} from '@rangefinder-dev/adapter-memory';
+import { type RangefinderConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { afterAll, expect, test } from 'vitest';
+import { type CheckParts, checkSetup } from './check.js';
+
+// `rangefinder check` on hand-off: what is set, what is found, and what each preset restricts.
+// Nothing here ever runs an agent: a stand-in that throws is given, and must not be called.
+
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+const scratch = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rf-handoff-check-')));
+  roots.push(root);
+  return root;
+};
+
+function config(over: Record<string, unknown> = {}): RangefinderConfig {
+  return RangefinderConfigSchema.parse({
+    modules: { plan: true, review: false, boardSummary: false },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'Ada Lovelace', email: 'ada@insurer.example' } },
+    ...over,
+  });
+}
+
+function parts(given: RangefinderConfig): CheckParts & { ran: string[] } {
+  const tracker = new InMemoryTracker(sampleData());
+  const ran: string[] = [];
+  return {
+    ran,
+    config: given,
+    configPath: '/etc/rangefinder/config.yaml',
+    tracker: () => ({ tracker, trackerWriter: null }),
+    sourceControl: () => new InMemorySourceControl(sampleSourceControl()),
+    agent: () => ({
+      run: async () => {
+        ran.push('run');
+        throw new Error('must not run');
+      },
+    }),
+    notifier: () => null,
+  };
+}
+
+const agentSection = async (given: RangefinderConfig, env: Record<string, string | undefined> = {}) => {
+  const made = parts(given);
+  const report = await checkSetup({ ...made, env });
+  const found = report.sections.find((one) => one.name === 'agent');
+  expect(found).toBeTruthy();
+  return { text: (found?.lines ?? []).join('\n'), problems: found?.problems ?? [], ran: made.ran };
+};
+
+function world(extra: Record<string, unknown> = {}, handoff: Record<string, unknown> = {}) {
+  const root = scratch();
+  const repo = join(root, 'claims');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const program = join(bin, 'my-agent');
+  writeFileSync(program, '#!/bin/sh\nexit 0\n');
+  chmodSync(program, 0o755);
+  return {
+    root,
+    program,
+    config: config({
+      plan: {
+        draft: { checkouts: { 'insurer/claims-service': repo, 'insurer/ios-app': join(root, 'missing') } },
+      },
+      handoff: {
+        enabled: true,
+        mode: 'run',
+        repos: ['insurer/claims-service', 'insurer/ios-app'],
+        worktreeDir: join(root, 'wt'),
+        ...handoff,
+      },
+      ...extra,
+    }),
+  };
+}
+
+test('hand-off off: the agent section says so in one line, and there is nothing to fix', async () => {
+  const { text, problems } = await agentSection(config());
+  expect(text).toMatch(/Hand to agent is off: handoff\.enabled is not set/);
+  expect(problems.filter((p) => /Hand/.test(p.message))).toEqual([]);
+});
+
+test('on: the setting, each listed repo found or not, git, and the agent command are said, and the agent is not run', async () => {
+  const w = world({
+    agent: { kind: 'command', command: ['my-agent'], editCommand: ['my-agent', '{worktree}'] },
+  });
+  const { text, ran } = await agentSection(w.config, { PATH: join(w.root, 'bin') });
+  expect(text).toMatch(/Hand to agent: on, mode run/);
+  expect(text).toContain(`worktrees go under ${join(w.root, 'wt')}`);
+  expect(text).toMatch(/Hand to agent: insurer\/claims-service is checked out at /);
+  expect(text).toMatch(/Hand to agent: the checkout for insurer\/ios-app is not a directory on this machine/);
+  expect(text).toMatch(/Hand to agent: git was found/);
+  expect(text).toMatch(/Hand to agent: the agent command "my-agent" was found/);
+  expect(ran).toEqual([]);
+});
+
+test('a program that is not found is a problem in run mode, with the way to put it right, and only a note in paste mode', async () => {
+  const run = world({
+    agent: { kind: 'command', command: ['no-such-agent'], editCommand: ['no-such-agent', '{worktree}'] },
+  });
+  const found = await agentSection(run.config, { PATH: join(run.root, 'bin') });
+  expect(found.problems.map((p) => p.message).join('\n')).toMatch(
+    /Hand to agent: the agent command "no-such-agent" was not found/,
+  );
+  const paste = world(
+    { agent: { kind: 'command', command: ['no-such-agent'], editCommand: ['no-such-agent', '{worktree}'] } },
+    { mode: 'paste' },
+  );
+  const note = await agentSection(paste.config, { PATH: join(paste.root, 'bin') });
+  expect(note.problems.map((p) => p.message).join('\n')).not.toMatch(/Hand to agent/);
+  expect(note.text).toMatch(/mode paste/);
+});
+
+test('each preset says exactly what run mode restricts and what it does not, and the antigravity preset says to use paste', async () => {
+  const claude = await agentSection(world({ agent: { kind: 'command', preset: 'claude-code' } }).config);
+  expect(claude.text).toMatch(/claude-code preset.*only these tools: Read, Grep, Glob, Edit and Write/s);
+  expect(claude.text).toMatch(/no shell/i);
+  expect(claude.text).toMatch(/does not keep the file tools inside the worktree/i);
+  expect(claude.text).toMatch(/not been run against a real Claude Code/i);
+  const anti = await agentSection(world({ agent: { kind: 'command', preset: 'antigravity' } }).config);
+  expect(anti.text).toMatch(/antigravity preset cannot be run with edits enabled/);
+  expect(anti.text).toMatch(/use paste/);
+  expect(anti.problems.map((p) => p.message).join('\n')).toMatch(/Hand to agent: mode is run/);
+  const written = await agentSection(
+    world({ agent: { kind: 'command', command: ['my-agent'], editCommand: ['my-agent', '{worktree}'] } })
+      .config,
+  );
+  expect(written.text).toMatch(/written out.*vouches/s);
+  expect(written.text).toMatch(/could push/i);
+});
+
+test('a config that serve would refuse is said here, not first met there', async () => {
+  const w = world({ demo: true });
+  const { problems } = await agentSection(w.config);
+  expect(problems.map((p) => p.message).join('\n')).toMatch(
+    /Hand to agent: rangefinder serve will not start with this config/,
+  );
+});
