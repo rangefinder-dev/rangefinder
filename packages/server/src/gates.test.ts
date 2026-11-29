@@ -9,7 +9,7 @@ import {
   type TrackerMoves,
 } from '@rangefinder-dev/ports';
 import { readGateAnswers } from '@rangefinder-dev/release';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
 import { GATES } from './gates.js';
@@ -870,30 +870,37 @@ describe('the report', () => {
   });
 
   test('the five-part report carries the same counts for the weeks of its period, and names nobody', async () => {
-    const { get, move } = make({ modules: { specify: true, reporting: true }, board: FULL_BUILD });
-    await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
-    const since = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
-    const said = await get(`/api/reporting/report?since=${since}`);
-    expect(said.status).toBe(200);
-    const counts = said.body.report.gateComments;
-    expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
-      'ready-conditions',
-      'column-limit',
-      'two-active-slices',
-      'too-big',
-      'health-signals-before-release',
-    ]);
-    const total = counts.weeks.reduce(
-      (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
-      0,
-    );
-    expect(total).toBe(1);
-    expect(counts.weeks.length).toBeGreaterThanOrEqual(2);
-    expect(counts.weeks.length).toBeLessThanOrEqual(5);
-    expect(JSON.stringify(counts)).not.toMatch(/Local Person|me@example\.com/);
-    // With moves off there are no gates, and the report says nothing of them.
-    const off = make({ modules: { reporting: true }, tracker: { moves: { enabled: false } } });
-    expect((await off.get('/api/reporting/report')).body.report.gateComments).toBeUndefined();
+    // The store stamps a move from the system clock, so that clock stands still on a Monday: the
+    // move is made in the week that began today, however the real day falls.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-23T09:00:00.000Z') });
+    try {
+      const { get, move } = make({ modules: { specify: true, reporting: true }, board: FULL_BUILD });
+      await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+      const since = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10);
+      const said = await get(`/api/reporting/report?since=${since}`);
+      expect(said.status).toBe(200);
+      const counts = said.body.report.gateComments;
+      expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
+        'ready-conditions',
+        'column-limit',
+        'two-active-slices',
+        'too-big',
+        'health-signals-before-release',
+      ]);
+      const total = counts.weeks.reduce(
+        (sum: number, week: Body) => sum + ((week.counts['column-limit'] as number | undefined) ?? 0),
+        0,
+      );
+      expect(total).toBe(1);
+      expect(counts.weeks.length).toBeGreaterThanOrEqual(2);
+      expect(counts.weeks.length).toBeLessThanOrEqual(5);
+      expect(JSON.stringify(counts)).not.toMatch(/Local Person|me@example\.com/);
+      // With moves off there are no gates, and the report says nothing of them.
+      const off = make({ modules: { reporting: true }, tracker: { moves: { enabled: false } } });
+      expect((await off.get('/api/reporting/report')).body.report.gateComments).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('with the reporting module off the route is not there', async () => {
@@ -1550,7 +1557,7 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
 
   test('a refused step retried WITH its own comment: the first answer is superseded, kept and shown, and never answers a later step. The gate is asked again', async () => {
     const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
-    const w = make(RELEASE_ON);
+    const w = make({ ...RELEASE_ON, clock: new Date(AT.ms) });
     const live = w.live;
     const app = createApp(
       { ...live.deps(), clock: { now: () => new Date(AT.ms) } },
@@ -1596,7 +1603,7 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
 
   test('two refused tries, then a retry with no comment: the later answer is taken up, and the earlier is said to be replaced by it, not by a comment of the retry\u2019s own', async () => {
     const AT = { ms: Date.parse('2026-11-27T10:00:00.000Z') };
-    const w = make(RELEASE_ON);
+    const w = make({ ...RELEASE_ON, clock: new Date(AT.ms) });
     const live = w.live;
     const clock = { now: () => new Date(AT.ms) };
     const app = createApp(

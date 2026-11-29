@@ -156,7 +156,10 @@ function harness(
   const seen: string[] = [];
   const config = fileConfig(over);
   const store = options.store !== undefined ? options.store : config.store ? memoryStore() : null;
+  // One fixed day for the fake Jira, the reader and the app: never the real clock.
+  const now = { at: Date.parse('2026-11-24T09:00:00.000Z') };
   const fake = fakeJira(singleProjectSeed(sampleData()), {
+    now: () => now.at,
     accounts,
     transitions: open,
     priorities: ['Highest', 'High', 'Medium', 'Low'],
@@ -170,7 +173,7 @@ function harness(
   const live: Live = {
     ...composed,
     deps: () => {
-      const deps = composed.deps();
+      const deps = { ...composed.deps(), clock: { now: () => new Date(now.at) } };
       const tracker = deps.config.tracker;
       if (tracker.kind !== 'jira') return deps;
       let held = made.get(tracker);
@@ -178,7 +181,7 @@ function harness(
         const reader = new JiraTracker(
           tracker,
           { email: env.JIRA_EMAIL, token: env.JIRA_TOKEN },
-          { fetch: fake.fetch },
+          { fetch: fake.fetch, now: () => now.at },
         );
         held = {
           tracker: reader,
@@ -214,9 +217,8 @@ function harness(
       return { id: `id-of-${email}`, name: `Name of ${email}`, email, emailVerified: true };
     },
   };
-  const now = { at: Date.parse('2026-11-24T09:00:00.000Z') };
   const app = createApp(
-    { ...live.deps(), identity },
+    { ...live.deps(), identity, clock: { now: () => new Date(now.at) } },
     {
       live,
       moves: { now: () => now.at },

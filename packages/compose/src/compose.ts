@@ -623,7 +623,8 @@ function makeBareTracker(
       }
       // What one closed incident left behind, where Operate shows it.
       if (config.modules.operate === true) seed.notes = [...seed.notes, ...sampleOperateNotes(seed, today)];
-      const memory = new InMemoryTracker(seed);
+      // Its own sense of "lately" and its stamps go by the clock the sample was dated from, not another.
+      const memory = new InMemoryTracker(seed, clock ? { now: () => clock.now().getTime() } : {});
       return {
         tracker: memory,
         releases: release ? new InMemoryReleases(memory, { darkLabel: release.darkLabel }) : null,
