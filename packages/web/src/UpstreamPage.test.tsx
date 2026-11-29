@@ -332,6 +332,28 @@ describe('Claimed, team by team', () => {
     ).toBeVisible();
   });
 
+  it('on a team’s page under the board’s one limit, says the limit is the whole board’s and shows the board’s count beside the team’s', async () => {
+    const board = wholeBoard();
+    board.claimed = {
+      teams: [{ team: 'sales', count: 2, limit: null, state: null }],
+      total: {
+        count: 3,
+        limit: 5,
+        state: 'under',
+        source: 'upstreamLimit',
+        teamsWithoutLimit: 0,
+        thisTeam: 2,
+      },
+    };
+    board.inDelivery = { count: 3, limit: 5, state: 'under' };
+    await renderUpstream(board);
+    expect(
+      screen.getByText(
+        '3 of 5 slices claimed across the whole board, 2 of them by this team. The 5 is one limit for the whole board (board.upstreamLimit), not for this team.',
+      ),
+    ).toBeVisible();
+  });
+
   it('over its limit says so in words, for the board and for the team, and says the rule', async () => {
     await renderUpstream(wholeBoard());
     expect(

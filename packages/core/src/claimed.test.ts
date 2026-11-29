@@ -90,6 +90,40 @@ describe('claimed, team by team', () => {
     expect(claimed.total).toMatchObject({ count: 1, limit: 1, state: 'at', source: 'teams' });
   });
 
+  test('given the slices of several teams and one team to show, only that team is counted and listed (the filter is pinned)', () => {
+    const claimed = claimedByTeam(
+      [
+        slice('in-build', 'claims'),
+        slice('in-build', 'sales'),
+        slice('in-review', 'sales'),
+        slice('in-build', null),
+      ],
+      { claimedLimit: { claims: 2, sales: 1 }, upstreamLimit: null },
+      'sales',
+    );
+    expect(claimed.teams).toEqual([{ team: 'sales', count: 2, limit: 1, state: 'over' }]);
+    expect(claimed.total).toMatchObject({ count: 2, limit: 1, state: 'over', source: 'teams' });
+  });
+
+  test('on one team’s page where only board.upstreamLimit is set, the total is the whole board’s count, with the team’s own beside it, and says so', () => {
+    const slices = [slice('in-build', 'claims'), slice('in-build', 'sales'), slice('in-review', 'sales')];
+    const claimed = claimedByTeam(slices, { claimedLimit: {}, upstreamLimit: 4 }, 'sales', slices);
+    expect(claimed.teams).toEqual([{ team: 'sales', count: 2, limit: null, state: null }]);
+    expect(claimed.total).toMatchObject({
+      count: 3,
+      limit: 4,
+      state: 'under',
+      source: 'upstreamLimit',
+      thisTeam: 2,
+    });
+    expect(claimedWords(claimed)).toBe(
+      '3 of 4 slices claimed across the whole board, 2 of them by this team. The 4 is one limit for the whole board (board.upstreamLimit), not for this team.',
+    );
+    // Without the board's slices the team's page still never passes its own count off as the board's.
+    const alone = claimedByTeam(slices.slice(1), { claimedLimit: {}, upstreamLimit: 4 }, 'sales');
+    expect(alone.total.thisTeam).toBeUndefined();
+  });
+
   test('says its total in words, and that the limit is a sum', () => {
     const claimed = claimedByTeam(
       [slice('in-build', 'claims')],

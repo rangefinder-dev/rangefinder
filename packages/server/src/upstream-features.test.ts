@@ -223,3 +223,25 @@ test('the sample data shows a feature in Proposed, in Selected and in Sliced, ra
     'sales',
   ]);
 });
+
+test('on one team’s page where only board.upstreamLimit is set, the total is the whole board’s, with the team’s own count beside it', async () => {
+  const both = seed();
+  both.slices.push(
+    slice('S-8', 'in-review', { owningTeam: 'sales' }),
+    slice('S-9', 'in-build', { owningTeam: 'sales' }),
+  );
+  const board = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream('?team=sales');
+  expect(board.claimed?.teams).toEqual([{ team: 'sales', count: 2, limit: null, state: null }]);
+  expect(board.claimed?.total).toMatchObject({
+    count: 3,
+    limit: 5,
+    source: 'upstreamLimit',
+    thisTeam: 2,
+  });
+  // The heading counts against the limit what the limit is of: the whole board.
+  expect(board.inDelivery).toEqual({ count: 3, limit: 5, state: 'under' });
+  // Every team's page, and the page of every team, give the board the same count.
+  const all = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream();
+  expect(all.claimed?.total.count).toBe(3);
+  expect(all.claimed?.total.thisTeam).toBeUndefined();
+});

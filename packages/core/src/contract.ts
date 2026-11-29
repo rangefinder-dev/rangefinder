@@ -632,6 +632,8 @@ export const ClaimedSchema = z.object({
     source: z.enum(['teams', 'upstreamLimit', 'none']),
     /** How many teams with claimed work have no limit of their own, where limits are per team. Nought where there is one limit for the board, or none. */
     teamsWithoutLimit: z.number().int().min(0),
+    /** On a team's page under the board's one limit: how many of `count` (the whole board's) are this team's. */
+    thisTeam: z.number().int().min(0).optional(),
   }),
 });
 export type Claimed = z.infer<typeof ClaimedSchema>;

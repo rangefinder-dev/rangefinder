@@ -31,6 +31,12 @@ export function claimedByTeam(
   slices: readonly { stage: Stage; owningTeam: string | null }[],
   config: { claimedLimit: Readonly<Record<string, 1 | 2>>; upstreamLimit: number | null },
   only: string | null,
+  /**
+   * Every team's slices, for a team's page where only the board's one limit is set: that limit is
+   * the whole board's, so the total is counted over the whole board and the team's own count is
+   * said beside it.
+   */
+  board?: readonly { stage: Stage; owningTeam: string | null }[],
 ): Claimed {
   const counts = new Map<string | null, number>();
   for (const slice of slices) {
@@ -50,12 +56,15 @@ export function claimedByTeam(
   const count = [...counts.values()].reduce((sum, n) => sum + n, 0);
   if (!perTeam) {
     const limit = config.upstreamLimit;
+    const wholeBoard = only !== null && limit !== null && board !== undefined;
+    const boardCount = wholeBoard ? board.filter((slice) => isClaimed(slice.stage)).length : count;
     return {
       teams,
       total: {
-        count,
+        count: boardCount,
+        ...(wholeBoard ? { thisTeam: count } : {}),
         limit,
-        state: limit === null ? null : stateOf(count, limit),
+        state: limit === null ? null : stateOf(boardCount, limit),
         source: limit === null ? 'none' : 'upstreamLimit',
         // No team has a limit of its own here, and none is expected to: it is the board's one limit.
         teamsWithoutLimit: 0,
@@ -93,6 +102,9 @@ export function claimedWords(claimed: Claimed): string {
       : `${slicesOf(total.count)} claimed. No limit is set.`;
   }
   const head = `${total.count} of ${slicesOf(total.limit)} claimed.`;
+  if (total.source === 'upstreamLimit' && total.thisTeam !== undefined) {
+    return `${total.count} of ${slicesOf(total.limit)} claimed across the whole board, ${total.thisTeam} of them by this team. The ${total.limit} is one limit for the whole board (board.upstreamLimit), not for this team.`;
+  }
   if (total.source === 'upstreamLimit') {
     return `${head} The ${total.limit} is one limit for the whole board (board.upstreamLimit): no team has a limit of its own.`;
   }

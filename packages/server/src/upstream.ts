@@ -5,6 +5,7 @@ import {
   MAX_FEATURE_CARDS,
   MAX_UPSTREAM_CARDS,
   placeFeatureCards,
+  type Stage,
   selectedState,
   sliceNameFollows,
   sliceProgress,
@@ -139,10 +140,23 @@ export async function buildUpstream(
   // Counted over every slice read for the team, before the cut above: the limit is on the work,
   // not on what one answer can carry. Claimed is team by team against each team's limit, and the
   // board's total is their sum; the single `board.upstreamLimit` is read where no team has one.
+  const ofClaimed = (list: readonly { stage: Stage; owningTeam?: string | null | undefined }[]) =>
+    list.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null }));
+  // The one limit of the whole board is the whole board's: on a team's page the slices of every
+  // team are read as well (only in this case, in one list) so that its count is the board's.
+  let wholeBoard: ReturnType<typeof ofClaimed> | undefined;
+  if (team !== null && upstreamLimit != null && Object.keys(claimedLimit).length === 0) {
+    try {
+      wholeBoard = ofClaimed((await tracker.listSlices({})).slices);
+    } catch (error) {
+      (options.logError ?? ((e: unknown) => console.error(e)))(error);
+    }
+  }
   const claimed = claimedByTeam(
-    flight.slices.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null })),
+    ofClaimed(flight.slices),
     { claimedLimit, upstreamLimit: upstreamLimit ?? null },
     team,
+    wholeBoard,
   );
   const count = claimed.total.count;
   const limit = claimed.total.limit;
