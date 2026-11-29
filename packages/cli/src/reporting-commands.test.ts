@@ -18,10 +18,18 @@ import { formatFlow } from './reporting-commands.js';
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const REPORTING = fileURLToPath(new URL('../../../config/demo.reporting.yaml', import.meta.url));
 
+/** The day the sample is dated from and the commands are read on: a fixed Monday, never the real clock. */
+const FIXED_NOW = Date.parse('2026-11-23T09:00:00.000Z');
+
 function io(config = REPORTING) {
   const out: string[] = [];
   const err: string[] = [];
-  const value: Io = { out: (l) => out.push(l), err: (l) => err.push(l), env: { RANGEFINDER_CONFIG: config } };
+  const value: Io = {
+    out: (l) => out.push(l),
+    err: (l) => err.push(l),
+    env: { RANGEFINDER_CONFIG: config },
+    clock: { now: () => new Date(FIXED_NOW) },
+  };
   return { out, err, value };
 }
 
@@ -74,7 +82,7 @@ test('report takes a team and a day to start from, and refuses a day that is non
         '--team',
         'claims',
         '--since',
-        new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10),
+        new Date(FIXED_NOW - 20 * 86_400_000).toISOString().slice(0, 10),
       ],
       claims.value,
     ),

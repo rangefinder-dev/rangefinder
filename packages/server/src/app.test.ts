@@ -368,7 +368,9 @@ test('the board summary is not there when the module is off', async () => {
 });
 
 test('the board uses the configured clock, team and limits', async () => {
-  const deps = demoDeps();
+  // The sample is dated from the same fixed day the board is read on, never from the real clock.
+  const boardNow = new Date('2026-11-30T00:00:00.000Z');
+  const deps = compose(loadConfig(DEMO), {}, { clock: { now: () => boardNow } });
   const config = {
     ...deps.config,
     defaultTeam: 'claims',
@@ -380,7 +382,7 @@ test('the board uses the configured clock, team and limits', async () => {
       limits: { ...deps.config.board.limits, 'in-build': 2 },
     },
   };
-  const app = createApp({ ...deps, config, clock: { now: () => new Date('2026-11-30T00:00:00.000Z') } });
+  const app = createApp({ ...deps, config, clock: { now: () => boardNow } });
   const body = BoardResponseSchema.parse(await (await app.request('/api/board')).json());
   expect(body.summary.asOf).toBe('2026-11-30T00:00:00.000Z');
   expect(body.summary.stuck.map((s) => s.key)).toContain('CLAIM-1');

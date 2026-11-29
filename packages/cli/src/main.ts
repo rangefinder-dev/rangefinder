@@ -13,7 +13,7 @@ import {
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
-import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import { type Clock, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import {
   boardLearn,
   boardMessage,
@@ -59,6 +59,8 @@ export interface Io {
   env: Record<string, string | undefined>;
   /** Whether `out` goes to a terminal. Left out, it is taken not to: nothing is coloured unasked. */
   isTTY?: boolean;
+  /** What time it is, for the sample data and the commands read on it. Left out: the real clock. Tests pass one. */
+  clock?: Clock;
 }
 
 const USAGE = `Usage: rangefinder <command> [options]
@@ -189,10 +191,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
     // A command reads the settings as the server would serve them: the file's, with what was
     // changed in the app. The store is only read, so no key is needed and nothing is made; one
     // that cannot be read stops the command, as it stops the server.
-    const liveFor = (config: RangefinderConfig) => composeLive(config, io.env, { mode: 'read' });
+    const liveFor = (config: RangefinderConfig, clock?: Clock) =>
+      composeLive(config, io.env, { mode: 'read', ...(clock ? { now: () => clock.now().getTime() } : {}) });
     const demoDeps = () => {
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
-      return liveFor(loadConfig(given ?? DEMO_CONFIG)).deps();
+      const live = liveFor(loadConfig(given ?? DEMO_CONFIG), io.clock);
+      return io.clock ? { ...live.deps(), clock: io.clock } : live.deps();
     };
 
     if (command === 'store') {
