@@ -89,6 +89,7 @@ test('settings export prints the values in use as YAML that fits the config file
       limits: { ready: 2, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
       releasedWithinDays: 14,
       upstreamLimit: 4,
+      selectedLimit: null,
       shapedLimit: 2,
     },
   });

@@ -23,7 +23,7 @@ import {
 
 const statusMap = Object.fromEntries(
   Object.entries(STAGE_TO_STATUS)
-    .filter(([stage]) => !['proposed', 'being-sliced', 'committed', 'closed'].includes(stage))
+    .filter(([stage]) => !['proposed', 'being-sliced', 'sliced', 'committed', 'closed'].includes(stage))
     .map(([stage, status]) => [status, stage]),
 );
 const platforms = {

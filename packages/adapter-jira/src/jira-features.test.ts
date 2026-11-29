@@ -109,6 +109,50 @@ describe('listing the features, for the roadmap', () => {
     ]);
   });
 
+  test('says where an epic stands from the stage its status is mapped to, and says nothing where the status is not mapped; no request more', async () => {
+    const epics = [
+      epic('CLAIM-901', { status: { name: 'Proposed', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-902', { status: { name: 'Being Sliced', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-903', { status: { name: 'Sliced', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-904'),
+    ];
+    const { list, jira } = make({ extraIssues: epics, pageSize: 100 }, {}, empty());
+    const { features } = await list();
+    expect(features.map((one) => [one.feature.key, one.feature.stage])).toEqual([
+      ['CLAIM-901', 'proposed'],
+      ['CLAIM-902', 'being-sliced'],
+      ['CLAIM-903', 'sliced'],
+      // "In Progress" is mapped to nothing: the stage is not guessed, and the key is not there.
+      ['CLAIM-904', undefined],
+    ]);
+    expect('stage' in (features[3]?.feature ?? {})).toBe(false);
+    expect(jira.calls).toHaveLength(2);
+  });
+
+  test('a label may say the stage of an epic, as it does of a story, and then labels are asked for; without the setting they are not', async () => {
+    const epics = [
+      epic('CLAIM-901', {
+        status: { name: 'Backlog', statusCategory: { key: 'new' } },
+        labels: ['rf-sliced'],
+      }),
+    ];
+    const withLabels = make({ extraIssues: epics }, { stageLabels: { sliced: 'rf-sliced' } }, empty());
+    expect((await withLabels.list()).features[0]?.feature.stage).toBe('sliced');
+    expect((withLabels.jira.calls[0]?.body as { fields: string[] }).fields).toEqual([
+      'summary',
+      'issuetype',
+      'status',
+      'labels',
+    ]);
+    const without = make({ extraIssues: epics }, {}, empty());
+    expect((await without.list()).features[0]?.feature.stage).toBe('backlog');
+    expect((without.jira.calls[0]?.body as { fields: string[] }).fields).toEqual([
+      'summary',
+      'issuetype',
+      'status',
+    ]);
+  });
+
   test('with no open epic, the stories are not asked about at all', async () => {
     const { list, jira } = make({}, {}, empty());
     expect(await list()).toEqual({ features: [], problems: [] });

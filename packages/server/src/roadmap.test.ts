@@ -309,7 +309,6 @@ test('it reads and writes nothing: the same readings the Upstream board makes, a
   expect(calls.splice(0).sort()).toEqual(
     [
       ...upstream,
-      'listFeatures',
       ...Array.from({ length: shown }, () => 'getNotes'),
       'listSlices',
       // And one note read from the ticket of each feature in Later, for its rough count.
@@ -426,7 +425,6 @@ test('one team costs one more list of slices than every team: the features are j
   expect(calls.splice(0).sort()).toEqual(
     [
       ...upstream,
-      'listFeatures',
       'listSlices',
       ...Array.from({ length: keysOf(drawn).length }, () => 'getNotes'),
       'listSlices',

@@ -808,7 +808,7 @@ describe('a move', () => {
   test('a label that fails after the status changed says exactly what was done and what was not', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({
@@ -1340,7 +1340,7 @@ describe('after the security review', () => {
   test('so is the label step', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({
@@ -1364,7 +1364,7 @@ describe('after the security review', () => {
   test('a refusal says whether anything was written: the tracker forgets when it was, and not when it was not', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({

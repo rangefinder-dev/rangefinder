@@ -1,5 +1,6 @@
 /** Browser-safe part of core: schemas and types only, no Node APIs. */
 export * from './active-slices.js';
+export * from './claimed.js';
 export * from './contract.js';
 export * from './copy-prompts.js';
 export * from './decision-records.js';
@@ -35,5 +36,6 @@ export * from './specification.js';
 export * from './specify-contract.js';
 export * from './stage.js';
 export * from './systems.js';
+export * from './upstream-features.js';
 export * from './user.js';
 export * from './visible.js';

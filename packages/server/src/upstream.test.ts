@@ -218,17 +218,24 @@ test('leaves the column board as it was: no released slices there', async () => 
   expect(body.cards.some((card) => card.stage === 'released')).toBe(false);
 });
 
-test('asks the tracker three things, and once for each feature, however many slices there are', async () => {
+test('asks the tracker four things, and once for each feature, however many slices there are', async () => {
   const { upstream, calls } = setup();
   await upstream();
-  expect([...calls].sort()).toEqual(['getFeature', 'getFeature', 'listSlices', 'listTasksFor']);
+  // The fourth, the list of features, is read once and is the same however many there are.
+  expect([...calls].sort()).toEqual([
+    'getFeature',
+    'getFeature',
+    'listFeatures',
+    'listSlices',
+    'listTasksFor',
+  ]);
 
   const many = seed();
   many.slices = Array.from({ length: 300 }, (_, i) => slice(`CLAIM-${i + 1}`, 'ready'));
   many.tasks = [];
   const large = setup({ seed: many });
   expect((await large.upstream()).cards).toHaveLength(300);
-  expect([...large.calls].sort()).toEqual(['getFeature', 'listSlices', 'listTasksFor']);
+  expect([...large.calls].sort()).toEqual(['getFeature', 'listFeatures', 'listSlices', 'listTasksFor']);
 });
 
 test('carries no more cards than the contract allows, keeps those furthest along, and says what was cut', async () => {

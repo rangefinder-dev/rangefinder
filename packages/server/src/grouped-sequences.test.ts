@@ -85,7 +85,7 @@ function world(issues: JiraIssue[], options: { grouped?: boolean; release?: stri
     auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
     statusMap: Object.fromEntries(
       Object.entries(STAGE_TO_STATUS)
-        .filter(([stage]) => !['proposed', 'being-sliced', 'committed', 'closed'].includes(stage))
+        .filter(([stage]) => !['proposed', 'being-sliced', 'sliced', 'committed', 'closed'].includes(stage))
         .map(([stage, status]) => [status, stage]),
     ),
     ...(grouped

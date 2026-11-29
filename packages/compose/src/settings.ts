@@ -156,12 +156,21 @@ export const SETTINGS: readonly SettingDefinition[] = [
   }),
   define({
     key: 'board.upstreamLimit',
-    label: 'Limit on slices in delivery',
+    label: 'Limit on slices claimed, all teams together',
     description:
-      'The most slices that may be in delivery at once on the Upstream board; empty means no limit.',
+      'The most slices that may be claimed (in build until out) at once on the Upstream board, all teams together; empty means no limit. Read only where no team has a limit of its own: board.claimedLimit, set in the config file, gives each team one or two and the board then adds them up.',
     schema: board.upstreamLimit.unwrap(),
     read: (config) => ({ value: config.board.upstreamLimit }),
     write: (config, upstreamLimit) => ({ ...config, board: { ...config.board, upstreamLimit } }),
+  }),
+  define({
+    key: 'board.selectedLimit',
+    label: 'Limit on features in Selected',
+    description:
+      'The most features that may be in Selected at once on the Upstream board; over it the board says slicing runs ahead of delivery. Empty means the book’s two is in use, as a suggestion.',
+    schema: board.selectedLimit.unwrap(),
+    read: (config) => ({ value: config.board.selectedLimit }),
+    write: (config, selectedLimit) => ({ ...config, board: { ...config.board, selectedLimit } }),
   }),
   define({
     key: 'board.shapedLimit',

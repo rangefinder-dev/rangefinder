@@ -370,7 +370,8 @@ export class JiraTracker implements Tracker {
     let more = false;
     await this.#search(
       `${clauses.join(' AND ')} ORDER BY key ASC`,
-      ['summary', 'issuetype', 'status'],
+      // Labels only where a label may say a stage: nothing else of an epic is read.
+      ['summary', 'issuetype', 'status', ...(this.#config.stageLabels ? ['labels'] : [])],
       // One past the cap, and that one only counted: it is how "exactly the cap" is told from "more".
       MAX_FEATURES + 1,
       (issue) => {
@@ -383,7 +384,13 @@ export class JiraTracker implements Tracker {
           more = true;
           return false;
         }
-        found.set(key, { key, title: text(issue.fields.summary), url: this.#browseUrl(key) });
+        const stage = this.#epicStage(issue);
+        found.set(key, {
+          key,
+          title: text(issue.fields.summary),
+          url: this.#browseUrl(key),
+          ...(stage ? { stage } : {}),
+        });
         return true;
       },
     );
@@ -446,6 +453,17 @@ export class JiraTracker implements Tracker {
       ];
     });
     return { features, problems };
+  }
+
+  /**
+   * Where an epic stands, from its own status as `tracker.statusMap` maps it, refined by a label
+   * where `tracker.stageLabels` is set, as a story's is. Undefined where the status is mapped to
+   * nothing: it is never guessed. Nothing more is asked of Jira for it.
+   */
+  #epicStage(issue: Issue): Stage | undefined {
+    const status = text((issue.fields.status as { name?: unknown } | undefined)?.name).toLowerCase();
+    const stage = this.#stages.get(status);
+    return stage && refineStage(stage, issue.fields.labels, this.#config.stageLabels);
   }
 
   /**

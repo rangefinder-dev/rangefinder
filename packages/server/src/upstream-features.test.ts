@@ -1,0 +1,203 @@
+import { fileURLToPath } from 'node:url';
+import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig } from '@rangefinder-dev/compose';
+import { makeExample, type Slice, type Stage, UpstreamResponseSchema } from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const quiet = { logError: () => undefined };
+const NOW = '2026-11-23T00:00:00.000Z';
+
+const slice = (key: string, stage: Stage, over: Partial<Slice> = {}): Slice => ({
+  key,
+  title: `Slice ${key}`,
+  featureKey: null,
+  stage,
+  intent: '',
+  intentBlocks: [],
+  examples: [makeExample(`${key}-E1`, 'a policy holder', 'they claim', 'it is recorded')],
+  owningTeam: 'claims',
+  updatedAt: '2026-11-22T00:00:00.000Z',
+  blockers: [],
+  url: null,
+  ...over,
+});
+
+const seed = (): TrackerSeed => ({
+  features: [
+    { key: 'F-ASK', title: 'Asked for', url: null, stage: 'proposed' },
+    { key: 'F-SEL', title: 'Selected one', url: null, stage: 'being-sliced' },
+    { key: 'F-SLC', title: 'Sliced one', url: null, stage: 'sliced' },
+    { key: 'F-NONE', title: 'No stage anywhere', url: null },
+    { key: 'F-GO', title: 'Under way', url: null, stage: 'in-build' },
+  ],
+  slices: [
+    slice('S-1', 'sliced', { featureKey: 'F-SLC', rank: '0|b:' }),
+    slice('S-2', 'sliced', { featureKey: 'F-SLC', rank: '0|a:' }),
+    slice('S-3', 'committed', { featureKey: 'F-SLC', rank: '0|c:' }),
+    slice('S-4', 'being-sliced', { featureKey: 'F-SEL' }),
+    slice('S-5', 'proposed', { featureKey: null }),
+    slice('S-6', 'in-build', { featureKey: 'F-GO' }),
+    slice('S-7', 'sliced', { featureKey: 'F-SLC', owningTeam: 'sales', title: 'The sales slice' }),
+  ],
+  tasks: [],
+});
+
+/** A method of the tracker that works on the tracker itself, not on the stand-in that wraps it. */
+const bound = (target: InMemoryTracker, name: string | symbol): unknown => {
+  const value = Reflect.get(target, name, target) as unknown;
+  return typeof value === 'function' ? (value as (...given: unknown[]) => unknown).bind(target) : value;
+};
+
+function setup(
+  options: {
+    seed?: TrackerSeed;
+    board?: Record<string, unknown>;
+    tracker?: (real: InMemoryTracker) => unknown;
+  } = {},
+) {
+  const composed = compose(loadConfig(DEMO));
+  const real = new InMemoryTracker(options.seed ?? seed(), { now: () => Date.parse(NOW) });
+  const calls: string[] = [];
+  const tracker = (options.tracker?.(real) ??
+    new Proxy(real, {
+      get(target, name) {
+        const value = Reflect.get(target, name, target) as unknown;
+        if (typeof value !== 'function') return value;
+        return async (...args: unknown[]) => {
+          calls.push(String(name));
+          return (value as (...given: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    })) as Deps['tracker'];
+  const deps: Deps = {
+    ...composed,
+    tracker,
+    trackerWriter: new InMemoryTrackerWriter(real),
+    clock: { now: () => new Date(NOW) },
+    config: {
+      ...composed.config,
+      defaultTeam: null,
+      board: { ...composed.config.board, ...options.board } as Deps['config']['board'],
+    },
+  };
+  const app = createApp(deps, quiet);
+  const upstream = async (query = '') => {
+    const res = await app.request(`/api/upstream${query}`);
+    expect(res.status).toBe(200);
+    return UpstreamResponseSchema.parse(await res.json());
+  };
+  return { upstream, calls };
+}
+
+test('the features with no slice committed are cards in Proposed and Selected, and one with a slice in Sliced is in Sliced listing the slices not yet committed', async () => {
+  const board = await setup().upstream();
+  expect(board.features.map((card) => [card.key, card.stage, card.basis])).toEqual([
+    ['F-ASK', 'proposed', 'feature'],
+    ['F-SEL', 'being-sliced', 'feature'],
+    ['F-SLC', 'sliced', 'feature'],
+  ]);
+  const sliced = board.features.find((card) => card.key === 'F-SLC');
+  // In order of rank: S-2 (a), S-1 (b), then the sales slice, which has none.
+  expect(sliced?.slices.map((s) => s.key)).toEqual(['S-2', 'S-1', 'S-7']);
+  expect(sliced?.sliceCount).toBe(3);
+  expect(sliced?.slicesMore).toBe(0);
+  // A slice on a feature's card is not a card of its own; a committed one is, and a request is.
+  const keys = board.cards.map((card) => card.key);
+  expect(keys).toEqual(expect.arrayContaining(['S-3', 'S-5', 'S-6']));
+  expect(keys).not.toEqual(expect.arrayContaining(['S-1']));
+  for (const listed of ['S-1', 'S-2', 'S-4', 'S-7']) expect(keys).not.toContain(listed);
+});
+
+test('a slice listed on a feature card keeps the controls of a slice: its stage, rank and what may be done to it', async () => {
+  const board = await setup().upstream();
+  const first = board.features.find((card) => card.key === 'F-SLC')?.slices[0];
+  expect(first).toMatchObject({ key: 'S-2', stage: 'sliced', rank: '0|a:', team: 'claims' });
+});
+
+test('a feature the board cannot place is counted and said, and a feature past discovery is neither', async () => {
+  const board = await setup().upstream();
+  // F-NONE has no stage the board can read and no slice; F-GO is under way and is no business of discovery.
+  expect(board.featuresNotShown).toEqual({ cut: 0, unplaced: 1 });
+  expect(board.features.map((card) => card.key)).not.toContain('F-NONE');
+  expect(board.problems.map((problem) => problem.code)).toContain('features_unplaced');
+  expect(board.problems.find((problem) => problem.code === 'features_unplaced')?.message).toBe(
+    '1 open feature is not drawn here: nothing says where it stands, and it has no slice that could. Map the status of its epic to a stage in tracker.statusMap (docs/jira-setup.md).',
+  );
+});
+
+test('a team’s board lists that team’s slices on a feature card and no other team’s title', async () => {
+  const board = await setup().upstream('?team=sales');
+  const sliced = board.features.find((card) => card.key === 'F-SLC');
+  expect(sliced?.slices.map((s) => s.key)).toEqual(['S-7']);
+  expect(JSON.stringify(board)).not.toContain('Slice S-1');
+  // A feature nobody has sliced is on every team's board; one with slices only of another team is not.
+  expect(board.features.map((card) => card.key)).toEqual(['F-ASK', 'F-SLC']);
+});
+
+test('the features in Selected are counted against the limit: the book’s two until one is set, and it says which', async () => {
+  const many = seed();
+  many.features.push(
+    { key: 'F-SEL2', title: 'Selected two', url: null, stage: 'being-sliced' },
+    { key: 'F-SEL3', title: 'Selected three', url: null, stage: 'being-sliced' },
+  );
+  const suggested = await setup({ seed: many }).upstream();
+  expect(suggested.selected).toEqual({ count: 3, limit: 2, suggested: true, state: 'over' });
+  const set = await setup({ seed: many, board: { selectedLimit: 3 } }).upstream();
+  expect(set.selected).toEqual({ count: 3, limit: 3, suggested: false, state: 'at' });
+});
+
+test('claimed is counted team by team against board.claimedLimit, and the total is their sum', async () => {
+  const claimed = seed();
+  claimed.slices.push(
+    slice('S-8', 'in-review', { owningTeam: 'sales' }),
+    slice('S-9', 'in-build', { owningTeam: 'sales' }),
+  );
+  const board = await setup({ seed: claimed, board: { claimedLimit: { claims: 1, sales: 2 } } }).upstream();
+  expect(board.claimed?.teams).toEqual([
+    { team: 'claims', count: 1, limit: 1, state: 'at' },
+    { team: 'sales', count: 2, limit: 2, state: 'at' },
+  ]);
+  expect(board.claimed?.total).toMatchObject({ count: 3, limit: 3, state: 'at', source: 'teams' });
+  expect(board.inDelivery).toEqual({ count: 3, limit: 3, state: 'at' });
+  expect(board.cards.find((card) => card.key === 'S-8')?.team).toBe('sales');
+});
+
+test('board.upstreamLimit alone is still read, as the board’s total', async () => {
+  const board = await setup({ board: { upstreamLimit: 1 } }).upstream();
+  expect(board.inDelivery).toEqual({ count: 1, limit: 1, state: 'at' });
+  expect(board.claimed?.total.source).toBe('upstreamLimit');
+});
+
+test('the features are read once, however many there are', async () => {
+  const { upstream, calls } = setup();
+  await upstream();
+  expect(calls.filter((name) => name === 'listFeatures')).toHaveLength(1);
+});
+
+test('a tracker that lists no features says so, and one that fails on them leaves the board standing and says why', async () => {
+  const none = await setup({
+    tracker: (real) =>
+      new Proxy(real, {
+        get: (target, name) => (name === 'listFeatures' ? undefined : bound(target, name)),
+      }),
+  }).upstream();
+  expect(none.featuresRead).toBe('not-listed');
+  // The slices of a feature that cannot be listed are still there, as cards of their own.
+  expect(none.cards.map((card) => card.key)).toContain('S-1');
+  const failing = await setup({
+    tracker: (real) =>
+      new Proxy(real, {
+        get: (target, name) =>
+          name === 'listFeatures'
+            ? async () => {
+                throw new Error('the tracker is down');
+              }
+            : bound(target, name),
+      }),
+  }).upstream();
+  expect(failing.featuresRead).toBe('unavailable');
+  expect(failing.cards.map((card) => card.key)).toContain('S-1');
+  expect(failing.problems.some((problem) => /features could not be read/.test(problem.message))).toBe(true);
+});

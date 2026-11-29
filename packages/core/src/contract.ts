@@ -8,6 +8,7 @@ import { ShapedAheadSchema } from './shape.js';
 import { FeatureSchema, LinkUrlSchema, SliceSchema, TaskSchema } from './slice.js';
 import { SliceNamesSchema } from './slice-names.js';
 import { StageSchema } from './stage.js';
+import { MAX_FEATURE_CARD_SLICES, MAX_FEATURE_CARDS } from './upstream-features.js';
 import { UserSchema } from './user.js';
 
 /** The HTTP contract between the server and its clients. */
@@ -100,6 +101,7 @@ export const TrackerProblemSchema = z.object({
     'too_many_defects',
     'defects_unavailable',
     'too_many_features',
+    'features_unplaced',
     'notes_not_read',
   ]),
   message: z.string().min(1),
@@ -586,6 +588,11 @@ export const UpstreamCardSchema = BoardCardSchema.omit({ tasks: true, tasksMore:
   rank: RankSchema.nullable(),
   /** True for a slice whose title does not follow the name form. Left out otherwise: a card says nothing of it. */
   nameOff: z.literal(true).optional(),
+  /**
+   * The team the slice is owned by, which puts it in that team's row of Claimed, Released and
+   * Closed. Null for a slice no team owns; left out where the answer does not say.
+   */
+  team: z.string().min(1).nullable().optional(),
 });
 export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 
@@ -595,6 +602,59 @@ export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
  */
 export const MAX_UPSTREAM_CARDS = 5100;
 
+/** What a team has claimed against its limit: one or two slices a team, where a limit is set. */
+export const ClaimedTeamSchema = z.object({
+  /** The team's name; null for the slices no team owns. */
+  team: z.string().min(1).nullable(),
+  /** Slices claimed: in build until out, counted before any cut. */
+  count: z.number().int().min(0),
+  /** The team's limit, one or two. Null where none is set for it. */
+  limit: z.union([z.literal(1), z.literal(2)]).nullable(),
+  /** Null where there is no limit to be under or over. */
+  state: z.enum(['under', 'at', 'over']).nullable(),
+});
+export type ClaimedTeam = z.infer<typeof ClaimedTeamSchema>;
+
+/**
+ * Claimed, team by team, and the board's total. The board's limit is the sum of the teams'
+ * limits (`teams`); where only the single `board.upstreamLimit` is set it is that number
+ * (`upstreamLimit`), and no team has a limit of its own.
+ */
+export const ClaimedSchema = z.object({
+  /** One row for each team that has claimed work or has a limit, by name, the slices no team owns last. */
+  teams: z.array(ClaimedTeamSchema).max(1000),
+  total: z.object({
+    count: z.number().int().min(0),
+    /** Null where there is none, and where a team with claimed work has no limit so that no sum is the board's. */
+    limit: z.number().int().min(1).nullable(),
+    state: z.enum(['under', 'at', 'over']).nullable(),
+    /** Where the limit came from. */
+    source: z.enum(['teams', 'upstreamLimit', 'none']),
+    /** How many teams with claimed work have no limit of their own, where limits are per team. Nought where there is one limit for the board, or none. */
+    teamsWithoutLimit: z.number().int().min(0),
+  }),
+});
+export type Claimed = z.infer<typeof ClaimedSchema>;
+
+/** A feature as a card in Proposed, Selected or Sliced: drawn with a dashed edge, never as a slice. */
+export const UpstreamFeatureCardSchema = z.object({
+  key: z.string().min(1),
+  /** As the tracker gave it: untrusted text. */
+  title: z.string(),
+  url: LinkUrlSchema.nullable(),
+  /** The column it is in. */
+  stage: z.enum(['proposed', 'being-sliced', 'sliced']),
+  /** `feature`: the feature's own stage put it here. `slices`: the tracker could not say, so its slices did. */
+  basis: z.enum(['feature', 'slices']),
+  /** Its slices not yet committed, in order, as many as a card lists: each with the controls a slice has. */
+  slices: z.array(UpstreamCardSchema).max(MAX_FEATURE_CARD_SLICES),
+  /** How many such slices it has in all. */
+  sliceCount: z.number().int().min(0),
+  /** How many more than are listed. */
+  slicesMore: z.number().int().min(0),
+});
+export type UpstreamFeatureCard = z.infer<typeof UpstreamFeatureCardSchema>;
+
 export const UpstreamResponseSchema = z.object({
   asOf: z.iso.datetime(),
   staleAfterDays: z.number().int().min(1),
@@ -602,19 +662,48 @@ export const UpstreamResponseSchema = z.object({
   releasedWithinDays: z.number().int().min(1).max(90),
   /**
    * By stage, left to right, then by key: not an order of priority. Each card carries its rank,
-   * and whoever draws the board puts the cards in that order with `compareRank`.
+   * and whoever draws the board puts the cards in that order with `compareRank`. A slice not yet
+   * committed that is listed on a feature's card is not here: it is there.
    */
   cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
   /**
-   * The slices in delivery (in build to in release testing) for the team asked for, counted before
-   * any cut and whatever the page filters, against `board.upstreamLimit`. The limit is null when
-   * none is set, and the state is then always 'under'.
+   * The features that have no slice committed (Proposed and Selected) and those with slices in
+   * Sliced, in column order. Read apart from the slices, in a bounded reading.
+   */
+  features: z.array(UpstreamFeatureCardSchema).max(MAX_FEATURE_CARDS).default([]),
+  /**
+   * Whether the features could be read at all. `not-listed`: this tracker lists none, so a
+   * feature nobody has sliced is not shown. `unavailable`: the reading failed, and `problems` says why.
+   */
+  featuresRead: z.enum(['read', 'not-listed', 'unavailable']).default('read'),
+  /** The features read and not drawn for a reason that is not that they are past discovery: counted, never dropped silently. */
+  featuresNotShown: z
+    .object({ cut: z.number().int().min(0), unplaced: z.number().int().min(0) })
+    .default({ cut: 0, unplaced: 0 }),
+  /**
+   * The features in Selected against the limit on Selected, counted before any cut. `suggested`:
+   * nobody set `board.selectedLimit`, so the book's number is in use. Over it, slicing runs ahead of delivery.
+   */
+  selected: z
+    .object({
+      count: z.number().int().min(0),
+      limit: z.number().int().min(1),
+      suggested: z.boolean(),
+      state: z.enum(['under', 'at', 'over']),
+    })
+    .optional(),
+  /**
+   * The slices claimed (in build until it is out) for the team asked for, counted before any cut
+   * and whatever the page filters, as the board's total against its limit: the sum of the teams'
+   * limits, or `board.upstreamLimit` where only that is set. The limit is null when none is set,
+   * and the state is then always 'under'. `claimed` has it team by team.
    */
   inDelivery: z.object({
     count: z.number().int().min(0),
     limit: z.number().int().min(1).nullable(),
     state: z.enum(['under', 'at', 'over']),
   }),
+  claimed: ClaimedSchema.optional(),
   /**
    * Present only when a team has more slices shaped and not started than `board.shapedLimit`, and
    * only where saying so reads nothing more: with the Specify module off. With it on, a page asks

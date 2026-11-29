@@ -70,7 +70,7 @@ const settings = (
       key: 'tracker.stageLabels',
       label: 'Labels that say a stage',
       description: 'A Jira label for each upstream stage the workflow has no status for.',
-      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] },
       value: { committed: 'rf-committed' },
       fileValue: { committed: 'rf-committed' },
       ...each['tracker.stageLabels'],

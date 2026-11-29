@@ -21,7 +21,7 @@ import {
 const statusMap = Object.fromEntries(
   Object.entries(STAGE_TO_STATUS)
     // A workflow with no status for the upstream stages or for closed: those are said by labels.
-    .filter(([stage]) => !['proposed', 'being-sliced', 'committed', 'closed'].includes(stage))
+    .filter(([stage]) => !['proposed', 'being-sliced', 'sliced', 'committed', 'closed'].includes(stage))
     .map(([stage, status]) => [status, stage]),
 );
 
