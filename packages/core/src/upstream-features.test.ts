@@ -77,6 +77,12 @@ describe('placing the feature cards', () => {
     expect(selected).toBe(3);
   });
 
+  test('a feature whose own stage is past discovery and that has no slice is counted as not placed, never dropped silently', () => {
+    const { cards, unplaced } = place([feature('F-1', 'in-build'), feature('F-2', 'closed')], []);
+    expect(cards).toEqual([]);
+    expect(unplaced).toBe(2);
+  });
+
   test('a feature with a slice in Sliced is in Sliced, whatever its own stage says; the slices not committed are listed on it, in order', () => {
     const { cards, onCards } = place(
       [feature('F-1', 'being-sliced')],
@@ -129,9 +135,9 @@ describe('placing the feature cards', () => {
     expect(unplaced).toBe(2);
   });
 
-  test('a feature past discovery, or whose slices are all out, is not a card and is not counted as unplaced', () => {
+  test('a feature whose slices are all out is not a card and is not counted as unplaced (one past discovery with no slice at all is: see below)', () => {
     const { cards, unplaced } = place(
-      [feature('F-1', 'in-build'), feature('F-2', 'proposed'), feature('F-3')],
+      [feature('F-2', 'proposed'), feature('F-3')],
       [slice('S-2', 'released', 'F-2'), slice('S-3', 'released', 'F-3')],
     );
     expect(cards).toEqual([]);

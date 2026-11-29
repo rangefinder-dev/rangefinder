@@ -132,7 +132,7 @@ export async function buildUpstream(
   if (placed.unplaced > 0) {
     problems.push({
       code: 'features_unplaced',
-      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, and it has' : 'they stand, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
+      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is past Sliced, and it has' : 'they stand, or they are past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
     });
   }
 

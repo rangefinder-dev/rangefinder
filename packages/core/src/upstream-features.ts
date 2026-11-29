@@ -134,8 +134,8 @@ export function placeFeatureCards<S extends PlacedSlice>(
       basis = column === own ? 'feature' : 'slices';
     } else {
       column = fromSlices;
-      // A feature past discovery by its own stage, with nothing to say otherwise, is not for this board.
-      if (column === null && feature.stage === undefined && mine.length === 0) unplaced += 1;
+      // Nor is one with no stage the board can read. Either way it is counted and said, never dropped.
+      if (column === null && mine.length === 0) unplaced += 1;
     }
     if (column === null) continue;
     placed.push({

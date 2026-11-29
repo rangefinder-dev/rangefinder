@@ -123,7 +123,7 @@ test('a feature the board cannot place is counted and said, and a feature past d
   expect(board.features.map((card) => card.key)).not.toContain('F-NONE');
   expect(board.problems.map((problem) => problem.code)).toContain('features_unplaced');
   expect(board.problems.find((problem) => problem.code === 'features_unplaced')?.message).toBe(
-    '1 open feature is not drawn here: nothing says where it stands, and it has no slice that could. Map the status of its epic to a stage in tracker.statusMap (docs/jira-setup.md).',
+    '1 open feature is not drawn here: nothing says where it stands, or it is past Sliced, and it has no slice that could. Map the status of its epic to a stage in tracker.statusMap (docs/jira-setup.md).',
   );
 });
 
