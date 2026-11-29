@@ -20,14 +20,16 @@ const config = (overrides: Record<string, unknown> = {}) =>
     writes: { enabled: true },
     ...overrides,
   });
+/** The day the sample's own dates are read on: fixed, never the real clock. */
+const NOW = Date.parse('2026-11-23T09:00:00.000Z');
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
 
 function make(overrides: Record<string, unknown> = {}) {
   // The sample's own spike and enabling work are left out: each test says which ticket is which.
   const seed = singleProjectSeed(sampleData());
   seed.slices = seed.slices.filter((slice) => slice.kind === undefined);
-  const jira = fakeJira(seed, {});
-  const tracker = new JiraTracker(config(overrides), credentials, { fetch: jira.fetch });
+  const jira = fakeJira(seed, { now: () => NOW });
+  const tracker = new JiraTracker(config(overrides), credentials, { fetch: jira.fetch, now: () => NOW });
   const writer = new JiraTrackerWriter(config(overrides), credentials, { fetch: jira.fetch });
   const label = (key: string, name: string) => {
     const issue = jira.issue(key);
@@ -133,7 +135,7 @@ describe('recognised by an issue type', () => {
     });
     retype('CLAIM-2', 'Spike');
     label('CLAIM-3', 'enabling');
-    const history = await tracker.stageHistory({}, { since: new Date(Date.now() - 14 * 24 * 3600_000) });
+    const history = await tracker.stageHistory({}, { since: new Date(NOW - 14 * 24 * 3600_000) });
     const kindOf = Object.fromEntries(history.items.map((item) => [item.key, item.kind]));
     expect([kindOf['CLAIM-2'], kindOf['CLAIM-3'], kindOf['CLAIM-1']]).toEqual(['spike', 'enabling', 'slice']);
   });

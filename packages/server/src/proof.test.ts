@@ -9,6 +9,9 @@ import { readGateLog } from './gate-log.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const quiet = { logError: () => undefined };
+/** The day the sample is dated from and the app reads on: a fixed Monday, never the real clock. */
+const FIXED_NOW = Date.parse('2026-11-23T09:00:00.000Z');
+const fixedClock = { now: () => new Date(FIXED_NOW) };
 const JSON_TYPE = { 'content-type': 'application/json' };
 
 function setup(options: { release?: Record<string, unknown>; writes?: boolean; module?: boolean } = {}) {
@@ -18,7 +21,7 @@ function setup(options: { release?: Record<string, unknown>; writes?: boolean; m
     modules: { ...base.modules, ...(options.module === false ? {} : { release: true }) },
     ...(options.module === false ? {} : { release: options.release ?? { flagLevel: 'gradual' } }),
   });
-  const deps: Deps = compose(config, {});
+  const deps: Deps = compose(config, {}, { clock: fixedClock });
   if (options.writes === false) {
     deps.trackerWriter = null;
     deps.flags = compose({ ...config, tracker: { kind: 'none' } }, {}).flags ?? null;
@@ -52,7 +55,7 @@ test('with the module off none of it is there, and what the app is told of the m
 });
 
 const ENVS = ['test', 'pre-production', 'production'];
-const NOW = () => new Date();
+const NOW = () => new Date(FIXED_NOW);
 const kept = async (deps: Deps, key: string) => (await readEvidence(deps.tracker, key, ENVS, NOW())).evidence;
 const states = (page: Awaited<ReturnType<ReturnType<typeof setup>['proof']>>) =>
   page.grid.map((row) => row.cells.map((cell) => cell.state));
@@ -74,7 +77,8 @@ const autoRun = (deps: Deps, key: string, over: Record<string, unknown>) => {
             kind: 'automated',
             environment: 'production',
             flag: 'on',
-            at: new Date().toISOString(),
+            // A minute before the app's clock: a person's answer is later than the run it answers.
+            at: new Date(FIXED_NOW - 60_000).toISOString(),
             commit: 'abcdef1',
             ...over,
           } as never,
@@ -223,7 +227,7 @@ test("a person's result never takes the place of a run's: both are kept, and whe
   expect(cell?.results.map((r) => r.kind).sort()).toEqual(['automated', 'person']);
   expect((await readGateLog(deps, 'CLAIM-2'))[0]?.what).toMatch(/a run and a person now disagree/);
   // The run passes again, by itself: proved.
-  await autoRun(deps, 'CLAIM-2', { at: new Date(Date.now() + 1000).toISOString() });
+  await autoRun(deps, 'CLAIM-2', { at: new Date(FIXED_NOW + 1000).toISOString() });
   expect((await proof('CLAIM-2')).grid[0]?.cells[2]?.state).toBe('passed');
 });
 
@@ -258,7 +262,7 @@ test('an override is a person saying so, with a reason, of a run that is failing
     /^Override by hand: CLAIM-2-E1 passed in production .* although the run is failing, because: The fixture is stale/,
   );
   // The run fails again after the override: the override no longer stands.
-  await autoRun(deps, 'CLAIM-2', { result: 'failed', at: new Date(Date.now() + 1000).toISOString() });
+  await autoRun(deps, 'CLAIM-2', { result: 'failed', at: new Date(FIXED_NOW + 1000).toISOString() });
   expect((await kept(deps, 'CLAIM-2'))?.entries).toHaveLength(2);
   const again = SliceProofResponseSchema.parse(
     await (
@@ -659,7 +663,7 @@ function setupWithMap(systems: unknown) {
     release: { flagLevel: 'gradual' },
     ...(systems ? { systems } : {}),
   });
-  const app = createApp(compose(config, {}), { ...quiet, releasePack: { keptMs: 0 } });
+  const app = createApp(compose(config, {}, { clock: fixedClock }), { ...quiet, releasePack: { keptMs: 0 } });
   const proof = async (key = 'CLAIM-1') =>
     SliceProofResponseSchema.parse(await (await app.request(`/api/slices/${key}/proof`)).json());
   const release = async () =>
@@ -716,7 +720,7 @@ test('a release’s pack says when its documents were drawn and what from; that 
     release: { flagLevel: 'gradual' },
   });
   let now = Date.parse('2026-11-23T09:00:00.000Z');
-  const deps = compose(config, {});
+  const deps = compose(config, {}, { clock: fixedClock });
   deps.clock = { now: () => new Date(now) };
   const app = createApp(deps, { ...quiet, releasePack: { keptMs: 0 } });
   const read = async () =>
