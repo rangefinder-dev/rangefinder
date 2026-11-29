@@ -2,7 +2,6 @@ import {
   asLine,
   claimedWords,
   compareRank,
-  type Feature,
   isReleased,
   MAX_POSITION_WHYS_READ,
   MAX_SHAPES_READ,

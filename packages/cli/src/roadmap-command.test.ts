@@ -106,6 +106,15 @@ test('only a slice with a place in the order is numbered, and a slice with no da
       },
       next: { slices: [slice('B-1', false)] },
       later: {
+        slices: [
+          {
+            key: 'S-1',
+            title: 'Cancel within the cooling-off period',
+            url: null,
+            feature: null,
+            ranked: true,
+          },
+        ],
         features: [
           {
             key: 'F-1',
@@ -138,6 +147,10 @@ test('only a slice with a place in the order is numbered, and a slice with no da
     '  Renew a policy (1 slice still to do (others already released)). First slice: Renew one',
   );
   expect(out.join('\n')).not.toMatch(/\d\. Title of (A-3|B-1)/);
+  // The sliced slices of Later come before its features, numbered, with no date.
+  const sliced = out.indexOf('  1. Cancel within the cooling-off period');
+  expect(sliced).toBeGreaterThan(-1);
+  expect(sliced).toBeLessThan(out.findIndex((one) => one.startsWith('  Renew a policy')));
 });
 
 test('roadmap prints why a slice is where it is under the slice, with no ticket key and nobody named', async () => {
@@ -179,7 +192,7 @@ test('roadmap prints a needed-by point under its slice, and says when the slice 
         datesNote: null,
       },
       next: { slices: [] },
-      later: { features: [], notes: [] },
+      later: { slices: [], features: [], notes: [] },
       neededByNote: null,
       problems: [],
     }),

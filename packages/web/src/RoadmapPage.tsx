@@ -111,24 +111,30 @@ function SliceLists({
   slices,
   drawnAt,
   keys,
+  label,
 }: {
   slices: readonly RoadmapSlice[];
   drawnAt: string;
   keys: boolean;
+  /** What the lists are called to someone who cannot see them: given where a band has more than one list. */
+  label?: string;
 }) {
   const placed = slices.filter((slice) => slice.ranked);
   const unplaced = slices.filter((slice) => !slice.ranked);
   return (
     <>
       {placed.length > 0 && (
-        <ol className="roadmap-list">
+        <ol className="roadmap-list" {...(label === undefined ? {} : { 'aria-label': label })}>
           {placed.map((slice) => (
             <SliceItem key={slice.key} slice={slice} drawnAt={drawnAt} keys={keys} />
           ))}
         </ol>
       )}
       {unplaced.length > 0 && (
-        <ul className="roadmap-list roadmap-list-unplaced">
+        <ul
+          className="roadmap-list roadmap-list-unplaced"
+          {...(label === undefined ? {} : { 'aria-label': `${label}: no place in the order` })}
+        >
           {unplaced.map((slice) => (
             <SliceItem key={slice.key} slice={slice} drawnAt={drawnAt} keys={keys} />
           ))}
@@ -192,8 +198,20 @@ function Drawn({ roadmap }: { roadmap: RoadmapResponse }) {
       <Band name="next" roadmap={roadmap} empty={roadmap.next.slices.length === 0}>
         <SliceLists slices={roadmap.next.slices} drawnAt={roadmap.drawnAt} keys={keys} />
       </Band>
-      <Band name="later" roadmap={roadmap} empty={roadmap.later.features.length === 0}>
-        <ul className="roadmap-list">
+      <Band
+        name="later"
+        roadmap={roadmap}
+        empty={roadmap.later.slices.length === 0 && roadmap.later.features.length === 0}
+      >
+        {roadmap.later.slices.length > 0 && (
+          <SliceLists
+            slices={roadmap.later.slices}
+            drawnAt={roadmap.drawnAt}
+            keys={keys}
+            label="Cut into slices, not yet agreed"
+          />
+        )}
+        <ul className="roadmap-list" aria-label="Features asked for">
           {roadmap.later.features.map((feature) => (
             <FeatureItem key={feature.key} feature={feature} keys={keys} />
           ))}
@@ -228,8 +246,8 @@ function Roadmap() {
     <section className="roadmap">
       <h1>Roadmap</h1>
       <p className="muted">
-        What is being built, what is next and what has been asked for. Nothing is kept: it is drawn from the
-        tracker each time this page is opened.
+        What is being built, what is next, and what has been cut into slices or asked for. Nothing is kept: it
+        is drawn from the tracker each time this page is opened.
       </p>
       {state.status === 'loading' && <Loading>Drawing the roadmap</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}

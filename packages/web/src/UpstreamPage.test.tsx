@@ -48,7 +48,7 @@ const keysOf = (list: HTMLElement) =>
     .map((a) => a.getAttribute('href')?.replace('/slices/', ''));
 
 /** Every slice on the board given a rank, in key order. */
-const rankedAll = (board: ReturnType<typeof wholeBoard>) => ({
+const rankedAll = (board: ReturnType<typeof wholeBoard>): ReturnType<typeof wholeBoard> => ({
   ...board,
   cards: board.cards.map((c, i) => ({ ...c, rank: c.rank ?? `0|z${String(i).padStart(2, '0')}:` })),
 });

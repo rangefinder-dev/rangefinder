@@ -138,7 +138,7 @@ describe('listing the features, for the roadmap', () => {
     ];
     const withLabels = make({ extraIssues: epics }, { stageLabels: { sliced: 'rf-sliced' } }, empty());
     expect((await withLabels.list()).features[0]?.feature.stage).toBe('sliced');
-    expect((withLabels.jira.calls[0]?.body as { fields: string[] }).fields).toEqual([
+    expect((withLabels.jira.calls.at(0)?.body as { fields: string[] } | undefined)?.fields).toEqual([
       'summary',
       'issuetype',
       'status',
@@ -146,7 +146,7 @@ describe('listing the features, for the roadmap', () => {
     ]);
     const without = make({ extraIssues: epics }, {}, empty());
     expect((await without.list()).features[0]?.feature.stage).toBe('backlog');
-    expect((without.jira.calls[0]?.body as { fields: string[] }).fields).toEqual([
+    expect((without.jira.calls.at(0)?.body as { fields: string[] } | undefined)?.fields).toEqual([
       'summary',
       'issuetype',
       'status',

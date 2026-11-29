@@ -61,7 +61,8 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
   slices(roadmap.now.slices);
   band('next', roadmap.next.slices.length === 0);
   slices(roadmap.next.slices);
-  band('later', roadmap.later.features.length === 0);
+  band('later', roadmap.later.slices.length === 0 && roadmap.later.features.length === 0);
+  slices(roadmap.later.slices);
   for (const feature of roadmap.later.features) {
     out.push(
       `  ${line(feature.title)} (${roadmapFeatureSized(feature)}). ${

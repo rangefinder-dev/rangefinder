@@ -53,6 +53,15 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
     ],
   },
   later: {
+    slices: [
+      {
+        key: 'END-3',
+        title: 'Cancel within the cooling-off period',
+        url: null,
+        feature: { key: 'END', title: 'Cancel a policy' },
+        ranked: true,
+      },
+    ],
     features: [
       {
         key: 'END',
@@ -140,7 +149,11 @@ describe('the Roadmap page', () => {
     ]);
     expect(within(band('Now')).getByText(/^Being built now, most important first\./)).toBeVisible();
     expect(within(band('Next')).getByText(/^Agreed, and next in line when there is room/)).toBeVisible();
-    expect(within(band('Later')).getByText(/^Asked for\. Nothing has been promised/)).toBeVisible();
+    expect(
+      within(band('Later')).getByText(
+        /^Cut into slices but not yet agreed, and features chosen or asked for\. Nothing has been promised/,
+      ),
+    ).toBeVisible();
     expect(screen.getByText(/Drawn on 26 Nov 2026 UTC\. All teams\./)).toBeVisible();
     expect(screen.getByText(/Nothing is kept: it is drawn from the tracker each time/)).toBeVisible();
     expect(screen.getByText(ROADMAP_NEEDED_BY_NOTE)).toBeVisible();
@@ -198,11 +211,31 @@ describe('the Roadmap page', () => {
     expect(await screen.findByRole('checkbox', { name: 'Show ticket keys' })).toBeChecked();
   });
 
+  it('lists the sliced slices of Later first, numbered, each with its feature and no date, and says so when Later holds only features', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { level: 2, name: 'Later' });
+    const sliced = within(band('Later')).getByRole('list', { name: 'Cut into slices, not yet agreed' });
+    expect(sliced.tagName).toBe('OL');
+    expect(within(sliced).getAllByRole('listitem')).toHaveLength(1);
+    expect(sliced).toHaveTextContent('Cancel within the cooling-off period');
+    expect(sliced).toHaveTextContent('Cancel a policy');
+    expect(sliced).not.toHaveTextContent(/likely by|Needed by/);
+    // The sliced slices come before the features, in the page as in the copies.
+    const lists = within(band('Later')).getAllByRole('list');
+    expect(lists.map((list) => list.getAttribute('aria-label'))).toEqual([
+      'Cut into slices, not yet agreed',
+      'Features asked for',
+    ]);
+  });
+
   it('sizes a feature in Later only by its slices so far, and points out a feature with no first slice', async () => {
     serve();
     show();
     await screen.findByRole('heading', { level: 2, name: 'Later' });
-    const later = within(band('Later')).getAllByRole('listitem');
+    const later = within(
+      within(band('Later')).getByRole('list', { name: 'Features asked for' }),
+    ).getAllByRole('listitem');
     expect(later[0]).toHaveTextContent('Cancel a policy');
     expect(later[0]).toHaveTextContent('2 slices so far');
     expect(later[0]).toHaveTextContent('First slice: Cancel online, with the refund shown first');
@@ -262,7 +295,9 @@ describe('the Roadmap page', () => {
     );
     show();
     await screen.findByRole('heading', { level: 2, name: 'Later' });
-    const later = within(band('Later')).getAllByRole('listitem');
+    const later = within(
+      within(band('Later')).getByRole('list', { name: 'Features asked for' }),
+    ).getAllByRole('listitem');
     expect(later[0]).toHaveTextContent('2 slices so far; roughly 3 slices');
     expect(later[1]).toHaveTextContent(
       'roughly 4 to 7 slices, 6 to 14 weeks at the claims team’s recent rate if it did nothing else (50% for 4 slices, 85% for 7)',
@@ -316,14 +351,14 @@ describe('the Roadmap page', () => {
         order: { by: 'key', note: 'The tracker gave no order of priority.' },
         now: { slices: [], datesNote: null },
         next: { slices: [] },
-        later: { features: [], notes: [] },
+        later: { slices: [], features: [], notes: [] },
         problems: [{ code: 'rank_unavailable', message: 'The tracker is reordering its ranks.' }],
       }),
     );
     show();
     expect(await screen.findByText('Nothing is being built now.')).toBeVisible();
     expect(screen.getByText('Nothing is agreed and waiting.')).toBeVisible();
-    expect(screen.getByText('Nothing else has been asked for.')).toBeVisible();
+    expect(screen.getByText('Nothing else has been cut into slices or asked for.')).toBeVisible();
     expect(screen.getByText('The tracker gave no order of priority.')).toBeVisible();
     expect(screen.getByText('The tracker is reordering its ranks.')).toBeVisible();
   });
@@ -490,6 +525,7 @@ describe('order and dates, said truthfully', () => {
         order: { by: 'key', note: 'The tracker gave no order of priority.' },
         now: { slices: [item('A-1', false), item('A-2', false)], datesNote: null },
         next: { slices: [item('B-1', false)] },
+        later: { slices: [], features: [], notes: [] },
       }),
     );
     show();
@@ -520,6 +556,7 @@ describe('order and dates, said truthfully', () => {
           datesNote: null,
         },
         later: {
+          slices: [],
           features: [
             {
               ...(base.later.features[0] as RoadmapResponse['later']['features'][number]),

@@ -105,11 +105,12 @@ export async function buildRoadmap(
   };
   const delivering = cut(bands.now, 'slices being built');
   const waiting = cut(bands.next, 'slices that are next');
+  const notCommitted = cut(bands.sliced, 'slices that are sliced and not committed');
   const later = cut(bands.later, 'features asked for');
 
   if (bands.proposedElsewhere > 0) {
     laterNotes.unshift(
-      `${count(bands.proposedElsewhere, 'more slice has', 'more slices have')} been asked for under features that are already under way, or under no feature. Nothing has been promised about them.`,
+      `${count(bands.proposedElsewhere, 'more slice has', 'more slices have')} been asked for or chosen under features that are already under way, or under no feature. Nothing has been promised about them.`,
     );
   }
   if (team !== null && later.some((feature) => feature.slices === 0)) {
@@ -309,7 +310,7 @@ export async function buildRoadmap(
     order: bands.order,
     now: dated,
     next: { slices: next },
-    later: { features: sized, notes: laterNotes.slice(0, 10) },
+    later: { slices: notCommitted, features: sized, notes: laterNotes.slice(0, 10) },
     neededByNote: shown.some((slice) => slice.neededBy !== undefined) ? null : ROADMAP_NEEDED_BY_NOTE,
     problems: uniqueProblems(problems).slice(0, MAX_PROBLEMS),
   };
