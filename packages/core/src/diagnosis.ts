@@ -140,7 +140,8 @@ const NOTHING: ParsedAnswer = {
 /** The first balanced JSON object in a text: where it ends, or that the text stopped inside it. */
 function firstObject(text: string): { json: string } | { cutOff: true } | null {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fenced?.[1] !== undefined && fenced[1].includes('{') ? fenced[1] : text;
+  const inner = fenced?.[1];
+  const body = inner?.includes('{') ? inner : text;
   const start = body.indexOf('{');
   if (start < 0) return null;
   let depth = 0;

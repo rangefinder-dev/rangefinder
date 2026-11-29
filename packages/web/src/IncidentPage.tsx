@@ -9,6 +9,7 @@ import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { utcTime } from './BoardTopRow';
 import { forgetAfterWrite, remembered } from './cache';
+import { FirstDiagnosis } from './FirstDiagnosis';
 import { IncidentMove } from './IncidentMove';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
@@ -173,6 +174,7 @@ function View({
           <Record incidentKey={incident.key} onDone={onDone} />
         )}
       </section>
+      <FirstDiagnosis incident={incident.key} />
       <p className="muted">Read {utcTime(page.asOf)}.</p>
     </>
   );
