@@ -4,7 +4,7 @@ import { compareRank } from './rank.js';
 import { mdText } from './report.js';
 import { type Feature, LinkUrlSchema } from './slice.js';
 import { roughSizedWords } from './slicing.js';
-import { isInDelivery, isReleased, type Stage, stageIndex } from './stage.js';
+import { isClaimed, isReleased, type Stage, stageIndex } from './stage.js';
 
 /**
  * The roadmap (the book's chapter 5): "not a separate document. It is the ordered list and the
@@ -111,6 +111,9 @@ export const RoadmapResponseSchema = z.strictObject({
   }),
   next: z.strictObject({ slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS) }),
   later: z.strictObject({
+    /** Slices that are sliced and not yet committed: named, in order, none promised. No dates, no needed-by points. */
+    slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS),
+    /** Features selected or proposed: asked for, with nothing promised. */
     features: z.array(RoadmapFeatureSchema).max(MAX_ROADMAP_ITEMS),
     notes: z.array(z.string().max(400)).max(10),
   }),
@@ -173,7 +176,7 @@ export const ROADMAP_HEADINGS: Record<RoadmapBandName, string> = { now: 'Now', n
 export const ROADMAP_EMPTY = {
   now: 'Nothing is being built now.',
   next: 'Nothing is agreed and waiting.',
-  later: 'Nothing else has been asked for.',
+  later: 'Nothing else has been cut into slices or asked for.',
 } as const;
 
 type RoadmapDrawn = Pick<RoadmapResponse, 'now' | 'next' | 'later'>;
@@ -185,7 +188,9 @@ type RoadmapDrawn = Pick<RoadmapResponse, 'now' | 'next' | 'later'>;
  * line says that a slice lower down can be due sooner.
  */
 export function roadmapBandSays(roadmap: RoadmapDrawn, name: RoadmapBandName): string {
-  if (name === 'later') return 'Asked for. Nothing has been promised, and there are no dates.';
+  if (name === 'later') {
+    return 'Cut into slices but not yet agreed, and features chosen or asked for. Nothing has been promised, and there are no dates.';
+  }
   const slices = roadmap[name].slices;
   const ordered = slices.some((slice) => slice.ranked);
   const order =
@@ -204,7 +209,17 @@ export function roadmapBandSays(roadmap: RoadmapDrawn, name: RoadmapBandName): s
 
 /** What weakens a band, each in one line: its own slices with no place in the order, and why it has no dates. */
 export function roadmapBandNotes(roadmap: RoadmapDrawn, name: RoadmapBandName): string[] {
-  if (name === 'later') return [...roadmap.later.notes];
+  if (name === 'later') {
+    const unranked = roadmap.later.slices.filter((slice) => !slice.ranked).length;
+    return [
+      ...(unranked > 0 && unranked < roadmap.later.slices.length
+        ? [
+            `${unranked} of the slices here ${unranked === 1 ? 'has' : 'have'} no place in the order of importance and ${unranked === 1 ? 'comes' : 'come'} last, without a number.`,
+          ]
+        : []),
+      ...roadmap.later.notes,
+    ];
+  }
   const slices = roadmap[name].slices;
   const unranked = slices.filter((slice) => !slice.ranked).length;
   const notes: string[] = [];
@@ -307,6 +322,8 @@ export interface RoadmapBands {
   order: RoadmapResponse['order'];
   now: RoadmapSlice[];
   next: RoadmapSlice[];
+  /** Slices sliced and not committed, in rank order: the slices of Later. */
+  sliced: RoadmapSlice[];
   later: RoadmapFeature[];
   /** Proposed slices that are under no feature of Later: their feature is already under way, or they have none. */
   proposedElsewhere: number;
@@ -330,11 +347,12 @@ const fitted = (title: string): string => {
 const named = (feature: Feature | undefined): string => fitted(feature?.title || ROADMAP_UNREAD_FEATURE);
 
 /**
- * Where everything sits. Now: the slices in delivery. Next: those committed or being shaped. Each
- * in the tracker's rank across every feature, those with no rank last. Later: the features no team
- * has under way whose open slices are all still proposed, by their best-ranked slice, then those
- * with no slice at all. A slice shown is in one band, or counted under one feature of Later, or
- * counted in `proposedElsewhere`: never two of these.
+ * Where everything sits. Now: the slices claimed by a team. Next: those committed (Committed
+ * holds Ready too). Each in the tracker's rank across every feature, those with no rank last.
+ * Later: the slices that are sliced and not committed, in the same order, and the features no team
+ * has under way whose open slices are all still proposed or selected, by their best-ranked
+ * slice, then those with no slice at all. A slice shown is in one band, or counted under one
+ * feature of Later, or counted in `proposedElsewhere`: never two of these.
  */
 export function roadmapBands(input: RoadmapBandsInput): RoadmapBands {
   const open = input.slices.filter((slice) => !isReleased(slice.stage));
@@ -353,10 +371,15 @@ export function roadmapBands(input: RoadmapBandsInput): RoadmapBands {
         : { key: slice.featureKey, title: named(input.featureByKey.get(slice.featureKey)) },
     ranked: slice.rank !== null,
   });
-  const from = stageIndex('being-sliced');
+  // A slice is its own card from Sliced on; before that it is a request, and its feature stands for it.
+  const from = stageIndex('sliced');
+  const committedFrom = stageIndex('committed');
   const begun = (slice: RoadmapSliceInput): boolean => stageIndex(slice.stage) >= from;
-  const delivering = open.filter((slice) => isInDelivery(slice.stage)).sort(inOrder);
-  const waiting = open.filter((slice) => !isInDelivery(slice.stage) && begun(slice)).sort(inOrder);
+  const delivering = open.filter((slice) => isClaimed(slice.stage)).sort(inOrder);
+  const waiting = open
+    .filter((slice) => !isClaimed(slice.stage) && stageIndex(slice.stage) >= committedFrom)
+    .sort(inOrder);
+  const notCommitted = open.filter((slice) => slice.stage === 'sliced').sort(inOrder);
 
   // A feature any team is building or has agreed to is under way, whoever is looking.
   const underWay = new Set(everyOpen.filter(begun).flatMap((slice) => slice.featureKey ?? []));
@@ -413,6 +436,7 @@ export function roadmapBands(input: RoadmapBandsInput): RoadmapBands {
       : { by: 'key', note: open.length === 0 ? null : ROADMAP_NO_ORDER },
     now: delivering.map(shown),
     next: waiting.map(shown),
+    sliced: notCommitted.map(shown),
     later: [...later, ...bare],
     proposedElsewhere,
   };
@@ -488,7 +512,8 @@ export function roadmapMarkdown(roadmap: RoadmapResponse, options: RoadmapCopyOp
   slices(roadmap.now.slices);
   band('next', roadmap.next.slices.length === 0);
   slices(roadmap.next.slices);
-  band('later', roadmap.later.features.length === 0);
+  band('later', roadmap.later.slices.length === 0 && roadmap.later.features.length === 0);
+  slices(roadmap.later.slices);
   for (const feature of roadmap.later.features) {
     out.push(
       `- ${key(feature.key)}**${mdText(feature.title)}** (${roadmapFeatureSized(feature)}). ${
@@ -601,7 +626,8 @@ export function roadmapSvg(roadmap: RoadmapResponse, options: RoadmapCopyOptions
   slices(roadmap.now.slices);
   heading('next', roadmap.next.slices.length === 0);
   slices(roadmap.next.slices);
-  heading('later', roadmap.later.features.length === 0);
+  heading('later', roadmap.later.slices.length === 0 && roadmap.later.features.length === 0);
+  slices(roadmap.later.slices);
   for (const feature of roadmap.later.features) {
     say(`${key(feature.key)}${feature.title}`, { size: 15, weight: 600, after: 0 });
     say(roadmapFeatureWords(feature), { size: 13, fill: muted, indent: 22, after: 8 });

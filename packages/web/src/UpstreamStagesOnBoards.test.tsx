@@ -103,7 +103,7 @@ describe('the new stages in words', () => {
       ]),
     ).toEqual([
       ['Proposed', 'proposed'],
-      ['Being shaped', 'being shaped'],
+      ['Selected', 'selected'],
       ['Committed', 'committed'],
       ['Closed', 'closed'],
     ]);
@@ -151,7 +151,7 @@ describe('the Team board and the upstream stages', () => {
     await renderBoard({ cards: 'slices', showBacklog: true });
     const item = (key: string) => screen.getByRole('link', { name: key }).closest('li') as HTMLElement;
     expect(within(item('RENEW-4')).getByText('Proposed')).toBeVisible();
-    expect(within(item('RENEW-3')).getByText('Being shaped')).toBeVisible();
+    expect(within(item('RENEW-3')).getByText('Selected')).toBeVisible();
     expect(within(item('CLAIM-20')).getByText('Committed')).toBeVisible();
     expect(item('OPS-7').querySelector('.board-card-stage')).toBeNull();
     // A card in any other column never says a stage: the column does.
@@ -162,7 +162,7 @@ describe('the Team board and the upstream stages', () => {
     await renderBoard({ cards: 'tasks', showBacklog: true });
     const lane = (name: RegExp) => screen.getByRole('region', { name });
     expect(within(lane(/RENEW-4/)).getByText('Slice proposed')).toBeVisible();
-    expect(within(lane(/RENEW-3/)).getByText('Slice being shaped')).toBeVisible();
+    expect(within(lane(/RENEW-3/)).getByText('Slice selected')).toBeVisible();
     expect(within(lane(/CLAIM-20/)).getByText('Slice committed')).toBeVisible();
     expect(within(lane(/OPS-7/)).getByText('Slice in backlog')).toBeVisible();
     const tasks = within(lane(/CLAIM-20/)).getByRole('list', { name: 'Backlog: CLAIM-20' });

@@ -42,7 +42,7 @@ describe('the name form on the upstream board', () => {
         <UpstreamPage />
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    await screen.findByRole('heading', { level: 2, name: 'Discovery' });
   };
 
   it('says how many slices are not named in the form in one line, with a filter beside it, and puts no line on any card', async () => {

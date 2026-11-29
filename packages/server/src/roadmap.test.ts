@@ -76,7 +76,7 @@ test('the sample is drawn in three bands, in rank order across features, and say
   const { slices } = await deps.tracker.listSlices({});
   const stageOf = new Map(slices.map((slice) => [slice.key, slice.stage]));
   const rankOf = new Map(slices.map((slice) => [slice.key, slice.rank]));
-  // Now is what the Upstream board counts as in delivery; next is committed, ready or being shaped.
+  // Now is what the Upstream board counts as in delivery; next is committed (Ready is part of Committed).
   expect(drawn.now.slices.length).toBeGreaterThan(3);
   for (const one of drawn.now.slices) {
     expect([
@@ -89,7 +89,7 @@ test('the sample is drawn in three bands, in rank order across features, and say
     ]).toContain(stageOf.get(one.key));
   }
   for (const one of drawn.next.slices) {
-    expect(['being-sliced', 'committed', 'ready']).toContain(stageOf.get(one.key));
+    expect(['committed', 'ready']).toContain(stageOf.get(one.key));
   }
   expect(drawn.next.slices.length).toBeGreaterThan(1);
   for (const band of [drawn.now.slices, drawn.next.slices]) {
@@ -108,13 +108,15 @@ test('the sample is drawn in three bands, in rank order across features, and say
   const own = slices.filter((slice) => slice.kind === undefined);
   expect(slices.length - own.length).toBe(2);
   const open = own.length;
-  const shown = keysOf(drawn);
+  const shown = [...keysOf(drawn), ...drawn.later.slices.map((slice) => slice.key)];
   expect(new Set(shown).size).toBe(shown.length);
-  const proposed = own.filter((slice) => ['backlog', 'proposed'].includes(slice.stage)).length;
+  const proposed = own.filter((slice) =>
+    ['backlog', 'proposed', 'being-sliced'].includes(slice.stage),
+  ).length;
   expect(shown.length + proposed).toBe(open);
   expect(drawn.later.notes.join(' ')).toMatch(
     new RegExp(
-      `^${proposed - 2} more slices? (has|have) been asked for under features that are already under way, or under no feature\\.`,
+      `^${proposed - 2} more slices? (has|have) been asked for or chosen under features that are already under way, or under no feature\\.`,
     ),
   );
 });
@@ -309,7 +311,6 @@ test('it reads and writes nothing: the same readings the Upstream board makes, a
   expect(calls.splice(0).sort()).toEqual(
     [
       ...upstream,
-      'listFeatures',
       ...Array.from({ length: shown }, () => 'getNotes'),
       'listSlices',
       // And one note read from the ticket of each feature in Later, for its rough count.
@@ -397,7 +398,7 @@ test("a feature another team is building is not in this team's Later: its propos
   // The feature's size is the feature's, whichever team is looking.
   expect(sales.later.features[0]).toMatchObject({ slices: 2, firstSlice: { key: 'ASK-1' } });
   expect(sales.later.notes[0]).toBe(
-    '1 more slice has been asked for under features that are already under way, or under no feature. Nothing has been promised about them.',
+    '1 more slice has been asked for or chosen under features that are already under way, or under no feature. Nothing has been promised about them.',
   );
   const all = await roadmap('?team=*');
   expect(all.later.features.map((one) => one.title)).toEqual(['Ask for a refund']);
@@ -426,7 +427,6 @@ test('one team costs one more list of slices than every team: the features are j
   expect(calls.splice(0).sort()).toEqual(
     [
       ...upstream,
-      'listFeatures',
       'listSlices',
       ...Array.from({ length: keysOf(drawn).length }, () => 'getNotes'),
       'listSlices',
@@ -750,4 +750,19 @@ test('on the roadmap of every team a row whose own team has no forecast says exa
   expect(at('B-1')?.forecast).toBeUndefined();
   expect(at('B-1')?.undated).toBe('no forecast: the sales team’s forecast has no dates');
   expect(drawn.now.datesNote).toBeNull();
+});
+
+test('the sample’s sliced slices are in Later, in order, with no dates; its sliced feature is no feature of Later', async () => {
+  const drawn = await setup().roadmap();
+  expect(drawn.later.slices.map((one) => [one.key, one.ranked, one.feature?.title])).toEqual([
+    ['ADDON-1', true, 'Add extra cover to a policy'],
+    ['ADDON-2', true, 'Add extra cover to a policy'],
+  ]);
+  for (const one of drawn.later.slices) {
+    expect(one).not.toHaveProperty('forecast');
+    expect(one).not.toHaveProperty('neededBy');
+    expect(one).not.toHaveProperty('why');
+  }
+  expect(drawn.later.features.map((one) => one.title)).not.toContain('Add extra cover to a policy');
+  expect(drawn.next.slices.map((one) => one.key)).not.toContain('ADDON-1');
 });

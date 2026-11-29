@@ -1,7 +1,7 @@
 import {
   asLine,
+  claimedWords,
   compareRank,
-  type Feature,
   isReleased,
   MAX_POSITION_WHYS_READ,
   MAX_SHAPES_READ,
@@ -15,6 +15,7 @@ import {
   sliceCardMarks,
   sliceNamesWords,
   type UpstreamCard,
+  type UpstreamFeatureCard,
   type UpstreamResponse,
   workKindSaid,
 } from '@rangefinder-dev/core/model';
@@ -22,6 +23,7 @@ import {
   type CSSProperties,
   createContext,
   type DragEvent,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -32,7 +34,7 @@ import {
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
-import { matchingText, ShowMore, useCap, useHeadsHeight } from './board-cells';
+import { ShowMore, useCap, useHeadsHeight } from './board-cells';
 import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } from './board-folds';
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
 import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream';
@@ -40,76 +42,87 @@ import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
-import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 import './upstream.css';
 
 /**
- * The book's upstream board: what has been committed to, for whoever owns priority. Exactly the
- * book's six columns, one card per slice: asked for, being shaped, committed, in delivery, released
- * and closed. How far through delivery a slice is matters less here than whether it has been
- * promised, whether it has started and whether it has gone out.
+ * The book's upstream board, in two sections. Discovery: Proposed, Selected, Sliced and Committed,
+ * with no rows for teams; Delivery: Claimed, Released and Closed, a row for each team. A request or
+ * a feature is a card with a dashed edge in Proposed, Selected and Sliced (the feature's card stays
+ * in Sliced, listing the slices not yet committed); a slice has a card of its own, with a solid
+ * edge, from Committed on. Committed is one numbered list in the order of rank, the top the next.
  */
-type ColumnId = 'proposed' | 'being-sliced' | 'committed' | 'in-delivery' | 'released' | 'closed';
+type ColumnId = 'proposed' | 'being-sliced' | 'sliced' | 'committed' | 'claimed' | 'released' | 'closed';
 
 interface ColumnSpec {
   id: ColumnId;
   /** The column's name where it stands alone: a cell's sub-heading, a list's name. */
   name: string;
-  /** The column inside a sentence: "2 in backlog, 1 in delivery". */
+  /** The column inside a sentence: "2 proposed, 1 claimed". */
   words: string;
 }
 
 const COLUMNS: readonly ColumnSpec[] = [
   { id: 'proposed', name: 'Proposed', words: 'proposed' },
-  { id: 'being-sliced', name: 'Being shaped', words: 'being shaped' },
+  { id: 'being-sliced', name: 'Selected', words: 'selected' },
+  { id: 'sliced', name: 'Sliced', words: 'sliced' },
   { id: 'committed', name: 'Committed', words: 'committed' },
-  { id: 'in-delivery', name: 'In delivery', words: 'in delivery' },
+  { id: 'claimed', name: 'Claimed', words: 'claimed' },
   { id: 'released', name: 'Released', words: 'released' },
   { id: 'closed', name: 'Closed', words: 'closed' },
 ];
 
+/** The board's two sections: the first four columns are Discovery, the last three Delivery. */
+const DISCOVERY: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced', 'committed'];
+const DELIVERY: readonly ColumnId[] = ['claimed', 'released', 'closed'];
+
 /** The columns each tick box shows or hides: what is not yet promised, and what has gone out. */
-const BEFORE_COMMITTED: readonly ColumnId[] = ['proposed', 'being-sliced'];
+const BEFORE_COMMITTED: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced'];
 const GONE_OUT: readonly ColumnId[] = ['released', 'closed'];
 
 /**
  * Where each stage is drawn. Backlog (the tracker says no more than "not ready") is with what has
- * been asked for; ready is committed work waiting to start, and its chip says so; everything from
- * in build until it is out is one column, and each chip there says which. Every stage is named, so
- * one added later does not compile until it has been given a column: nothing is ever drawn under a
- * column that does not exist.
+ * been asked for; ready is committed work waiting for a team to start, and its chip says so (a
+ * choice: it stays under Committed until a team starts building); everything from in build until
+ * it is out is Claimed, and each chip there says which. Every stage is named, so one added later
+ * does not compile until it has been given a column: nothing is ever drawn under a column that
+ * does not exist.
  */
 const COLUMN_OF: Record<Stage, ColumnId> = {
   backlog: 'proposed',
   proposed: 'proposed',
   'being-sliced': 'being-sliced',
+  sliced: 'sliced',
   committed: 'committed',
   ready: 'committed',
-  'in-build': 'in-delivery',
-  'in-review': 'in-delivery',
-  handover: 'in-delivery',
-  'in-testing': 'in-delivery',
-  'ready-for-release': 'in-delivery',
-  'in-release-testing': 'in-delivery',
+  'in-build': 'claimed',
+  'in-review': 'claimed',
+  handover: 'claimed',
+  'in-testing': 'claimed',
+  'ready-for-release': 'claimed',
+  'in-release-testing': 'claimed',
   released: 'released',
   closed: 'closed',
 };
 
 /** Whether a chip says its stage: where its column holds more than one, and the stage is not the column's own. */
-const saysStage = (stage: Stage): boolean => columnOf(stage) === 'in-delivery' || stage === 'ready';
+const saysStage = (stage: Stage): boolean => columnOf(stage) === 'claimed' || stage === 'ready';
 
 const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
 
+/** Whether a card is a request or a feature, not yet a slice with a card of its own: drawn with a dashed edge. */
+const isDiscovery = (stage: Stage): boolean => BEFORE_COMMITTED.includes(columnOf(stage));
+
 /**
- * The stage a column stands for when a slice is dropped on it. In delivery holds six stages and
- * names none: nothing can be moved into it from this board, and the server refuses it too.
+ * The stage a column stands for when a slice is dropped on it. Claimed holds six stages and names
+ * none: nothing can be moved into it from this board, and the server refuses it too.
  */
 const STAGE_OF: Record<ColumnId, Stage> = {
   proposed: 'proposed',
   'being-sliced': 'being-sliced',
+  sliced: 'sliced',
   committed: 'committed',
-  'in-delivery': 'in-build',
+  claimed: 'in-build',
   released: 'released',
   closed: 'closed',
 };
@@ -160,82 +173,20 @@ function rememberView(view: View): void {
   }
 }
 
-interface Row {
-  /** The feature's key, cut to what the stored view will hold; '' for slices with no feature. */
-  key: string;
-  name: string;
-  feature: Feature | null;
-  cards: UpstreamCard[];
-}
-
 /** Slices in the order of commitment: by rank, one with no rank after every one that has, then by key. */
 const byRankThenKey = (a: UpstreamCard, b: UpstreamCard): number =>
   compareRank(a.rank, b.rank) || compareKeys(a.key, b.key);
 const byKey = (a: UpstreamCard, b: UpstreamCard): number => compareKeys(a.key, b.key);
 
-/**
- * How high a feature stands: the best rank among its slices that have not gone out and are in a
- * column on the page. What is released or closed is done, however high it once ranked, so it says nothing
- * about what comes next; and a slice in a hidden column lifts no feature, or a row would stand
- * first for a reason nobody can see. Null when no such slice has a rank.
- */
-function bestRankInFlight(
-  cards: readonly UpstreamCard[],
-  onPage: (card: UpstreamCard) => boolean,
-): string | null {
-  let best: string | null = null;
-  for (const card of cards) {
-    if (!isReleased(card.stage) && onPage(card) && compareRank(card.rank, best) < 0) best = card.rank;
-  }
-  return best;
-}
-
-/**
- * One row per feature; slices with no feature share a last row. By rank, the features are in the
- * order of their best slice in flight in the columns shown (`onPage`, null for key order), those
- * with none after them; in key order otherwise, and between features that rank the same.
- */
-function rowsOf(cards: readonly UpstreamCard[], onPage: ((card: UpstreamCard) => boolean) | null): Row[] {
-  const rows = new Map<string, Row>();
-  const none: Row = { key: '', name: 'No feature', feature: null, cards: [] };
-  for (const card of cards) {
-    if (card.featureKey === null) {
-      none.cards.push(card);
-      continue;
-    }
-    const row = rows.get(card.featureKey) ?? {
-      key: laneId(card.featureKey),
-      // A feature that could not be read is still a row: its key is all there is to call it.
-      name: card.feature?.title ?? card.featureKey,
-      feature: card.feature,
-      cards: [],
-    };
-    row.cards.push(card);
-    rows.set(card.featureKey, row);
-  }
-  const ordered = [...rows.entries()]
-    .map(([key, row]) => ({ key, row, best: onPage ? bestRankInFlight(row.cards, onPage) : null }))
-    .sort((a, b) => compareRank(a.best, b.best) || compareKeys(a.key, b.key))
-    .map(({ row }) => row);
-  return none.cards.length > 0 ? [...ordered, none] : ordered;
-}
-
 const inColumn = (cards: readonly UpstreamCard[], id: ColumnId): UpstreamCard[] =>
   cards.filter((card) => columnOf(card.stage) === id);
 
-/** "2 proposed, 1 committed, 2 in delivery": where the slices are, left to right. */
+/** "2 proposed, 1 committed, 2 claimed": where the slices are, left to right. */
 function whereInWords(cards: readonly UpstreamCard[]): string[] {
   return COLUMNS.flatMap((column) => {
     const count = inColumn(cards, column.id).length;
     return count === 0 ? [] : [`${count} ${column.words}`];
   });
-}
-
-/** What a row holds, in words that still say something when it is folded. */
-function summary(cards: readonly UpstreamCard[]): string {
-  const blocked = cards.filter((card) => card.blockerCount > 0).length;
-  const parts = blocked > 0 ? [...whereInWords(cards), `${blocked} blocked`] : whereInWords(cards);
-  return `${plural(cards.length, 'slice')}: ${parts.join(', ')}`;
 }
 
 const windowInWords = (days: number): string => `last ${plural(days, 'day')}`;
@@ -244,20 +195,45 @@ const windowInWords = (days: number): string => `last ${plural(days, 'day')}`;
 const heading = (column: ColumnSpec, releasedWithinDays: number): string =>
   GONE_OUT.includes(column.id) ? `${column.name}, ${windowInWords(releasedWithinDays)}` : column.name;
 
+/** "3 of 2 features, over limit": a count against a limit, the state said in words, never in colour alone. */
+function against(count: number, limit: number, noun: string, state: 'under' | 'at' | 'over' | null) {
+  const text = `${count} of ${plural(limit, noun)}`;
+  if (state === 'over') return { text: `${text}, over limit`, warn: true };
+  if (state === 'at') return { text: `${text}, at limit`, warn: true };
+  return { text, warn: false };
+}
+
 /**
- * How many slices a column holds, in words. In delivery, when it has a limit, is said against it:
- * "5 of 4 slices, over limit". That count is the server's, of every slice in delivery for the team
- * shown, so no filter changes it; the state is in the words, never in a colour alone.
+ * How many a column holds, in words. Discovery columns hold cards: features, and requests (a slice
+ * asked for that is under no feature card). Selected is said against its limit, which is the
+ * server's count of every feature there. Committed and the rest of Delivery count slices; Claimed,
+ * where the board has a limit, says the board's total against it: the server's count, of every
+ * slice claimed for the team shown, so no filter changes it.
  */
-function countInWords(column: ColumnSpec, board: UpstreamResponse): { text: string; warn: boolean } {
-  const { count, limit, state } = board.inDelivery;
-  if (column.id !== 'in-delivery' || limit === null) {
-    return { text: plural(inColumn(board.cards, column.id).length, 'slice'), warn: false };
+function countInWords(
+  column: ColumnSpec,
+  board: UpstreamResponse,
+  features: readonly UpstreamFeatureCard[],
+  cards: readonly UpstreamCard[],
+): { text: string; warn: boolean } {
+  if (column.id === 'being-sliced' && board.selected) {
+    const { count, limit, state } = board.selected;
+    return against(count, limit, 'feature', state);
   }
-  const against = `${count} of ${plural(limit, 'slice')}`;
-  if (state === 'over') return { text: `${against}, over limit`, warn: true };
-  if (state === 'at') return { text: `${against}, at limit`, warn: true };
-  return { text: against, warn: false };
+  if (column.id === 'claimed' && board.inDelivery.limit !== null) {
+    const { count, limit, state } = board.inDelivery;
+    return against(count, limit, 'slice', state);
+  }
+  if (BEFORE_COMMITTED.includes(column.id)) {
+    const cardsHere = features.filter((feature) => feature.stage === column.id).length;
+    const requests = inColumn(cards, column.id).length;
+    const parts = [
+      ...(cardsHere > 0 || requests === 0 ? [plural(cardsHere, 'feature')] : []),
+      ...(requests > 0 ? [plural(requests, 'request')] : []),
+    ];
+    return { text: parts.join(', '), warn: false };
+  }
+  return { text: plural(inColumn(cards, column.id).length, 'slice'), warn: false };
 }
 
 /** Where a slice may be put in the order of rank from where it is listed: null where there is nowhere to go. */
@@ -322,9 +298,11 @@ function Chip({
   const cardsShown = useContext(CardsContext);
   const marks = cardsShown.cards[card.key] ? sliceCardMarks(cardsShown.cards[card.key] ?? {}) : [];
   const neededBySaid = cardsShown.said[card.key];
-  // Only for a slice being shaped: roles on the slice, as names typed. Not assignees.
+  // Only for a slice being shaped, or committed and being prepared for the team: roles on the slice, as names typed. Not assignees.
   const shapingNames = useContext(NamesContext)[card.key];
-  const shaping = shapingWords(card.stage === 'being-sliced' ? shapingNames : undefined);
+  const shaping = shapingWords(
+    card.stage === 'being-sliced' || card.stage === 'committed' ? shapingNames : undefined,
+  );
   const kind = workKindSaid(card);
   const mover = useMover();
   const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
@@ -364,7 +342,11 @@ function Chip({
         }
       : {};
   return (
-    <li {...move.item} {...reorder}>
+    <li
+      className={isDiscovery(card.stage) ? 'upstream-card upstream-card-dashed' : 'upstream-card'}
+      {...move.item}
+      {...reorder}
+    >
       {/* Ticket text is rendered as text: React escapes it, and nothing here reads it as markup. */}
       <Link
         className="upstream-chip"
@@ -433,15 +415,21 @@ function Chip({
   );
 }
 
-/** One feature's slices in one column. A very long one shows its first few and a button for the rest. */
+/**
+ * What a column holds, as a list of chips. A very long one shows its first few and a button for the
+ * rest. Committed is one numbered list in the order of rank, the top the next: a slice with no rank
+ * has no number and comes after those that have.
+ */
 function Cell({
   column,
   cards,
-  rowName,
+  where,
   label,
-  narrow,
   topRanked,
   nextKey,
+  numbered = false,
+  lead = null,
+  level = 'h3',
 }: {
   column: ColumnSpec;
   /** In the order the board is in. */
@@ -453,15 +441,19 @@ function Cell({
   topRanked: string | null | undefined;
   /** The key of the Committed slice that is first in the order of work, where that is known. */
   nextKey: string | null;
-  rowName: string;
-  /** The column's heading, for where the rows stack and the shared headings above are gone. */
+  /** The cell's name for those who cannot see which one it is: "Committed", or "Claimed: claims". */
+  where: string;
+  /** The column's heading, for where the sections stack and the shared headings above are gone. */
   label: string;
-  narrow: boolean;
+  /** One numbered list in rank order: Committed, in rank order. */
+  numbered?: boolean;
+  /** Cards drawn before the chips, in the same list: the feature cards of the column. */
+  lead?: ReactNode;
+  /** Under the section's heading, or under a team's, which is a level higher. */
+  level?: 'h3' | 'h4';
 }) {
+  const Label = level;
   const cap = useCap(cards);
-  // Under the feature's own heading, which is a level higher where the rows stack.
-  const Label = narrow ? 'h3' : 'h4';
-  const where = `${column.name}: ${rowName}`;
   const zone = useDropZones();
   // Only slices with a rank that are not yet out have a place in the order to change.
   const ranked =
@@ -478,20 +470,38 @@ function Cell({
       top: topRanked === null || topRanked === undefined || topRanked === card.key ? null : topRanked,
     };
   };
+  const chip = (card: UpstreamCard) => (
+    <Chip
+      key={card.key}
+      card={card}
+      sayStage={saysStage(card.stage)}
+      rank={places(card)}
+      next={card.key === nextKey}
+    />
+  );
+  // Numbered: those with a place in the order, then those without, which are not numbered.
+  const inOrder = numbered && topRanked !== undefined ? cap.shown.filter((card) => card.rank !== null) : [];
+  const apart = numbered && topRanked !== undefined ? cap.shown.filter((card) => card.rank === null) : [];
   return (
     <div className="upstream-cell" {...zone(STAGE_OF[column.id])}>
       <Label className="upstream-cell-label">{label}</Label>
-      <ul className="upstream-chips" aria-label={where}>
-        {cap.shown.map((card) => (
-          <Chip
-            key={card.key}
-            card={card}
-            sayStage={saysStage(card.stage)}
-            rank={places(card)}
-            next={card.key === nextKey}
-          />
-        ))}
-      </ul>
+      {lead}
+      {numbered && topRanked !== undefined ? (
+        <>
+          <ol className="upstream-chips upstream-numbered" aria-label={where}>
+            {inOrder.map(chip)}
+          </ol>
+          {apart.length > 0 && (
+            <ul className="upstream-chips" aria-label={`${where}: no place in the order`}>
+              {apart.map(chip)}
+            </ul>
+          )}
+        </>
+      ) : (
+        <ul className="upstream-chips" aria-label={where}>
+          {cap.shown.map(chip)}
+        </ul>
+      )}
       <ShowMore cap={cap} where={where} />
     </div>
   );
@@ -503,44 +513,79 @@ function EmptyCell({ column }: { column: ColumnSpec }) {
   return <div className="upstream-cell upstream-cell-empty" {...zone(STAGE_OF[column.id])} />;
 }
 
-function FeatureRow({
-  row,
-  columns,
-  isShown,
-  topRanked,
-  nextKey,
-  compare,
-  filtered,
-  releasedWithinDays,
-  narrow,
+/**
+ * A feature as a card, in Proposed, Selected or Sliced: a dashed edge, and the word "Feature", so
+ * that it is told from a slice in words and not by its edge alone. It lists the slices not yet
+ * committed, in order; a slice has a card of its own from Committed on.
+ */
+function FeatureCardView({
+  card,
+  shown,
+}: {
+  card: UpstreamFeatureCard;
+  /** Which of its slices the filter lets through. */
+  shown: (slice: UpstreamCard) => boolean;
+}) {
+  const slices = card.slices.filter(shown);
+  const name = card.title === '' ? card.key : card.title;
+  const says =
+    card.stage === 'sliced'
+      ? card.sliceCount === 0
+        ? 'No slice is listed.'
+        : `${plural(card.sliceCount, 'slice')} to come.`
+      : card.sliceCount === 0
+        ? 'Not sliced yet.'
+        : `${plural(card.sliceCount, 'slice')} so far, none promised.`;
+  return (
+    <li className="upstream-card upstream-card-dashed upstream-feature" aria-label={`Feature: ${name}`}>
+      <p className="upstream-feature-name">
+        <span className="upstream-chip-note">Feature</span>{' '}
+        <Link to={`/features/${encodeURIComponent(card.key)}`}>{name}</Link>
+      </p>
+      <p className="upstream-summary">{says}</p>
+      {slices.length > 0 && (
+        <ol className="upstream-chips upstream-numbered" aria-label={`Slices of ${name} not yet committed`}>
+          {slices.map((slice) => (
+            <Chip key={slice.key} card={slice} sayStage={false} rank={null} next={false} />
+          ))}
+        </ol>
+      )}
+      {card.slicesMore > 0 && (
+        <p className="upstream-summary">{plural(card.slicesMore, 'more slice')} not listed here.</p>
+      )}
+      {card.basis === 'slices' && (
+        <p className="upstream-summary">
+          The tracker does not say where this feature stands: it is here for its slices.
+        </p>
+      )}
+    </li>
+  );
+}
+
+/**
+ * One team's row of Delivery: what it has claimed against its limit (one or two), then what it has
+ * released and closed. Only that team's titles.
+ */
+function TeamRow({
+  name,
+  limitWords,
+  cells,
   folded,
   onFold,
 }: {
-  row: Row;
-  /** The order of the chips within a cell. */
-  compare: (a: UpstreamCard, b: UpstreamCard) => number;
-  /** Per column, the highest-ranked slice in flight on the board. Absent where the board is not in rank order. */
-  topRanked?: (column: ColumnId) => string | null;
-  /** The key of the Committed slice that is first in the order of work, where that is known. */
-  nextKey: string | null;
-  columns: readonly ColumnSpec[];
-  /** Whether a card is drawn: in a column that is shown, and let through by the filter. */
-  isShown: (card: UpstreamCard) => boolean;
-  filtered: boolean;
-  releasedWithinDays: number;
-  narrow: boolean;
+  name: string;
+  /** "1 of 1 claimed, at limit", or that no limit is set for it. */
+  limitWords: string;
+  cells: ReactNode;
   folded: boolean;
   onFold: (folded: boolean) => void;
 }) {
   const headingId = useId();
   const bodyId = useId();
-  // Where the rows stack there are no column headings above, and the feature comes straight under the page's.
-  const Heading = narrow ? 'h2' : 'h3';
-  const onPage = row.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
   return (
     <section className="upstream-row" aria-labelledby={headingId}>
       <div className="upstream-row-head">
-        <Heading id={headingId}>
+        <h3 id={headingId}>
           <button
             type="button"
             className="board-fold upstream-fold"
@@ -548,43 +593,13 @@ function FeatureRow({
             aria-controls={bodyId}
             onClick={() => onFold(!folded)}
           >
-            {row.name}
+            {name}
           </button>
-        </Heading>
-        {/* Always of the whole feature: under a filter a feature must not read as nearly empty. */}
-        <p className="upstream-summary">{summary(row.cards)}</p>
-        {filtered && (
-          <p className="upstream-summary upstream-matching">
-            {matchingText(onPage.filter(isShown).length, onPage.length, row.cards.length)}
-          </p>
-        )}
-        {row.feature?.url && (
-          <p className="upstream-out">
-            <TrackerLink url={row.feature.url} name={`Open ${row.name}`}>
-              open in tracker
-            </TrackerLink>
-          </p>
-        )}
+        </h3>
+        <p className="upstream-summary">{limitWords}</p>
       </div>
       <div id={bodyId} className="upstream-cells" hidden={folded}>
-        {!folded &&
-          columns.map((column) => {
-            const cards = inColumn(row.cards, column.id).filter(isShown).sort(compare);
-            // An empty cell still holds its place under the column's heading; there is nothing in it to read.
-            if (cards.length === 0) return <EmptyCell key={column.id} column={column} />;
-            return (
-              <Cell
-                key={column.id}
-                column={column}
-                topRanked={topRanked?.(column.id)}
-                nextKey={nextKey}
-                cards={cards}
-                rowName={row.name}
-                label={heading(column, releasedWithinDays)}
-                narrow={narrow}
-              />
-            );
-          })}
+        {!folded && cells}
       </div>
     </section>
   );
@@ -603,8 +618,12 @@ function Board({ board }: { board: UpstreamResponse }) {
   const { heads, height } = useHeadsHeight();
 
   const filterId = useId();
+  // Every slice the board holds: those with a card of their own, and those listed on a feature's.
+  const features = board.features;
+  const listed = features.flatMap((feature) => feature.slices);
+  const everyCard = [...board.cards, ...listed];
   // A board with no rank on any slice has one order it can be in, whatever was chosen before.
-  const ranked = board.cards.some((card) => card.rank !== null);
+  const ranked = everyCard.some((card) => card.rank !== null);
   const byRank = ranked && view.order === 'rank';
   const needle = view.filter.trim().toLowerCase();
   const [onlyNamedOff, setOnlyNamedOff] = useState(false);
@@ -615,8 +634,9 @@ function Board({ board }: { board: UpstreamResponse }) {
       (view.showProposed || !BEFORE_COMMITTED.includes(column.id)) &&
       (view.showReleased || !GONE_OUT.includes(column.id)),
   );
+  const columnShown = (id: ColumnId) => columns.some((column) => column.id === id);
   // The filter works on what is on the page: a slice in a hidden column is neither matched nor counted.
-  const onPage = board.cards.filter((card) => columns.some((column) => column.id === columnOf(card.stage)));
+  const onPage = everyCard.filter((card) => columnShown(columnOf(card.stage)));
   // "Show only these": the slices not named in the form. A way of looking for now, not a
   // setting of the board: it is not remembered.
   const namesOnly = onlyNamedOff && board.names !== undefined;
@@ -627,29 +647,38 @@ function Board({ board }: { board: UpstreamResponse }) {
       .map((c) => c.key),
   );
   const isShown = (card: UpstreamCard) => shown.has(card.key);
-  const inColumnShown = (card: UpstreamCard) => columns.some((column) => column.id === columnOf(card.stage));
-  const allRows = rowsOf(board.cards, byRank ? inColumnShown : null);
+  const inColumnShown = (card: UpstreamCard) => columnShown(columnOf(card.stage));
+  const compare = byRank ? byRankThenKey : byKey;
+  // A feature card is drawn when its column is shown and the filter lets it, or one of its slices, through.
+  const featureShown = (feature: UpstreamFeatureCard): boolean =>
+    columnShown(feature.stage) &&
+    (!filtered ||
+      (textFiltered && `${feature.key} ${feature.title}`.toLowerCase().includes(needle)) ||
+      feature.slices.some(isShown));
+  const featureOrder = (a: UpstreamFeatureCard, b: UpstreamFeatureCard): number =>
+    byRank ? 0 : compareKeys(a.key, b.key);
   // Of the slices drawn: those are the ones a reader sees placed after the ranked ones.
-  const unranked = byRank ? board.cards.filter((card) => isShown(card) && card.rank === null).length : 0;
-  // Under a filter, rows with nothing matching are left out. With none, every feature keeps its row,
-  // even one whose slices are all in hidden columns: its summary still says what it holds.
-  const rows = filtered ? allRows.filter((row) => row.cards.some(isShown)) : allRows;
+  const unranked = byRank ? everyCard.filter((card) => isShown(card) && card.rank === null).length : 0;
+  // Delivery has a row for each team: those with something claimed or a limit, and those with
+  // something released or closed in the window. The slices no team owns are the last row.
+  const deliveryCards = board.cards.filter((card) => DELIVERY.includes(columnOf(card.stage)));
+  const teamNames = [
+    ...new Set([
+      ...(board.claimed?.teams.map((row) => row.team) ?? []),
+      ...deliveryCards.map((card) => card.team ?? null),
+    ]),
+  ].sort((a, b) => (a === null ? 1 : b === null ? -1 : compareKeys(a, b)));
+  const rowKey = (team: string | null): string => laneId(team ?? '');
   const fold = (key: string, folded: boolean) =>
     setView((current) => ({
       ...current,
-      collapsed: withFold(
-        current.collapsed,
-        key,
-        folded,
-        allRows.map((row) => row.key),
-      ),
+      collapsed: withFold(current.collapsed, key, folded, teamNames.map(rowKey)),
     }));
   // Why each slice is where it is: asked for only when the box is ticked, for the slices on the
   // page that have not gone out, in the order of the page, and no more than one request reads.
   const noteKeys = (on: boolean): string =>
     on
-      ? allRows
-          .flatMap((row) => row.cards)
+      ? everyCard
           .filter((card) => inColumnShown(card) && !GONE_OUT.includes(columnOf(card.stage)))
           .map((card) => card.key)
           .slice(0, WHYS_ASKED)
@@ -683,7 +712,7 @@ function Board({ board }: { board: UpstreamResponse }) {
       current = false;
     };
   }, [whyKeys]);
-  const { query } = useTeam();
+  const { query, choice } = useTeam();
   const [cards, setCards] = useState<{
     keys: string;
     found: CardsShown;
@@ -730,8 +759,8 @@ function Board({ board }: { board: UpstreamResponse }) {
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;
   const shapingKeys = specifyOn
-    ? board.cards
-        .filter((card) => card.stage === 'being-sliced')
+    ? everyCard
+        .filter((card) => card.stage === 'being-sliced' || card.stage === 'committed')
         .map((card) => card.key)
         .slice(0, MAX_SHAPES_READ)
         .join(',')
@@ -776,26 +805,22 @@ function Board({ board }: { board: UpstreamResponse }) {
   const due = learn?.due ?? null;
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
-  const lede = whereInWords(board.cards)
+  const lede = whereInWords(everyCard)
     .map((part) => (/ (released|closed)$/.test(part) ? `${part} in the ${within}` : part))
     .join(', ');
   const { limit, state } = board.inDelivery;
+  const selected = board.selected;
   // What is first in the order of work is said only where it is known: in rank order, with at
-  // least one Committed slice, and every Committed slice on the board ranked. Rows are features,
-  // so the first is not the top chip of the column: it is marked, and the line points at the mark.
+  // least one Committed slice, and every Committed slice on the board ranked. Committed is one
+  // numbered list, so the first is the top of it: it is marked, and the line points at the mark.
   const committed = board.cards.filter((card) => columnOf(card.stage) === 'committed');
   const committedUnranked = byRank && committed.some((card) => card.rank === null);
   const first =
     byRank && committed.length > 0 && !committedUnranked
       ? ([...committed].sort(byRankThenKey)[0] ?? null)
       : null;
-  // Only while the marked slice is drawn: not left out by the filter, and not in a folded row.
-  const nextKey =
-    first !== null &&
-    isShown(first) &&
-    !isLaneFolded(view.collapsed, rows.find((row) => row.cards.includes(first))?.key ?? '')
-      ? first.key
-      : null;
+  // Only while the marked slice is drawn: not left out by the filter.
+  const nextKey = first !== null && isShown(first) ? first.key : null;
   const committedLine =
     nextKey !== null
       ? 'Committed is worked in rank order. The slice marked Next is first.'
@@ -812,20 +837,104 @@ function Board({ board }: { board: UpstreamResponse }) {
     }
     return best?.key ?? null;
   };
+  const claimed = board.claimed;
+  const claimedLine = claimed ? claimedWords(claimed) : null;
+  const teamsOver = claimed?.teams.filter((row) => row.state === 'over' && row.team !== null) ?? [];
   const boardStyle = {
-    '--upstream-columns': columns.length,
+    '--upstream-columns': 4,
     ...(height === null ? {} : { '--heads-height': `${height}px` }),
   } as CSSProperties;
+  const headOf = (column: ColumnSpec) => {
+    const count = countInWords(column, board, features, board.cards);
+    return (
+      <div key={column.id} className="upstream-head">
+        <h3>{heading(column, board.releasedWithinDays)}</h3>
+        <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>{count.text}</span>
+        {column.id === 'being-sliced' && choice !== null && choice !== '*' && (
+          <span className="upstream-head-note">
+            On this page Selected counts only the features {choice} has slices in, not every feature on the
+            board.
+          </span>
+        )}
+        {column.id === 'being-sliced' && selected?.suggested === true && (
+          <span className="upstream-head-note">
+            The limit of {selected.limit} is the book’s suggestion: nobody has set one.
+          </span>
+        )}
+        {/* Only where it is known which Committed slice is first: see `committedLine`. */}
+        {column.id === 'committed' && (
+          <span className="upstream-head-note">
+            {committedLine !== null && `${committedLine} `}Nothing is added to what is promised without
+            something taken out, or a date or cost moving.
+          </span>
+        )}
+        {column.id === 'claimed' && claimedLine !== null && (
+          <span className="upstream-head-note">{claimedLine}</span>
+        )}
+        {/* Released is not done: how many are released with no Learn decision. */}
+        {column.id === 'released' && undecidedLine !== null && (
+          <span className="upstream-head-note">{undecidedLine}</span>
+        )}
+      </div>
+    );
+  };
+  /** One column's cell: for Discovery, its feature cards then its requests; Committed is one numbered list. */
+  const discoveryCell = (column: ColumnSpec) => {
+    const cards = inColumn(board.cards, column.id).filter(isShown).sort(compare);
+    const here = features
+      .filter((feature) => feature.stage === column.id && featureShown(feature))
+      .sort(featureOrder);
+    const lead =
+      here.length === 0 ? null : (
+        <ul className="upstream-chips" aria-label={`${column.name}: features`}>
+          {here.map((feature) => (
+            <FeatureCardView key={feature.key} card={feature} shown={filtered ? isShown : () => true} />
+          ))}
+        </ul>
+      );
+    if (cards.length === 0 && lead === null) return <EmptyCell key={column.id} column={column} />;
+    return (
+      <Cell
+        key={column.id}
+        column={column}
+        topRanked={byRank ? topRanked(column.id) : undefined}
+        nextKey={nextKey}
+        cards={cards}
+        where={column.id === 'committed' ? column.name : `${column.name}: requests`}
+        label={column.name}
+        numbered={column.id === 'committed'}
+        lead={lead}
+      />
+    );
+  };
 
   return (
     <MovesBoard board="upstream" data={board} columnOf={columnOf}>
       <p className="board-lede">
-        {plural(allRows.length, 'feature')}, {plural(board.cards.length, 'slice')}: {lede}.
+        {plural(features.length, 'feature')} in Discovery, {plural(everyCard.length, 'slice')}: {lede}.
       </p>
       {/* The book's rule, said when it is broken: a new request cannot enter without something leaving. */}
       {limit !== null && state === 'over' && (
         <p className="board-lede upstream-over-limit">
-          In delivery is over its limit of {limit}: something leaves before something new starts.
+          Claimed is over its limit of {limit}: something leaves before something new starts.
+        </p>
+      )}
+      {teamsOver.map((row) => (
+        <p key={row.team ?? ''} className="board-lede upstream-over-limit">
+          The team {row.team} has claimed {row.count} of its limit of {row.limit}: something leaves before
+          something new starts.
+        </p>
+      ))}
+      {/* The first control: one or two features in Selected. Over it, slicing is running ahead of delivery. */}
+      {selected?.state === 'over' && (
+        <p className="board-lede upstream-over-limit">
+          Selected holds {selected.count} of {plural(selected.limit, 'feature')}, over its limit: slicing runs
+          ahead of delivery.
+        </p>
+      )}
+      {board.featuresRead === 'not-listed' && (
+        <p className="board-note">
+          This tracker does not list features, so a feature nobody has sliced yet is not shown.
         </p>
       )}
       {/* The book: no more than two slices shaped and not started. Said when a team has more. It advises. */}
@@ -863,10 +972,11 @@ function Board({ board }: { board: UpstreamResponse }) {
       </p>
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
-        <ul className="upstream-counts" aria-label="Slices in each column">
+        <ul className="upstream-counts" aria-label="What each column holds">
           {columns.map((column) => (
             <li key={column.id}>
-              {heading(column, board.releasedWithinDays)}: {countInWords(column, board).text}
+              {heading(column, board.releasedWithinDays)}:{' '}
+              {countInWords(column, board, features, board.cards).text}
             </li>
           ))}
         </ul>
@@ -892,10 +1002,10 @@ function Board({ board }: { board: UpstreamResponse }) {
             className="button"
             onClick={() => setView({ ...view, collapsed: ALL_FOLDED })}
           >
-            Collapse all
+            Collapse all teams
           </button>
           <button type="button" className="button" onClick={() => setView({ ...view, collapsed: NO_FOLDS })}>
-            Expand all
+            Expand all teams
           </button>
         </span>
         <label className="board-control">
@@ -904,7 +1014,7 @@ function Board({ board }: { board: UpstreamResponse }) {
             checked={view.showProposed}
             onChange={(event) => setView({ ...view, showProposed: event.target.checked })}
           />
-          Show proposed
+          Show proposed, selected and sliced
         </label>
         <label className="board-control">
           <input
@@ -995,50 +1105,67 @@ function Board({ board }: { board: UpstreamResponse }) {
           <WhysContext.Provider value={whysShown}>
             <ScrollRegion label="Upstream board">
               <div className="upstream-board" style={boardStyle}>
-                {/* On a phone the rows stack and these are not drawn: a heading that is hidden still breaks the order. */}
-                {!narrow && (
-                  <div className="upstream-heads" ref={heads}>
-                    <div className="upstream-heads-feature" aria-hidden="true">
-                      Feature
+                {/* Discovery: what is asked for, selected, sliced and committed. No rows for teams. */}
+                <section className="upstream-section" aria-label="Discovery">
+                  <h2 className="upstream-section-name">Discovery</h2>
+                  {!narrow && (
+                    <div className="upstream-heads" ref={heads}>
+                      {columns.filter((column) => DISCOVERY.includes(column.id)).map(headOf)}
                     </div>
-                    {columns.map((column) => {
-                      const count = countInWords(column, board);
-                      return (
-                        <div key={column.id} className="upstream-head">
-                          <h2>{heading(column, board.releasedWithinDays)}</h2>
-                          <span className={count.warn ? 'board-count board-count-warn' : 'board-count'}>
-                            {count.text}
-                          </span>
-                          {/* Only where it is known which Committed slice is first: see `committedLine`. */}
-                          {column.id === 'committed' && committedLine !== null && (
-                            <span className="upstream-head-note">{committedLine}</span>
-                          )}
-                          {/* Released is not done: how many are released with no Learn decision. */}
-                          {column.id === 'released' && undecidedLine !== null && (
-                            <span className="upstream-head-note">{undecidedLine}</span>
-                          )}
-                        </div>
-                      );
-                    })}
+                  )}
+                  <div className="upstream-cells upstream-discovery">
+                    {columns.filter((column) => DISCOVERY.includes(column.id)).map(discoveryCell)}
                   </div>
-                )}
-                {rows.length === 0 && <p className="board-empty">Nothing matches the filter</p>}
-                {rows.map((row) => (
-                  <FeatureRow
-                    key={row.key}
-                    row={row}
-                    columns={columns}
-                    isShown={isShown}
-                    compare={byRank ? byRankThenKey : byKey}
-                    {...(byRank ? { topRanked } : {})}
-                    nextKey={nextKey}
-                    filtered={filtered}
-                    releasedWithinDays={board.releasedWithinDays}
-                    narrow={narrow}
-                    folded={isLaneFolded(view.collapsed, row.key)}
-                    onFold={(folded) => fold(row.key, folded)}
-                  />
-                ))}
+                </section>
+                {/* Delivery: claimed, released, closed, a row for each team. */}
+                <section className="upstream-section" aria-label="Delivery">
+                  <h2 className="upstream-section-name">Delivery</h2>
+                  {!narrow && (
+                    <div className="upstream-heads upstream-heads-delivery">
+                      <div className="upstream-heads-feature" aria-hidden="true">
+                        Team
+                      </div>
+                      {columns.filter((column) => DELIVERY.includes(column.id)).map(headOf)}
+                    </div>
+                  )}
+                  {teamNames.length === 0 && <p className="board-empty">No team has anything here yet</p>}
+                  {teamNames.map((team) => {
+                    const row = claimed?.teams.find((one) => one.team === team);
+                    const mine = deliveryCards.filter((card) => (card.team ?? null) === team);
+                    const count = row?.count ?? inColumn(mine, 'claimed').length;
+                    const limitWords =
+                      row?.limit != null
+                        ? `${count} of ${plural(row.limit, 'slice')} claimed${row.state === 'over' ? ', over limit' : row.state === 'at' ? ', at limit' : ''}`
+                        : `${plural(count, 'slice')} claimed, no limit is set for ${team === null ? 'work no team owns' : 'this team'}`;
+                    return (
+                      <TeamRow
+                        key={team ?? ''}
+                        name={team ?? 'No team'}
+                        limitWords={limitWords}
+                        folded={isLaneFolded(view.collapsed, rowKey(team))}
+                        onFold={(folded) => fold(rowKey(team), folded)}
+                        cells={columns
+                          .filter((column) => DELIVERY.includes(column.id))
+                          .map((column) => {
+                            const cards = inColumn(mine, column.id).filter(isShown).sort(compare);
+                            if (cards.length === 0) return <EmptyCell key={column.id} column={column} />;
+                            return (
+                              <Cell
+                                key={column.id}
+                                column={column}
+                                topRanked={undefined}
+                                nextKey={null}
+                                cards={cards}
+                                where={`${column.name}: ${team ?? 'No team'}`}
+                                label={heading(column, board.releasedWithinDays)}
+                                level="h4"
+                              />
+                            );
+                          })}
+                      />
+                    );
+                  })}
+                </section>
               </div>
             </ScrollRegion>
           </WhysContext.Provider>
@@ -1047,8 +1174,8 @@ function Board({ board }: { board: UpstreamResponse }) {
       <p className="board-note">
         <MovesNote />{' '}
         {byRank
-          ? 'Features are in the order of their highest-ranked slice that is not yet released and is in a column that is shown, and the slices in a cell are in rank order, any with no rank last.'
-          : `Features and the slices in a cell are in key order, which is not an order of priority${ranked ? '' : ': the tracker gave no rank'}.`}{' '}
+          ? 'The slices in a cell are in rank order, any with no rank last. Feature cards are in the order of their best-ranked slice not yet committed.'
+          : `The slices in a cell are in key order, which is not an order of priority${ranked ? '' : ': the tracker gave no rank'}.`}{' '}
         A slice is called not updated after {plural(board.staleAfterDays, 'day')} without a change in the
         tracker.
       </p>
@@ -1088,7 +1215,7 @@ export function UpstreamPage() {
       {state.status === 'loading' && <Loading>Loading the upstream board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
-        (state.data.cards.length === 0 ? (
+        (state.data.cards.length === 0 && state.data.features.length === 0 ? (
           <>
             <Problems problems={state.data.problems} />
             <p className="notice">

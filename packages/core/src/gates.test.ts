@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import { type GateAnswer, placeFlagAnswers } from './gate-answer.js';
 import {
   BrokenGateSchema,
@@ -15,6 +15,7 @@ import {
   MoveResponseSchema,
   readGateComment,
   releaseDecisionGateCommentLine,
+  type Stage,
 } from './index.js';
 
 describe('a gate asks for a comment', () => {
@@ -313,4 +314,32 @@ it('two refused tries leave two answers: only the later one may be taken up, and
   // Another person's answer for the same rung replaces nobody's.
   const other = { ...answer(T2), by: 'Ben', email: 'ben@example.com' };
   expect(placeFlagAnswers([one, other], []).map((each) => each.spent)).toEqual([undefined, undefined]);
+});
+
+describe('gate-log lines written before the stages were renamed', () => {
+  // Every name the gate log has ever said for a stage: the log is kept on tickets and never rewritten.
+  const WRITTEN_BEFORE: Array<[string, Stage]> = [
+    ['Backlog', 'backlog'],
+    ['Proposed', 'proposed'],
+    ['Being shaped', 'being-sliced'],
+    ['Being sliced', 'being-sliced'],
+    ['Selected', 'being-sliced'],
+    ['Sliced', 'sliced'],
+    ['Committed', 'committed'],
+    ['Ready', 'ready'],
+    ['In build', 'in-build'],
+    ['In review', 'in-review'],
+    ['Handover', 'handover'],
+    ['In testing', 'in-testing'],
+    ['Ready for release', 'ready-for-release'],
+    ['In release testing', 'in-release-testing'],
+    ['Released', 'released'],
+    ['Closed', 'closed'],
+  ];
+  test.each(WRITTEN_BEFORE)('a line "on the move to %s" still reads as %s', (name, stage) => {
+    const line = `Gate comment [column-limit] on the move to ${name}: It holds 4 of 4. Comment: because`;
+    expect(readGateComment(line)).toEqual({ gate: 'column-limit', followUp: false, stage });
+    const partly = `Gate comment [column-limit] on the move to ${name} (only part of it was made): x Comment: y`;
+    expect(readGateComment(partly)?.stage).toBe(stage);
+  });
 });

@@ -6,6 +6,9 @@ import { z } from 'zod';
  * committed) has not started, and "ready for release" and beyond are done for the team, so none
  * of them is a column here.
  */
+/** The book's number of features in Selected at once: a suggestion, in use until `board.selectedLimit` is set. */
+export const SUGGESTED_SELECTED_LIMIT = 2;
+
 export const BOARD_COLUMNS = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'] as const;
 export const BoardColumnSchema = z.enum(BOARD_COLUMNS);
 export type BoardColumn = z.infer<typeof BoardColumnSchema>;
@@ -51,8 +54,26 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   releasedWithinDays: z.number().int().min(1).max(90).default(14),
   /**
-   * The most slices that may be in delivery at once on the upstream board: the book's limit on In
-   * delivery. Null, the default, is no limit. The morning summary does not use it either.
+   * The most slices each team may have claimed (in build until it is out) at once, by team name:
+   * the book's limit on Claimed, one or two a team. The board's own limit is the sum of these. A
+   * team with no entry has no limit. Only ever set in the file. `upstreamLimit` is read where this
+   * is empty, as the board's total.
+   */
+  claimedLimit: z
+    .record(z.string().min(1).max(100), z.union([z.literal(1), z.literal(2)]))
+    .default({})
+    .refine((given) => Object.keys(given).length <= 100, 'names at most 100 teams'),
+  /**
+   * The most features that may be in Selected at once on the upstream board: the book's limit of
+   * one or two features in Selected. Until it is set, the book's suggestion (two) is in use and the
+   * board says so. Over it, the board says slicing runs ahead of delivery. It advises, and is no gate.
+   */
+  selectedLimit: z.number().int().min(1).max(1000).nullable().default(null),
+  /**
+   * The board's total limit on Claimed, where `claimedLimit` names no team: what `upstreamLimit`
+   * was, the most slices that may be claimed at once, all teams together. Null, the default, is no
+   * limit. Read as a fallback: set `claimedLimit` per team to replace it. The morning summary does
+   * not use it either.
    */
   upstreamLimit: z.number().int().min(1).max(1000).nullable().default(null),
   /**
@@ -158,6 +179,15 @@ export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;
  * use, each given, and nothing that was worked out.
  */
 export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInput {
-  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit } = config;
-  return { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit };
+  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit, selectedLimit } =
+    config;
+  return {
+    limits,
+    staleAfterDays,
+    countBy,
+    releasedWithinDays,
+    upstreamLimit,
+    shapedLimit,
+    selectedLimit,
+  };
 }

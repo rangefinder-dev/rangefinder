@@ -28,7 +28,7 @@ const config = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
-/** The sample as one Jira project holds it: its five features are CLAIM-101 to CLAIM-105. */
+/** The sample as one Jira project holds it: its six features are CLAIM-101 to CLAIM-106. */
 const seed = () => singleProjectSeed(sampleData());
 const empty = () => ({ features: [], slices: [], tasks: [] });
 
@@ -81,6 +81,8 @@ describe('listing the features, for the roadmap', () => {
         key: feature.key,
         title: feature.title,
         url: `https://example.atlassian.net/browse/${feature.key}`,
+        // The stage the epic's status maps to, where the sample says one for it.
+        ...(feature.stage === undefined ? {} : { stage: feature.stage }),
       })),
     );
     for (const { feature, slices, released } of features) {
@@ -100,12 +102,56 @@ describe('listing the features, for the roadmap', () => {
     expect(jira.calls).toHaveLength(2);
     expect(searches()).toEqual([
       'project = "CLAIM" AND issuetype = "Epic" AND statusCategory != Done ORDER BY key ASC',
-      'project = "CLAIM" AND issuetype = "Story" AND parent IN ("CLAIM-101", "CLAIM-102", "CLAIM-103", "CLAIM-104", "CLAIM-105") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND parent IN ("CLAIM-101", "CLAIM-102", "CLAIM-103", "CLAIM-104", "CLAIM-105", "CLAIM-106") ORDER BY key ASC',
     ]);
     // Only what is needed is asked for: no descriptions, no comments.
     expect(jira.calls.map((call) => (call.body as { fields: string[] }).fields)).toEqual([
       ['summary', 'issuetype', 'status'],
       ['parent', 'issuetype', 'status', 'labels'],
+    ]);
+  });
+
+  test('says where an epic stands from the stage its status is mapped to, and says nothing where the status is not mapped; no request more', async () => {
+    const epics = [
+      epic('CLAIM-901', { status: { name: 'Proposed', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-902', { status: { name: 'Being Sliced', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-903', { status: { name: 'Sliced', statusCategory: { key: 'new' } } }),
+      epic('CLAIM-904'),
+    ];
+    const { list, jira } = make({ extraIssues: epics, pageSize: 100 }, {}, empty());
+    const { features } = await list();
+    expect(features.map((one) => [one.feature.key, one.feature.stage])).toEqual([
+      ['CLAIM-901', 'proposed'],
+      ['CLAIM-902', 'being-sliced'],
+      ['CLAIM-903', 'sliced'],
+      // "In Progress" is mapped to nothing: the stage is not guessed, and the key is not there.
+      ['CLAIM-904', undefined],
+    ]);
+    expect('stage' in (features[3]?.feature ?? {})).toBe(false);
+    expect(jira.calls).toHaveLength(2);
+  });
+
+  test('a label may say the stage of an epic, as it does of a story, and then labels are asked for; without the setting they are not', async () => {
+    const epics = [
+      epic('CLAIM-901', {
+        status: { name: 'Backlog', statusCategory: { key: 'new' } },
+        labels: ['rf-sliced'],
+      }),
+    ];
+    const withLabels = make({ extraIssues: epics }, { stageLabels: { sliced: 'rf-sliced' } }, empty());
+    expect((await withLabels.list()).features[0]?.feature.stage).toBe('sliced');
+    expect((withLabels.jira.calls.at(0)?.body as { fields: string[] } | undefined)?.fields).toEqual([
+      'summary',
+      'issuetype',
+      'status',
+      'labels',
+    ]);
+    const without = make({ extraIssues: epics }, {}, empty());
+    expect((await without.list()).features[0]?.feature.stage).toBe('backlog');
+    expect((without.jira.calls.at(0)?.body as { fields: string[] } | undefined)?.fields).toEqual([
+      'summary',
+      'issuetype',
+      'status',
     ]);
   });
 

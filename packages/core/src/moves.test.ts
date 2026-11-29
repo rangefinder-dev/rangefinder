@@ -26,6 +26,10 @@ describe('moveAllowed', () => {
   it('lets a card move between the upstream stages before delivery, and between released and closed', () => {
     expect(moveAllowed('proposed', 'committed')).toBe(true);
     expect(moveAllowed('backlog', 'being-sliced')).toBe(true);
+    expect(moveAllowed('being-sliced', 'sliced')).toBe(true);
+    expect(moveAllowed('sliced', 'committed')).toBe(true);
+    // The Team board's Backlog column holds sliced work too, as it holds every stage before ready.
+    expect(moveAllowed('sliced', 'ready')).toBe(true);
     expect(moveAllowed('released', 'closed')).toBe(true);
     expect(moveAllowed('closed', 'released')).toBe(true);
   });
@@ -67,7 +71,8 @@ describe('moveTargets', () => {
   });
 
   it('gives the upstream board no way into delivery or out of it', () => {
-    expect(moveTargets('upstream', 'proposed')).toEqual(['being-sliced', 'committed']);
+    expect(moveTargets('upstream', 'proposed')).toEqual(['being-sliced', 'sliced', 'committed']);
+    expect(moveTargets('upstream', 'sliced')).toEqual(['proposed', 'being-sliced', 'committed']);
     expect(moveTargets('upstream', 'in-build')).toEqual([]);
     expect(moveTargets('upstream', 'released')).toEqual(['closed']);
   });

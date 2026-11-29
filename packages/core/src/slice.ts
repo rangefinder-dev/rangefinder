@@ -51,6 +51,12 @@ export const FeatureSchema = z.object({
   key: z.string().min(1),
   title: z.string(),
   url: UrlField,
+  /**
+   * Where the feature itself stands on the upstream board, where the tracker can say (for Jira, the
+   * stage its epic's status is mapped to). Left out when it cannot: the board then goes by the
+   * feature's slices, and says so. Never guessed.
+   */
+  stage: StageSchema.optional(),
 });
 export type Feature = z.infer<typeof FeatureSchema>;
 

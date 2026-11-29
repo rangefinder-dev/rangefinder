@@ -3,10 +3,10 @@ import { z } from 'zod';
 
 /**
  * The stages a label may say when the workflow has no status for them: the book's upstream stages
- * before delivery, and closed. No other stage can be named here, so a label can never put work in
+ * before delivery (proposed, selected, sliced, committed), and closed. No other stage can be named here, so a label can never put work in
  * delivery or take it out.
  */
-export const LABEL_STAGES = ['proposed', 'being-sliced', 'committed', 'closed'] as const;
+export const LABEL_STAGES = ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] as const;
 export type LabelStage = (typeof LABEL_STAGES)[number];
 
 /** One Jira label, bounded as every other label setting is. A Jira label cannot hold a space. */
@@ -51,6 +51,7 @@ export const StageLabelsSchema = z
   .strictObject({
     proposed: LabelSchema.optional(),
     'being-sliced': LabelSchema.optional(),
+    sliced: LabelSchema.optional(),
     committed: LabelSchema.optional(),
     closed: LabelSchema.optional(),
   })
@@ -61,32 +62,46 @@ export type StageLabels = z.infer<typeof StageLabelsSchema>;
 
 /**
  * `tracker.stageLabels` as a person may write it, in a config file or in a value kept by the app:
- * the stage the book now calls "being shaped" is written `being-shaped`. `being-sliced`, the
- * spelling from before the rename, still reads, and is what the setting is held as. What is
- * wrong with it is said in the spelling the person wrote.
+ * the stage the book now calls "selected" is written `selected`. `being-shaped` and `being-sliced`,
+ * the spellings from before the renames, still read, and the setting is held as `being-sliced`.
+ * What is wrong with it is said in the spelling the person wrote.
  */
 export const StageLabelsFileSchema = z
   .strictObject({
     proposed: LabelSchema.optional(),
+    selected: LabelSchema.optional(),
     'being-shaped': LabelSchema.optional(),
     'being-sliced': LabelSchema.optional(),
+    sliced: LabelSchema.optional(),
     committed: LabelSchema.optional(),
     closed: LabelSchema.optional(),
   })
-  .transform(({ 'being-shaped': shaped, ...rest }, ctx): StageLabels => {
-    if (shaped === undefined) return sameLabelTwice(rest, ctx) ? z.NEVER : rest;
-    if (rest['being-sliced'] !== undefined) {
+  .transform(({ selected, 'being-shaped': shaped, ...rest }, ctx): StageLabels => {
+    const spellings = [
+      ['selected', selected],
+      ['being-shaped', shaped],
+      ['being-sliced', rest['being-sliced']],
+    ] as const;
+    const given = spellings.filter(([, label]) => label !== undefined);
+    const [first, second] = given;
+    if (first && second) {
       ctx.addIssue({
         code: 'custom',
-        path: ['being-shaped'],
-        message: 'is the same stage as being-sliced, the spelling from before the rename: give one of them',
+        path: [first[0] === 'selected' || first[0] === 'being-shaped' ? first[0] : second[0]],
+        message:
+          first[0] === 'being-shaped' && second[0] === 'being-sliced'
+            ? 'is the same stage as being-sliced, the spelling from before the rename: give one of them'
+            : `is the same stage as ${second[0]}: give one of them`,
       });
       return z.NEVER;
     }
+    const spelling = first?.[0] ?? 'being-sliced';
+    const label = first?.[1];
+    if (label === undefined) return sameLabelTwice(rest, ctx) ? z.NEVER : rest;
     // In the place the stage has in every list, so that nothing downstream sees a new order.
     const { proposed, ...after } = rest;
-    const held = { ...(proposed === undefined ? {} : { proposed }), 'being-sliced': shaped, ...after };
-    const clashed = sameLabelTwice(held, ctx, (stage) => (stage === 'being-sliced' ? 'being-shaped' : stage));
+    const held = { ...(proposed === undefined ? {} : { proposed }), 'being-sliced': label, ...after };
+    const clashed = sameLabelTwice(held, ctx, (stage) => (stage === 'being-sliced' ? spelling : stage));
     return clashed ? z.NEVER : held;
   });
 
@@ -94,7 +109,7 @@ export const StageLabelsFileSchema = z
  * The stage of a slice once its labels have had their say. A label only refines what the status
  * gives, and only in two cases:
  *
- * - a status that means not started (backlog, proposed, being shaped, committed) takes the
+ * - a status that means not started (backlog, proposed, selected, sliced, committed) takes the
  *   furthest-along of those stages named by the status or by a label;
  * - a status that means released, with the closed label, is closed.
  *
@@ -114,7 +129,7 @@ export function refineStage(stage: Stage, labels: unknown, setting: StageLabels 
   if (stage === 'released') return says('closed') ? 'closed' : stage;
   if (!isNotStarted(stage)) return stage;
   let furthest = stage;
-  for (const named of ['proposed', 'being-sliced', 'committed'] as const) {
+  for (const named of ['proposed', 'being-sliced', 'sliced', 'committed'] as const) {
     if (says(named) && stageIndex(named) > stageIndex(furthest)) furthest = named;
   }
   return furthest;

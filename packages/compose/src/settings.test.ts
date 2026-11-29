@@ -57,6 +57,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
   expect([...SETTING_KEYS].sort()).toEqual([
     'board.limits',
     'board.releasedWithinDays',
+    'board.selectedLimit',
     'board.shapedLimit',
     'board.upstreamLimit',
     'plan.serverDraft.gitSecret',
@@ -82,6 +83,7 @@ test('every entry reads from a config what it writes to it', () => {
     'board.limits': { ready: 2, 'in-build': null, 'in-review': 9, handover: 1, 'in-testing': 5 },
     'board.releasedWithinDays': 30,
     'board.upstreamLimit': 7,
+    'board.selectedLimit': 3,
     'board.shapedLimit': 3,
     'tracker.defects.urgentPriorities': ['Blocker'],
     'tracker.stageLabels': { committed: 'rf-committed' },
@@ -136,7 +138,7 @@ test('the form hints come from the schemas themselves', () => {
   });
   expect(hints['tracker.stageLabels']).toEqual({
     kind: 'text-map',
-    keys: ['proposed', 'being-sliced', 'committed', 'closed'],
+    keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'],
   });
   expect(hintOf(z.strictObject({ a: z.boolean() }))).toEqual({ kind: 'json' });
 });
@@ -275,7 +277,7 @@ test('a kept tracker.stageLabels that names the stage being-shaped is read as th
     expect(find(settings, 'tracker.stageLabels')).toMatchObject({
       source: 'app',
       value: { 'being-sliced': 'rf-shaping', committed: 'rf-committed' },
-      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] },
     });
   }
   // Both at once is still left out and said.
@@ -319,6 +321,7 @@ test('the effective values can be written out in the shape of the config file', 
       limits: { 'in-review': null, handover: null },
       releasedWithinDays: 14,
       upstreamLimit: 4,
+      selectedLimit: null,
       shapedLimit: 2,
     },
     tracker: { defects: { urgentPriorities: ['Highest', 'High'] }, stageLabels: {} },

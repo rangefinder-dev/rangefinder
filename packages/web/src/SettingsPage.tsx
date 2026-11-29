@@ -131,8 +131,8 @@ function sourceOfFile(suggested: readonly string[]): string {
 }
 
 function words(key: string): string {
-  // The stage's identifier keeps its first spelling; the book now calls it being shaped.
-  if (key === 'being-sliced') return 'Being shaped';
+  // The stage's identifier keeps its first spelling; the book now calls it selected.
+  if (key === 'being-sliced') return 'Selected';
   const spaced = key.replace(/-/g, ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }

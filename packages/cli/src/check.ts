@@ -26,6 +26,7 @@ import {
   isReleased,
   RUNG_WORDS,
   rungsFor,
+  SELECTED_SUGGESTED,
   SLICE_NAME_FORM,
   STAGES,
   type Stage,
@@ -379,6 +380,28 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.'
         : `Active slices: a team with more than ${active} ${active === 1 ? 'slice' : 'slices'} in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit${active === DEFAULT_ACTIVE_SLICES_LIMIT ? '; 2 is the book\u2019s number' : ''}). Nothing is refused.`,
     );
+    // The upstream board's controls: the limit on Selected, and the limits on Claimed.
+    const selected = config.board.selectedLimit;
+    lines.push(
+      selected === null
+        ? `Note: board.selectedLimit is not set, so the limit on features in Selected is the book\u2019s suggestion of ${SELECTED_SUGGESTED}, and the board says so. Over it the board says slicing runs ahead of delivery. It advises: nothing is refused.`
+        : `Selected: more than ${selected} ${selected === 1 ? 'feature' : 'features'} in Selected is pointed out on the Upstream board as slicing running ahead of delivery (board.selectedLimit). It advises: nothing is refused.`,
+    );
+    const claimedTeams = Object.entries(config.board.claimedLimit);
+    const total = config.board.upstreamLimit;
+    if (claimedTeams.length > 0) {
+      lines.push(
+        `Claimed: each team has its own limit (board.claimedLimit: ${claimedTeams.map(([team, limit]) => `${team} ${limit}`).join(', ')}), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused.${total === null ? '' : ' board.upstreamLimit is not read while teams have limits.'}`,
+      );
+    } else if (total !== null) {
+      lines.push(
+        `Note: only board.upstreamLimit (${total}) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.`,
+      );
+    } else {
+      lines.push(
+        'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+      );
+    }
     const form = config.board.sliceNameForm;
     lines.push(
       form === null
@@ -720,7 +743,7 @@ async function checkDefects(
 }
 
 /** The upstream board's own stages: a workflow may have none of them, and a label may say one. */
-const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'committed', 'closed'] as const;
+const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] as const;
 
 async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
@@ -747,7 +770,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // A stage a label can say is reached too: that is what tracker.stageLabels is for. But a label
     // only refines what a status says, so it reaches nothing unless a status can put a ticket where
     // the label applies: released, for closed; any stage before ready, for the other three.
-    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'committed'];
+    const before: readonly Stage[] = ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed'];
     const labelApplies = (stage: Stage) =>
       stage === 'closed' ? reached.has('released') : before.some((early) => reached.has(early));
     const byLabel = OPTIONAL_STAGES.filter(
@@ -775,6 +798,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     if (optional.length > 0) {
       lines.push(
         `Optional stages with no status or label: ${optional.map(stageWritten).join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
+      );
+    }
+    // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
+    if (!got('sliced')) {
+      lines.push(
+        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.",
       );
     }
   }

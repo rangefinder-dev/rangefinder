@@ -28,14 +28,16 @@ Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`
 
 ## The three bands
 
-| Band      | Holds                                                                                                                            | Dates                                 |
-| :-------- | :------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------ |
-| **Now**   | Slices in delivery: exactly what the Upstream board counts in its In delivery column (in build until it is out).                 | A forecast range for each, see below. |
-| **Next**  | Slices that are committed (ready to start counts as committed, as on the Upstream board) or being shaped.                        | None.                                 |
-| **Later** | **Features**, not slices: those whose open slices are all still proposed, and those the tracker lists that have no slice at all. | None.                                 |
+| Band      | Holds                                                                                                                                                                                                                            | Dates                                 |
+| :-------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------ |
+| **Now**   | Slices claimed by a team: exactly what the Upstream board counts in its Claimed column (in build until it is out).                                                                                                               | A forecast range for each, see below. |
+| **Next**  | Slices that are committed, in the order of the Committed list (ready to start counts as committed, as on the Upstream board).                                                                                                    | None.                                 |
+| **Later** | **Slices** that are sliced and not yet committed, in order, then **features** that are selected or proposed (those whose open slices are all still proposed or selected, and those the tracker lists that have no slice at all). | None.                                 |
 
 - **Released and closed work is not on the roadmap.**
-- **A slice is in one place.** It is in Now, or in Next, or counted under one feature of Later, or counted in the line under Later's heading: "3 more slices have been asked for under features that are already under way, or under no feature. Nothing has been promised about them." That line is for proposed slices whose feature is already being built or agreed, and for proposed slices with no feature: they are not features, so they are not listed, and they are counted so that nothing vanishes.
+- **A slice is in one place.** It is in Now, in Next, or in Later as a sliced slice, or counted under one feature of Later, or counted in the line under Later's heading: "3 more slices have been asked for or chosen under features that are already under way, or under no feature. Nothing has been promised about them." That line is for proposed and selected slices whose feature is already under way (a slice of it is sliced or further on), and for those with no feature: they are not features, so they are not listed, and they are counted so that nothing vanishes. A slice in Selected is a request, not a slice with a card of its own, so it is never listed in a band as a slice.
+- **The words on the page keep stage names out.** Next is called "agreed" and Later "cut into slices but not yet agreed, and features chosen or asked for": the roadmap is for people who do not read boards.
+- **No dates in Later.** A slice or feature there carries no range and no needed-by point. A date appears there only where something outside the program fixes it, and the roadmap has no way to record one for a slice that is not yet committed.
 - **A feature is judged across every team, whichever team is shown.** Whether a feature is under way, how many slices it has and which is its first are facts about the feature. With a team chosen, the team decides which slices and features are shown and nothing else: a feature another team is building is not in this team's Later, and this team's proposed slices of it are in the "more slices" line. For that, one team's roadmap reads the slices of every team as well.
 - **A feature in Later is sized by what exists**: "2 slices so far", from its slices that are not out, or "not sliced yet". Never a guess of Rangefinder's. Where a person has written a rough count on the feature it is shown, and with Reporting on it is sized in weeks as a range: see "A roughly sliced feature, in weeks" below. Where other slices of it are already out it says "1 slice still to do (others already released)". It names its first slice (its best-ranked one). A feature with none is pointed out, in these words: "Nothing goes on the roadmap as a bare noun: this feature has no first slice."
 - **A feature that could not be read** (its lookup failed, or it is not there) is called "a feature that could not be read", never by its key. Its key shows only with "Show ticket keys".
@@ -60,7 +62,7 @@ The Jira adapter lists the open epics (the issue type set as the feature, in a s
 
 ## Ordered by slice, not by feature
 
-Within Now and Next the order is the tracker's rank across every feature (for Jira, the backlog's own ranking: see "Rank" in [jira.md](jira.md)). So a feature's first slice can sit well ahead of its last, and each slice names its feature beside it. Later is in the order of each feature's best-ranked slice, then the features with no slices, by key.
+Within Now and Next the order is the tracker's rank across every feature (for Jira, the backlog's own ranking: see "Rank" in [jira.md](jira.md)). So a feature's first slice can sit well ahead of its last, and each slice names its feature beside it. Later lists its sliced slices first, in the same rank order, then its features in the order of each feature's best-ranked slice, then the features with no slices, by key.
 
 A band says "most important first" only where that is true of it:
 
@@ -156,6 +158,7 @@ RoadmapSlice = {
   neededBySaid?: string;                                            // late, at risk, past, or not to be compared: in words
   why?: string;                                                     // Now and Next: why it is where it is, where written
 }
+RoadmapResponse.later = { slices: RoadmapSlice[]; features: RoadmapFeature[]; notes: string[] }  // slices: sliced and not committed, no dates
 RoadmapFeature = {
   key: string; title: string; url: string | null;
   slices: number;                                                   // open slices that exist, any team

@@ -54,10 +54,11 @@ function make(
 }
 
 describe('every gate declares the kinds it applies to', () => {
-  test('the seven gates for slices apply to exactly the kinds they did, the eighth to incidents only, and the ninth to a hand-off of a slice or a task', () => {
+  test('the gates for slices apply to exactly the kinds they did (the one-in-one-out gate for slices only), the incident gate to incidents only, and the hand-off gate to a slice or a task', () => {
     expect(GATES.map((gate) => [gate.id, [...gate.appliesTo]])).toEqual([
       ['ready-conditions', ['slice']],
       ['column-limit', ['slice', 'spike', 'enabling']],
+      ['committed-one-in-one-out', ['slice']],
       ['two-active-slices', ['slice']],
       ['too-big', ['slice']],
       ['health-signals-before-release', ['slice']],
@@ -100,7 +101,8 @@ describe('every gate declares the kinds it applies to', () => {
           .filter((gate) => (gate.appliesTo as readonly string[]).includes(kind))
           .map((gate) => gate.id)
           // Too big asks only of a slice with a card that says so: this one has no card.
-          .filter((id) => id !== 'too-big');
+          // One in, one out asks nothing of a slice already in Committed, as this one is.
+          .filter((id) => id !== 'too-big' && id !== 'committed-one-in-one-out');
         expect(broken, `${kind} to ${stage}`).toEqual(declared);
       }
     }

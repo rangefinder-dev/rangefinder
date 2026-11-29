@@ -1,5 +1,6 @@
 import { StageLabelsFileSchema, StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
+import { stageWritten } from '@rangefinder-dev/core';
 import type {
   Actor,
   SecretPurpose,
@@ -111,7 +112,9 @@ const wholeLimits = z.strictObject(
 /** Why the labels cannot be changed in the app while moves are on, with what the file has, so the page still shows them. */
 function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   const held = Object.entries(labels).flatMap(([stage, label]) =>
-    label === undefined ? [] : [`${stage === 'being-sliced' ? 'being-shaped' : stage} is ${label}`],
+    label === undefined
+      ? []
+      : [`${stage === 'being-sliced' ? stageWritten('being-sliced') : stage} is ${label}`],
   );
   return `It is set in the config file while moves are on (tracker.moves): a move writes these labels to Jira as the person who makes it, so which labels they are is not something the app can change. The config file has: ${
     held.length === 0 ? 'no label for any stage' : held.join(', ')
@@ -153,12 +156,21 @@ export const SETTINGS: readonly SettingDefinition[] = [
   }),
   define({
     key: 'board.upstreamLimit',
-    label: 'Limit on slices in delivery',
+    label: 'Limit on slices claimed, all teams together',
     description:
-      'The most slices that may be in delivery at once on the Upstream board; empty means no limit.',
+      'The most slices that may be claimed (in build until out) at once on the Upstream board, all teams together; empty means no limit. Read only where no team has a limit of its own: board.claimedLimit, set in the config file, gives each team one or two and the board then adds them up.',
     schema: board.upstreamLimit.unwrap(),
     read: (config) => ({ value: config.board.upstreamLimit }),
     write: (config, upstreamLimit) => ({ ...config, board: { ...config.board, upstreamLimit } }),
+  }),
+  define({
+    key: 'board.selectedLimit',
+    label: 'Limit on features in Selected',
+    description:
+      'The most features that may be in Selected at once on the Upstream board; over it the board says slicing runs ahead of delivery. Empty means the book’s two is in use, as a suggestion.',
+    schema: board.selectedLimit.unwrap(),
+    read: (config) => ({ value: config.board.selectedLimit }),
+    write: (config, selectedLimit) => ({ ...config, board: { ...config.board, selectedLimit } }),
   }),
   define({
     key: 'board.shapedLimit',
@@ -198,8 +210,8 @@ export const SETTINGS: readonly SettingDefinition[] = [
       'A Jira label for each upstream stage the workflow has no status for; empty means no label says it.',
     // As it is held, by the stage's identifier, which is what the form is made from.
     schema: StageLabelsSchema,
-    // A value kept by the app may name the stage either way, as a file may: being-shaped, or
-    // being-sliced from before the rename. It is read as the one above.
+    // A value kept by the app may name the stage either way, as a file may: selected, or
+    // being-shaped or being-sliced from before the renames. It is read as the one above.
     stored: StageLabelsFileSchema,
     read: (config) => {
       if (config.tracker.kind !== 'jira') return { whyNot: NOT_JIRA };

@@ -49,6 +49,7 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
         'backlog',
         'proposed',
         'being-sliced',
+        'sliced',
         'committed',
         'ready',
         'in-build',
@@ -63,8 +64,8 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
   upstream: [
     {
       kinds: ['slice'],
-      from: ['backlog', 'proposed', 'being-sliced', 'committed', 'ready'],
-      to: ['proposed', 'being-sliced', 'committed'],
+      from: ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed', 'ready'],
+      to: ['proposed', 'being-sliced', 'sliced', 'committed'],
     },
     { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },
   ],

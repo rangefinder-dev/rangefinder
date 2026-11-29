@@ -69,6 +69,9 @@ test('slices are ordered nearest-to-done first, then by key', async () => {
     // The sample's spike: listed like any work, in the order of its stage and key.
     'CLAIM-15',
     'CLAIM-20',
+    // The sample's sliced feature has two slices: sliced, none promised.
+    'ADDON-1',
+    'ADDON-2',
     'RENEW-3',
     // And its enabling work.
     'CLAIM-16',
@@ -92,6 +95,8 @@ test('the default team in config filters the list when no team is asked for', as
     'QUOTE-4',
     'QUOTE-2',
     'RENEW-1',
+    'ADDON-1',
+    'ADDON-2',
     'RENEW-3',
     'END-1',
     'END-2',
@@ -499,6 +504,8 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'QUOTE-4',
     'QUOTE-2',
     'RENEW-1',
+    'ADDON-1',
+    'ADDON-2',
     'RENEW-3',
     'END-1',
     'END-2',
@@ -511,6 +518,8 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'QUOTE-4',
     'QUOTE-2',
     'RENEW-1',
+    'ADDON-1',
+    'ADDON-2',
     'RENEW-3',
     'END-1',
     'END-2',

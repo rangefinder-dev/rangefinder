@@ -3,7 +3,8 @@ import type { Stage } from '@rangefinder-dev/core/model';
 const LABELS: Record<Stage, string> = {
   backlog: 'Backlog',
   proposed: 'Proposed',
-  'being-sliced': 'Being shaped',
+  'being-sliced': 'Selected',
+  sliced: 'Sliced',
   committed: 'Committed',
   ready: 'Ready',
   'in-build': 'In build',

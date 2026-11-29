@@ -45,7 +45,7 @@ test('the roadmap is on with the boards unless the setting says otherwise', () =
   expect(roadmapOn({ plan: false, review: false, boardSummary: false, roadmap: true })).toBe(true);
 });
 
-test('now holds what is in delivery and next what is committed or being shaped, each in rank order across features', () => {
+test('now holds what is claimed and next what is committed (Ready included), each in rank order across features', () => {
   const bands = roadmapBands(
     input({
       slices: [
@@ -59,7 +59,10 @@ test('now holds what is in delivery and next what is committed or being shaped, 
     }),
   );
   expect(bands.now.map((one) => one.key)).toEqual(['A-2', 'A-3', 'A-1']);
-  expect(bands.next.map((one) => one.key)).toEqual(['A-5', 'A-4', 'A-6']);
+  expect(bands.next.map((one) => one.key)).toEqual(['A-4', 'A-6']);
+  // A slice still in Selected is a request: no band of slices holds it, and it is counted.
+  expect(bands.sliced).toEqual([]);
+  expect(bands.proposedElsewhere).toBe(1);
   // A feature's first slice sits well ahead of its last, and each names its feature beside it.
   expect(bands.now[0]?.feature).toEqual({ key: 'F-2', title: 'Feature F-2' });
   expect(bands.order).toEqual({ by: 'rank', note: null });
@@ -77,13 +80,36 @@ test('released and closed work is not on the roadmap', () => {
   expect(bands.later).toEqual([]);
 });
 
-test('later holds features, not slices: those whose slices are all still proposed, by their best-ranked slice', () => {
+test('later holds the slices that are sliced and not committed, in rank order, with no dates', () => {
+  const bands = roadmapBands(
+    input({
+      slices: [
+        slice('S-1', 'sliced', 'c', 'F-1'),
+        slice('S-2', 'sliced', 'a', 'F-1'),
+        slice('S-3', 'sliced', null, 'F-2'),
+        slice('S-4', 'committed', 'b', 'F-1'),
+      ],
+    }),
+  );
+  expect(bands.sliced.map((one) => [one.key, one.ranked])).toEqual([
+    ['S-2', true],
+    ['S-1', true],
+    ['S-3', false],
+  ]);
+  expect(bands.next.map((one) => one.key)).toEqual(['S-4']);
+  // A feature with a slice in Sliced is under way: it is no feature of Later, and nothing is lost.
+  expect(bands.later).toEqual([]);
+  expect(bands.proposedElsewhere).toBe(0);
+  for (const one of bands.sliced) expect(one).not.toHaveProperty('forecast');
+});
+
+test('later holds features, not slices, for those whose slices are all still proposed or selected, by their best-ranked slice', () => {
   const bands = roadmapBands(
     input({
       slices: [
         slice('B-1', 'proposed', 'm', 'F-2'),
         slice('B-2', 'backlog', 'k', 'F-2'),
-        slice('C-1', 'proposed', 'j', 'F-3'),
+        slice('C-1', 'being-sliced', 'j', 'F-3'),
         // F-1 is under way, so its proposed slice makes it no feature of Later.
         slice('A-1', 'in-build', 'a', 'F-1'),
         slice('A-2', 'proposed', 'b', 'F-1'),
@@ -142,6 +168,7 @@ test('a slice is in exactly one band, or counted in exactly one place', () => {
     'backlog',
     'proposed',
     'being-sliced',
+    'sliced',
     'committed',
     'ready',
     'in-build',
@@ -162,14 +189,16 @@ test('a slice is in exactly one band, or counted in exactly one place', () => {
   const bands = roadmapBands(input({ slices: [...slices, ...proposedOnly] }));
   const now = bands.now.map((one) => one.key);
   const next = bands.next.map((one) => one.key);
-  expect(new Set([...now, ...next]).size).toBe(now.length + next.length);
+  const sliced = bands.sliced.map((one) => one.key);
+  expect(new Set([...now, ...next, ...sliced]).size).toBe(now.length + next.length + sliced.length);
   const open = slices.length + proposedOnly.length - 3 * 2;
   const underLater = bands.later.reduce((sum, one) => sum + one.slices, 0);
-  expect(now.length + next.length + underLater + bands.proposedElsewhere).toBe(open);
+  expect(now.length + next.length + sliced.length + underLater + bands.proposedElsewhere).toBe(open);
   expect(now).toHaveLength(3 * 6);
-  expect(next).toHaveLength(3 * 3);
+  expect(next).toHaveLength(3 * 2);
+  expect(sliced).toHaveLength(3);
   expect(underLater).toBe(2);
-  expect(bands.proposedElsewhere).toBe(3 * 2);
+  expect(bands.proposedElsewhere).toBe(3 * 3);
 });
 
 test('with some ranks, the ranked slices come first and each slice says whether it has a place in the order', () => {
@@ -343,6 +372,15 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse =>
       ],
     },
     later: {
+      slices: [
+        {
+          key: 'A-7',
+          title: 'Cancel within the cooling-off period',
+          url: null,
+          feature: { key: 'F-4', title: 'Cancel a policy' },
+          ranked: true,
+        },
+      ],
       features: [
         {
           key: 'F-2',
@@ -463,7 +501,7 @@ test('a band says it is in order of importance only where it is, and each band c
     'Agreed, and next in line when there is room, most important first. No dates.',
   );
   expect(roadmapBandSays(full, 'later')).toBe(
-    'Asked for. Nothing has been promised, and there are no dates.',
+    'Cut into slices but not yet agreed, and features chosen or asked for. Nothing has been promised, and there are no dates.',
   );
   expect(roadmapBandNotes(full, 'now')).toEqual([]);
 
@@ -549,7 +587,9 @@ test('the copies number only the slices that have a place in the order, and say 
 test('the copies say "still to do" of a feature whose other slices are out', () => {
   const base = roadmap();
   const first = base.later.features[0] as (typeof base.later.features)[number];
-  const out = roadmap({ later: { features: [{ ...first, slices: 1, othersReleased: true }], notes: [] } });
+  const out = roadmap({
+    later: { slices: [], features: [{ ...first, slices: 1, othersReleased: true }], notes: [] },
+  });
   expect(roadmapMarkdown(out)).toContain(
     '**Renew a policy** (1 slice still to do (others already released)).',
   );
@@ -573,4 +613,40 @@ test('a range drawn for every team says whose forecast it is: the slice’s own 
   expect(roadmapDatesWords({ ...base, forecastOf: null }, drawn)).toBe(
     'likely by 6 Dec, safely by 13 Dec (every team’s forecast)',
   );
+});
+
+test('Later in the copies lists the sliced slices first, then the features, and says there are no dates; Now and Next say what they hold', () => {
+  const full = roadmap();
+  const markdown = roadmapMarkdown(full);
+  const later = markdown.slice(markdown.indexOf('## Later'));
+  expect(later).toContain(
+    'Cut into slices but not yet agreed, and features chosen or asked for. Nothing has been promised, and there are no dates.',
+  );
+  expect(later.indexOf('Cancel within the cooling-off period')).toBeGreaterThan(-1);
+  expect(later.indexOf('Cancel within the cooling-off period')).toBeLessThan(later.indexOf('Renew a policy'));
+  // A slice of Later has no date and no range, whatever the page above it shows.
+  expect(later).not.toMatch(/likely by|Needed by/);
+  expect(roadmapSvg(full)).toContain('Cancel within the cooling-off period');
+  // A Later with only sliced slices is not empty.
+  const onlySliced = roadmap({ later: { slices: full.later.slices, features: [], notes: [] } });
+  expect(roadmapMarkdown(onlySliced)).not.toContain('Nothing else has been cut into slices or asked for.');
+  const nothing = roadmap({ later: { slices: [], features: [], notes: [] } });
+  expect(roadmapMarkdown(nothing)).toContain('Nothing else has been cut into slices or asked for.');
+});
+
+test('the sliced slices of Later say when some have no place in the order', () => {
+  const some = roadmap({
+    later: {
+      slices: [
+        { key: 'S-1', title: 'One', url: null, feature: null, ranked: true },
+        { key: 'S-2', title: 'Two', url: null, feature: null, ranked: false },
+      ],
+      features: [],
+      notes: ['A note.'],
+    },
+  });
+  expect(roadmapBandNotes(some, 'later')).toEqual([
+    '1 of the slices here has no place in the order of importance and comes last, without a number.',
+    'A note.',
+  ]);
 });

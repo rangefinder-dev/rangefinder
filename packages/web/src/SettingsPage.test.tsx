@@ -70,7 +70,7 @@ const settings = (
       key: 'tracker.stageLabels',
       label: 'Labels that say a stage',
       description: 'A Jira label for each upstream stage the workflow has no status for.',
-      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'committed', 'closed'] },
+      hint: { kind: 'text-map', keys: ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] },
       value: { committed: 'rf-committed' },
       fileValue: { committed: 'rf-committed' },
       ...each['tracker.stageLabels'],
@@ -350,7 +350,7 @@ describe('the settings page, for an admin', () => {
     const group = within(labels).getByRole('group', { name: 'Labels that say a stage' });
     expect(within(group).getByRole('textbox', { name: 'Committed' })).toHaveValue('rf-committed');
     await user.clear(within(group).getByRole('textbox', { name: 'Committed' }));
-    await user.type(within(group).getByRole('textbox', { name: 'Being shaped' }), 'rf-shaping');
+    await user.type(within(group).getByRole('textbox', { name: 'Selected' }), 'rf-shaping');
     await user.click(within(labels).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-shaping' } });

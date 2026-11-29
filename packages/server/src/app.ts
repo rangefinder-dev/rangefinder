@@ -725,7 +725,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/upstream', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<UpstreamResponse>(
-      await buildUpstream(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+      await buildUpstream(c.get('deps'), chooseTeam(config, c.req.query('team')), { logError }),
     );
   });
 

@@ -46,6 +46,10 @@ describe('config', () => {
       countBy: 'task',
       releasedWithinDays: 14,
       upstreamLimit: null,
+      // Claimed has a limit of one or two for each team named here; none until one is.
+      claimedLimit: {},
+      // Not set: the book's two features in Selected is a suggestion, and the board says so.
+      selectedLimit: null,
       shapedLimit: 2,
       // The book's "a team has one or two active slices".
       activeSlicesLimit: 2,
@@ -56,6 +60,22 @@ describe('config', () => {
       // Nobody set these three: they are the book's suggestions, and the config says so.
       suggestedLimits: ['ready', 'in-build', 'in-testing'],
     });
+  });
+
+  it('takes a limit of one or two on Claimed for each team, and nothing else', () => {
+    expect(BoardSummaryConfigSchema.parse({ claimedLimit: { claims: 1, sales: 2 } }).claimedLimit).toEqual({
+      claims: 1,
+      sales: 2,
+    });
+    for (const bad of [{ claims: 0 }, { claims: 3 }, { claims: 1.5 }, { claims: '2' }, { '': 1 }]) {
+      expect(BoardSummaryConfigSchema.safeParse({ claimedLimit: bad }).success, JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+    const tooMany = Object.fromEntries(Array.from({ length: 101 }, (_, n) => [`team-${n}`, 1]));
+    expect(BoardSummaryConfigSchema.safeParse({ claimedLimit: tooMany }).success).toBe(false);
+    expect(BoardSummaryConfigSchema.safeParse({ selectedLimit: 0 }).success).toBe(false);
+    expect(BoardSummaryConfigSchema.parse({ selectedLimit: 3 }).selectedLimit).toBe(3);
   });
 
   it("says which limits are the book's suggestions: those of a column the team gave no limit", () => {
@@ -627,7 +647,7 @@ describe("the book's upstream stages", () => {
     const summary = summariseBoard({ slices: [held, sliced], tasks: [], now: NOW });
     const text = renderBoardSummary(summary, { format: 'text' });
     expect(text).toContain('committed');
-    expect(text).toContain('being shaped');
+    expect(text).toContain('selected');
     expect(text).not.toContain('being sliced');
     expect(text).not.toContain('being-sliced');
   });

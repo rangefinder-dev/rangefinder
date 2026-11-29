@@ -4,7 +4,7 @@ The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range wi
 
 Rangefinder keeps what people write of that as notes on the tickets, and points things out from them. It decides nothing, creates no ticket and moves none. Every note here goes by the rules every note goes by ([jira.md](jira.md), "Notes"): it reads in Jira as plain words, it is written only by a signed-in person's explicit act and only where `tracker.writes.enabled` is on, a slice shown from several stories keeps it as it keeps its other notes that are one thing at a time, a note that is damaged or of a newer version is never written over, a comment by another account that imitates one is ignored, and writing another keeps the last five before it.
 
-Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`. The sample has two slices in delivery with a slice card and a needed-by point (one earlier than its forecast), a proposed slice marked too big with what was deferred, a rough count on the feature with no slices, and a fund note on "Cancel a policy". With `config/demo.yaml` none of it is there.
+Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`. The sample has two slices claimed with a slice card and a needed-by point (one earlier than its forecast), a proposed slice marked too big with what was deferred, a rough count on the feature with no slices, and a fund note on "Cancel a policy". With `config/demo.yaml` none of it is there.
 
 ## The notes
 
@@ -156,5 +156,4 @@ A write is refused with `writes_off` (409) where writing is off, `note_unreadabl
 - **Right-sizing as a question at the pull.** The `too-big` gate reads the size a person wrote; nothing asks the question.
 - **A slice found sitting in build past `two-active-slices`** is not listed under "Past a gate with no comment recorded": which of a team's slices came in last is not what the gate knows. The team over its number is pointed out by the advice.
 - **Settings.** `board.activeSlicesLimit` and `board.sliceNameForm` are set in the file only, not on the Settings page.
-- **A link to a feature's page from the Upstream board's rows.**
 - **Not run against a real tracker or a real model**, like the rest: tested against the in-memory tracker, the stand-in for Jira and a stand-in for a model.

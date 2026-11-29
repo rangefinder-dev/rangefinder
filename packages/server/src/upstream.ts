@@ -1,14 +1,19 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  claimedByTeam,
   heldToNameForm,
-  isInDelivery,
+  MAX_FEATURE_CARDS,
   MAX_UPSTREAM_CARDS,
+  placeFeatureCards,
+  type Stage,
+  selectedState,
   sliceNameFollows,
   sliceProgress,
   slicesNamedOff,
   stageIndex,
   type TrackerProblem,
   type UpstreamCard,
+  type UpstreamFeatureCard,
   type UpstreamResponse,
 } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
@@ -31,10 +36,11 @@ import { titlePlatforms } from './slicing.js';
 export async function buildUpstream(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
   team: string | null,
+  options: { logError?: (error: unknown) => void } = {},
 ): Promise<UpstreamResponse> {
   const flight = await readFlightWithReleased({ tracker, config }, team);
   const now = clock.now();
-  const { staleAfterDays, releasedWithinDays, upstreamLimit } = config.board;
+  const { staleAfterDays, releasedWithinDays, upstreamLimit, claimedLimit, selectedLimit } = config.board;
 
   // The name form: which slices are not named "Feature, slice N: outcome". Counted from the
   // titles this answer already holds, over every slice read for the team: nothing more is read.
@@ -65,6 +71,7 @@ export async function buildUpstream(
       feature: featureOf(slice, flight),
       // A seed or a tracker written before rank was read may leave it out altogether.
       rank: slice.rank ?? null,
+      team: slice.owningTeam ?? null,
       progress: sliceProgress(tasks),
       ...blockersOf(slice, tasks),
       staleDays: staleDays(slice, now.getTime(), staleAfterDays),
@@ -76,35 +83,84 @@ export async function buildUpstream(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
+  // The features, read once, apart from the slices: a feature with no slice committed is a card in
+  // Proposed or Selected, and one with a slice in Sliced is in Sliced, listing the slices not yet
+  // committed. A slice listed on a feature's card is not drawn again as a card of its own.
+  const read = await readFeatures(tracker, options.logError ?? ((error: unknown) => console.error(error)));
+  const placed = placeFeatureCards(
+    read.listed,
+    cards.map((card) => ({ ...card, stage: card.stage })),
+    { cap: MAX_FEATURE_CARDS },
+  );
+  const features: UpstreamFeatureCard[] = placed.cards.map((card) => ({
+    key: card.feature.key,
+    title: card.feature.title,
+    url: card.feature.url ?? null,
+    stage: card.stage,
+    basis: card.basis,
+    slices: card.slices,
+    sliceCount: card.sliceCount,
+    slicesMore: card.slicesMore,
+  }));
+  const solid = cards.filter((card) => !placed.onCards.has(card.key));
+
   // A tracker with no limit of its own could hand over any number. What has gone furthest is kept:
   // the backlog gives way first, from its end.
-  const cut = Math.max(0, cards.length - MAX_UPSTREAM_CARDS);
+  const cut = Math.max(0, solid.length - MAX_UPSTREAM_CARDS);
   const kept =
     cut === 0
-      ? cards
-      : cards
+      ? solid
+      : solid
           .map((card, index) => ({ card, index }))
           .sort((a, b) => stageIndex(b.card.stage) - stageIndex(a.card.stage) || a.index - b.index)
           .slice(0, MAX_UPSTREAM_CARDS)
           .sort((a, b) => a.index - b.index)
           .map(({ card }) => card);
-  const said = [...flight.problems, ...flight.rankProblems];
-  const problems: TrackerProblem[] =
-    cut === 0
-      ? said
-      : [
-          ...said,
-          {
-            code: 'too_many_slices',
-            message: `Only ${MAX_UPSTREAM_CARDS.toLocaleString('en')} slices are listed on the upstream board, those furthest along first: ${cut.toLocaleString('en')} more ${cut === 1 ? 'is' : 'are'} not shown.`,
-          },
-        ];
+  const said = [...flight.problems, ...flight.rankProblems, ...read.problems];
+  const problems: TrackerProblem[] = [...said];
+  if (cut > 0) {
+    problems.push({
+      code: 'too_many_slices',
+      message: `Only ${MAX_UPSTREAM_CARDS.toLocaleString('en')} slices are listed on the upstream board, those furthest along first: ${cut.toLocaleString('en')} more ${cut === 1 ? 'is' : 'are'} not shown.`,
+    });
+  }
+  if (placed.cut > 0) {
+    problems.push({
+      code: 'too_many_features',
+      message: `Only ${MAX_FEATURE_CARDS} feature cards are listed on the upstream board, those furthest along first: ${placed.cut.toLocaleString('en')} more ${placed.cut === 1 ? 'is' : 'are'} not shown.`,
+    });
+  }
+  if (placed.unplaced > 0) {
+    problems.push({
+      code: 'features_unplaced',
+      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is past Sliced, and it has' : 'they stand, or they are past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
+    });
+  }
 
   // Counted over every slice read for the team, before the cut above: the limit is on the work,
-  // not on what one answer can carry.
-  const count = flight.slices.filter((slice) => isInDelivery(slice.stage)).length;
-  const limit = upstreamLimit ?? null;
-  const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
+  // not on what one answer can carry. Claimed is team by team against each team's limit, and the
+  // board's total is their sum; the single `board.upstreamLimit` is read where no team has one.
+  const ofClaimed = (list: readonly { stage: Stage; owningTeam?: string | null | undefined }[]) =>
+    list.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null }));
+  // The one limit of the whole board is the whole board's: on a team's page the slices of every
+  // team are read as well (only in this case, in one list) so that its count is the board's.
+  let wholeBoard: ReturnType<typeof ofClaimed> | undefined;
+  if (team !== null && upstreamLimit != null && Object.keys(claimedLimit).length === 0) {
+    try {
+      wholeBoard = ofClaimed((await tracker.listSlices({})).slices);
+    } catch (error) {
+      (options.logError ?? ((e: unknown) => console.error(e)))(error);
+    }
+  }
+  const claimed = claimedByTeam(
+    ofClaimed(flight.slices),
+    { claimedLimit, upstreamLimit: upstreamLimit ?? null },
+    team,
+    wholeBoard,
+  );
+  const count = claimed.total.count;
+  const limit = claimed.total.limit;
+  const state = claimed.total.state ?? 'under';
 
   // Slices shaped and not started, said here only where it costs no reading: with the Specify
   // module off they are the slices sitting in Ready, which this answer already holds. With it on,
@@ -120,9 +176,47 @@ export async function buildUpstream(
     staleAfterDays,
     releasedWithinDays,
     cards: kept,
+    features,
+    featuresRead: read.state,
+    featuresNotShown: { cut: placed.cut, unplaced: placed.unplaced },
+    selected: selectedState(placed.selected, selectedLimit),
     inDelivery: { count, limit, state },
+    claimed,
     ...(shaped ? { shaped } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     problems,
   };
+}
+
+/**
+ * The open features, read once. A tracker that lists none says so, and one that fails on them
+ * leaves the board standing: the slices of a feature that cannot be listed are cards of their own.
+ */
+async function readFeatures(
+  tracker: Deps['tracker'],
+  logError: (error: unknown) => void,
+): Promise<{
+  listed: Awaited<ReturnType<NonNullable<Deps['tracker']['listFeatures']>>>['features'];
+  problems: TrackerProblem[];
+  state: 'read' | 'not-listed' | 'unavailable';
+}> {
+  if (!tracker.listFeatures) return { listed: [], problems: [], state: 'not-listed' };
+  try {
+    const list = await tracker.listFeatures();
+    return { listed: list.features, problems: list.problems, state: 'read' };
+  } catch (error) {
+    // The rest of the board is still worth drawing. The cause is for the log, never the page.
+    logError(error);
+    return {
+      listed: [],
+      problems: [
+        {
+          code: 'too_many_features',
+          message:
+            'The features could not be read just now, so no feature card is drawn; the slices are shown as they are.',
+        },
+      ],
+      state: 'unavailable',
+    };
+  }
 }

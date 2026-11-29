@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { TrackerProblemSchema } from './contract.js';
 import {
+  isClaimed,
+  isInDelivery,
   isNotStarted,
   isReleased,
   isTeamDone,
@@ -38,6 +40,7 @@ test("the book's upstream stages sit between backlog and ready, and closed comes
     'backlog',
     'proposed',
     'being-sliced',
+    'sliced',
     'committed',
     'ready',
     'in-build',
@@ -52,18 +55,57 @@ test("the book's upstream stages sit between backlog and ready, and closed comes
 });
 
 test('not started is every stage before ready, and nothing from ready on', () => {
-  expect(STAGES.filter(isNotStarted)).toEqual(['backlog', 'proposed', 'being-sliced', 'committed']);
+  expect(STAGES.filter(isNotStarted)).toEqual(['backlog', 'proposed', 'being-sliced', 'sliced', 'committed']);
 });
 
 test('released, for every rule that says so, is released and closed alike', () => {
   expect(STAGES.filter(isReleased)).toEqual(['released', 'closed']);
 });
 
-test('the stage is written "being-shaped"; the spelling from before the rename is still read', () => {
-  expect(stageWritten('being-sliced')).toBe('being-shaped');
+test('the stage is written "selected"; being-shaped and being-sliced, the earlier spellings, still read', () => {
+  expect(stageWritten('being-sliced')).toBe('selected');
   for (const stage of STAGES.filter((s) => s !== 'being-sliced')) expect(stageWritten(stage)).toBe(stage);
+  expect(StageWrittenSchema.parse('selected')).toBe('being-sliced');
   expect(StageWrittenSchema.parse('being-shaped')).toBe('being-sliced');
   expect(StageWrittenSchema.parse('being-sliced')).toBe('being-sliced');
+  expect(StageWrittenSchema.parse('sliced')).toBe('sliced');
   expect(StageWrittenSchema.parse('in-build')).toBe('in-build');
   expect(StageWrittenSchema.safeParse('shaped').success).toBe(false);
+});
+
+test('every stage name that was stored or configured before the board changed still reads', () => {
+  const before = [
+    'backlog',
+    'proposed',
+    'being-sliced',
+    'committed',
+    'ready',
+    'in-build',
+    'in-review',
+    'handover',
+    'in-testing',
+    'ready-for-release',
+    'in-release-testing',
+    'released',
+    'closed',
+  ];
+  for (const name of before) {
+    expect(StageSchema.parse(name)).toBe(name);
+    expect(StageWrittenSchema.parse(name)).toBe(name);
+  }
+});
+
+test('claimed is the board name for in build until it is out; ready stays under committed, a choice', () => {
+  expect(STAGES.filter(isClaimed)).toEqual([
+    'in-build',
+    'in-review',
+    'handover',
+    'in-testing',
+    'ready-for-release',
+    'in-release-testing',
+  ]);
+  expect(isClaimed('ready')).toBe(false);
+  expect(isClaimed('sliced')).toBe(false);
+  // The earlier name still answers the same.
+  for (const stage of STAGES) expect(isInDelivery(stage)).toBe(isClaimed(stage));
 });

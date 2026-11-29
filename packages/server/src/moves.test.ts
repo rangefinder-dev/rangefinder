@@ -810,7 +810,7 @@ describe('a move', () => {
   test('a label that fails after the status changed says exactly what was done and what was not', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({
@@ -1342,7 +1342,7 @@ describe('after the security review', () => {
   test('so is the label step', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({
@@ -1366,7 +1366,7 @@ describe('after the security review', () => {
   test('a refusal says whether anything was written: the tracker forgets when it was, and not when it was not', async () => {
     const labelled = Object.fromEntries(
       Object.entries(statusMap).filter(
-        ([, stage]) => !['proposed', 'being-sliced', 'committed'].includes(stage),
+        ([, stage]) => !['proposed', 'being-sliced', 'sliced', 'committed'].includes(stage),
       ),
     );
     const h = harness({
@@ -2577,7 +2577,9 @@ describe('what the roadmap costs Jira for the whys', () => {
     expect(first.listings).toBe(first.shown + first.later);
     // No slice here has a why, so the order is not read for them: every other request is the
     // roadmap's own 14, and the one reading of each of the two features in Later.
-    expect(first.others).toBe(14 + first.later);
+    // One more than it was: the sample has one more feature (the sliced one), named by slices the
+    // roadmap reads, and a feature's name is read once each.
+    expect(first.others).toBe(15 + first.later);
   });
 });
 

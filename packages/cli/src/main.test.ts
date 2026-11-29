@@ -18,10 +18,10 @@ function io(env: Record<string, string | undefined> = { RANGEFINDER_CONFIG: DEMO
 test('slices prints a line per slice', async () => {
   const t = io();
   expect(await run(['slices'], t.value)).toBe(0);
-  expect(t.out).toHaveLength(19);
+  expect(t.out).toHaveLength(21);
   // The upstream stages are named as they are, and nothing released or closed is listed.
   expect(t.out.some((l) => /^CLAIM-20\s+committed\s/.test(l))).toBe(true);
-  expect(t.out.some((l) => /^RENEW-3\s+being-shaped\s/.test(l))).toBe(true);
+  expect(t.out.some((l) => /^RENEW-3\s+selected\s/.test(l))).toBe(true);
   expect(t.out.some((l) => /^RENEW-4\s+proposed\s/.test(l))).toBe(true);
   expect(t.out.some((l) => /\s(released|closed)\s/.test(l))).toBe(false);
   expect(t.out.some((l) => /^CLAIM-1\s+in-build\s+1\/4\s+Claim for one item/.test(l))).toBe(true);
@@ -45,6 +45,9 @@ test('slices --json matches the API shape', async () => {
     // The sample's spike: listed like any work, in the order of its stage and key.
     'CLAIM-15',
     'CLAIM-20',
+    // The sample's sliced feature has two slices: sliced, none promised.
+    'ADDON-1',
+    'ADDON-2',
     'RENEW-3',
     // And its enabling work.
     'CLAIM-16',

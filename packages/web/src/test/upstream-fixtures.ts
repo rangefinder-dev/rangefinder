@@ -1,14 +1,41 @@
-import type { BoardCard, Stage, UpstreamCard, UpstreamResponse } from '@rangefinder-dev/core/model';
+import type {
+  BoardCard,
+  Stage,
+  UpstreamCard,
+  UpstreamFeatureCard,
+  UpstreamResponse,
+} from '@rangefinder-dev/core/model';
 import { card as boardCard, quote } from './board-fixtures';
 
 /** A card as the upstream board has it: with a rank, which is none unless one is given. */
 export const card = (
   key: string,
   stage: Stage,
-  over: Partial<BoardCard> & { rank?: string | null } = {},
+  over: Partial<BoardCard> & { rank?: string | null; team?: string | null } = {},
 ): UpstreamCard => ({
   ...boardCard(key, stage, over),
   rank: over.rank ?? null,
+  // The claims team's, unless said: the QUOTE slices below are the sales team's.
+  team: over.team === undefined ? (over.featureKey === 'QUOTE' ? 'sales' : 'claims') : over.team,
+});
+
+/** A feature as a card in Proposed, Selected or Sliced, listing the slices not yet committed. */
+export const featureCard = (
+  key: string,
+  title: string,
+  stage: UpstreamFeatureCard['stage'],
+  slices: UpstreamCard[] = [],
+  over: Partial<UpstreamFeatureCard> = {},
+): UpstreamFeatureCard => ({
+  key,
+  title,
+  url: null,
+  stage,
+  basis: 'feature',
+  slices,
+  sliceCount: slices.length,
+  slicesMore: 0,
+  ...over,
 });
 
 export const done = { key: 'DONE', title: 'All out', url: null };
@@ -19,6 +46,9 @@ export const upstream = (): UpstreamResponse => ({
   staleAfterDays: 3,
   releasedWithinDays: 14,
   inDelivery: { count: 7, limit: null, state: 'under' },
+  features: [],
+  featuresRead: 'read',
+  featuresNotShown: { cut: 0, unplaced: 0 },
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
     card('QUOTE-2', 'ready', { featureKey: 'QUOTE', feature: quote, title: 'Pay monthly' }),
@@ -59,7 +89,7 @@ export const rankedUpstream = (): UpstreamResponse => {
   return { ...board, cards: board.cards.map((c) => ({ ...c, rank: ranks[c.key] ?? null })) };
 };
 
-/** The same board with a slice at each of the book's upstream stages: something in all six columns. */
+/** The same board with a slice at each of the book's upstream stages: something in all seven columns. */
 export const sixColumns = (): UpstreamResponse => {
   const board = upstream();
   return {
@@ -74,6 +104,49 @@ export const sixColumns = (): UpstreamResponse => {
       }),
       card('CLAIM-20', 'committed', { title: 'Photos of the damage' }),
       card('QUOTE-7', 'closed', { featureKey: 'QUOTE', feature: quote, title: 'Price before email' }),
+    ],
+  };
+};
+
+/**
+ * The book's board whole: a feature card in Proposed, in Selected and in Sliced (this one listing
+ * two slices not yet committed), a request, committed slices ranked, two teams claiming, and what
+ * went out. Claimed is counted team by team against a limit of one or two each.
+ */
+export const wholeBoard = (): UpstreamResponse => {
+  const board = rankedUpstream();
+  const sliceOne = card('END-1', 'sliced', {
+    featureKey: 'END',
+    feature: { key: 'END', title: 'Cancel a policy', url: null },
+    title: 'Cancel within the cooling-off period',
+    rank: '0|n:',
+  });
+  const sliceTwo = card('END-2', 'sliced', {
+    featureKey: 'END',
+    feature: { key: 'END', title: 'Cancel a policy', url: null },
+    title: 'Cancel with a refund',
+    rank: '0|o:',
+  });
+  return {
+    ...board,
+    features: [
+      featureCard('RENEW', 'Renew a policy', 'proposed'),
+      featureCard('MONTHLY', 'Pay monthly', 'being-sliced'),
+      featureCard('END', 'Cancel a policy', 'sliced', [sliceOne, sliceTwo]),
+    ],
+    selected: { count: 1, limit: 2, suggested: true, state: 'under' },
+    inDelivery: { count: 7, limit: 3, state: 'over' },
+    claimed: {
+      teams: [
+        { team: 'claims', count: 6, limit: 2, state: 'over' },
+        { team: 'sales', count: 1, limit: 1, state: 'at' },
+      ],
+      total: { count: 7, limit: 3, state: 'over', source: 'teams', teamsWithoutLimit: 0 },
+    },
+    cards: [
+      ...board.cards,
+      card('CLAIM-20', 'committed', { title: 'Photos of the damage', rank: '0|d:' }),
+      card('CLAIM-21', 'committed', { title: 'Claim by post', rank: '0|e:' }),
     ],
   };
 };

@@ -11,6 +11,7 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   backlog: 'Backlog',
   proposed: 'Proposed',
   'being-sliced': 'Being Sliced',
+  sliced: 'Sliced',
   committed: 'Committed',
   ready: 'Ready for Dev',
   'in-build': 'In Dev',
@@ -314,7 +315,11 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
   for (const f of seed.features) {
     issues.push({
       key: f.key,
-      fields: { summary: f.title, issuetype: { name: 'Epic' }, status: { name: 'In Progress' } },
+      fields: {
+        summary: f.title,
+        issuetype: { name: 'Epic' },
+        status: { name: f.stage ? STAGE_TO_STATUS[f.stage] : 'In Progress' },
+      },
     });
   }
   for (const s of seed.slices) {

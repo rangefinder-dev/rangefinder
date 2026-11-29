@@ -78,11 +78,13 @@ test('a pattern that hung the server cannot be configured, and the Upstream boar
 test('the Upstream board counts the slices not named in the form and marks each, for a filter; it is advice and one count, not a line on every card', async () => {
   const { upstream } = setup({}, { 'CLAIM-2': 'Make a claim, slice 2: claim with a photo' });
   const board = await upstream();
-  const open = board.cards.filter(
+  // A slice not yet committed may be on its feature's card: it is counted all the same.
+  const every = [...board.cards, ...board.features.flatMap((feature) => feature.slices)];
+  const open = every.filter(
     (card) => card.kind === undefined && card.stage !== 'released' && card.stage !== 'closed',
   );
-  expect(board.cards.find((card) => card.key === 'CLAIM-2')?.nameOff).toBeUndefined();
-  const off = board.cards.filter((card) => card.nameOff === true);
+  expect(every.find((card) => card.key === 'CLAIM-2')?.nameOff).toBeUndefined();
+  const off = every.filter((card) => card.nameOff === true);
   expect(off.length).toBe(open.length - 1);
   // What has gone out is not held to the form, and neither is a spike or enabling work.
   expect(off.every((card) => card.kind === undefined && !['released', 'closed'].includes(card.stage))).toBe(

@@ -10,12 +10,12 @@ It is part of Specify: off unless the config says `modules.specify: true`. With 
 
 Where an organisation calls the work before delivery "discovery", it maps onto four of the book's steps, and onto what Rangefinder shows of each:
 
-| The book's step | What happens                                                                                  | Here                                                                                            |
-| :-------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
-| Idea            | Someone asks for something. Nothing is promised.                                              | The slice is in Proposed on the Upstream board.                                                 |
-| Slice           | The feature is cut into versions that could each be released on its own.                      | The slices under the feature, in the tracker's rank order.                                      |
-| Shape           | A designer and a technical lead work out what one slice looks like, and how it will be built. | The slice is in Being shaped. Its design and solution design are linked, and the two are named. |
-| Specify         | Examples, what is out of scope, open questions, the three perspectives.                       | The slice's specification ([specify.md](specify.md)).                                           |
+| The book's step | What happens                                                                                  | Here                                                                                                                                                                    |
+| :-------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Idea            | Someone asks for something. Nothing is promised.                                              | The slice is in Proposed on the Upstream board.                                                                                                                         |
+| Slice           | The feature is cut into versions that could each be released on its own.                      | The slices under the feature, in the tracker's rank order.                                                                                                              |
+| Shape           | A designer and a technical lead work out what one slice looks like, and how it will be built. | The slice is in Selected (rough design, with the feature) or Committed (being prepared for the team). Its design and solution design are linked, and the two are named. |
+| Specify         | Examples, what is out of scope, open questions, the three perspectives.                       | The slice's specification ([specify.md](specify.md)).                                                                                                                   |
 
 **Discovery ends with one slice that is ready, not with a document about the whole feature.** That is why the links are kept on the slice, why the ready conditions are answered slice by slice, and why shaping several slices ahead is pointed out. The feature carries only what is true of all its slices: its journey, and the decisions already made.
 
@@ -60,7 +60,7 @@ Each link also says when it was last checked against the code or the system, as 
 The designer and the technical lead of a slice: two optional names, free text, as typed, at most 80 characters each.
 
 - They are **roles on the slice, not assignees**. Rangefinder cannot know who they are: it shows what somebody typed.
-- They are shown on the slice's page, and on the Upstream board's card for a slice in Being shaped.
+- They are shown on the slice's page, and on the Upstream board's chip for a slice in Selected or Committed.
 - **They are in no report and on no roadmap.** Reporting measures the system and never a person, and the roadmap names nobody. A test holds both.
 
 ## How it is kept
@@ -102,6 +102,15 @@ The rules are the ones the specification and "why this position" are kept by:
 They advise like the others, and like the others they are read by the gate into Ready ([moves.md](moves.md), "Gates"): a slice that fails only these is asked for a comment when it is moved into Ready through Rangefinder, and then moves. A condition is met by the link being there. Rangefinder does not know whether the design is any good, or whether the address still answers.
 
 **After an upgrade.** A slice that met the six conditions and already sits in Ready does not meet these two until its shape has a design and a solution design, or says why not. Until then the walk of the board lists it as not ready by its specification and as past the ready-conditions gate with no comment recorded, and a move into Ready asks for a comment. Nothing is blocked. See "Upgrading" in [moves.md](moves.md).
+
+## Two limits, one for each depth of shaping
+
+Shaping happens at two depths, and each has its own limit.
+
+- **First depth: features in Selected.** While a feature is in Selected it is sliced, with the rough design and direction. The limit on that is the Upstream board's own: one or two features in Selected (`board.selectedLimit`, suggested 2 until it is set). Over it, the board says slicing runs ahead of delivery. See [board.md](board.md).
+- **Second depth: a committed slice being prepared for the team**, with a designer and a technical lead named on its card. That is the limit below: slices shaped in detail and not started. It is kept as it was.
+
+**An open question, kept and not guessed at.** This limit (`board.shapedLimit`, "no more than two slices shaped and not started") was written before the board's Selected column existed. Whether the book's chapter 7 still says it in these words, or has folded it into the limit on Selected, was not checked: the book is not available where this was built. It is kept as it is, and the question is for the owner to answer against the chapter.
 
 ## No more than two shaped and not started
 
@@ -160,7 +169,7 @@ The model is given the label and the address of each link, as text. It is never 
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
-Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1` for a shaped slice, and the Upstream board for `RENEW-3`, which is being shaped.
+Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1` for a shaped slice, and the Upstream board for `RENEW-3`, which is in Selected.
 
 ## Not built
 
