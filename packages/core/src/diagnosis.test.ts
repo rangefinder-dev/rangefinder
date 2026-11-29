@@ -9,8 +9,8 @@ import {
   MAX_FIRST_DIAGNOSIS_CHARS,
   MAX_FIRST_DIAGNOSIS_ENTRIES,
   parseDiagnosisAnswer,
-  withoutHiddenCharacters,
 } from './diagnosis.js';
+import { withoutHiddenCharacters } from './visible.js';
 
 const ids = new Set(['E1', 'E2', 'E3']);
 const good = {

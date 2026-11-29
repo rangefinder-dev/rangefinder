@@ -29,8 +29,5 @@ export function visibleOrBlank(text: string | null | undefined): string {
  * a person pasted, where a reordering character can make a line say something else.
  */
 export function withoutHiddenCharacters(text: string): string {
-  return text.replace(
-    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]/g,
-    '',
-  );
+  return text.replace(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, '');
 }
