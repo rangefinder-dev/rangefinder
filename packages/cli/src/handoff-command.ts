@@ -11,6 +11,10 @@ export interface HandoffCommandOptions {
   discard: boolean;
   /** "Start another anyway". */
   another: boolean;
+  /** Discard without asking: needed where there is no terminal to ask on. */
+  yes?: boolean | undefined;
+  /** Asks the person at a terminal; absent where there is none. */
+  confirm?: ((question: string) => Promise<boolean>) | undefined;
   /** The comment the hand-off gate asks for. */
   comment?: string | undefined;
 }
@@ -70,6 +74,15 @@ export async function handoffCommand(deps: Deps, options: HandoffCommandOptions)
   const run = { gate: new DraftGate() };
   try {
     if (options.discard) {
+      const lost = `Discarding removes the worktree and deletes the branch of ${brief(sliceKey, 60)}${task === undefined ? '' : ` (task ${brief(task, 60)})`} with git branch -D: commits on it that are not pushed are lost.`;
+      if (options.yes !== true) {
+        if (options.confirm === undefined) {
+          throw new InputError(`${lost} Run it again with --yes if you mean it.`);
+        }
+        if (!(await options.confirm(`${lost} Discard? [y/N] `))) {
+          return { out: ['Nothing was discarded.'], err: [] };
+        }
+      }
       const view = await discardHandoff(deps, sliceKey, task, actor, run);
       return {
         out: [

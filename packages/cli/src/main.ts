@@ -61,6 +61,8 @@ export interface Io {
   env: Record<string, string | undefined>;
   /** Whether `out` goes to a terminal. Left out, it is taken not to: nothing is coloured unasked. */
   isTTY?: boolean;
+  /** Asks the person a yes or no question. Present only where there is a terminal to ask on. */
+  confirm?: (question: string) => Promise<boolean>;
 }
 
 const USAGE = `Usage: rangefinder <command> [options]
@@ -82,8 +84,9 @@ Commands:
   hand-off <ticket>            Hand a slice (or, with --slice S, one of its tasks) to your own agent, in a
                                worktree of your checkout on a branch of its own. --paste writes the
                                pack for you to give to your agent and starts none. --discard removes
-                               the worktree and branch. --comment "why" answers the gate; --another
-                               starts a second one. Never pushes, opens a pull request or moves a ticket
+                               the worktree and branch, asking first (--yes where there is no
+                               terminal); commits not pushed are lost. --comment "why" answers the
+                               gate; --another starts a second one. Never pushes, opens a pull request or moves a ticket
   specify show <slice>         Print the slice's specification and the eight ready conditions
   specify check <slice>        Say which of the eight ready conditions the slice meets, and why.
                                Advises; changes nothing
@@ -276,6 +279,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
           slice: values.slice,
           paste: values.paste,
           discard: values.discard,
+          yes: values.yes,
+          ...(io.isTTY === true && io.confirm !== undefined ? { confirm: io.confirm } : {}),
           another: values.another,
           comment: values.comment,
         }),
@@ -650,6 +655,7 @@ function parse(argv: string[]) {
       slice: { type: 'string' },
       paste: { type: 'boolean', default: false },
       discard: { type: 'boolean', default: false },
+      yes: { type: 'boolean', default: false },
       another: { type: 'boolean', default: false },
       comment: { type: 'string' },
       build: { type: 'string' },

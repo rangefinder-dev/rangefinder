@@ -143,13 +143,42 @@ test('--discard removes the worktree and the branch and says so', async () => {
   const worktrees = () =>
     execFileSync('git', ['-C', w.repo, 'worktree', 'list'], { encoding: 'utf8' }).trim().split('\n').length;
   expect(worktrees()).toBe(2);
-  const done = await handoffCommand(w.deps, { ...first, discard: true });
+  const done = await handoffCommand(w.deps, { ...first, discard: true, yes: true });
   expect(done.out.join('\n')).toMatch(/Discarded/);
   expect(branches(w.repo)).toBe('');
   expect(worktrees()).toBe(1);
-  await expect(handoffCommand(w.deps, { ...first, discard: true })).rejects.toThrow(
+  await expect(handoffCommand(w.deps, { ...first, discard: true, yes: true })).rejects.toThrow(
     /no hand-off of this ticket to discard/i,
   );
+});
+
+test('--discard asks first: with no terminal it needs --yes, on a terminal it asks, and a no removes nothing', async () => {
+  const w = world();
+  const first = { key: 'CLAIM-2', paste: false, discard: false, another: false };
+  await handoffCommand(w.deps, first);
+  const there = () => branches(w.repo);
+  expect(there()).toMatch(/rf\/CLAIM-2-/);
+  // No terminal and no --yes: refused in words that say what is lost, and nothing is removed.
+  await expect(handoffCommand(w.deps, { ...first, discard: true })).rejects.toThrow(
+    /--yes.*not pushed are lost|not pushed are lost.*--yes/is,
+  );
+  expect(there()).toMatch(/rf\/CLAIM-2-/);
+  // On a terminal: asked, and a no leaves it all.
+  const asked: string[] = [];
+  const no = await handoffCommand(w.deps, {
+    ...first,
+    discard: true,
+    confirm: async (question) => {
+      asked.push(question);
+      return false;
+    },
+  });
+  expect(asked[0]).toMatch(/not pushed are lost/);
+  expect(no.out.join('\n')).toMatch(/Nothing was discarded/);
+  expect(there()).toMatch(/rf\/CLAIM-2-/);
+  // A yes removes it.
+  await handoffCommand(w.deps, { ...first, discard: true, confirm: async () => true });
+  expect(there()).toBe('');
 });
 
 test('off, or with nobody at the keyboard, or with the wrong arguments, it says why and starts nothing', async () => {

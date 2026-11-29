@@ -14,7 +14,7 @@ It is off unless `handoff.enabled` is true. [config/example.handoff.yaml](../con
 | `handoff.timeoutMs`   | How long one agent run may take: 10,000 to 1,800,000. Default 600,000. A browser may drop a request held longer than about five minutes: use the CLI for long runs. |
 | `handoff.worktreeDir` | Where worktrees are made: an absolute directory outside every checkout. Left out, under your cache directory (`~/.cache/rangefinder/handoff`).                      |
 
-**Refused on a shared server.** `rangefinder serve` will not start with `handoff.enabled` unless identity is `local`, `server.host` is a loopback address and demo is off. The hand-off routes also answer only to a loopback connection. Starting an agent as whoever runs Rangefinder is for one person's machine.
+**Refused on a shared server.** `rangefinder serve` will not start with `handoff.enabled` unless identity is `local`, `server.host` is a loopback address and demo is off. The hand-off routes also answer only where the request's `Host` header names a loopback address (`localhost`, `127.0.0.1`, `[::1]`). That is a check of the header and not of where the connection came from, so it is a second lock and not the first: the first is the refusal to serve at all unless `server.host` is a loopback address. Starting an agent as whoever runs Rangefinder is for one person's machine.
 
 `rangefinder check` reports the setting, which of the listed repos it finds checked out, whether `git` is found, and what the agent command is. It never runs the agent without `--agent`.
 
@@ -37,7 +37,7 @@ In `run` mode the work is refused when the preset cannot edit (see below), with 
 ## Where it is, and how to use it
 
 - **The web page.** On a slice's page, under its tasks, **Hand to agent** is offered for each task of an approved plan and for the slice. The page says what it will do before you press. After it, the result page shows the branch, the worktree, the commits (with `git log`), the diff stat, anything uncommitted, and the commands to copy: `cd` to the worktree, `git push -u origin <branch>`, and `gh pr create`. They are text to copy. Rangefinder runs none of them.
-- **The CLI.** `rangefinder hand-off <key> [--paste]`. With `--slice S` the key is a task of slice S. `--discard` removes the worktree and branch (an act of its own, with a line in the note). `--comment "why"` answers the gate. `--another` starts a second one.
+- **The CLI.** `rangefinder hand-off <key> [--paste]`. With `--slice S` the key is a task of slice S. `--discard` removes the worktree and branch (an act of its own, with a line in the note). It runs `git branch -D`, so **commits on the branch that were not pushed are lost**: it asks first on a terminal, and needs `--yes` where there is none. `--comment "why"` answers the gate. `--another` starts a second one.
 - **The pull request.** A pull request found by the ticket key is shown on the task as it is on the slice, from the reading the page already makes. No new request is made to GitHub for it.
 - **Discarding.** Never automatic. You discard a worktree on purpose, and a line says so.
 
