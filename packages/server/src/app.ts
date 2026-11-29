@@ -16,6 +16,7 @@ import type {
   BoardTopRow,
   ChangesResponse,
   ConnectionResponse,
+  DiagnosisResponse,
   ErrorResponse,
   FeatureShapeResponse,
   FlowResponse,
@@ -56,6 +57,7 @@ import {
   ChangeWindowSchema,
   DEFAULT_LINK_CHECK_DAYS,
   DecisionFactsActSchema,
+  DiagnosisRequestSchema,
   environmentMapPage,
   FeatureShapeActSchema,
   HandoffDiscardSchema,
@@ -67,6 +69,7 @@ import {
   RequestTextSchema,
   roadmapMarkdown,
   roadmapOn,
+  SaveFirstDiagnosisSchema,
   ShapeActSchema,
   SliceCandidatesRequestSchema,
   SpecifyChangeRequestSchema,
@@ -82,6 +85,7 @@ import { type BoardResponse, buildBoard } from './board.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
+import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { discardHandoff, HandoffRequestError, readHandoffView, startHandoff } from './handoff.js';
@@ -256,6 +260,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
           ...(error.reason ? { reason: error.reason } : {}),
           ...(error.tasks ? { tasks: [...error.tasks] } : {}),
         },
+        error.status,
+      );
+    }
+    if (error instanceof DiagnosisRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
       );
     }
@@ -1408,6 +1418,31 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const said = await moves.moveIncident(deps, c.get('user'), key, sent.body);
       if (said === null) return c.json<ErrorResponse>({ error: 'incident_not_found' }, 404);
       return c.json<MoveSaid>(said);
+    });
+    // The first ten minutes: the pack with no model, and a model's hypotheses beside it when asked.
+    // Nothing is kept by asking. A person's own words are kept only by their own explicit act.
+    app.use('/api/diagnosis', async (c, next) => {
+      if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      await next();
+    });
+    const diagnoses = new DraftGate();
+    app.post('/api/diagnosis', async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const request = DiagnosisRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<DiagnosisResponse>(
+        await diagnose(c.get('deps'), request.data, { gate: diagnoses, logError, signal: c.req.raw.signal }),
+      );
+    });
+    app.post('/api/incidents/:key/first-diagnosis', async (c) => {
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      const words = SaveFirstDiagnosisSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+      if (!words.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json(
+        await saveFirstDiagnosis(c.get('deps'), c.get('user'), c.req.param('key'), words.data.text),
+      );
     });
     app.post('/api/incidents/:key/left-behind', async (c) => {
       const sent = await jsonBody(c);

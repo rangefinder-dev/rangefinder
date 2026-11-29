@@ -4,6 +4,7 @@ export * from './audit-render.js';
 export * from './board.js';
 export * from './board-views.js';
 export * from './defects.js';
+export * from './diagnosis.js';
 export * from './gate-log.js';
 export * from './handoff.js';
 export * from './handoff-notes.js';
