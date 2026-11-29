@@ -5,6 +5,7 @@ export * from './copy-prompts.js';
 export * from './decision-records.js';
 export * from './defect.js';
 export * from './defect-count.js';
+export * from './diagnosis.js';
 export * from './example.js';
 export * from './example-tag.js';
 export * from './flag-name.js';
