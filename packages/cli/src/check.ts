@@ -54,6 +54,8 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import {
+  checkWorktreeDir,
+  defaultWorktreeDir,
   diagnosisRestrictions,
   gitVersion,
   handoffRestrictions,
@@ -1548,6 +1550,16 @@ async function describeHandoff(parts: CheckParts): Promise<{ lines: string[]; pr
         `Warning: Hand to agent: the checkout for ${shown(repo)} is not a directory on this machine (${shown(path ?? 'none configured')}). Nothing can be handed off in it until it is.`,
       );
     }
+  }
+  const where = await checkWorktreeDir(
+    settings.worktreeDir ?? defaultWorktreeDir(parts.env ?? process.env),
+    Object.values(parts.config.plan.draft?.checkouts ?? {}),
+  );
+  if (!where.ok) {
+    problems.push({
+      message: `Hand to agent: ${where.reason}`,
+      fix: 'Set handoff.worktreeDir to a directory outside every checkout (and not a link into one), or leave it out.',
+    });
   }
   const version = await gitVersion();
   if (version === null) {

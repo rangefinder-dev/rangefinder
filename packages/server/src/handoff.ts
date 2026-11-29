@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import {
+  checkWorktreeDir,
   createWorktree,
   defaultWorktreeDir,
   gitVersion,
@@ -231,6 +232,9 @@ async function prepare(
       `The checkout configured for ${line(repo, 80)} is not a repo directory on this machine: correct plan.draft.checkouts.`,
     );
   }
+  const allCheckouts = Object.values(deps.config.plan.draft?.checkouts ?? {});
+  const wtDir = await checkWorktreeDir(dirOf(settings), allCheckouts);
+  if (!wtDir.ok) return no('worktree_dir_unsafe', wtDir.reason);
   if ((await gitVersion()) === null)
     return no('git_missing', 'git was not found on this machine, so no worktree can be made.');
   const chosen = mode ?? settings.mode;
@@ -820,5 +824,5 @@ export async function discardHandoff(
   return readHandoffView(deps, sliceKey, taskKey, options);
 }
 
-export { gitVersion } from '@rangefinder-dev/checkouts';
+export { checkWorktreeDir, defaultWorktreeDir, gitVersion } from '@rangefinder-dev/checkouts';
 export { HANDOFF_GATE };

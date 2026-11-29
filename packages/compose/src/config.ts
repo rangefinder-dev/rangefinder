@@ -1,6 +1,6 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, extname, isAbsolute, parse, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
@@ -122,6 +122,23 @@ export const PlanDraftConfigSchema = z.strictObject({
   timeoutSeconds: z.number().int().min(30).max(1800).default(300),
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
+
+/** The real path of a path that may not exist yet: its nearest existing parent, resolved, with what follows. */
+function realishSync(path: string): string {
+  const absolute = resolve(path);
+  const rest: string[] = [];
+  let at = absolute;
+  for (;;) {
+    try {
+      return join(realpathSync(at), ...rest.reverse());
+    } catch {
+      const up = dirname(at);
+      if (up === at) return absolute;
+      rest.push(basename(at));
+      at = up;
+    }
+  }
+}
 
 /**
  * Hand to agent: Rangefinder prepares work and starts the person's own agent in a separate git
@@ -626,12 +643,12 @@ export const RangefinderConfigSchema = z
           }
         });
         if (handoff.worktreeDir !== undefined) {
-          const dir = resolve(handoff.worktreeDir);
+          const dir = realishSync(handoff.worktreeDir);
           const under = (inner: string, outer: string) =>
             inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
           if (
             Object.values(checkouts).some((checkout) => {
-              const there = resolve(checkout);
+              const there = realishSync(checkout);
               return under(dir, there) || under(there, dir);
             })
           ) {

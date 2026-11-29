@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,6 +101,7 @@ function world(
     writes?: boolean;
     enabled?: boolean;
     withHandoff?: boolean;
+    defaultDir?: boolean;
   } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rf-handoff-')));
@@ -140,7 +142,7 @@ function world(
             enabled: over.enabled ?? true,
             mode: over.mode ?? 'run',
             repos: over.repos ?? ['insurer/claims-service'],
-            worktreeDir,
+            ...(over.defaultDir ? {} : { worktreeDir }),
           },
         }),
   });
@@ -482,4 +484,31 @@ test('what git says of the work (a commit subject, a file name) has the agent en
   expect(everything).not.toContain(SECRET);
   expect(JSON.stringify(v.result?.commits)).toContain('[removed]');
   expect(JSON.stringify(v.result?.uncommitted)).toContain('[removed]');
+});
+
+test('a worktree directory that has become a link into a checkout is refused, and nothing is made', async () => {
+  const w = world();
+  // Valid when the config was read (nothing was there); a link into the checkout by the time of the request.
+  symlinkSync(join(w.repo, '.git'), w.worktreeDir);
+  const res = await w.post(SLICE, {});
+  expect(res.status).toBe(409);
+  const answer = (await res.json()) as { error: string; reason: string };
+  expect(answer.error).toBe('worktree_dir_unsafe');
+  expect(answer.reason).toMatch(/outside every checkout/);
+  expect(git(w.repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+  expect(await w.noteText('CLAIM-2')).toBeNull();
+});
+
+test('the default worktree directory is held to the same rule', async () => {
+  const w = world({ defaultDir: true });
+  const before = process.env.XDG_CACHE_HOME;
+  process.env.XDG_CACHE_HOME = join(w.repo, 'cache');
+  try {
+    const res = await w.post(SLICE, {});
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe('worktree_dir_unsafe');
+  } finally {
+    if (before === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = before;
+  }
 });

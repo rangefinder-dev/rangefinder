@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { expect, test } from 'vitest';
@@ -98,4 +101,31 @@ test('the example hand-off config in the repo is valid, off the shared path, and
   expect(c.handoff?.repos.length).toBeGreaterThanOrEqual(1);
   expect(c.identity.kind).toBe('local');
   expect(() => assertSafeToServe(c)).not.toThrow();
+});
+
+test('a worktree directory that is a link into a checkout is refused, by where it really is', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rf-wtlink-')));
+  try {
+    const checkout = join(root, 'claims');
+    mkdirSync(join(checkout, 'inside'), { recursive: true });
+    const link = join(root, 'elsewhere');
+    symlinkSync(join(checkout, 'inside'), link);
+    const more = { plan: { draft: { checkouts: { 'insurer/claims': checkout } } } };
+    expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: link }, more)).toContain(
+      'outside every checkout',
+    );
+    // A directory that is not there yet under that link is refused as well.
+    expect(
+      said({ enabled: true, repos: ['insurer/claims'], worktreeDir: join(link, 'new') }, more),
+    ).toContain('outside every checkout');
+    // And a checkout that is itself a link is looked through.
+    const checkoutLink = join(root, 'claims-link');
+    symlinkSync(checkout, checkoutLink);
+    const viaLink = { plan: { draft: { checkouts: { 'insurer/claims': checkoutLink } } } };
+    expect(
+      said({ enabled: true, repos: ['insurer/claims'], worktreeDir: join(checkout, 'x') }, viaLink),
+    ).toContain('outside every checkout');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

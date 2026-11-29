@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -179,4 +179,16 @@ test('first diagnosis: said nowhere without the Operate module or without an age
   const none = await agentSection(operateConfig({ kind: 'none' }));
   expect(none.text).not.toMatch(/First diagnosis: the/);
   expect(none.text).toMatch(/First diagnosis: no agent is configured/);
+});
+
+test('a worktree directory that is a link into a checkout is a problem check names, with what to do', async () => {
+  const w = world({
+    agent: { kind: 'command', command: ['my-agent'], editCommand: ['my-agent', '{worktree}'] },
+  });
+  // Not there when the config was read; a link into the checkout now.
+  symlinkSync(join(w.root, 'claims'), join(w.root, 'wt'));
+  const { problems } = await agentSection(w.config, { PATH: join(w.root, 'bin') });
+  const found = problems.find((p) => /worktreeDir/.test(p.message));
+  expect(found?.message).toMatch(/outside every checkout/);
+  expect(found?.fix).toMatch(/handoff\.worktreeDir/);
 });
