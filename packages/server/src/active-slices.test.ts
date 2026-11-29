@@ -81,6 +81,8 @@ test('the registry holds the two new gates, by their ids, each guarding the move
   expect(GATES.map((gate) => gate.id)).toEqual([
     'ready-conditions',
     'column-limit',
+    // Into Committed.
+    'committed-one-in-one-out',
     // Into In build, after the limit of the column it is moving into.
     'two-active-slices',
     'too-big',

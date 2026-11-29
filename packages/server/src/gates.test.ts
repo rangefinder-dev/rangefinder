@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { MOVE_PHRASES } from '@rangefinder-dev/core';
+import { MOVE_PHRASES, type Slice } from '@rangefinder-dev/core';
 import {
   MoveRefusedError,
   NoteNotKeptError,
@@ -12,7 +12,7 @@ import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
-import { GATES } from './gates.js';
+import { brokenGates, GATES, type GateReading } from './gates.js';
 import { Moves } from './moves.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -177,6 +177,146 @@ describe('into a column at or over its limit', () => {
     // A task and a defect are not slices: a gate is looked at when a slice is moved.
     expect((await full.move('CLAIM-13', { toStage: 'in-build' })).status).toBe(200);
     expect((await full.move('CLAIM-71', { toStage: 'in-build' })).status).toBe(200);
+  });
+});
+
+describe('Claimed, per team', () => {
+  // The column limits lifted: only the team's own limit on Claimed speaks.
+  const lifted = { countBy: 'slice', limits: { ready: null, 'in-build': null } };
+
+  test('a slice moved into Claimed by a team already at its limit is asked, and the reason names the team and its limit', async () => {
+    const { move, stageOf } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
+    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
+    expect(asked.body.gates[0].reason).toBe(
+      'Claimed: the team claims has claimed 4 of its limit of 2 slices. Something leaves before something new starts.',
+    );
+    expect(await stageOf('CLAIM-2')).toBe('ready');
+    const done = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(done.status).toBe(200);
+  });
+
+  test('a team under its limit is asked nothing, and another team’s limit is not this team’s', async () => {
+    const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
+    // The sales team has one claimed slice and a limit of one: claims is over its own limit, sales is not asked of claims.
+    const asked = await roomy.move('QUOTE-2', { toStage: 'in-build' });
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
+    expect(asked.body.gates[0].reason).toContain('the team sales');
+    const none = make({ board: { ...lifted, claimedLimit: { sales: 1 } } });
+    // A team with no limit of its own is asked nothing of Claimed.
+    expect((await none.move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+  });
+
+  test('a slice moved from one Claimed stage to another adds nothing, and is not asked', async () => {
+    const { move } = make({ board: { ...lifted, claimedLimit: { claims: 1 } } });
+    expect((await move('CLAIM-1', { toStage: 'in-review' })).status).toBe(200);
+  });
+
+  test('a slice found sitting in Claimed is asked only when its team holds more than its limit', async () => {
+    const { live } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
+    const deps = live.deps();
+    const slice = await deps.tracker.getSlice('CLAIM-1');
+    if (!slice) throw new Error('no CLAIM-1');
+    const reading = (count: number): GateReading => ({
+      board: async () => {
+        throw new Error('not read');
+      },
+      slices: async () =>
+        Array.from({ length: count }, (_, i) => ({
+          ...slice,
+          key: `CLAIM-${100 + i}`,
+          stage: 'in-build' as const,
+        })),
+    });
+    const at = { slice, stage: 'in-build' as const, team: null, sitting: true };
+    expect(await brokenGates(deps, at, reading(2))).toEqual([]);
+    const over = await brokenGates(deps, at, reading(3));
+    expect(over.map((held) => held.reason)).toEqual([
+      'Claimed: the team claims has claimed 3 of its limit of 2 slices. Something leaves before something new starts.',
+    ]);
+  });
+});
+
+describe('one in, one out on Committed', () => {
+  // Every column limit lifted, so that only the gate under test speaks.
+  const open = { countBy: 'slice', limits: { ready: null, 'in-build': null } };
+
+  test('a slice moved into Committed while Committed holds slices is asked what it displaces, or which date or cost moves', async () => {
+    const { move, stageOf, comments } = make({ board: open });
+    const asked = await move('RENEW-4', { toStage: 'committed' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.error).toBe('comment_needed');
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['committed-one-in-one-out']);
+    expect(asked.body.gates[0].name).toBe('One in, one out on Committed');
+    expect(asked.body.gates[0].reason).toMatch(
+      /^Committed already holds \d+ slices\. Nothing is added to what is promised without something taken out, or a date or cost moving\.$/,
+    );
+    expect(await stageOf('RENEW-4')).toBe('proposed');
+    expect(comments('RENEW-4')).toEqual([]);
+  });
+
+  test('with a comment the move goes ahead, and the comment is kept like any gate comment', async () => {
+    const { move, stageOf, comments, log } = make({ board: open });
+    const done = await move('RENEW-4', {
+      toStage: 'committed',
+      comment: 'It takes the place of CLAIM-20, which waits.',
+      gates: ['committed-one-in-one-out'],
+    });
+    expect(done.status).toBe(200);
+    expect(await stageOf('RENEW-4')).toBe('committed');
+    expect(comments('RENEW-4')[0]).toContain('One in, one out on Committed');
+    expect(comments('RENEW-4')[0]).toContain('It takes the place of CLAIM-20, which waits.');
+    const entries = await log('RENEW-4');
+    expect(entries[0]?.what).toMatch(/^Gate comment \[committed-one-in-one-out\] on the move to Committed:/);
+  });
+
+  test('a blank comment does not count', async () => {
+    const { move, stageOf } = make({ board: open });
+    const asked = await move('RENEW-4', {
+      toStage: 'committed',
+      comment: '  ',
+      gates: ['committed-one-in-one-out'],
+    });
+    expect(asked.status).toBe(409);
+    expect(await stageOf('RENEW-4')).toBe('proposed');
+  });
+
+  test('a slice moved into Committed when nothing is in it asks nothing, and the slice itself is not counted', async () => {
+    const { live } = make({ board: open });
+    const deps = live.deps();
+    const slice = await deps.tracker.getSlice('RENEW-4');
+    if (!slice) throw new Error('no RENEW-4');
+    const only = (kept: readonly Slice[]): GateReading => ({
+      board: async () => {
+        throw new Error('the board is not read by this gate');
+      },
+      slices: async () => kept,
+    });
+    const move = { slice, stage: 'committed' as const, team: null, sitting: false };
+    // Nothing held, or only the slice itself: nothing is displaced.
+    expect(await brokenGates(deps, move, only([]))).toEqual([]);
+    expect(await brokenGates(deps, move, only([{ ...slice, stage: 'committed' }]))).toEqual([]);
+    // One other slice held: asked, and the sentence says one slice.
+    const other = { ...slice, key: 'OTHER-1', stage: 'ready' as const };
+    const asked = await brokenGates(deps, move, only([other]));
+    expect(asked.map((held) => held.reason)).toEqual([
+      'Committed already holds 1 slice. Nothing is added to what is promised without something taken out, or a date or cost moving.',
+    ]);
+    // A slice found sitting there is not asked: the gate is of the move.
+    expect(await brokenGates(deps, { ...move, sitting: true }, only([other]))).toEqual([]);
+  });
+
+  test('a slice already in Committed (at Ready) moved to Committed, and a slice found sitting there, ask nothing of this gate', async () => {
+    const { move } = make({ board: open });
+    const asked = await move('CLAIM-2', { toStage: 'committed' });
+    expect(asked.body.gates ?? []).toEqual([]);
+  });
+
+  test('a spike or enabling work is not asked: the gate is for slices', async () => {
+    const { move } = make({ board: open });
+    const asked = await move('CLAIM-15', { toStage: 'committed' });
+    expect((asked.body.gates ?? []).map((held: Body) => held.id)).not.toContain('committed-one-in-one-out');
   });
 });
 
@@ -476,6 +616,12 @@ describe('never prevented', () => {
         to: 'ready',
       },
       'column-limit': { over: {}, key: 'CLAIM-2', to: 'in-build' },
+      // The sample holds slices in Committed and Ready: one more coming in is asked.
+      'committed-one-in-one-out': {
+        over: { board: { limits: { ready: null, 'in-build': null } } },
+        key: 'RENEW-4',
+        to: 'committed',
+      },
       'expectation-before-on': {
         over: { modules: { release: true }, board: { limits: { ready: null, 'in-build': null } } },
         key: 'QUOTE-3',
@@ -835,6 +981,7 @@ describe('the report', () => {
     expect(said.body.gates).toEqual([
       { id: 'ready-conditions', name: 'Ready conditions' },
       { id: 'column-limit', name: 'Column limit' },
+      { id: 'committed-one-in-one-out', name: 'One in, one out on Committed' },
       { id: 'two-active-slices', name: 'More than two active slices' },
       { id: 'too-big', name: 'Too big to start' },
       { id: 'health-signals-before-release', name: 'Released without health signals' },
@@ -872,6 +1019,7 @@ describe('the report', () => {
     expect(counts.gates.map((gate: Body) => gate.id)).toEqual([
       'ready-conditions',
       'column-limit',
+      'committed-one-in-one-out',
       'two-active-slices',
       'too-big',
       'health-signals-before-release',
@@ -1039,6 +1187,7 @@ describe('on for users without an expectation', () => {
     expect((await get('/api/reporting/gates')).body.gates.map((gate: Body) => gate.id)).toEqual([
       'ready-conditions',
       'column-limit',
+      'committed-one-in-one-out',
       'two-active-slices',
       'too-big',
     ]);

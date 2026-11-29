@@ -128,6 +128,36 @@ test('config says which file was loaded and which modules are on', async () => {
   expect(text).not.toMatch(/Features|Walk the board tab/);
 });
 
+test('config points out that the limit on Selected is the book\u2019s suggestion until board.selectedLimit is set', async () => {
+  const unset = section(await checkSetup(parts(config())), 'config').lines;
+  expect(unset).toContain(
+    'Note: board.selectedLimit is not set, so the limit on features in Selected is the book\u2019s suggestion of 2, and the board says so. Over it the board says slicing runs ahead of delivery. It advises: nothing is refused.',
+  );
+  const set = section(await checkSetup(parts(config({ board: { selectedLimit: 1 } }))), 'config').lines;
+  expect(set).toContain(
+    'Selected: more than 1 feature in Selected is pointed out on the Upstream board as slicing running ahead of delivery (board.selectedLimit). It advises: nothing is refused.',
+  );
+  expect(set.join(' ')).not.toContain('board.selectedLimit is not set');
+});
+
+test('config says how Claimed is limited: per team, or by the one total of board.upstreamLimit, or not at all', async () => {
+  const none = section(await checkSetup(parts(config())), 'config').lines;
+  expect(none).toContain(
+    'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+  );
+  const fallback = section(await checkSetup(parts(config({ board: { upstreamLimit: 5 } }))), 'config').lines;
+  expect(fallback).toContain(
+    'Note: only board.upstreamLimit (5) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.',
+  );
+  const perTeam = section(
+    await checkSetup(parts(config({ board: { claimedLimit: { claims: 2, sales: 1 }, upstreamLimit: 5 } }))),
+    'config',
+  ).lines;
+  expect(perTeam).toContain(
+    'Claimed: each team has its own limit (board.claimedLimit: claims 2, sales 1), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused. board.upstreamLimit is not read while teams have limits.',
+  );
+});
+
 test('config says the number of active slices and the name form, what each does, and when it is switched off', async () => {
   const lines = section(await checkSetup(parts(config())), 'config').lines;
   expect(lines).toContain(

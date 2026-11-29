@@ -9,6 +9,7 @@ import {
   gateCommentsByWeek,
   type Incident,
   isActiveSlice,
+  isClaimed,
   isFlagStepComment,
   isReleaseDecisionComment,
   isReleased,
@@ -160,8 +161,47 @@ const columnLimitGate: SliceGate = {
   name: 'Column limit',
   appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) =>
-    ((config.board.limits as Partial<Record<Stage, number | null>>)[stage] ?? null) !== null,
-  broken: async (_deps, at, reading) => {
+    ((config.board.limits as Partial<Record<Stage, number | null>>)[stage] ?? null) !== null ||
+    (isClaimed(stage) && Object.keys(config.board.claimedLimit).length > 0),
+  broken: async (deps, at, reading) => {
+    const own = await columnBroken(deps, at, reading);
+    const claimed = await claimedBroken(deps, at, reading);
+    return [own, claimed].filter((reason): reason is string => reason !== null).join(' ') || null;
+  },
+};
+
+/**
+ * Claimed, team by team (the book's third control): the team's own limit of one or two slices
+ * claimed. A slice moved into Claimed from outside it by a team at its limit is asked, and so is
+ * one found sitting there when its team holds more than its limit. A move between Claimed stages
+ * adds nothing. A team with no limit of its own is asked nothing, and no other team's limit is
+ * read for it.
+ */
+async function claimedBroken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null> {
+  const team = at.slice.owningTeam ?? null;
+  if (team === null || !isClaimed(at.stage)) return null;
+  const limit = deps.config.board.claimedLimit[team];
+  if (limit === undefined) return null;
+  if (!at.sitting && isClaimed(at.slice.stage)) return null;
+  const count = (await reading.slices(at.team)).filter(
+    (slice) =>
+      (slice.owningTeam ?? null) === team &&
+      isClaimed(slice.stage) &&
+      (at.sitting || slice.key !== at.slice.key),
+  ).length;
+  const over = at.sitting ? count > limit : count >= limit;
+  return over
+    ? `Claimed: the team ${team} has claimed ${count} of its limit of ${limit} ${limit === 1 ? 'slice' : 'slices'}. Something leaves before something new starts.`
+    : null;
+}
+
+/** The column's own limit, set or suggested, where one is set for the stage in the file. */
+async function columnBroken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null> {
+  {
+    // Only where the file gives the stage a limit: the claimed limits alone ask nothing of the column.
+    if (((deps.config.board.limits as Partial<Record<Stage, number | null>>)[at.stage] ?? null) === null) {
+      return null;
+    }
     const board = await reading.board(at.team);
     const column = board.columns.find((held) => held.stage === at.stage);
     if (!column || column.limit === null) return null;
@@ -176,6 +216,36 @@ const columnLimitGate: SliceGate = {
     return column.count + brings > column.limit
       ? `${name} holds ${held}, and this move brings ${brings} more. That is ${which}.`
       : null;
+  }
+}
+
+/** The stages that make up the Committed column of the upstream board: Ready is part of it. */
+const isInCommittedColumn = (stage: Stage): boolean => stage === 'committed' || stage === 'ready';
+
+/**
+ * One in, one out on Committed (the book's second control): nothing is added to what has been
+ * promised without something taken out, or a date or cost moving. A slice moved into Committed
+ * through Rangefinder while Committed already holds other slices is asked what it displaces, or
+ * which date or cost moves. Committed is one list across teams, so every team's slices count.
+ * A move inside the column (Committed to Ready) adds nothing and is not asked; a slice found
+ * sitting there is not asked either: the gate is of the move. Like every gate it asks for a
+ * comment and never prevents the move.
+ */
+const committedOneInOneOutGate: SliceGate = {
+  id: 'committed-one-in-one-out',
+  name: 'One in, one out on Committed',
+  appliesTo: ['slice'],
+  guards: (_config, stage) => isInCommittedColumn(stage),
+  broken: async (_deps, at, reading) => {
+    if (at.sitting || workKind(at.slice) !== 'slice') return null;
+    // Already in the column: this move adds nothing to what has been promised.
+    if (isInCommittedColumn(at.slice.stage)) return null;
+    const held = (await reading.slices(null)).filter(
+      (slice) =>
+        isInCommittedColumn(slice.stage) && workKind(slice) === 'slice' && slice.key !== at.slice.key,
+    ).length;
+    if (held === 0) return null;
+    return `Committed already holds ${held} ${held === 1 ? 'slice' : 'slices'}. Nothing is added to what is promised without something taken out, or a date or cost moving.`;
   },
 };
 
@@ -381,6 +451,8 @@ export const INCIDENT_GATE = { id: incidentLeavesSomethingGate.id, name: inciden
 export const GATES: readonly Gate[] = [
   readyConditionsGate,
   columnLimitGate,
+  // Into Committed.
+  committedOneInOneOutGate,
   // Into In build.
   activeSlicesGate,
   tooBigGate,
