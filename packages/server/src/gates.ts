@@ -24,6 +24,7 @@ import {
   specHealthSignals,
   stageIndex,
   stageSaid,
+  type Task,
   workKind,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
@@ -77,7 +78,7 @@ export interface GateCase {
  * The kinds of work a gate can apply to. A slice, a spike and enabling work are all read as
  * slices (`workKind`); an incident is not a slice at all, and is asked no slice's gate.
  */
-export const GATED_KINDS = ['slice', 'spike', 'enabling', 'incident'] as const;
+export const GATED_KINDS = ['slice', 'spike', 'enabling', 'incident', 'task'] as const;
 export type GatedKind = (typeof GATED_KINDS)[number];
 
 /** One incident against one stage: on its way there by a move. */
@@ -102,7 +103,7 @@ interface GateBase {
 
 /** A gate for work read as a slice: a slice, and a spike or enabling work where it says so. */
 export interface SliceGate extends GateBase {
-  readonly appliesTo: ReadonlyArray<Exclude<GatedKind, 'incident'>>;
+  readonly appliesTo: ReadonlyArray<Exclude<GatedKind, 'incident' | 'task'>>;
   /** Why the slice breaks the gate, in a sentence made from what was read. Null when it does not. */
   broken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null>;
 }
@@ -114,12 +115,46 @@ export interface IncidentGate extends GateBase {
   brokenIncident(deps: GateDeps, at: IncidentCase): Promise<string | null>;
 }
 
-export type Gate = SliceGate | IncidentGate;
+/** One hand-off to an agent: a slice, or one task of it (read as the slice it is of). */
+export interface HandoffCase {
+  slice: Slice;
+  task: Task | null;
+}
+
+/**
+ * A gate for handing work to an agent, and nothing else: an act that is not a move, so it guards
+ * no stage and no move or walk of a column ever asks it. It applies to a slice and to a task.
+ */
+export interface HandoffGate extends GateBase {
+  readonly appliesTo: readonly ['slice', 'task'];
+  /** Why the work handed off is not ready. Null when it is, or when no ready conditions are asked of it. */
+  brokenHandoff(deps: GateDeps, at: HandoffCase): Promise<string | null>;
+}
+
+export type Gate = SliceGate | IncidentGate | HandoffGate;
 const isIncidentGate = (gate: Gate): gate is IncidentGate =>
   (gate.appliesTo as readonly GatedKind[]).includes('incident');
-const isSliceGate = (gate: Gate): gate is SliceGate => !isIncidentGate(gate);
+const isHandoffGate = (gate: Gate): gate is HandoffGate =>
+  (gate.appliesTo as readonly GatedKind[]).includes('task');
+const isSliceGate = (gate: Gate): gate is SliceGate => !isIncidentGate(gate) && !isHandoffGate(gate);
 
 /** Into Ready without Specify's ready conditions. Only where the Specify module is on. */
+/**
+ * Why a slice's ready conditions are not met, from its specification and shape as kept, in one
+ * sentence. Null when they are. The one reading both the move into Ready and a hand-off go by.
+ */
+async function readyReason(deps: GateDeps, slice: Slice): Promise<string | null> {
+  const kept = await readSpecification(deps.tracker, slice.key);
+  if (kept.state === 'none') {
+    return 'This slice has no specification, so none of its ready conditions is met.';
+  }
+  if (kept.state !== 'kept') {
+    return 'The specification on this slice could not be read, so its ready conditions are not known to be met.';
+  }
+  const why = notReadyWords(readyConditions(kept.spec, await shapeForReady(deps, slice.key)));
+  return why === null ? null : `${why}.`;
+}
+
 const readyConditionsGate: SliceGate = {
   id: 'ready-conditions',
   name: 'Ready conditions',
@@ -128,15 +163,7 @@ const readyConditionsGate: SliceGate = {
   broken: async (deps, at) => {
     // A spike or enabling work is not held to the ready conditions: a spike has no examples.
     if (workKind(at.slice) !== 'slice') return null;
-    const kept = await readSpecification(deps.tracker, at.slice.key);
-    if (kept.state === 'none') {
-      return 'This slice has no specification, so none of its ready conditions is met.';
-    }
-    if (kept.state !== 'kept') {
-      return 'The specification on this slice could not be read, so its ready conditions are not known to be met.';
-    }
-    const why = notReadyWords(readyConditions(kept.spec, await shapeForReady(deps, at.slice.key)));
-    return why === null ? null : `${why}.`;
+    return readyReason(deps, at.slice);
   },
 };
 
@@ -447,6 +474,46 @@ const incidentLeavesSomethingGate: IncidentGate = {
 };
 export const INCIDENT_GATE = { id: incidentLeavesSomethingGate.id, name: incidentLeavesSomethingGate.name };
 
+/**
+ * Handing work to an agent that is not ready (the ready conditions are not met): asked of a slice
+ * and of a task, which is held to its slice's conditions. Only where the Specify module is on, as
+ * the ready conditions are; a spike or enabling work is not held to them. A note that cannot be
+ * read makes it ask. Like every gate it asks for a comment and never prevents. It guards no stage:
+ * a hand-off is not a move.
+ */
+const handoffUnreadyGate: HandoffGate = {
+  id: 'handoff-unready',
+  name: 'Hand-off before ready',
+  appliesTo: ['slice', 'task'],
+  guards: () => false,
+  brokenHandoff: async (deps, at) => {
+    if (workKind(at.slice) !== 'slice') return null;
+    const why = await readyReason(deps, at.slice);
+    if (why === null) return null;
+    return at.task === null ? why : `This task's slice is not ready. ${why}`;
+  },
+};
+export const HANDOFF_GATE = { id: handoffUnreadyGate.id, name: handoffUnreadyGate.name };
+
+/**
+ * The gate a hand-off to an agent is held to, with its reason when the work breaks it. Null when
+ * it does not, and where the Specify module is off (the gate then does not exist). A reading that
+ * fails asks for the comment all the same, as it does for a move.
+ */
+export async function brokenHandoffGate(deps: GateDeps, at: HandoffCase): Promise<BrokenGate | null> {
+  if (deps.config.modules.specify !== true) return null;
+  let reason: string | null;
+  try {
+    reason = await handoffUnreadyGate.brokenHandoff(deps, at);
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    reason = `${handoffUnreadyGate.name} could not be checked just now: the tracker could not be read.`;
+  }
+  return reason === null
+    ? null
+    : { id: handoffUnreadyGate.id, name: handoffUnreadyGate.name, reason: reason.slice(0, MAX_GATE_REASON) };
+}
+
 /** Every gate there is, in the order they are named. The registry is made for more. */
 export const GATES: readonly Gate[] = [
   readyConditionsGate,
@@ -462,6 +529,8 @@ export const GATES: readonly Gate[] = [
   learnDecisionGate,
   // An incident to its done stage: no slice is ever asked it.
   incidentLeavesSomethingGate,
+  // Handing work to an agent: not a move, so no stage guards it.
+  handoffUnreadyGate,
 ];
 /** The gates for work read as a slice: the seven. Everything that looks at slices goes by these. */
 const SLICE_GATES: readonly SliceGate[] = GATES.filter(isSliceGate);
@@ -470,7 +539,13 @@ const SLICE_GATES: readonly SliceGate[] = GATES.filter(isSliceGate);
 const OF_RELEASE: ReadonlySet<string> = new Set([expectationGate.id, learnDecisionGate.id]);
 
 /** The gates there are here at all, by the config: what a report names, so that a gate with no comment can be said to have none. */
-export const gatesThere = (config: Deps['config']): SliceGate[] =>
+export const gatesThere = (config: Deps['config']): Array<SliceGate | HandoffGate> => [
+  ...gatesOfSlices(config),
+  // Where hand-off is switched on and the ready conditions are asked at all.
+  ...(config.handoff?.enabled === true && config.modules.specify === true ? [handoffUnreadyGate] : []),
+];
+
+const gatesOfSlices = (config: Deps['config']): SliceGate[] =>
   SLICE_GATES.filter(
     (gate) =>
       (!OF_RELEASE.has(gate.id) || config.modules.release === true) &&
@@ -844,7 +919,8 @@ export async function gateComments(
   // A gate comment for a step of the flag made where the person has no connection of their own
   // is a line of the log Rangefinder keeps: counted too, and only with the release module on.
   const flagSteps = async (key: string): Promise<GateEntry[]> =>
-    deps.config.modules.release === true
+    // Likewise a comment made when work was handed to an agent: no move, so it is a line of the log.
+    deps.config.modules.release === true || deps.config.handoff?.enabled === true
       ? (await readGateLog(deps, key)).filter((entry) => {
           const said = readGateComment(entry.what);
           return said !== null && !said.followUp && said.stage === null && registered.has(said.gate);

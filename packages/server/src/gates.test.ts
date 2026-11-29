@@ -690,9 +690,12 @@ describe('never prevented', () => {
         to: 'closed',
       },
     };
-    // Every gate in the registry is tried: a gate added later has to be added here.
-    expect(Object.keys(broken).sort()).toEqual(GATES.map((gate) => gate.id).sort());
-    for (const gate of GATES) {
+    // Every gate in the registry that guards a move is tried: a gate added later has to be added
+    // here. The hand-off gate guards no stage (a hand-off is not a move): handoff.test.ts holds
+    // that it asks, and that a comment lets the hand-off go ahead.
+    const ofMoves = GATES.filter((gate) => gate.id !== 'handoff-unready');
+    expect(Object.keys(broken).sort()).toEqual(ofMoves.map((gate) => gate.id).sort());
+    for (const gate of ofMoves) {
       const { over, key, to, first } = broken[gate.id] as (typeof broken)[string];
       const { move, stageOf, app } = make(over);
       await first?.(app);
@@ -748,7 +751,11 @@ describe('never prevented', () => {
       // if so, why the move breaks it (`brokenIncident` for the one gate that is an incident's).
       expect(Object.keys(gate).sort()).toEqual([
         'appliesTo',
-        gate.id === 'incident-leaves-something' ? 'brokenIncident' : 'broken',
+        gate.id === 'incident-leaves-something'
+          ? 'brokenIncident'
+          : gate.id === 'handoff-unready'
+            ? 'brokenHandoff'
+            : 'broken',
         'guards',
         'id',
         'name',

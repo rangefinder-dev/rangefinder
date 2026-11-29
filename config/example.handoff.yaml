@@ -1,0 +1,76 @@
+# Hand to agent, on your own machine. As example.plan-draft.yaml, plus a `handoff` section.
+#
+# Run this on your own machine only. `rangefinder serve` refuses to start with handoff.enabled
+# unless identity is local, server.host is a loopback address and demo is off.
+#
+# What it does: on a task of an approved plan, or on a slice, "Hand to agent" (or
+# `rangefinder hand-off KEY`) makes a git worktree of YOUR checkout on a new branch, cut from the
+# default branch as it is on your machine (nothing is fetched), and either starts your agent
+# there ("run") or writes the prompt for you to paste into your own tool ("paste"). It never
+# pushes, opens a pull request, moves a ticket or merges: you do those with your own tools, and
+# the result page gives you the commands to copy. docs/handoff.md says what each mode restricts
+# and what it does not.
+#
+# The paths and names below are placeholders.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: false
+  specify: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  issueTypes:
+    feature: Epic
+    slice: Story
+    task: Sub-task
+  statusMap:
+    To Do: ready
+    In Dev: in-build
+    Done: released
+  repoLabelPrefix: "repo:"
+  # A hand-off is kept as a note on the slice's ticket, so writing to the tracker must be on.
+  writes:
+    enabled: true
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null
+agent:
+  kind: command
+  # "claude-code" can be run on a worktree to edit files (it is given Read, Grep, Glob, Edit and
+  # Write, and no way to run commands). "antigravity" cannot: with it, use mode: paste.
+  preset: claude-code
+  timeoutMs: 600000
+  # Names of environment variables the agent needs, and nothing else reaches it.
+  env: []
+plan:
+  draft:
+    # The repo's name, exactly as tasks name it, to where it is checked out on this machine.
+    checkouts:
+      your-org/claims-service: /path/to/claims-service
+      your-org/ios-app: /path/to/ios-app
+handoff:
+  enabled: true
+  # run: start the agent in the worktree. paste: make the worktree and the prompt, start nothing.
+  mode: paste
+  # Only these repos may be handed off. Each must be a checkout above.
+  repos:
+    - your-org/claims-service
+  # How long one agent run may take, 10000 to 1800000. A browser may drop a request held longer
+  # than about five minutes: for longer runs use `rangefinder hand-off KEY`.
+  timeoutMs: 600000
+  # Where worktrees are made: a directory outside every checkout. Left out, under your cache
+  # directory (~/.cache/rangefinder/handoff).
+  # worktreeDir: /path/to/rangefinder-worktrees

@@ -35,6 +35,8 @@ import {
 } from './check.js';
 import { useColour } from './check-draw.js';
 import { describeSettings, exportSettings } from './check-settings.js';
+import { diagnoseCommand } from './diagnose-command.js';
+import { handoffCommand } from './handoff-command.js';
 import {
   contextCommand,
   InputError,
@@ -59,6 +61,8 @@ export interface Io {
   env: Record<string, string | undefined>;
   /** Whether `out` goes to a terminal. Left out, it is taken not to: nothing is coloured unasked. */
   isTTY?: boolean;
+  /** Asks the person a yes or no question. Present only where there is a terminal to ask on. */
+  confirm?: (question: string) => Promise<boolean>;
   /** What time it is, for the sample data and the commands read on it. Left out: the real clock. Tests pass one. */
   clock?: Clock;
 }
@@ -74,6 +78,17 @@ Commands:
                                started from the slice's page). Keeps, checks and approves nothing
   plan check <slice> --file F  Check a plan against the slice. Advises; changes nothing
   plan tasks <slice> --file F  Show the tasks a plan would create; --apply creates them and records your approval
+  diagnose <incident>          The first ten minutes of an incident: what changed lately, when it started,
+                               the errors in --file, and what it left behind, with no model. With an agent
+                               configured, its hypotheses follow, marked as from a model (--no-model
+                               leaves it out). --build owner/name does the same for a red main-line
+                               build. Reads only; logs and measures are not read
+  hand-off <ticket>            Hand a slice (or, with --slice S, one of its tasks) to your own agent, in a
+                               worktree of your checkout on a branch of its own. --paste writes the
+                               pack for you to give to your agent and starts none. --discard removes
+                               the worktree and branch, asking first (--yes where there is no
+                               terminal); commits not pushed are lost. --comment "why" answers the
+                               gate; --another starts a second one. Never pushes, opens a pull request or moves a ticket
   specify show <slice>         Print the slice's specification and the eight ready conditions
   specify check <slice>        Say which of the eight ready conditions the slice meets, and why.
                                Advises; changes nothing
@@ -242,6 +257,36 @@ export async function run(argv: string[], io: Io): Promise<number> {
           useModel: !values['no-model'],
           json: values.json,
           record: values.record,
+        }),
+      );
+    }
+    if (command === 'diagnose') {
+      const [key, ...extra] = rest;
+      if (extra.length > 0 || (key === undefined) === (values.build === undefined)) {
+        return usage('diagnose needs an incident key, or --build <owner/name>, and not both.');
+      }
+      return emit(
+        await diagnoseCommand(demoDeps(), {
+          incident: key,
+          build: values.build,
+          file: values.file,
+          noModel: values['no-model'],
+        }),
+      );
+    }
+    if (command === 'hand-off') {
+      const [key, ...extra] = rest;
+      if (!key || extra.length > 0) return usage('hand-off needs exactly one ticket key.');
+      return emit(
+        await handoffCommand(demoDeps(), {
+          key,
+          slice: values.slice,
+          paste: values.paste,
+          discard: values.discard,
+          yes: values.yes,
+          ...(io.isTTY === true && io.confirm !== undefined ? { confirm: io.confirm } : {}),
+          another: values.another,
+          comment: values.comment,
         }),
       );
     }
@@ -612,6 +657,12 @@ function parse(argv: string[]) {
       reviewer: { type: 'string', multiple: true },
       'no-reviewer': { type: 'string', multiple: true },
       slice: { type: 'string' },
+      paste: { type: 'boolean', default: false },
+      discard: { type: 'boolean', default: false },
+      yes: { type: 'boolean', default: false },
+      another: { type: 'boolean', default: false },
+      comment: { type: 'string' },
+      build: { type: 'string' },
       junit: { type: 'string', multiple: true },
       environment: { type: 'string' },
       flag: { type: 'string' },

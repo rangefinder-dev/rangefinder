@@ -46,6 +46,8 @@ export const MeResponseSchema = z.object({
   moves: z.object({ enabled: z.boolean() }).optional(),
   /** Present, and true, only where the config file holds an environment map: the page then has a tab for it. */
   environmentMap: z.literal(true).optional(),
+  /** Present, and true, only where hand-off to an agent is switched on: a slice's page then offers it. */
+  handoff: z.literal(true).optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 

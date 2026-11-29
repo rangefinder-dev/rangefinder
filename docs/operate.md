@@ -149,6 +149,10 @@ Kept by Rangefinder. It reads the next line, so please leave it as it is.
 
 **The report** ([reporting.md](reporting.md)) gains one line, "Toil occurrences per week": a count for each week of the period. No name and no item.
 
+## First diagnosis
+
+An incident's page, and a red build on the Team board, have a **First diagnosis**: what changed just before, when it started, the errors someone pasted, and what is linked, shown with no model. A model can be asked for hypotheses on a press of its own button, and what it says is shown apart as advice. Logs and measures are not read: the errors are what a person pasted. See [diagnosis.md](diagnosis.md). A person's own words can be saved on the incident as a note of kind `first-diagnosis`; nothing else is stored.
+
 ## Settings
 
 ```yaml
@@ -182,6 +186,9 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 
 ## Not built
 
+- **Logs and measures are not read.** A first diagnosis shows the errors a person pastes and nothing from a log, a metric or an alert.
+- **A scheduled document check.** Comparing a document with the code on a schedule needs agent dispatch on a timer, which Rangefinder does not have.
+- **A flag service.** A flag switched in one is not seen; only the steps recorded through Rangefinder are.
 - Deployments are not read: the `Deployments` port has no adapter.
 - Rangefinder creates no incident and no toil item: each is made in the tracker.
 - An incident's gate comments are not counted in the report, and the summary posted to chat says nothing of incidents closed with nothing recorded: both are on the walk in the app.

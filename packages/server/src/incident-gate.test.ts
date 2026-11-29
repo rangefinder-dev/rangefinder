@@ -54,7 +54,7 @@ function make(
 }
 
 describe('every gate declares the kinds it applies to', () => {
-  test('the eight gates for slices apply to exactly the kinds they did (the new one for slices only), and the last to incidents only', () => {
+  test('the gates for slices apply to exactly the kinds they did (the one-in-one-out gate for slices only), the incident gate to incidents only, and the hand-off gate to a slice or a task', () => {
     expect(GATES.map((gate) => [gate.id, [...gate.appliesTo]])).toEqual([
       ['ready-conditions', ['slice']],
       ['column-limit', ['slice', 'spike', 'enabling']],
@@ -65,6 +65,7 @@ describe('every gate declares the kinds it applies to', () => {
       ['expectation-before-on', ['slice', 'spike', 'enabling']],
       ['learn-decision', ['slice', 'spike', 'enabling']],
       ['incident-leaves-something', ['incident']],
+      ['handoff-unready', ['slice', 'task']],
     ]);
   });
 

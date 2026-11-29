@@ -1,6 +1,13 @@
 // What the command line needs to describe an agent without knowing the adapters itself.
 export { apiBaseUrl, apiTokenLimitField } from '@rangefinder-dev/adapter-agent-api';
-export { CLAUDE_CODE_FLAGS_READ_FROM, resolveCommand } from '@rangefinder-dev/adapter-agent-command';
+export {
+  CLAUDE_CODE_FLAGS_READ_FROM,
+  canEdit,
+  editRunsCommands,
+  isVouchedReadOnly,
+  resolveCommand,
+  resolveEditCommand,
+} from '@rangefinder-dev/adapter-agent-command';
 export * from './admins.js';
 export * from './compose.js';
 export * from './config.js';

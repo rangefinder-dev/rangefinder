@@ -20,3 +20,14 @@ export function hasVisibleCharacter(text: string | null | undefined): boolean {
 export function visibleOrBlank(text: string | null | undefined): string {
   return hasVisibleCharacter(text) ? (text as string).trim() : '';
 }
+
+/**
+ * Text with the characters that hide or reorder what is read taken out: zero-width and direction
+ * marks (U+200B to U+200F), bidirectional embeddings and overrides (U+202A to U+202E), isolates
+ * (U+2066 to U+2069), the line and paragraph separators, and every control character (C0 and C1)
+ * except a line break and a tab. For words a person saves and anything printed that a model or
+ * a person pasted, where a reordering character can make a line say something else.
+ */
+export function withoutHiddenCharacters(text: string): string {
+  return text.replace(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu, '');
+}

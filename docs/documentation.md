@@ -70,7 +70,9 @@ Where the app has the step and makes no model call for it, the page offers a pro
 | A solution design outline | The slice's Shape section                             | The slice, its feature, the labels and addresses of its decision records |
 | Drafting candidate slices | The feature's page                                    | The feature and the slices it already has                                |
 
-Not offered, because the app has no matching step or already does the step itself: standing guidance for a repository; the thinnest design for a slice; a throwaway prototype; challenging a plan (the second opinion does it); suggesting a reviewer (the plan page suggests reviewers by rule); checking that tests can fail (the review's hollow-test rule); explaining surviving mutants; a first diagnosis in production; turning a manual job into a script; checking a document against the system; walking the board (the walk is drawn by rule); drafting the report upward (the report is generated); a diagnosis from the catalogue; reviewing what an agent is given (the context pack's check).
+Not offered, because the app has no matching step or already does the step itself: standing guidance for a repository; the thinnest design for a slice; a throwaway prototype; challenging a plan (the second opinion does it); suggesting a reviewer (the plan page suggests reviewers by rule); checking that tests can fail (the review's hollow-test rule); explaining surviving mutants; turning a manual job into a script; checking a document against the system; walking the board (the walk is drawn by rule); drafting the report upward (the report is generated); a diagnosis from the catalogue; reviewing what an agent is given (the context pack's check).
+
+Rangefinder now offers a first diagnosis of an incident ([diagnosis.md](diagnosis.md)), built from what it reads with no model and asking a model only on a press.
 
 ## Not built
 
