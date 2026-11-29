@@ -179,7 +179,7 @@ describe('the way to it', () => {
         </ModulesContext.Provider>
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+    await screen.findByRole('heading', { level: 2, name: 'Discovery' });
   };
 
   it('the Upstream board links to it where Specify is on, and says nothing of it where it is off', async () => {

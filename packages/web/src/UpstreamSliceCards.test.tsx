@@ -46,7 +46,7 @@ async function start(answer: unknown = cards(), status = 200) {
       <UpstreamPage />
     </MemoryRouter>,
   );
-  await screen.findByRole('heading', { level: 3, name: 'Make a claim' });
+  await screen.findByRole('heading', { level: 2, name: 'Discovery' });
   const asked = (prefix: string) =>
     fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith(prefix));
   return { asked };
@@ -116,6 +116,6 @@ describe('slice cards on the upstream board', () => {
     await start({ error: 'tracker_unavailable' }, 502);
     await tick('Show tier and needed-by');
     expect(await screen.findByText('The slice cards could not be read just now.')).toBeVisible();
-    expect(screen.getByRole('heading', { level: 3, name: 'Make a claim' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Discovery' })).toBeVisible();
   });
 });

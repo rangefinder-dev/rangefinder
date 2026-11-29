@@ -48,7 +48,7 @@ async function upstreamBoard(
   localStorage.setItem('rangefinder.upstream-view', JSON.stringify(view));
   const routes = routedFetch({ '/api/upstream': () => body, '/api/connection': connection });
   renderWithMoves(<UpstreamPage />);
-  await screen.findByRole('heading', { level: 2, name: 'In delivery' });
+  await screen.findByRole('heading', { level: 2, name: 'Delivery' });
   return routes;
 }
 
@@ -60,7 +60,7 @@ describe('the Upstream board with moves off', () => {
         <UpstreamPage />
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 2, name: 'In delivery' });
+    await screen.findByRole('heading', { level: 2, name: 'Delivery' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Move / })).not.toBeInTheDocument();
@@ -92,8 +92,9 @@ describe('the Upstream board with moves on', () => {
   it('in rank order, a slice can be moved up, down and to the top among those it is listed with', async () => {
     const routes = await upstreamBoard();
     await moveButton('CLAIM-20');
-    // CLAIM-20 (d), CLAIM-21 (e) and CLAIM-22 (g) are CLAIM's committed slices, in that order.
-    expect(screen.queryByRole('button', { name: 'Move up CLAIM-20' })).not.toBeInTheDocument();
+    // Committed is one list for every feature: QUOTE-2 (c), CLAIM-20 (d), CLAIM-21 (e), CLAIM-22 (g).
+    expect(screen.queryByRole('button', { name: 'Move up QUOTE-2' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move up CLAIM-20' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Move down CLAIM-20' })).toBeVisible();
     routes.on('POST', '/api/issues/CLAIM-21/rank', now('CLAIM-21'));
     await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-21' }));
@@ -145,7 +146,7 @@ describe('the Upstream board with moves on', () => {
     await moveButton('CLAIM-20');
     const item = screen.getByRole('link', { name: /^CLAIM-20 / }).closest('li') as HTMLElement;
     const target = screen
-      .getByRole('list', { name: 'Proposed: No feature' })
+      .getByRole('list', { name: 'Proposed: requests' })
       .closest('.upstream-cell') as HTMLElement;
     routes.on('POST', '/api/issues/CLAIM-20/move', now('CLAIM-20'));
     fireEvent.dragStart(item);
