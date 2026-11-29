@@ -26,6 +26,21 @@ export interface ExploreRequest {
   signal?: AbortSignal | undefined;
 }
 
+export interface EditRequest {
+  /** Everything the agent needs. Untrusted text inside it is already fenced by the caller. */
+  prompt: string;
+  /**
+   * The directory the agent is given to change: a git worktree made for this work, as an absolute
+   * path the caller resolved. It does not start in it: what a worktree holds is not the
+   * operator's, and a harness takes settings from where it starts.
+   */
+  worktree: string;
+  /** How long it may take. */
+  timeoutMs?: number;
+  /** Aborted when whoever asked has gone: the agent and anything it started are then stopped. */
+  signal?: AbortSignal | undefined;
+}
+
 /** The most directories one exploration may be given. */
 export const MAX_EXPLORE_DIRS = 20;
 
@@ -42,4 +57,12 @@ export interface AgentRuntime {
    * word, not a proof: what comes back is untrusted text all the same.
    */
   explore?(request: ExploreRequest): Promise<AgentResult>;
+  /**
+   * Does work in a worktree: reads and changes files there, as the agent's own command allows.
+   * Offered only by an adapter with a command made for it (a preset's editing mode, or one a
+   * person wrote out and so vouches for). What it changes is for a person to read before it goes
+   * anywhere: nothing here commits, pushes or opens anything. `text` is what the agent said, with
+   * the secrets it was given taken out.
+   */
+  edit?(request: EditRequest): Promise<AgentResult>;
 }

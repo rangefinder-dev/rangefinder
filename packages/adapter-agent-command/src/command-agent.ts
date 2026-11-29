@@ -9,6 +9,7 @@ import {
   type AgentRequest,
   type AgentResult,
   type AgentRuntime,
+  type EditRequest,
   type ExploreRequest,
   MAX_EXPLORE_DIRS,
   PortUnavailableError,
@@ -16,7 +17,7 @@ import {
   withoutValues,
 } from '@rangefinder-dev/ports';
 import type { CommandAgentConfig } from './config.js';
-import { canExplore, resolveCommand, resolveExploreCommand } from './presets.js';
+import { canEdit, canExplore, resolveCommand, resolveEditCommand, resolveExploreCommand } from './presets.js';
 
 /**
  * What every agent is given besides the variables the config names. None of it is a secret of
@@ -82,10 +83,17 @@ export class CommandAgent implements AgentRuntime {
    */
   readonly explore?: (request: ExploreRequest) => Promise<AgentResult>;
 
+  /**
+   * There only when the config has a command made for editing a worktree: the claude-code
+   * preset's, or an `editCommand` a person wrote out and so vouches for.
+   */
+  readonly edit?: (request: EditRequest) => Promise<AgentResult>;
+
   constructor(config: CommandAgentConfig, env: Record<string, string | undefined> = process.env) {
     this.#config = config;
     this.#env = env;
     if (canExplore(config)) this.explore = (request) => this.#explore(request);
+    if (canEdit(config)) this.edit = (request) => this.#edit(request);
     this.#secrets = [...config.env, ...PROXIES]
       .map((name) => env[name])
       .filter((value): value is string => value !== undefined && value.length >= MIN_SECRET_CHARS);
@@ -178,6 +186,45 @@ export class CommandAgent implements AgentRuntime {
       };
     } finally {
       // Whatever the agent left behind, clearing up must never replace its answer with an error.
+      await removeTree(workDir);
+    }
+  }
+
+  /**
+   * Runs the harness to change files in a worktree, with the prompt on standard input. Like
+   * exploring, it starts in a private, empty temporary directory, removed afterwards: never in a
+   * checkout or in the worktree. The worktree reaches the harness only as an argument. What the
+   * agent printed has the values of the variables it was given taken out, and control characters
+   * removed; the caller bounds how much is shown. What keeps it to the worktree is the command
+   * itself: this adds no sandbox.
+   */
+  async #edit(request: EditRequest): Promise<AgentResult> {
+    const { worktree } = request;
+    if (
+      !isAbsolute(worktree) ||
+      worktree.includes('\u0000') ||
+      worktree.startsWith('-') ||
+      worktree.length > 1000
+    ) {
+      throw unavailable('not_started', 'the worktree to change must be an absolute path');
+    }
+    const [program = '', ...args] = resolveEditCommand(this.#config, worktree) ?? [];
+    if (program === '') throw unavailable('not_started', 'this agent has no command for editing a worktree');
+    const timeoutMs = Math.min(
+      MAX_EXPLORE_TIMEOUT_MS,
+      Math.max(1, Math.trunc(request.timeoutMs ?? this.#config.timeoutMs)),
+    );
+    const prompt = request.prompt.replaceAll('\u0000', '');
+    if (request.signal?.aborted) throw unavailable('cancelled', WITHDRAWN);
+    const workDir = await mkdtemp(join(tmpdir(), 'rangefinder-edit-'));
+    try {
+      const output = await this.#spawn(program, args, workDir, prompt, timeoutMs, request.signal);
+      const text = withoutValues(answerOf(output), this.#secrets).replace(
+        /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g,
+        '',
+      );
+      return { text: withoutValues(text, this.#secrets) };
+    } finally {
       await removeTree(workDir);
     }
   }

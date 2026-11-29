@@ -8,6 +8,7 @@ import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageT
 import { Notices } from './Notices';
 import { SliceCard } from './SliceCard';
 import { SliceGateLog } from './SliceGateLog';
+import { SliceHandoff } from './SliceHandoff';
 import { SliceIntent } from './SliceIntent';
 import { SliceLearn } from './SliceLearn';
 import { SlicePlan } from './SlicePlan';
@@ -415,6 +416,12 @@ function SliceDetail({
           </section>
 
           <SlicePullRequests sliceKey={slice.key} />
+
+          <SliceHandoff
+            sliceKey={slice.key}
+            tasks={tasks.map((task) => ({ key: task.key, title: task.title, repo: task.repo }))}
+            onRecorded={() => setRecorded((count) => count + 1)}
+          />
 
           <SlicePlan sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
         </div>

@@ -167,6 +167,11 @@ How it behaves:
 
 Not built: the native APIs of Amazon Bedrock and Google Vertex AI, which need each cloud's request signing. A gateway that speaks the OpenAI shape in front of them works today with `openai-compatible`.
 
+## Where an agent is used besides the checks
+
+- **First diagnosis** asks the agent for hypotheses on top of a pack built with no model. It is given only the pack, shown as advice from a model, and stores nothing. What each preset does there is in [diagnosis.md](diagnosis.md), and `rangefinder check` prints it.
+- **Hand to agent** starts the agent in a git worktree of your own checkout to edit files, on your own machine, in `run` mode. Only a preset with an edit command can: `claude-code` is given Read, Grep, Glob, Edit and Write and no shell; `antigravity` is refused; a written-out command needs its own `editCommand`. What each restricts, and what it does not, is in [handoff.md](handoff.md).
+
 ## Reading repos: the explore capability
 
 Drafting a plan ([plan-check.md](plan-check.md)) needs more than answering a prompt: the agent has to read checked-out repos. That is a separate, optional capability, and it is read-only by contract: an agent with no command meant to read and do nothing else does not have it, and drafting then says so instead of falling back to something weaker. The contract is somebody's word, not a proof. For the preset it is this project's, as far as the table and [plan-check.md](plan-check.md) say and no further; for a command written out it is the word of whoever wrote the config.

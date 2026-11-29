@@ -263,6 +263,7 @@ agent:
 | `preset`         | A known harness: `claude-code` or `antigravity`. Stands for a command kept in the code.                                                                                                                                                                                                                                                              |
 | `command`        | In place of `preset`, for any other harness: the program and its arguments, as a list (no shell is involved). `{prompt}` is replaced by the prompt, `{promptFile}` by the path of a file holding it, `{workDir}` by an empty temporary directory. With none, the prompt goes on standard input.                                                      |
 | `exploreCommand` | With `command` only, and optional: how to run the harness to read checked-out repos, for drafting a plan. Each entry holding `{dirs}` is repeated once per directory; the prompt arrives on standard input; it is run in a private, empty directory, never in a checkout. Writing it is you vouching that it only reads. See [agents.md](agents.md). |
+| `readOnly`       | With `command` only, optional: `true` is your promise that the written-out command can do nothing but answer (no tools, no edits). Without it the command is not asked for a first diagnosis ([diagnosis.md](diagnosis.md)); the prompt is shown to paste. A preset says for itself, and this is not read with one. Rangefinder cannot check it.     |
 | `model`          | With `preset` only: the model's name, passed with the preset's model flag.                                                                                                                                                                                                                                                                           |
 | `timeoutMs`      | The agent and everything it started are stopped after this long. Default 180,000.                                                                                                                                                                                                                                                                    |
 | `env`            | The **names** of the environment variables passed through to the agent. Beyond `PATH`, `HOME`, `TMPDIR` and the locale it gets no others, so behind a company proxy name `HTTPS_PROXY`, `NO_PROXY` and `NODE_EXTRA_CA_CERTS` here.                                                                                                                   |
@@ -430,6 +431,20 @@ What changed recently: see [operate.md](operate.md). Only read when `modules.ope
 | Setting            | Meaning                                                                                                                                                               |
 | :----------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operate.mainLine` | The branches that are the main line: a merge into one of these is listed under "what changed recently". One to ten names, compared exactly. Default `[main, master]`. |
+
+## `handoff`
+
+Hand to agent: see [handoff.md](handoff.md). Only in the file, off unless `enabled` is true, and refused unless identity is `local`, `server.host` is a loopback address and demo is off. Needs `tracker.writes.enabled` and `plan.draft.checkouts`.
+
+| Setting               | Meaning                                                                               |
+| :-------------------- | :------------------------------------------------------------------------------------ |
+| `handoff.enabled`     | Default `false`.                                                                      |
+| `handoff.mode`        | `paste` (default) or `run`.                                                           |
+| `handoff.repos`       | Up to 20 repo names, each a key of `plan.draft.checkouts`. Default none.              |
+| `handoff.timeoutMs`   | 10,000 to 1,800,000. Default 600,000.                                                 |
+| `handoff.worktreeDir` | An absolute directory outside every checkout. Default `~/.cache/rangefinder/handoff`. |
+
+`config/example.handoff.yaml` shows a whole file. A first diagnosis ([diagnosis.md](diagnosis.md)) needs no setting of its own: it is part of `modules.operate`, and asks a model only if `agent` is configured.
 
 ## `review`
 

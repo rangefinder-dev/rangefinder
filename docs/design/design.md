@@ -35,7 +35,7 @@ What success looks like in a trial is mostly perception, not metrics:
 **Non-goals for the first release**
 
 - The three boards as full views, reporting, the specify workspace, release evidence. Each is a later module.
-- Dispatching agents from the tool. The engineer runs their own agent session.
+- Dispatching agents from the tool. The engineer runs their own agent session. (Later built, for one person's own machine only: [handoff.md](../handoff.md).)
 - A database. The app is stateless **(call)**.
 - A browser extension.
 - Adapters beyond one tracker, one source control host, one agent harness and one chat destination.

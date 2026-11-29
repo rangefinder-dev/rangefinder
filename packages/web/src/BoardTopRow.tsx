@@ -1,5 +1,6 @@
 import type { BoardTopRow as TopRow } from '@rangefinder-dev/core/model';
 import { Link } from 'react-router';
+import { FirstDiagnosis } from './FirstDiagnosis';
 import { useModules } from './modules';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -78,6 +79,7 @@ function Incidents({ incidents }: { incidents: TopRow['incidents'] }) {
 }
 
 function Build({ build }: { build: TopRow['build'] }) {
+  const operate = useModules()?.operate === true;
   return (
     <div>
       <p className={build.state === 'red' ? 'board-flagged' : undefined}>{build.words}</p>
@@ -98,6 +100,15 @@ function Build({ build }: { build: TopRow['build'] }) {
             ))}
           </ul>
         ))}
+      {operate &&
+        build.repos
+          .filter((repo) => repo.state === 'red')
+          .map((repo) => (
+            <details key={repo.repo}>
+              <summary>First diagnosis of the red build in {repo.repo}</summary>
+              <FirstDiagnosis build={repo.repo} />
+            </details>
+          ))}
     </div>
   );
 }

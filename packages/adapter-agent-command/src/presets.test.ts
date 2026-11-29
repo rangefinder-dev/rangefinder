@@ -2,10 +2,13 @@ import { expect, test } from 'vitest';
 import { CommandAgentConfigSchema } from './config.js';
 import {
   CLAUDE_CODE_FLAGS_READ_FROM,
+  canEdit,
   canExplore,
+  editRunsCommands,
   expandPreset,
   PRESET_NAMES,
   resolveCommand,
+  resolveEditCommand,
   resolveExploreCommand,
 } from './presets.js';
 
@@ -168,4 +171,54 @@ test('exploreCommand goes only beside command, needs {dirs}, and takes no prompt
     'the prompt is always sent on standard input',
   );
   expect(messages({ command, exploreCommand: ['{dirs}', 'x'] })).toContain('cannot be a placeholder');
+});
+
+test('an agent can be handed editing work only with a command made for it: the claude-code preset, or an editCommand someone vouches for', () => {
+  expect(canEdit({ preset: 'claude-code' })).toBe(true);
+  expect(canEdit({ preset: 'antigravity' })).toBe(false);
+  expect(canEdit({})).toBe(false);
+  expect(canEdit({ editCommand: ['x', '--dir={worktree}'] })).toBe(true);
+});
+
+test('the claude-code editing command is the exploring seal with edit tools in place of plan mode, and the worktree passed by flag', () => {
+  const command = resolveEditCommand({ preset: 'claude-code', model: 'some-model' }, '/wt/one');
+  expect(command).toEqual([
+    'claude',
+    '--model',
+    'some-model',
+    '-p',
+    '--output-format',
+    'json',
+    '--tools',
+    'Read Grep Glob Edit Write',
+    '--no-session-persistence',
+    '--disable-slash-commands',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'acceptEdits',
+    '--permission-prompts',
+    'none',
+    '--safe-mode',
+    '--add-dir',
+    '/wt/one',
+  ]);
+  // No shell, no web, and no way to run anything: the preset edits files and nothing else.
+  expect(command?.join(' ')).not.toMatch(/Bash|WebFetch|WebSearch|bypassPermissions|dangerously/i);
+  expect(resolveEditCommand({ preset: 'antigravity' }, '/wt/one')).toBeNull();
+  expect(editRunsCommands({ preset: 'claude-code' })).toBe(false);
+  expect(editRunsCommands({ editCommand: ['x', '{worktree}'] })).toBe(true);
+});
+
+test('a written-out editCommand gets the worktree wherever {worktree} stands, and only {worktree}', () => {
+  expect(
+    resolveEditCommand({ editCommand: ['agent', '--edit', '--dir={worktree}', '{worktree}'] }, '/wt/a b'),
+  ).toEqual(['agent', '--edit', '--dir=/wt/a b', '/wt/a b']);
+  expect(messages({ command: ['x'], editCommand: ['agent', '{prompt}', '{worktree}'] })).toContain(
+    'takes only the {worktree} placeholder',
+  );
+  expect(messages({ command: ['x'], editCommand: ['agent', '--edit'] })).toContain('needs {worktree}');
+  expect(messages({ command: ['x'], editCommand: ['{worktree}', 'x'] })).toContain('cannot be a placeholder');
+  expect(messages({ preset: 'claude-code', editCommand: ['agent', '{worktree}'] })).toContain(
+    'beside "command"',
+  );
 });
