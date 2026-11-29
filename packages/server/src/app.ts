@@ -871,6 +871,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     ...(options.handoff?.now !== undefined ? { now: options.handoff.now } : {}),
     ...(options.handoff?.env !== undefined ? { env: options.handoff.env } : {}),
   });
+  // Starting and discarding start or remove things on this machine: a page of another site must not.
+  app.use('/api/slices/:key/handoff*', async (c, next) => {
+    if (c.req.method !== 'GET' && fromAnotherSite(c))
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    await next();
+  });
   app.get('/api/slices/:key/handoff', async (c) => {
     const task = c.req.query('task');
     if (task !== undefined && !/^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/.test(task))

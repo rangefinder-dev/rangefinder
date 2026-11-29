@@ -532,3 +532,24 @@ test('a request may only narrow the mode: run is refused when the config says pa
     return v.result?.mode;
   }
 });
+
+test('a hand-off start or discard sent from another site is refused with nothing done', async () => {
+  const w = world();
+  const sent = (path: string, headers: Record<string, string>) =>
+    w.app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({}),
+    });
+  for (const path of [SLICE, `${SLICE}/discard`]) {
+    for (const headers of [
+      { 'sec-fetch-site': 'cross-site' },
+      { origin: 'https://evil.example', host: 'localhost' },
+    ]) {
+      const res = await sent(path, headers);
+      expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([403, 'cross_site']);
+    }
+  }
+  expect(git(w.repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+  expect(await w.noteText('CLAIM-2')).toBeNull();
+});

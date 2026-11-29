@@ -278,3 +278,19 @@ test('a build that is not red, a repo that is not there, and an incident that is
   const both = await s.post('/api/diagnosis', { incident: 'OPS-1', build: 'insurer/claims-service' });
   expect(both.status).toBe(400);
 });
+
+test('saving words from another site is refused, and nothing is kept', async () => {
+  const s = setup();
+  for (const headers of [
+    { 'sec-fetch-site': 'cross-site' },
+    { origin: 'https://evil.example', host: 'localhost' },
+  ]) {
+    const res = await s.app.request('/api/incidents/OPS-1/first-diagnosis', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ text: 'planted' }),
+    });
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([403, 'cross_site']);
+  }
+  expect(await s.deps.tracker.getItemNote?.('OPS-1', 'first-diagnosis')).toBeNull();
+});
