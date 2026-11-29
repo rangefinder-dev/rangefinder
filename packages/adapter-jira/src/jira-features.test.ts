@@ -28,7 +28,7 @@ const config = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 const credentials = { email: 'bot@example.com', token: 'tok-secret' };
-/** The sample as one Jira project holds it: its five features are CLAIM-101 to CLAIM-105. */
+/** The sample as one Jira project holds it: its six features are CLAIM-101 to CLAIM-106. */
 const seed = () => singleProjectSeed(sampleData());
 const empty = () => ({ features: [], slices: [], tasks: [] });
 
@@ -81,6 +81,8 @@ describe('listing the features, for the roadmap', () => {
         key: feature.key,
         title: feature.title,
         url: `https://example.atlassian.net/browse/${feature.key}`,
+        // The stage the epic's status maps to, where the sample says one for it.
+        ...(feature.stage === undefined ? {} : { stage: feature.stage }),
       })),
     );
     for (const { feature, slices, released } of features) {
@@ -100,7 +102,7 @@ describe('listing the features, for the roadmap', () => {
     expect(jira.calls).toHaveLength(2);
     expect(searches()).toEqual([
       'project = "CLAIM" AND issuetype = "Epic" AND statusCategory != Done ORDER BY key ASC',
-      'project = "CLAIM" AND issuetype = "Story" AND parent IN ("CLAIM-101", "CLAIM-102", "CLAIM-103", "CLAIM-104", "CLAIM-105") ORDER BY key ASC',
+      'project = "CLAIM" AND issuetype = "Story" AND parent IN ("CLAIM-101", "CLAIM-102", "CLAIM-103", "CLAIM-104", "CLAIM-105", "CLAIM-106") ORDER BY key ASC',
     ]);
     // Only what is needed is asked for: no descriptions, no comments.
     expect(jira.calls.map((call) => (call.body as { fields: string[] }).fields)).toEqual([

@@ -2575,7 +2575,9 @@ describe('what the roadmap costs Jira for the whys', () => {
     expect(first.listings).toBe(first.shown + first.later);
     // No slice here has a why, so the order is not read for them: every other request is the
     // roadmap's own 14, and the one reading of each of the two features in Later.
-    expect(first.others).toBe(14 + first.later);
+    // One more than it was: the sample has one more feature (the sliced one), named by slices the
+    // roadmap reads, and a feature's name is read once each.
+    expect(first.others).toBe(15 + first.later);
   });
 });
 

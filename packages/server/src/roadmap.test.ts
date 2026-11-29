@@ -65,7 +65,6 @@ const altered = (tracker: Tracker, given: Partial<Tracker>): Tracker => {
 const keysOf = (drawn: RoadmapResponse): string[] => [
   ...drawn.now.slices.map((slice) => slice.key),
   ...drawn.next.slices.map((slice) => slice.key),
-  ...drawn.later.slices.map((slice) => slice.key),
 ];
 
 test('the sample is drawn in three bands, in rank order across features, and says when it was drawn', async () => {
@@ -109,7 +108,7 @@ test('the sample is drawn in three bands, in rank order across features, and say
   const own = slices.filter((slice) => slice.kind === undefined);
   expect(slices.length - own.length).toBe(2);
   const open = own.length;
-  const shown = keysOf(drawn);
+  const shown = [...keysOf(drawn), ...drawn.later.slices.map((slice) => slice.key)];
   expect(new Set(shown).size).toBe(shown.length);
   const proposed = own.filter((slice) =>
     ['backlog', 'proposed', 'being-sliced'].includes(slice.stage),
@@ -751,4 +750,19 @@ test('on the roadmap of every team a row whose own team has no forecast says exa
   expect(at('B-1')?.forecast).toBeUndefined();
   expect(at('B-1')?.undated).toBe('no forecast: the sales team’s forecast has no dates');
   expect(drawn.now.datesNote).toBeNull();
+});
+
+test('the sample’s sliced slices are in Later, in order, with no dates; its sliced feature is no feature of Later', async () => {
+  const drawn = await setup().roadmap();
+  expect(drawn.later.slices.map((one) => [one.key, one.ranked, one.feature?.title])).toEqual([
+    ['ADDON-1', true, 'Add extra cover to a policy'],
+    ['ADDON-2', true, 'Add extra cover to a policy'],
+  ]);
+  for (const one of drawn.later.slices) {
+    expect(one).not.toHaveProperty('forecast');
+    expect(one).not.toHaveProperty('neededBy');
+    expect(one).not.toHaveProperty('why');
+  }
+  expect(drawn.later.features.map((one) => one.title)).not.toContain('Add extra cover to a policy');
+  expect(drawn.next.slices.map((one) => one.key)).not.toContain('ADDON-1');
 });

@@ -823,9 +823,12 @@ function writtenSample(): TrackerSeed {
     { key: 'CLAIM', title: 'Make a claim', url: null },
     { key: 'RENEW', title: 'Renew a policy', url: null },
     // Asked for and not begun: every slice of it is still proposed. The roadmap's Later.
-    { key: 'END', title: 'Cancel a policy', url: null },
-    // A bare noun: nobody has named a first slice. The roadmap points it out.
-    { key: 'MONTHLY', title: 'Pay monthly', url: null },
+    { key: 'END', title: 'Cancel a policy', url: null, stage: 'proposed' },
+    // Selected, and a bare noun: nobody has named a first slice. The roadmap points it out.
+    { key: 'MONTHLY', title: 'Pay monthly', url: null, stage: 'being-sliced' },
+    // Sliced: its slices are named and in order, none promised. The Upstream board's card for it
+    // stays in Sliced and lists them; the roadmap's Later lists them too.
+    { key: 'ADDON', title: 'Add extra cover to a policy', url: null, stage: 'sliced' },
   ];
 
   const slices: Slice[] = [
@@ -1235,6 +1238,36 @@ function writtenSample(): TrackerSeed {
       blockers: [],
       url: null,
       rank: '0|i0002v:',
+      grouped: null,
+    },
+    {
+      key: 'ADDON-1',
+      title: 'Add one extra cover to a policy at renewal',
+      featureKey: 'ADDON',
+      stage: 'sliced',
+      intent: '',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-10T01:00:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i00037:',
+      grouped: null,
+    },
+    {
+      key: 'ADDON-2',
+      title: 'Add extra cover part way through the year, priced by the days left',
+      featureKey: 'ADDON',
+      stage: 'sliced',
+      intent: '',
+      intentBlocks: [],
+      examples: [],
+      owningTeam: 'sales',
+      updatedAt: '2026-11-10T01:05:00.000Z',
+      blockers: [],
+      url: null,
+      rank: '0|i0003b:',
       grouped: null,
     },
     {

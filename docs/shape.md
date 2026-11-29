@@ -14,7 +14,7 @@ Where an organisation calls the work before delivery "discovery", it maps onto f
 | :-------------- | :-------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
 | Idea            | Someone asks for something. Nothing is promised.                                              | The slice is in Proposed on the Upstream board.                                                 |
 | Slice           | The feature is cut into versions that could each be released on its own.                      | The slices under the feature, in the tracker's rank order.                                      |
-| Shape           | A designer and a technical lead work out what one slice looks like, and how it will be built. | The slice is in Being shaped. Its design and solution design are linked, and the two are named. |
+| Shape           | A designer and a technical lead work out what one slice looks like, and how it will be built. | The slice is in Selected (rough design, with the feature) or Committed (being prepared for the team). Its design and solution design are linked, and the two are named. |
 | Specify         | Examples, what is out of scope, open questions, the three perspectives.                       | The slice's specification ([specify.md](specify.md)).                                           |
 
 **Discovery ends with one slice that is ready, not with a document about the whole feature.** That is why the links are kept on the slice, why the ready conditions are answered slice by slice, and why shaping several slices ahead is pointed out. The feature carries only what is true of all its slices: its journey, and the decisions already made.
@@ -60,7 +60,7 @@ Each link also says when it was last checked against the code or the system, as 
 The designer and the technical lead of a slice: two optional names, free text, as typed, at most 80 characters each.
 
 - They are **roles on the slice, not assignees**. Rangefinder cannot know who they are: it shows what somebody typed.
-- They are shown on the slice's page, and on the Upstream board's card for a slice in Being shaped.
+- They are shown on the slice's page, and on the Upstream board's chip for a slice in Selected or Committed.
 - **They are in no report and on no roadmap.** Reporting measures the system and never a person, and the roadmap names nobody. A test holds both.
 
 ## How it is kept
@@ -169,7 +169,7 @@ The model is given the label and the address of each link, as text. It is never 
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
-Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1` for a shaped slice, and the Upstream board for `RENEW-3`, which is being shaped.
+Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1` for a shaped slice, and the Upstream board for `RENEW-3`, which is in Selected.
 
 ## Not built
 

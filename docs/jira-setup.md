@@ -17,13 +17,14 @@ A slice is something a user can use when it is released. A task is one change in
 
 ## Statuses
 
-Rangefinder has thirteen stages, four of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
+Rangefinder has fourteen stages, five of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
 
 | Stage                | What a ticket there means                                                   | Needed?                 | Jira status category |
 | :------------------- | :-------------------------------------------------------------------------- | :---------------------- | :------------------- |
 | `backlog`            | Not ready to start, and Jira says no more than that.                        | Yes                     | To do                |
 | `proposed`           | Someone has asked for it. Nothing has been promised.                        | Optional (upstream)     | To do                |
-| `being-shaped`       | The shaping conversation is under way. No estimate yet.                     | Optional (upstream)     | To do                |
+| `selected`           | The prioritisation session agreed it is worth slicing. While here it is sliced. | Optional (upstream) | To do                |
+| `sliced`             | Its slices are named and in order. None is promised.                        | Optional (upstream)     | To do                |
 | `committed`          | Sliced, sized as a range, funded, with a needed-by point.                   | Optional (upstream)     | To do                |
 | `ready`              | Specified and challenged. Can be started.                                   | Yes                     | To do                |
 | `in-build`           | Being built. Cycle time starts here.                                        | Yes                     | In progress          |
@@ -48,44 +49,49 @@ Three points that matter more than the names:
 
 ### The upstream board's stages
 
-The book's upstream board has six columns, one card per slice, and Rangefinder's Upstream board (`/upstream`) is exactly those six:
+The book's upstream board has seven columns in two sections, and Rangefinder's Upstream board (`/upstream`) is exactly those:
 
-| Column       | In the book's words                                       | Rangefinder's stages                                                                         |
-| :----------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
-| Proposed     | Someone has asked for it. Nothing has been promised.      | `proposed`, and `backlog`                                                                    |
-| Being shaped | The shaping conversation is under way. No estimate yet.   | `being-shaped`                                                                               |
-| Committed    | Sliced, sized as a range, funded, with a needed-by point. | `committed`, and `ready`                                                                     |
-| In delivery  | The slice is being built.                                 | `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing` |
-| Released     | Users can use it.                                         | `released`                                                                                   |
-| Closed       | Reviewed against what was expected.                       | `closed`                                                                                     |
+| Column   | In the book's words                                                     | Rangefinder's stages                                                                         |
+| :------- | :---------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| Proposed | Asked for. Nothing has been agreed.                                     | `proposed`, and `backlog`                                                                    |
+| Selected | Agreed worth slicing. While here it is sliced.                          | `selected` (older files say `being-shaped` or `being-sliced`: still read)                    |
+| Sliced   | Its slices are named and in order. None is promised.                    | `sliced`                                                                                     |
+| Committed| A slice sized as a range, funded, with a needed-by point.               | `committed`, and `ready`                                                                     |
+| Claimed  | A team has taken the slice and is building it.                          | `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing` |
+| Released | Users can use it.                                                       | `released`                                                                                   |
+| Closed   | Reviewed against what was expected, and a decision made.                | `closed`                                                                                     |
 
-Four of those stages are new to most workflows. Which of them a slice is at is Jira's to say: Rangefinder never keeps it.
+Proposed, Selected, Sliced and Committed are the board's Discovery section; Claimed, Released and Closed its Delivery section, with a row for each team. A feature (an epic, in Jira) is a card in Proposed, Selected and Sliced, and its stage is read from the epic's status through the same `tracker.statusMap`.
+
+Five of those stages are new to most workflows. Which of them a slice is at is Jira's to say: Rangefinder never keeps it.
 
 **The statuses to add.** The clearest way is a status for each, in the workflow of the issue type that is a slice (Story, by default):
 
 | Status to add (any name) | Map it to      | Where in the workflow                                           | Jira status category |
 | :----------------------- | :------------- | :-------------------------------------------------------------- | :------------------- |
 | Proposed                 | `proposed`     | where a new story starts                                        | To do                |
-| Being shaped             | `being-shaped` | after Proposed                                                  | To do                |
-| Committed                | `committed`    | after Being shaped, before the status that means ready to start | To do                |
+| Selected                 | `selected`     | after Proposed                                                  | To do                |
+| Sliced                   | `sliced`       | after Selected                                                  | To do                |
+| Committed                | `committed`    | after Sliced, before the status that means ready to start       | To do                |
 | Closed                   | `closed`       | after the released status                                       | Done                 |
 
 ```yaml
 tracker:
   statusMap:
     Proposed: proposed
-    Being Shaped: being-shaped
+    Selected: selected
+    Sliced: sliced
     Committed: committed
     Closed: closed
 ```
 
-With a Proposed status, an existing "Backlog" status can stay mapped to `backlog` (it shows under Proposed, as work nobody has said more about) or be retired. Add only the statuses you will use: each of the four is optional, and one that is missing leaves its column empty (or, for Proposed and Committed, holding only what is at `backlog` and `ready`).
+With a Proposed status, an existing "Backlog" status can stay mapped to `backlog` (it shows under Proposed, as work nobody has said more about) or be retired. Add only the statuses you will use: each of the five is optional, and one that is missing leaves its column empty (or, for Proposed and Committed, holding only what is at `backlog` and `ready`). Where Jira cannot say `sliced`, a sliced slice reads as Selected and the Sliced column holds only features whose own status is mapped to `sliced`; `rangefinder check` says so.
 
-**Committed is where a needed-by point belongs.** The book's Committed is a promise: the slice has been sliced, sized as a range, funded, and has a point by which it is needed. Moving a story to Committed in Jira should mean all four are true, and the needed-by point and the size are best recorded on the story then (a due date and an estimate field, say). Rangefinder does not read or show either yet: it shows that the slice is committed, not by when or how big.
+**Committed is where a needed-by point belongs.** The book's Committed is a promise: the slice has been sliced, sized as a range, funded, and has a point by which it is needed. Moving a story to Committed in Jira should mean all four are true, and the needed-by point and the size are best recorded on the story then (a due date and an estimate field, say). Rangefinder shows the needed-by point where a slice card has one ([slicing.md](slicing.md)); it does not read the size or the funding from Jira: it shows that the slice is committed, not how big.
 
-**When the workflow cannot be changed: labels.** Some projects share a workflow they do not own. A label can then say the stage: set `tracker.stageLabels` to a label name for any of the four, and put that label on the story. A label only refines what the status says: it can move a story that has not started forward among backlog, proposed, being shaped and committed, and can mark a released story closed. It cannot put work into delivery, take it out, or move anything backwards, so a label left on a story after work starts does no harm. "Stages said by a label" in [jira.md](jira.md) has the rules and an example. A status is still better where you can have one: it shows on Jira's own board, it has a history, and nobody has to remember two things.
+**When the workflow cannot be changed: labels.** Some projects share a workflow they do not own. A label can then say the stage: set `tracker.stageLabels` to a label name for any of the five, and put that label on the story. A label only refines what the status says: it can move a story that has not started forward among backlog, proposed, selected, sliced and committed, and can mark a released story closed. It cannot put work into delivery, take it out, or move anything backwards, so a label left on a story after work starts does no harm. "Stages said by a label" in [jira.md](jira.md) has the rules and an example. A status is still better where you can have one: it shows on Jira's own board, it has a history, and nobody has to remember two things.
 
-**The limit on In delivery.** The book puts a limit on the number of slices in In delivery: "When the limit is reached, a new request cannot enter without something leaving." That is `board.upstreamLimit` in Rangefinder's config ([board.md](board.md)); Jira needs nothing for it.
+**The limits on the board.** The book puts a limit of one or two features in Selected, and a limit on the slices each team has in Claimed: "When the limit is reached, a new request cannot enter without something leaving." Those are `board.selectedLimit` and `board.claimedLimit` (for each team) in Rangefinder's config ([board.md](board.md)); Jira needs nothing for them.
 
 **Closed.** A slice is closed when someone has looked at what it did against what was expected of it. Like released work, it stays on the boards for `board.releasedWithinDays` after Jira last updated the ticket, then drops off.
 
@@ -138,7 +144,7 @@ Only if `tracker.moves` is switched on ([moves.md](moves.md)). People then move 
 | To move between                                            | The workflow needs a transition                                                        |
 | :--------------------------------------------------------- | :------------------------------------------------------------------------------------- |
 | any two columns of the Team board                          | between the statuses mapped to those two stages, in the direction of the move          |
-| Proposed, Being shaped and Committed on the Upstream board | between the statuses mapped to them; or none at all where labels say the stage (below) |
+| Proposed, Selected, Sliced and Committed on the Upstream board | between the statuses mapped to them; or none at all where labels say the stage (below) |
 | Ready for release, In release testing and Released         | between the statuses mapped to them                                                    |
 | Released and Closed                                        | between the two statuses; or none where a label says closed                            |
 

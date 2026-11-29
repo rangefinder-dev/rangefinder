@@ -201,3 +201,25 @@ test('a tracker that lists no features says so, and one that fails on them leave
   expect(failing.cards.map((card) => card.key)).toContain('S-1');
   expect(failing.problems.some((problem) => /features could not be read/.test(problem.message))).toBe(true);
 });
+
+test('the sample data shows a feature in Proposed, in Selected and in Sliced, ranked committed slices, and two teams claiming', async () => {
+  const app = createApp(compose(loadConfig(DEMO)), quiet);
+  const body = UpstreamResponseSchema.parse(await (await app.request('/api/upstream')).json());
+  const at = (stage: string) =>
+    body.features.filter((card) => card.stage === stage).map((card) => card.title);
+  expect(at('proposed')).toEqual(['Cancel a policy']);
+  expect(at('being-sliced')).toEqual(['Pay monthly']);
+  expect(at('sliced')).toEqual(['Add extra cover to a policy']);
+  // The Sliced card lists its slices not yet committed, in order.
+  const sliced = body.features.find((card) => card.stage === 'sliced');
+  expect(sliced?.slices.map((one) => one.key)).toEqual(['ADDON-1', 'ADDON-2']);
+  // Committed is ranked: every slice in it has a place in the order.
+  const committed = body.cards.filter((card) => card.stage === 'committed' || card.stage === 'ready');
+  expect(committed.length).toBeGreaterThan(2);
+  expect(committed.every((card) => card.rank !== null)).toBe(true);
+  // Two teams have something claimed.
+  expect(body.claimed.teams.filter((team) => team.count > 0).map((team) => team.team)).toEqual([
+    'claims',
+    'sales',
+  ]);
+});
