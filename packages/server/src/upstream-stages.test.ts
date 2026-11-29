@@ -162,11 +162,13 @@ test.each([
   expect(board.inDelivery).toEqual({ count: 5, limit: upstreamLimit, state });
 });
 
-test('the count against the limit is of the slices of the team shown', async () => {
+test('where only board.upstreamLimit is set, the count against it is of the whole board, whichever team is shown, and the team’s own count is beside it', async () => {
   const claims = await setup({ upstreamLimit: 4 }).upstream('?team=claims');
-  expect(claims.inDelivery).toEqual({ count: 4, limit: 4, state: 'at' });
+  expect(claims.inDelivery).toEqual({ count: 5, limit: 4, state: 'over' });
+  expect(claims.claimed?.total.thisTeam).toBe(4);
   const sales = await setup({ upstreamLimit: 4 }).upstream('?team=sales');
-  expect(sales.inDelivery).toEqual({ count: 1, limit: 4, state: 'under' });
+  expect(sales.inDelivery).toEqual({ count: 5, limit: 4, state: 'over' });
+  expect(sales.claimed?.total.thisTeam).toBe(1);
 });
 
 test('the release board shows a closed slice with the released, at its own stage, and reads no plan for it', async () => {
