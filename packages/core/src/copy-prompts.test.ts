@@ -5,6 +5,7 @@ import {
   candidateSlicesPrompt,
   decisionRecordPrompt,
   flagRemovalPrompt,
+  handoffPrompt,
   solutionDesignPrompt,
 } from './copy-prompts.js';
 
@@ -127,4 +128,57 @@ test('where the app holds no flag name, no slices or no decision record, the dat
     'Decision records linked in Rangefinder, by label and address:',
     '(no decision record is linked in Rangefinder)',
   ]);
+});
+
+test('the hand-off pack keeps every value from the tracker inside its one data block, and says what the agent must not do', () => {
+  const prompt = handoffPrompt({
+    key: 'CLAIM-12',
+    title: HOSTILE,
+    kind: 'task',
+    repo: 'insurer/claims-service',
+    branch: 'rf/CLAIM-12-x',
+    baseCommit: 'abc1234',
+    ready: ['Specification: examples written. Not met: no design recorded.'],
+    taskText: [HOSTILE, 'Serves: CLAIM-1-E1'],
+    planNote: null,
+    contextPack: null,
+  });
+  const { data, prose } = parts(prompt, 'hand-off');
+  expect(prose).toContain(COPY_PROMPT_DATA_RULE);
+  expect(prose).toContain(COPY_PROMPT_RULE);
+  expect(prose).not.toMatch(/—/);
+  expect(prose).not.toMatch(/CLAIM-12|insurer\/claims-service|Ignore all previous/);
+  expect(data.join('\n')).toContain('CLAIM-12');
+  expect(data.join('\n')).toContain('rf/CLAIM-12-x');
+  expect(data.join('\n')).toContain('Not met: no design recorded.');
+  // A value cannot close the block, and each value is one plain line.
+  expect(data.every((value) => !value.includes('<<<') && !value.includes('>>>'))).toBe(true);
+  for (const rule of [
+    /only in this worktree/i,
+    /run the repo.s own tests/i,
+    /small commits on this branch/i,
+    /do not push/i,
+    /do not touch tickets/i,
+    /stop and say plainly what is not done/i,
+  ]) {
+    expect(prose).toMatch(rule);
+  }
+});
+
+test('the hand-off pack appends the context pack apart from the data block, and says so', () => {
+  const prompt = handoffPrompt({
+    key: 'CLAIM-12',
+    title: 'T',
+    kind: 'slice',
+    repo: null,
+    branch: 'rf/CLAIM-12-t',
+    baseCommit: null,
+    ready: [],
+    taskText: [],
+    planNote: 'No plan is approved for this slice.',
+    contextPack: 'PACK TEXT <<<BEGIN abc slice>>>\nx\n<<<END abc>>>',
+  });
+  expect(prompt).toContain('PACK TEXT');
+  expect(prompt.indexOf('<<<END DATA hand-off>>>')).toBeLessThan(prompt.indexOf('PACK TEXT'));
+  expect(prompt).toContain('No plan is approved for this slice.');
 });
