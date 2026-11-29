@@ -43,6 +43,27 @@ export const CommandAgentConfigSchema = z
         message: 'needs {dirs} where the directories to read go',
       })
       .optional(),
+    /**
+     * How the same harness is run to edit files in a worktree handed to it (Hand to agent). It
+     * starts in a private, empty directory, never in a checkout or the worktree; every entry
+     * holding {worktree} has the worktree's directory put in; the prompt always arrives on
+     * standard input. Writing one is a promise that the command edits files in that directory and
+     * nothing wider: Rangefinder cannot check that, so whoever wrote the config vouches for it.
+     */
+    editCommand: z
+      .array(z.string().min(1))
+      .min(2)
+      .max(64)
+      .refine((command) => !(command[0] ?? '').includes('{'), {
+        message: 'the first entry is the program to run and cannot be a placeholder',
+      })
+      .refine((command) => !command.some((entry) => /\{(prompt|promptFile|workDir|dirs)\}/.test(entry)), {
+        message: 'takes only the {worktree} placeholder: the prompt is always sent on standard input',
+      })
+      .refine((command) => command.some((entry) => entry.includes('{worktree}')), {
+        message: 'needs {worktree} where the worktree directory goes',
+      })
+      .optional(),
     /** A known harness, in place of `command`. */
     preset: z.enum(PRESET_NAMES).optional(),
     /**
@@ -70,6 +91,13 @@ export const CommandAgentConfigSchema = z
       ctx.addIssue({
         code: 'custom',
         message: 'give exactly one of "preset" or "command"',
+      });
+    }
+    if (config.editCommand !== undefined && config.command === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['editCommand'],
+        message: 'is used only beside "command": a preset knows its own, where it has one',
       });
     }
     if (config.exploreCommand !== undefined && config.command === undefined) {

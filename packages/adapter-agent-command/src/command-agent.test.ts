@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type AgentFailure, agentFailureOf, PortUnavailableError } from '@rangefinder-dev/ports';
@@ -532,4 +532,112 @@ test('exploring refuses directories that are not absolute paths, or none, or too
   for (const dirs of [[], ['relative/dir'], ['--flag'], Array.from({ length: 21 }, () => '/tmp')]) {
     expect(await run(dirs)).toBeInstanceOf(PortUnavailableError);
   }
+});
+
+/** A stand-in agent that can edit: the same tiny Node script, told the worktree. */
+const editor = (script: string, extra: Record<string, unknown> = {}) =>
+  new CommandAgent(
+    CommandAgentConfigSchema.parse({
+      kind: 'command',
+      command: [node, '-e', 'process.exit(9)'],
+      editCommand: [node, '-e', script, '--', '{worktree}'],
+      ...extra,
+    }),
+  );
+
+test('an agent offers to edit only when its config has a command for it', () => {
+  expect(agent('1').edit).toBeUndefined();
+  expect(editor('1').edit).toBeTypeOf('function');
+  const preset = (name: string) =>
+    new CommandAgent(CommandAgentConfigSchema.parse({ kind: 'command', preset: name }));
+  expect(preset('claude-code').edit).toBeTypeOf('function');
+  expect(preset('antigravity').edit).toBeUndefined();
+});
+
+test('editing starts the agent in a private empty directory, never in the worktree, with the worktree as an argument', async () => {
+  const dir = checkout();
+  const look = `
+    const fs=require('fs'),path=require('path');
+    const wt=process.argv[1];
+    fs.writeFileSync(path.join(wt,'made.txt'),'by the agent');
+    let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.stringify({cwd:process.cwd(),wt,entries:fs.readdirSync(process.cwd()),prompt:s})))`;
+  const result = await editor(look).edit?.({ prompt: 'do it', worktree: dir });
+  const seen = JSON.parse(result?.text ?? '{}');
+  expect(seen.cwd).toContain('rangefinder-edit-');
+  expect(seen.cwd).not.toBe(dir);
+  expect(seen.entries).toEqual([]);
+  expect(seen.wt).toBe(dir);
+  expect(seen.prompt).toBe('do it');
+  expect(readFileSync(join(dir, 'made.txt'), 'utf8')).toBe('by the agent');
+  expect(existsSync(seen.cwd)).toBe(false);
+});
+
+test('editing passes the named variables and the short list, and nothing else of Rangefinder’s own', async () => {
+  process.env.RF_EDIT_ALLOWED = 'yes';
+  process.env.RF_EDIT_TOKEN_NOT_NAMED = 'tracker-token-value-123456';
+  process.env.GITHUB_TOKEN = 'gh-token-value-123456';
+  const dir = checkout();
+  const result = await editor('console.log(JSON.stringify(Object.keys(process.env).sort()))', {
+    env: ['RF_EDIT_ALLOWED'],
+  }).edit?.({ prompt: '', worktree: dir });
+  const keys: string[] = JSON.parse(result?.text ?? '[]');
+  expect(keys).toContain('RF_EDIT_ALLOWED');
+  expect(keys).not.toContain('RF_EDIT_TOKEN_NOT_NAMED');
+  expect(keys).not.toContain('GITHUB_TOKEN');
+  expect(keys).not.toContain('SSH_AUTH_SOCK');
+});
+
+test('a value of a named variable is removed from what the agent printed, and what it failed with', async () => {
+  process.env.RF_EDIT_KEY = 'sk-live-0123456789abcdef';
+  const dir = checkout();
+  const ok = await editor("console.log('my key is '+process.env.RF_EDIT_KEY+' ok')", {
+    env: ['RF_EDIT_KEY'],
+  }).edit?.({ prompt: '', worktree: dir });
+  expect(ok?.text).toContain('my key is [removed] ok');
+  expect(ok?.text).not.toContain('sk-live-0123456789abcdef');
+  const failed = await editor("console.error('boom '+process.env.RF_EDIT_KEY);process.exit(4)", {
+    env: ['RF_EDIT_KEY'],
+  })
+    .edit?.({ prompt: '', worktree: dir })
+    .catch((e: unknown) => e);
+  expect(String((failed as Error).cause)).not.toContain('sk-live-0123456789abcdef');
+  expect(agentFailureOf(failed)?.code).toBe('exit');
+});
+
+test('editing stops an agent that runs past the time limit, and what it started', async () => {
+  const dir = checkout();
+  const hang = "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)//rf-edit-grandchild'],{stdio:'ignore'});setInterval(()=>{},1000)";
+  const failed = await editor(hang)
+    .edit?.({ prompt: '', worktree: dir, timeoutMs: 300 })
+    .catch((e: unknown) => e);
+  expect(agentFailureOf(failed)?.code).toBe('timeout');
+  expect(await leftRunning('[r]f-edit-grandchild')).toBe('0');
+});
+
+test('a worktree that is not an absolute path is refused before anything runs', async () => {
+  const dir = checkout();
+  const marker = join(dir, 'ran');
+  const script = `require('fs').writeFileSync(${JSON.stringify(marker)},'')`;
+  for (const worktree of ['relative/dir', '-flag', `${dir}\u0000x`, '']) {
+    const failed = await editor(script)
+      .edit?.({ prompt: '', worktree })
+      .catch((e: unknown) => e);
+    expect(agentFailureOf(failed)?.code, worktree).toBe('not_started');
+  }
+  expect(existsSync(marker)).toBe(false);
+});
+
+test('a harness’s own failure envelope is a failure when editing, never a result', async () => {
+  const dir = checkout();
+  const failed = await editor(
+    `console.log(JSON.stringify({type:'result',is_error:true,result:'Not logged in'}))`,
+  )
+    .edit?.({ prompt: '', worktree: dir })
+    .catch((e: unknown) => e);
+  expect(agentFailureOf(failed)?.code).toBe('reported');
+  const ok = await editor(`console.log(JSON.stringify({type:'result',is_error:false,result:'changed two files'}))`).edit?.({
+    prompt: '',
+    worktree: dir,
+  });
+  expect(ok?.text).toBe('changed two files');
 });

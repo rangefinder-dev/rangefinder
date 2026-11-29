@@ -16,6 +16,17 @@ interface Preset {
    * standard input.
    */
   readonly explore: { readonly command: readonly string[]; readonly extraDirFlag: string } | null;
+  /**
+   * How the harness is run to edit files in a worktree handed to it (Hand to agent), or null when
+   * nobody here has verified a way to run it that edits and can do nothing wider. It starts in a
+   * private, empty directory and the worktree follows `extraDirFlag`; the prompt goes on standard
+   * input. `runsCommands` says whether the agent can run commands at all.
+   */
+  readonly edit: {
+    readonly command: readonly string[];
+    readonly extraDirFlag: string;
+    readonly runsCommands: boolean;
+  } | null;
 }
 
 /**
@@ -94,6 +105,37 @@ const PRESETS = {
       ],
       extraDirFlag: '--add-dir',
     },
+    /**
+     * Hand to agent: the exploring seal with two tools let in beside the three that read: `Edit`
+     * and `Write`, which change files, and `--permission-mode acceptEdits` in place of `plan`, so
+     * that an edit is not asked for. There is still no Bash, so the agent can run nothing, commit
+     * nothing and push nothing; it leaves its changes in the files. It starts in a private, empty
+     * directory and is given the worktree with `--add-dir`, as exploring is given checkouts.
+     * `acceptEdits` is a permission mode of Claude Code's documented set; the rest of the seal is
+     * read from `claude --help` of CLAUDE_CODE_FLAGS_READ_FROM. NOT RUN: nobody on this project
+     * has run this command against a real Claude Code, and whether it can write to a directory it
+     * was given only by `--add-dir` is not known.
+     */
+    edit: {
+      command: [
+        'claude',
+        '-p',
+        '--output-format',
+        'json',
+        '--tools',
+        'Read Grep Glob Edit Write',
+        '--no-session-persistence',
+        '--disable-slash-commands',
+        '--strict-mcp-config',
+        '--permission-mode',
+        'acceptEdits',
+        '--permission-prompts',
+        'none',
+        '--safe-mode',
+      ],
+      extraDirFlag: '--add-dir',
+      runsCommands: false,
+    },
   },
   /**
    * Antigravity, as in config/example.plan-check.yaml. Its flags, `--model` among them, are as its own
@@ -119,6 +161,9 @@ const PRESETS = {
     modelFlag: '--model',
     // Nobody here has verified a mode of this harness that can read a checkout and change nothing.
     explore: null,
+    // Nobody here has verified a mode of this harness that edits files in a directory and can do
+    // nothing wider: its sandbox is not known to confine writes. Hand to agent uses "paste" for it.
+    edit: null,
   },
 } as const satisfies Record<string, Preset>;
 
@@ -182,4 +227,45 @@ export function resolveExploreCommand(config: ExploreConfig, dirs: readonly stri
   return config.exploreCommand.flatMap((entry) =>
     entry.includes(DIRS_PLACEHOLDER) ? dirs.map((dir) => entry.split(DIRS_PLACEHOLDER).join(dir)) : [entry],
   );
+}
+
+/** What marks, in a hand-written `editCommand`, where the worktree's directory goes. */
+export const WORKTREE_PLACEHOLDER = '{worktree}';
+
+type EditConfig = {
+  editCommand?: readonly string[] | undefined;
+  preset?: PresetName | undefined;
+  model?: string | undefined;
+};
+
+/** Whether this config can be handed work to edit in a worktree: a preset with an editing mode, or an editCommand someone vouches for. */
+export function canEdit(config: EditConfig): boolean {
+  if (config.preset !== undefined) return (PRESETS[config.preset] as Preset).edit !== null;
+  return config.editCommand !== undefined;
+}
+
+/**
+ * Whether an agent run this way can run commands (tests, git). A preset says so; a command
+ * written out is taken to, since Rangefinder cannot tell what it can do.
+ */
+export function editRunsCommands(config: EditConfig): boolean {
+  if (config.preset !== undefined) return (PRESETS[config.preset] as Preset).edit?.runsCommands === true;
+  return config.editCommand !== undefined;
+}
+
+/**
+ * The command that edits the given worktree, or null when the config offers none. With a preset
+ * the directory follows the preset's flag; written out, every entry holding {worktree} has it put
+ * in. The directory is a whole argument or the end of one: there is no shell.
+ */
+export function resolveEditCommand(config: EditConfig, worktree: string): string[] | null {
+  if (config.preset !== undefined) {
+    const { edit, modelFlag }: Preset = PRESETS[config.preset];
+    if (edit === null) return null;
+    const [program = '', ...rest] = edit.command;
+    const model = config.model !== undefined && modelFlag !== null ? [modelFlag, config.model] : [];
+    return [program, ...model, ...rest, edit.extraDirFlag, worktree];
+  }
+  if (config.editCommand === undefined) return null;
+  return config.editCommand.map((entry) => entry.split(WORKTREE_PLACEHOLDER).join(worktree));
 }
