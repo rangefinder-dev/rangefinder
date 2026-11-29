@@ -21,6 +21,7 @@ test('sample data is the insurer example', () => {
     'Renew a policy',
     'Cancel a policy',
     'Pay monthly',
+    'Add extra cover to a policy',
   ]);
   expect(d.slices.find((s) => s.key === 'CLAIM-1')?.title).toBe(
     'Claim for one item with a photo of the receipt',
@@ -41,7 +42,7 @@ test('every sample slice has a rank of its own, and rank order is not key order'
   expect(byRank.map((s) => s.key)).not.toEqual(byKey.map((s) => s.key));
   // The feature committed to first is not the first by key, so the rows of the Upstream board move too.
   expect(byRank[0]?.featureKey).toBe('QUOTE');
-  expect(byKey[0]?.featureKey).toBe('CLAIM');
+  expect(byKey[0]?.featureKey).toBe('ADDON');
 });
 
 test('the in-memory tracker says where its rank comes from, and lists in key order whatever the ranks', async () => {
