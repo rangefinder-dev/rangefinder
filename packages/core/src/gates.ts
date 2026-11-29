@@ -128,7 +128,12 @@ export function releaseDecisionGateCommentLine(input: { gate: BrokenGate; releas
 
 const GATE_LINE =
   /^Gate comment \[([a-z][a-z0-9-]{0,39})\] (on the move to ([A-Za-z ]{1,30}?)(?: \(only part of it was made\))?:|on the flag step to [a-z ]{1,30}:|on the release decision for [^:]{0,60}:|follow-up)/;
-const STAGE_BY_NAME = new Map(Object.entries(STAGE_SAID).map(([stage, name]) => [name, stage as Stage]));
+const STAGE_BY_NAME = new Map<string, Stage>([
+  ...Object.entries(STAGE_SAID).map(([stage, name]): [string, Stage] => [name, stage as Stage]),
+  // What the log said before the stage was renamed: lines already kept on tickets are never rewritten.
+  ['Being shaped', 'being-sliced'],
+  ['Being sliced', 'being-sliced'],
+]);
 
 /**
  * Which gate a line of the gate log is a comment for, and which stage the move it went with was
