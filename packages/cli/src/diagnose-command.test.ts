@@ -17,7 +17,7 @@ const ANSWER = `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
     {title:'Made up', evidence:['E42'], confirms:'c', disproves:'d', firstCheck:'f'}]}));
 });`;
 
-function world(over: { agent?: boolean; operate?: boolean } = {}) {
+function world(over: { agent?: boolean; operate?: boolean; readOnly?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rf-diagnose-cli-'));
   roots.push(root);
   mkdirSync(root, { recursive: true });
@@ -31,7 +31,13 @@ function world(over: { agent?: boolean; operate?: boolean } = {}) {
     ...(over.agent === false
       ? {}
       : {
-          agent: { kind: 'command', command: [process.execPath, '-e', ANSWER], timeoutMs: 20_000, env: [] },
+          agent: {
+            kind: 'command',
+            command: [process.execPath, '-e', ANSWER],
+            readOnly: over.readOnly ?? true,
+            timeoutMs: 20_000,
+            env: [],
+          },
         }),
   };
   const path = join(root, 'config.json');
@@ -99,4 +105,14 @@ test('without the Operate module there is nothing to diagnose, and it says so', 
   const t = io(w.path);
   expect(await run(['diagnose', 'OPS-1'], t.value)).toBe(5);
   expect(t.err()).toMatch(/Operate/);
+});
+
+test('an agent not vouched for as read-only is not asked: the prompt is printed to give to your own agent, and why', async () => {
+  const w = world({ readOnly: false });
+  const t = io(w.path);
+  expect(await run(['diagnose', 'OPS-1', '--file', w.errors], t.value)).toBe(0);
+  expect(t.out()).not.toMatch(/From a model/);
+  expect(t.out()).toMatch(/The prompt, to give to your own agent/);
+  expect(t.out()).toContain('queue timeout');
+  expect(t.err()).toMatch(/not known to be read-only/);
 });

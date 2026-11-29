@@ -30,7 +30,9 @@ It is asked for at most five hypotheses, each with the evidence ids it rests on,
 - It can add. It can never take anything out of the pack or hide it: the pack is built and shown before any model is asked, and the answer cannot alter it.
 - The pack's text from the tracker or from a person is in a fenced block in the prompt and is data. Text in it that reads like an instruction is still only data.
 
-It reads through the agent adapters and is read-only as far as each preset allows. What each preset does here:
+**Only an agent known to be read-only is asked.** A model API is (it is given no tools). The `claude-code` preset is (run with `--tools ""`). The `antigravity` preset is not known to be, so it is never asked. A command written out in the config is asked only if the config says `readOnly: true` on the agent: that is the config writer's promise that the command can do nothing but answer, and Rangefinder cannot check it. For any other agent the button is not there, the page says why, and shows the prompt as text for you to give to your own agent (`rangefinder diagnose` prints it).
+
+What each does here:
 
 | Agent                 | What is said of it                                                                                                                |
 | :-------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |

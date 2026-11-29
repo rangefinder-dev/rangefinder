@@ -242,6 +242,8 @@ export const DiagnosisResponseSchema = z.strictObject({
     })
     .nullable(),
   canSave: z.boolean(),
+  /** Where an agent is not vouched for as read-only: what to give your own agent, in place of asking one. */
+  prompt: z.string().max(60_000).nullable().optional(),
 });
 export type DiagnosisResponse = z.infer<typeof DiagnosisResponseSchema>;
 

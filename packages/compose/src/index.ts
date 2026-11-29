@@ -4,6 +4,7 @@ export {
   CLAUDE_CODE_FLAGS_READ_FROM,
   canEdit,
   editRunsCommands,
+  isVouchedReadOnly,
   resolveCommand,
   resolveEditCommand,
 } from '@rangefinder-dev/adapter-agent-command';

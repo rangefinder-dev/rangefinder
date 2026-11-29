@@ -5,6 +5,11 @@
  * flag is worse than none, and any harness can be run by writing its `command` out in the config.
  */
 interface Preset {
+  /**
+   * Whether the harness, run with the flags of `command`, is known to be unable to do anything but
+   * answer (no tools, no edits). Only true where someone here has read what the flags do.
+   */
+  readonly readOnly: boolean;
   /** The program, then its arguments. Placeholders work as they do in `command`. */
   readonly command: readonly string[];
   /** The flag that precedes a model's name, or null when nobody here has read what it is. */
@@ -47,6 +52,7 @@ const PRESETS = {
    * Not `--bare`: it would skip the sign-in a person has already done.
    */
   'claude-code': {
+    readOnly: true,
     command: [
       'claude',
       '-p',
@@ -145,6 +151,7 @@ const PRESETS = {
    * machine in the process list while it runs, and a very long prompt is refused.
    */
   antigravity: {
+    readOnly: false,
     command: [
       'agy',
       '--add-dir',
@@ -191,6 +198,19 @@ export function resolveCommand(config: {
 }): string[] {
   if (config.preset !== undefined) return expandPreset(config.preset, config.model);
   return [...(config.command ?? [])];
+}
+
+/**
+ * Whether this agent is vouched for as unable to do more than answer. Only through a preset whose
+ * flags are known to remove its tools, or `readOnly: true` written by whoever wrote the config:
+ * that is their promise, and Rangefinder cannot check it.
+ */
+export function isVouchedReadOnly(config: {
+  preset?: PresetName | undefined;
+  readOnly?: boolean | undefined;
+}): boolean {
+  if (config.preset !== undefined) return (PRESETS[config.preset] as Preset).readOnly;
+  return config.readOnly === true;
 }
 
 /** What marks, in a hand-written `exploreCommand`, where the directories go. */

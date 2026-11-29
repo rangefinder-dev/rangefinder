@@ -162,6 +162,12 @@ export function FirstDiagnosis({ incident, build }: { incident?: string; build?:
           ))}
         </div>
       )}
+      {response?.prompt && (
+        <section aria-label="Prompt for your own agent">
+          <h3>Prompt for your own agent</h3>
+          <pre>{response.prompt}</pre>
+        </section>
+      )}
       {response?.answer && <ModelAnswer answer={response.answer} />}
       {response?.canSave && (
         <div className="first-diagnosis-own">

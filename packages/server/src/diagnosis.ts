@@ -1,5 +1,5 @@
 import type { Deps } from '@rangefinder-dev/compose';
-import { operateSettings } from '@rangefinder-dev/compose';
+import { isVouchedReadOnly, operateSettings } from '@rangefinder-dev/compose';
 import {
   ADVICE_WORDS,
   addFirstDiagnosis,
@@ -477,6 +477,17 @@ export async function saveFirstDiagnosis(
   });
 }
 
+/**
+ * Whether the configured agent is vouched for as able only to answer: a model API (it is given no
+ * tools), a preset whose flags remove the agent's tools, or a written-out command whose config
+ * says `readOnly: true`, which is its writer's promise and not checked.
+ */
+function agentIsReadOnly(agent: Deps['config']['agent']): boolean {
+  if (agent.kind === 'api') return true;
+  if (agent.kind === 'command') return isVouchedReadOnly(agent);
+  return false;
+}
+
 /** The pack for an incident or a build, and, when asked and an agent is configured, a model's hypotheses beside it. */
 export async function diagnose(
   deps: Deps,
@@ -485,10 +496,14 @@ export async function diagnose(
 ): Promise<DiagnosisResponse> {
   const pack = await buildDiagnosisPack(deps, request, options);
   const label = agentLabel(deps.config.agent);
-  const available = deps.agent !== null && label !== null;
+  const configured = deps.agent !== null && label !== null;
+  const vouched = agentIsReadOnly(deps.config.agent);
+  const available = configured && vouched;
   let reason: string | null = available
     ? null
-    : 'No agent is configured, so a first diagnosis cannot be asked for. What is shown is what Rangefinder reads, with no model.';
+    : configured
+      ? `The configured agent (${label}) is not known to be read-only, so it is not asked: it might do more than answer. The prompt is below for you to give to your own agent. What is shown is what Rangefinder reads, with no model.`
+      : 'No agent is configured, so a first diagnosis cannot be asked for. What is shown is what Rangefinder reads, with no model.';
   let answer: DiagnosisAnswer | null = null;
   if (request.ask === true && available) {
     const asked = await askModel(deps, pack, label, options);
@@ -503,6 +518,7 @@ export async function diagnose(
     ask: { available, reason, agent: label },
     saved: kept === null ? null : savedOf(kept),
     canSave: incident && canSaveWords(deps),
+    ...(configured && !vouched ? { prompt: diagnosisPrompt(pack) } : {}),
   };
 }
 
@@ -526,10 +542,14 @@ export function diagnosisRestrictions(agent: Deps['config']['agent']): string[] 
   }
   if (agent.preset === 'antigravity') {
     return [
-      `the antigravity preset is run with --sandbox, which is not known to remove its tools: the preset is not known to be read-only, so what it could do beyond answering is not vouched for. ${given}`,
+      'the antigravity preset is run with --sandbox, which is not known to remove its tools: the preset is not known to be read-only, so it is not asked: the prompt is shown for you to give to your own agent.',
     ];
   }
-  return [
-    `the agent command is written out in the config, so whoever wrote the config vouches that it only answers: Rangefinder cannot check what it can do. ${given}`,
-  ];
+  return agent.readOnly === true
+    ? [
+        `the agent command is written out in the config with readOnly: true, so whoever wrote the config promises that it only answers: Rangefinder cannot check what it can do. ${given}`,
+      ]
+    : [
+        'the agent command is written out in the config without readOnly: true, so it is not asked: the prompt is shown for you to give to your own agent. Set agent.readOnly: true only if you promise it can do nothing but answer.',
+      ];
 }

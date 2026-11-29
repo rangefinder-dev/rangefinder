@@ -108,7 +108,12 @@ export async function diagnoseCommand(deps: Deps, options: DiagnoseOptions): Pro
       ask: !options.noModel,
     });
     return {
-      out: diagnosisText(got),
+      out: [
+        ...diagnosisText(got),
+        ...(got.prompt && !options.noModel
+          ? ['', 'The prompt, to give to your own agent (this agent is not asked):', got.prompt]
+          : []),
+      ],
       err: [
         ...(got.ask.reason ? [got.ask.reason] : []),
         'Reads only. Nothing was kept: save your own words on the incident from its page.',

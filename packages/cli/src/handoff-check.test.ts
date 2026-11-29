@@ -161,10 +161,14 @@ test('first diagnosis: with Operate on, each agent says what it is given and kep
   expect(claude.ran).toEqual([]);
   const anti = await agentSection(operateConfig({ kind: 'command', preset: 'antigravity' }));
   expect(anti.text).toMatch(
-    /First diagnosis: .*antigravity preset.*--sandbox.*not known to remove its tools/s,
+    /First diagnosis: .*antigravity preset.*--sandbox.*not known to remove its tools.*not asked/s,
   );
   const written = await agentSection(operateConfig({ kind: 'command', command: ['my-agent'] }));
-  expect(written.text).toMatch(/First diagnosis: .*written out.*vouches/s);
+  expect(written.text).toMatch(/First diagnosis: .*written out.*without readOnly: true.*not asked/s);
+  const vouched = await agentSection(
+    operateConfig({ kind: 'command', command: ['my-agent'], readOnly: true }),
+  );
+  expect(vouched.text).toMatch(/First diagnosis: .*readOnly: true.*promises/s);
   const api = await agentSection(
     operateConfig({ kind: 'api', provider: 'anthropic', model: 'm', apiKeyEnv: 'KEY' }),
   );

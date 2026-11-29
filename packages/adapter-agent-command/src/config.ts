@@ -64,6 +64,13 @@ export const CommandAgentConfigSchema = z
         message: 'needs {worktree} where the worktree directory goes',
       })
       .optional(),
+    /**
+     * Written by whoever wrote the config: a promise that `command` can do nothing but answer (no
+     * tools, no edits, no network beyond its model). Rangefinder cannot check it. Without it, a
+     * written-out command is not asked for a first diagnosis: the prompt is shown to be pasted.
+     * A preset says for itself, and this is not read with one.
+     */
+    readOnly: z.boolean().optional(),
     /** A known harness, in place of `command`. */
     preset: z.enum(PRESET_NAMES).optional(),
     /**

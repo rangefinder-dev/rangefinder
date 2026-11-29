@@ -23,14 +23,18 @@ const answerOf = (over: Record<string, unknown> = {}) => ({
 });
 
 function setup(
-  options: { agent?: ((request: AgentRequest) => Promise<{ text: string }>) | null; writes?: boolean } = {},
+  options: {
+    agent?: ((request: AgentRequest) => Promise<{ text: string }>) | null;
+    writes?: boolean;
+    agentConfig?: Record<string, unknown>;
+  } = {},
 ) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
     modules: { ...base.modules, operate: true },
     // Never run: a fake stands in its place. The label is all that is read of it.
-    agent: { kind: 'command', preset: 'claude-code', timeoutMs: 1000, env: [] },
+    agent: options.agentConfig ?? { kind: 'command', preset: 'claude-code', timeoutMs: 1000, env: [] },
   });
   // The sample is dated from this clock: OPS-1 was raised the evening of the 22nd; OPS-2 on the 17th, and merges came between.
   const deps: Deps = compose(config, {}, { clock: { now: () => NOW } });
@@ -293,4 +297,36 @@ test('saving words from another site is refused, and nothing is kept', async () 
     expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([403, 'cross_site']);
   }
   expect(await s.deps.tracker.getItemNote?.('OPS-1', 'first-diagnosis')).toBeNull();
+});
+
+const said = async () => ({ text: '{"hypotheses":[]}' });
+
+test('an agent not vouched for as read-only is never asked: the prompt is shown for the person to paste, and why', async () => {
+  for (const agentConfig of [
+    { kind: 'command', preset: 'antigravity', timeoutMs: 1000, env: [] },
+    { kind: 'command', command: ['my-agent'], timeoutMs: 1000, env: [] },
+  ]) {
+    const s = setup({ agent: said, agentConfig });
+    const got = await s.diagnose({ incident: 'OPS-1', ask: true });
+    expect(got.ask.available).toBe(false);
+    expect(got.ask.reason).toMatch(/not known to be read-only/);
+    expect(got.answer).toBeNull();
+    expect(s.prompts).toEqual([]);
+    expect(got.prompt).toContain('E1');
+    expect(got.prompt).toMatch(/hypotheses/);
+  }
+});
+
+test('an agent is asked when a preset is read-only, or the config writer says readOnly: true', async () => {
+  for (const agentConfig of [
+    { kind: 'command', preset: 'claude-code', timeoutMs: 1000, env: [] },
+    { kind: 'command', command: ['my-agent'], readOnly: true, timeoutMs: 1000, env: [] },
+  ]) {
+    const s = setup({ agent: said, agentConfig });
+    const got = await s.diagnose({ incident: 'OPS-1', ask: true });
+    expect(got.ask.available).toBe(true);
+    expect(got.answer?.fromModel).toBe(true);
+    expect(got.prompt ?? null).toBeNull();
+    expect(s.prompts).toHaveLength(1);
+  }
 });

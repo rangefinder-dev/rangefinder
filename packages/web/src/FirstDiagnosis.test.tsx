@@ -90,6 +90,27 @@ function start(
 }
 
 describe('First diagnosis', () => {
+  it('for an agent not known to be read-only offers no ask, says why, and shows the prompt as text to give to your own', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        response({
+          ask: {
+            available: false,
+            reason: 'The configured agent (antigravity) is not known to be read-only, so it is not asked.',
+            agent: 'antigravity',
+          },
+          prompt: 'Use only the evidence below. <b>E1</b>',
+        }),
+      ),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Show the first ten minutes' }));
+    expect(await screen.findByText(/not known to be read-only/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ask for a first diagnosis' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Prompt for your own agent' })).toHaveTextContent('<b>E1</b>');
+    expect(document.querySelector('b')).toBeNull();
+  });
+
   it('says what is and is not read, and asks nothing until the person presses', async () => {
     const { posts } = start(() => jsonResponse(200, response()));
     expect(screen.getByRole('heading', { name: 'First diagnosis' })).toBeVisible();
