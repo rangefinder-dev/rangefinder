@@ -435,13 +435,13 @@ What changed recently: see [operate.md](operate.md). Only read when `modules.ope
 
 Hand to agent: see [handoff.md](handoff.md). Only in the file, off unless `enabled` is true, and refused unless identity is `local`, `server.host` is a loopback address and demo is off. Needs `tracker.writes.enabled` and `plan.draft.checkouts`.
 
-| Setting               | Meaning                                                                                                              |
-| :-------------------- | :------------------------------------------------------------------------------------------------------------------- |
-| `handoff.enabled`     | Default `false`.                                                                                                     |
-| `handoff.mode`        | `paste` (default) or `run`.                                                                                          |
-| `handoff.repos`       | Up to 20 repo names, each a key of `plan.draft.checkouts`. Default none.                                             |
-| `handoff.timeoutMs`   | 10,000 to 1,800,000. Default 600,000.                                                                                |
-| `handoff.worktreeDir` | An absolute directory outside every checkout. Default `~/.cache/rangefinder/handoff`.                                |
+| Setting               | Meaning                                                                               |
+| :-------------------- | :------------------------------------------------------------------------------------ |
+| `handoff.enabled`     | Default `false`.                                                                      |
+| `handoff.mode`        | `paste` (default) or `run`.                                                           |
+| `handoff.repos`       | Up to 20 repo names, each a key of `plan.draft.checkouts`. Default none.              |
+| `handoff.timeoutMs`   | 10,000 to 1,800,000. Default 600,000.                                                 |
+| `handoff.worktreeDir` | An absolute directory outside every checkout. Default `~/.cache/rangefinder/handoff`. |
 
 `config/example.handoff.yaml` shows a whole file. A first diagnosis ([diagnosis.md](diagnosis.md)) needs no setting of its own: it is part of `modules.operate`, and asks a model only if `agent` is configured.
 
