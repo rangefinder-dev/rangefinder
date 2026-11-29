@@ -123,6 +123,51 @@ export const PlanDraftConfigSchema = z.strictObject({
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
 
+/**
+ * Hand to agent: Rangefinder prepares work and starts the person's own agent in a separate git
+ * worktree of their own checkout. Only in the file, and off unless it says otherwise: it starts
+ * an agent on this machine, as whoever runs Rangefinder, so it is for a person's own machine only
+ * (`assertSafeToServe`). It never pushes, opens a pull request, moves a ticket or merges.
+ */
+export const HandoffConfigSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  /**
+   * `run` starts the configured agent in the worktree, where its preset allows editing. `paste`
+   * writes the pack to a file and starts nothing: the person pastes it into their own tool.
+   */
+  mode: z.enum(['run', 'paste']).default('paste'),
+  /**
+   * The repos that may be handed off, by the names `plan.draft.checkouts` gives them. A repo not
+   * listed is refused with a plain reason.
+   */
+  repos: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line'),
+    )
+    .max(20)
+    .default([]),
+  /** How long one agent run may take, in milliseconds: ten seconds to thirty minutes. */
+  timeoutMs: z.number().int().min(10_000).max(1_800_000).default(600_000),
+  /**
+   * Where worktrees are made: a directory outside every checkout. Left out, a directory under
+   * the person's own cache directory.
+   */
+  worktreeDir: z
+    .string()
+    .min(1)
+    .max(1000)
+    .refine(
+      (path) => isAbsolute(path) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(path),
+      'must be an absolute path to a directory on this machine',
+    )
+    .optional(),
+});
+export type HandoffConfig = z.infer<typeof HandoffConfigSchema>;
+
 /** The name of a secret in the vault: upper case, as the vault's names are. Never the secret itself. */
 const VaultNameSchema = z
   .string()
@@ -467,6 +512,8 @@ export const RangefinderConfigSchema = z
         ApiAgentConfigSchema,
       ])
       .default({ kind: 'none' }),
+    /** Hand to agent (docs/handoff.md). Left out, nothing is handed off and nothing else changes. */
+    handoff: HandoffConfigSchema.optional(),
     /** Settings of the plan module beyond its switch. Nothing, unless configured. */
     plan: z
       .strictObject({
@@ -557,6 +604,43 @@ export const RangefinderConfigSchema = z
           message:
             'needs a store: each person\'s own connection to the tracker is kept there, sealed. Set "store" (docs/settings.md)',
         });
+      }
+    }
+    const handoff = config.handoff;
+    if (handoff?.enabled) {
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['handoff', ...path], message });
+      const checkouts = config.plan.draft?.checkouts;
+      if (handoff.repos.length === 0) {
+        issue(['repos'], 'needs at least one repo: name the repos that may be handed off');
+      }
+      if (checkouts === undefined) {
+        issue(
+          [],
+          'needs plan.draft.checkouts: the repos that may be handed off are the checkouts on this machine',
+        );
+      } else {
+        handoff.repos.forEach((name, index) => {
+          if (!Object.hasOwn(checkouts, name)) {
+            issue(['repos', index], 'has no checkout in plan.draft.checkouts: add it there, or take it out');
+          }
+        });
+        if (handoff.worktreeDir !== undefined) {
+          const dir = resolve(handoff.worktreeDir);
+          const under = (inner: string, outer: string) =>
+            inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+          if (
+            Object.values(checkouts).some((checkout) => {
+              const there = resolve(checkout);
+              return under(dir, there) || under(there, dir);
+            })
+          ) {
+            issue(
+              ['worktreeDir'],
+              'must be a directory outside every checkout: an agent started there must never read or change your own working tree',
+            );
+          }
+        }
       }
     }
     const serverDraft = config.plan.serverDraft;

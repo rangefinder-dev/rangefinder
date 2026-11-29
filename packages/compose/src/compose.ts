@@ -786,6 +786,33 @@ export function assertSafeToServe(config: RangefinderConfig): void {
         `${config.identity.user.name}. Bind to 127.0.0.1, or configure a real identity provider.`,
     );
   }
+  // Handing work to an agent starts it on this machine, as whoever runs Rangefinder, in a worktree
+  // of their checkouts: the same reasoning, said in the same way.
+  if (config.handoff?.enabled === true) {
+    const why: string[] = [];
+    if (config.demo) {
+      why.push(
+        'demo is on, which switches safety checks off and answers to any host name. Set demo to false',
+      );
+    }
+    if (config.identity.kind !== 'local') {
+      why.push(
+        'identity is not local, so every signed-in person could start an agent that runs as this deployment on its checkouts. Hand to agent is for one person on their own machine: set identity.kind to local',
+      );
+    }
+    if (!LOOPBACK_HOSTS.has(config.server.host)) {
+      why.push(
+        `it would listen on ${config.server.host}, where other machines can reach it. Set server.host to 127.0.0.1`,
+      );
+    }
+    if (why.length > 0) {
+      throw new ConfigError(
+        `Refusing to serve with handoff.enabled set: handing work to an agent starts your agent on this machine, as you, so it is only for your own machine. ${why
+          .map((reason) => `${reason[0]?.toUpperCase()}${reason.slice(1)}.`)
+          .join(' ')} Or set handoff.enabled to false.`,
+      );
+    }
+  }
   // Drafting starts an agent on this machine, as whoever runs Rangefinder, reading their checkouts.
   // That is only safe where the one person who can press the button is that same person: every
   // reason it is not is said, so a config is put right in one go.

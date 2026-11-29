@@ -608,7 +608,7 @@ test('editing stops an agent that runs past the time limit, and what it started'
   const dir = checkout();
   const hang = "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)//rf-edit-grandchild'],{stdio:'ignore'});setInterval(()=>{},1000)";
   const failed = await editor(hang)
-    .edit?.({ prompt: '', worktree: dir, timeoutMs: 300 })
+    .edit?.({ prompt: '', worktree: dir, timeoutMs: 1000 })
     .catch((e: unknown) => e);
   expect(agentFailureOf(failed)?.code).toBe('timeout');
   expect(await leftRunning('[r]f-edit-grandchild')).toBe('0');
