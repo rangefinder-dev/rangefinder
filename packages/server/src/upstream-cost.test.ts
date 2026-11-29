@@ -12,7 +12,7 @@ import { createApp } from './app.js';
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const NOW = new Date('2026-11-23T00:00:00.000Z');
 
-function board() {
+function board(extraFeatures = 0) {
   const slice = (n: number, stage: string, featureKey: string | null, team = 'claims') => ({
     key: `CLAIM-${n}`,
     title: `Claims, slice ${n}: outcome ${n}`,
@@ -29,6 +29,11 @@ function board() {
       features: [
         { key: 'CLAIM-900', title: 'Cancel a policy', url: null },
         { key: 'CLAIM-901', title: 'Renew a policy', url: null },
+        ...Array.from({ length: extraFeatures }, (_, i) => ({
+          key: `CLAIM-${1000 + i}`,
+          title: `Feature ${i}`,
+          url: null,
+        })),
       ],
       slices: [
         slice(1, 'in-build', null),
@@ -67,18 +72,29 @@ function board() {
   return { get };
 }
 
-/** What one drawing of the board cost the stand-in for Jira before it read the features: the three searches and one lookup of each feature. */
-const UPSTREAM_REQUESTS_BEFORE_FEATURE_CARDS = 5;
-/** The same with feature cards: one search for the open epics, and one for the stories under them. */
-const UPSTREAM_REQUESTS_WITH_FEATURE_CARDS = 7;
+/** What one drawing of the board costs the stand-in for Jira with two features: the three searches and one lookup of each feature, then one search for the open epics and one for the stories under them. */
+const UPSTREAM_REQUESTS_WITH_TWO_FEATURES = 7;
+/**
+ * The same with 252 features, which is more than one query holds (PARENTS_PER_QUERY is 100): the
+ * stories are asked for in three groups, and the lookups of a feature are still only of the
+ * two the slices name: three requests more than with two features, and not one more for each.
+ */
+const UPSTREAM_REQUESTS_WITH_252_FEATURES = 10;
 
-test('the Upstream board reads the features in two searches and costs the stand-in for Jira two requests more than it did, however many features there are', async () => {
+test('the Upstream board costs the stand-in for Jira seven requests with two features', async () => {
   const { get } = board();
   await get('/api/upstream');
   const drawn = await get('/api/upstream');
-  expect(drawn.requests).toBe(UPSTREAM_REQUESTS_WITH_FEATURE_CARDS);
-  expect(drawn.requests - UPSTREAM_REQUESTS_BEFORE_FEATURE_CARDS).toBe(2);
-  // One search for the epics, one for the stories under them: parent, type, status and labels only.
+  expect(drawn.requests).toBe(UPSTREAM_REQUESTS_WITH_TWO_FEATURES);
   const searches = drawn.made.filter((path) => path === '/rest/api/3/search/jql');
   expect(searches).toHaveLength(5);
+});
+
+test('with 252 features, more than one query holds, the stories are asked for in groups of 100 and the cost does not grow with each feature', async () => {
+  const { get } = board(250);
+  await get('/api/upstream');
+  const drawn = await get('/api/upstream');
+  expect(drawn.requests).toBe(UPSTREAM_REQUESTS_WITH_252_FEATURES);
+  const searches = drawn.made.filter((path) => path === '/rest/api/3/search/jql');
+  expect(searches).toHaveLength(8);
 });
