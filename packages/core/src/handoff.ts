@@ -155,3 +155,84 @@ export function handoffGateCommentLine(input: { gate: BrokenGate; comment: strin
   const head = `Gate comment [${input.gate.id}] on the hand-off to an agent: ${reason} Comment: `;
   return `${head}${cut(flat(input.comment), Math.max(1, 300 - head.length))}`;
 }
+
+/** What a page or the command line is told of one hand-off: the ticket handed off, and where the work stands. */
+export const MAX_HANDOFF_PACK_CHARS = 200_000;
+export const MAX_HANDOFF_SAID_CHARS = 4000;
+
+export const HandoffResultSchema = z.strictObject({
+  state: z.enum(HANDOFF_EVENTS),
+  mode: z.enum(HANDOFF_MODES),
+  preset: z.string().min(1).max(40),
+  branch: z.string().max(MAX_BRANCH_CHARS),
+  /** Where the worktree is on this machine. Null once it is discarded. */
+  worktree: z.string().max(1000).nullable(),
+  /** The default branch the work was cut from, and the commit that branch's tip was at. */
+  baseBranch: z.string().max(200).nullable(),
+  baseCommit: z.string().max(64).nullable(),
+  /** `paste`: the file the pack was written to (beside the worktree, never inside it), and its text. */
+  packFile: z.string().max(1000).nullable(),
+  pack: z.string().max(MAX_HANDOFF_PACK_CHARS).nullable(),
+  /** What the agent said, bounded, with the secrets it was given taken out. Null when it said nothing or was not run. */
+  said: z.string().max(MAX_HANDOFF_SAID_CHARS).nullable(),
+  /** Why it failed, in Rangefinder's own words. */
+  failed: z.string().max(MAX_HANDOFF_REASON).nullable(),
+  /** `git log` of the branch beyond the base commit. */
+  commitCount: z.number().int().min(0),
+  commits: z.array(z.strictObject({ sha: z.string().max(64), subject: z.string().max(200) })).max(30),
+  diffStat: z.string().max(8000),
+  uncommitted: z.array(z.string().max(300)).max(50),
+  uncommittedCount: z.number().int().min(0),
+  /** Copy-ready commands for the person, to run with their own tools. Rangefinder runs none of them. */
+  commands: z.array(z.string().max(1000)).max(8),
+});
+export type HandoffResult = z.infer<typeof HandoffResultSchema>;
+
+export const HandoffViewSchema = z.strictObject({
+  /** The ticket asked about: a slice's key, or a task's. */
+  key: z.string().min(1).max(100),
+  kind: z.enum(['slice', 'task']),
+  /** Whether hand-off is switched on here at all. When it is not, nothing else here means anything. */
+  enabled: z.boolean(),
+  /** Whether a hand-off can be started now. */
+  available: z.boolean(),
+  /** In plain words, why not. */
+  reason: z.string().max(600).nullable(),
+  mode: z.enum(HANDOFF_MODES).nullable(),
+  /** The agent's label: the preset's name, or the program's. Never its arguments. */
+  agent: z.string().max(80).nullable(),
+  repo: z.string().max(200).nullable(),
+  /** The branch the next hand-off would be made on. */
+  branch: z.string().max(MAX_BRANCH_CHARS).nullable(),
+  /** The gate that would ask for a comment, with why. Empty when none would. */
+  gates: z
+    .array(z.strictObject({ id: z.string().max(40), name: z.string().max(100), reason: z.string().max(300) }))
+    .max(2),
+  /** A hand-off of this ticket was started a short while ago and not recorded as ended: starting another needs the tick. */
+  startAnotherNeeded: z.boolean(),
+  /** This ticket's lines, oldest first, at most the last ten. */
+  lines: z.array(HandoffLineSchema).max(10),
+  /** How many of this ticket's lines are older than those listed. */
+  olderLines: z.number().int().min(0),
+  /** The note on the ticket is there and cannot be read: said in words, never written over. */
+  unreadable: z.string().max(600).nullable(),
+  /** The latest hand-off of this ticket that has not been discarded, read from git now. */
+  result: HandoffResultSchema.nullable(),
+  notes: z.array(z.string().max(600)).max(10),
+});
+export type HandoffView = z.infer<typeof HandoffViewSchema>;
+
+/** What a person sends to start a hand-off. */
+export const HandoffStartSchema = z.strictObject({
+  /** A task of the slice. Left out, the slice itself is handed off. */
+  task: z.string().regex(ITEM_KEY).optional(),
+  /** Left out, the mode the config file sets. */
+  mode: z.enum(HANDOFF_MODES).optional(),
+  /** The person's words, when the hand-off gate asks. */
+  comment: z.string().max(MAX_HANDOFF_COMMENT).optional(),
+  /** "Start another anyway": the person ticked it. */
+  startAnother: z.boolean().optional(),
+});
+export type HandoffStart = z.infer<typeof HandoffStartSchema>;
+
+export const HandoffDiscardSchema = z.strictObject({ task: z.string().regex(ITEM_KEY).optional() });
