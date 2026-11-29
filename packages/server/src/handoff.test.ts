@@ -512,3 +512,23 @@ test('the default worktree directory is held to the same rule', async () => {
     else process.env.XDG_CACHE_HOME = before;
   }
 });
+
+test('a request may only narrow the mode: run is refused when the config says paste, and nothing is made', async () => {
+  const w = world({ mode: 'paste' });
+  const res = await w.post(SLICE, { mode: 'run' });
+  expect(res.status).toBe(409);
+  const answer = (await res.json()) as { error: string; reason: string };
+  expect(answer.error).toBe('mode_not_allowed');
+  expect(answer.reason).toMatch(/handoff\.mode is paste/);
+  expect(git(w.repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+  expect(existsSync(join(w.root, 'marker.txt'))).toBe(false);
+  // The other way is a narrowing, and allowed.
+  const ok = await makeRun();
+  expect(ok).toBe('paste');
+
+  async function makeRun() {
+    const run = world({ mode: 'run' });
+    const v = await run.view(await run.post(SLICE, { mode: 'paste' }));
+    return v.result?.mode;
+  }
+});

@@ -237,6 +237,12 @@ async function prepare(
   if (!wtDir.ok) return no('worktree_dir_unsafe', wtDir.reason);
   if ((await gitVersion()) === null)
     return no('git_missing', 'git was not found on this machine, so no worktree can be made.');
+  if (mode === 'run' && settings.mode === 'paste') {
+    return no(
+      'mode_not_allowed',
+      'handoff.mode is paste in the config file, so no agent is started from here. A request can only narrow the mode, never widen it: change the file if you want runs.',
+    );
+  }
   const chosen = mode ?? settings.mode;
   const label = agentLabel(deps.config.agent);
   if (chosen === 'run') {
