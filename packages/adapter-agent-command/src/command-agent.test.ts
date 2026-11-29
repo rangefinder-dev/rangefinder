@@ -606,7 +606,8 @@ test('a value of a named variable is removed from what the agent printed, and wh
 
 test('editing stops an agent that runs past the time limit, and what it started', async () => {
   const dir = checkout();
-  const hang = "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)//rf-edit-grandchild'],{stdio:'ignore'});setInterval(()=>{},1000)";
+  const hang =
+    "require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)//rf-edit-grandchild'],{stdio:'ignore'});setInterval(()=>{},1000)";
   const failed = await editor(hang)
     .edit?.({ prompt: '', worktree: dir, timeoutMs: 1000 })
     .catch((e: unknown) => e);
@@ -635,7 +636,9 @@ test('a harness’s own failure envelope is a failure when editing, never a resu
     .edit?.({ prompt: '', worktree: dir })
     .catch((e: unknown) => e);
   expect(agentFailureOf(failed)?.code).toBe('reported');
-  const ok = await editor(`console.log(JSON.stringify({type:'result',is_error:false,result:'changed two files'}))`).edit?.({
+  const ok = await editor(
+    `console.log(JSON.stringify({type:'result',is_error:false,result:'changed two files'}))`,
+  ).edit?.({
     prompt: '',
     worktree: dir,
   });

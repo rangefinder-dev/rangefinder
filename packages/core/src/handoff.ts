@@ -91,7 +91,11 @@ export function handoffBranch(key: string, title: string, again = 1): string {
 }
 
 /** The record with one line added at the end. The oldest go, and are counted, past the bound. */
-export function addHandoffLine(held: HandoffRecord | null, sliceKey: string, line: HandoffLine): HandoffRecord {
+export function addHandoffLine(
+  held: HandoffRecord | null,
+  sliceKey: string,
+  line: HandoffLine,
+): HandoffRecord {
   const all = [...(held?.lines ?? []), line];
   const over = Math.max(0, all.length - MAX_HANDOFF_LINES);
   const dropped = (held?.dropped ?? 0) + over;
@@ -112,7 +116,12 @@ export function lastLineFor(record: HandoffRecord | null, key: string): HandoffL
  * Whether the last line for the ticket is a start made within `freshMs` of `now`: an agent may
  * still be working on it. A start that is older is taken to have ended without a word.
  */
-export function startIsFresh(record: HandoffRecord | null, key: string, now: number, freshMs: number): boolean {
+export function startIsFresh(
+  record: HandoffRecord | null,
+  key: string,
+  now: number,
+  freshMs: number,
+): boolean {
   const last = lastLineFor(record, key);
   if (last?.event !== 'started') return false;
   const at = Date.parse(last.at);

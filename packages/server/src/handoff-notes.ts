@@ -158,7 +158,8 @@ export async function appendHandoff(
         if (count(held) > (before ?? 0)) return true;
         const { text } = fitted(addHandoffLine(held, sliceKey, added));
         return (
-          (await writer.upsertNote(sliceKey, { marker: HANDOFF_MARKER, text, actor, union: true, spare })) !== null
+          (await writer.upsertNote(sliceKey, { marker: HANDOFF_MARKER, text, actor, union: true, spare })) !==
+          null
         );
       },
       holds: (back) => count(back) > (before ?? 0),

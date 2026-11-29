@@ -13,7 +13,9 @@ function setup(over: { specify?: boolean; handoff?: boolean } = {}) {
     modules: { ...base.modules, specify: over.specify ?? true },
     plan: { draft: { checkouts: { 'insurer/claims-service': '/no/such/claims' } } },
     handoff:
-      over.handoff === false ? undefined : { enabled: true, repos: ['insurer/claims-service'], mode: 'paste' },
+      over.handoff === false
+        ? undefined
+        : { enabled: true, repos: ['insurer/claims-service'], mode: 'paste' },
   });
   const deps: Deps = compose(config, {});
   return deps;
@@ -47,8 +49,12 @@ test('the registry holds the hand-off gate, by its id, for slices and tasks, gua
 
 test('the report names the gate only where hand-off is on and the ready conditions are asked at all', () => {
   expect(gatesThere(setup().config).map((gate) => gate.id)).toContain('handoff-unready');
-  expect(gatesThere(setup({ handoff: false }).config).map((gate) => gate.id)).not.toContain('handoff-unready');
-  expect(gatesThere(setup({ specify: false }).config).map((gate) => gate.id)).not.toContain('handoff-unready');
+  expect(gatesThere(setup({ handoff: false }).config).map((gate) => gate.id)).not.toContain(
+    'handoff-unready',
+  );
+  expect(gatesThere(setup({ specify: false }).config).map((gate) => gate.id)).not.toContain(
+    'handoff-unready',
+  );
 });
 
 test('a slice with no specification, and a task of one, ask for a comment, with the reason from what was read', async () => {
@@ -84,7 +90,9 @@ test('a spike or enabling work is not asked, as for the ready conditions', async
   expect(spike?.kind).toBe('spike');
   expect(enabling?.kind).toBe('enabling');
   expect(await brokenHandoffGate(deps, { slice: spike as NonNullable<typeof spike>, task: null })).toBeNull();
-  expect(await brokenHandoffGate(deps, { slice: enabling as NonNullable<typeof enabling>, task: null })).toBeNull();
+  expect(
+    await brokenHandoffGate(deps, { slice: enabling as NonNullable<typeof enabling>, task: null }),
+  ).toBeNull();
 });
 
 test('with the Specify module off the gate does not exist: nothing is asked', async () => {
@@ -95,7 +103,9 @@ test('with the Specify module off the gate does not exist: nothing is asked', as
 
 test('a reading that fails asks for the comment all the same, and says it could not be checked', async () => {
   const deps = setup();
-  const slice = (await deps.tracker.getSlice('CLAIM-20')) as NonNullable<Awaited<ReturnType<Deps['tracker']['getSlice']>>>;
+  const slice = (await deps.tracker.getSlice('CLAIM-20')) as NonNullable<
+    Awaited<ReturnType<Deps['tracker']['getSlice']>>
+  >;
   const failing: Deps = {
     ...deps,
     tracker: new Proxy(deps.tracker, {
@@ -111,5 +121,7 @@ test('a reading that fails asks for the comment all the same, and says it could 
     }),
   };
   const asked = await brokenHandoffGate(failing, { slice, task: null });
-  expect(asked?.reason).toBe('Hand-off before ready could not be checked just now: the tracker could not be read.');
+  expect(asked?.reason).toBe(
+    'Hand-off before ready could not be checked just now: the tracker could not be read.',
+  );
 });

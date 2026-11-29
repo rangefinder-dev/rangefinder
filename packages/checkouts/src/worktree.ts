@@ -48,7 +48,8 @@ const MAX_STAT_LINES = 40;
 const MAX_UNCOMMITTED_SHOWN = 50;
 
 /** Text from git (a commit's subject, a file name) as plain text a page may show. */
-const plain = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
+const plain = (text: string): string =>
+  text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
 
 function gitEnv(): Record<string, string> {
   const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
@@ -88,7 +89,9 @@ function run(cwd: string, args: readonly string[], options: GitOptions = {}): Pr
           return reject(new WorktreeError('git_missing', 'git was not found on this machine.'));
         }
         if (typeof failure.code === 'number') return resolveRun({ code: failure.code, stdout, stderr });
-        reject(new WorktreeError('git_failed', 'git did not finish: it could not be run or it took too long.'));
+        reject(
+          new WorktreeError('git_failed', 'git did not finish: it could not be run or it took too long.'),
+        );
       },
     );
   });
@@ -109,7 +112,10 @@ export function defaultWorktreeDir(
   env: Record<string, string | undefined> = process.env,
   home: string = homedir(),
 ): string {
-  const cache = env.XDG_CACHE_HOME !== undefined && isAbsolute(env.XDG_CACHE_HOME) ? env.XDG_CACHE_HOME : join(home, '.cache');
+  const cache =
+    env.XDG_CACHE_HOME !== undefined && isAbsolute(env.XDG_CACHE_HOME)
+      ? env.XDG_CACHE_HOME
+      : join(home, '.cache');
   return join(cache, 'rangefinder', 'handoff');
 }
 
@@ -145,11 +151,17 @@ export async function checkWorktreeDir(
   if (!isAbsolute(path)) return { ok: false, reason: 'handoff.worktreeDir must be an absolute path.' };
   const dir = await realish(path);
   if (parse(dir).root === dir) {
-    return { ok: false, reason: 'handoff.worktreeDir is the whole filesystem: it must be a directory of its own.' };
+    return {
+      ok: false,
+      reason: 'handoff.worktreeDir is the whole filesystem: it must be a directory of its own.',
+    };
   }
   const home = await realpath(homedir()).catch(() => null);
   if (home !== null && dir === home) {
-    return { ok: false, reason: 'handoff.worktreeDir is your home directory: it must be a directory of its own.' };
+    return {
+      ok: false,
+      reason: 'handoff.worktreeDir is your home directory: it must be a directory of its own.',
+    };
   }
   for (const checkout of checkoutDirs) {
     const there = await realish(checkout);
@@ -230,18 +242,32 @@ export async function createWorktree(
   }
   const exists = await run(repoDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], input);
   if (exists.code === 0) {
-    throw new WorktreeError('branch_exists', `The branch ${branch} already exists in that checkout. Nothing was made.`);
+    throw new WorktreeError(
+      'branch_exists',
+      `The branch ${branch} already exists in that checkout. Nothing was made.`,
+    );
   }
   const base = await defaultTip(repoDir, input);
   const path = worktreePath(input.worktreeDir, input.repoName, branch);
-  if (await stat(path).then(() => true, () => false)) {
-    throw new WorktreeError('path_exists', 'The directory for this worktree is already there. Nothing was made.');
+  if (
+    await stat(path).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    throw new WorktreeError(
+      'path_exists',
+      'The directory for this worktree is already there. Nothing was made.',
+    );
   }
   await mkdir(dirname(path), { recursive: true });
   const added = await run(repoDir, ['worktree', 'add', '-q', '-b', branch, path, base.commit], input);
   if (added.code !== 0) {
     await rm(path, { recursive: true, force: true }).catch(() => undefined);
-    throw new WorktreeError('git_failed', `git could not make the worktree: ${plain(added.stderr).trim().split('\n')[0]?.slice(0, 200) ?? 'no reason given'}`);
+    throw new WorktreeError(
+      'git_failed',
+      `git could not make the worktree: ${plain(added.stderr).trim().split('\n')[0]?.slice(0, 200) ?? 'no reason given'}`,
+    );
   }
   return { path: await realpath(path), branch, baseBranch: base.branch, commit: base.commit };
 }
@@ -284,7 +310,9 @@ export async function inspectWorktree(
       }),
     diffStat: [
       ...statLines.slice(0, MAX_STAT_LINES),
-      ...(statLines.length > MAX_STAT_LINES ? [`(${statLines.length - MAX_STAT_LINES} more lines not shown)`] : []),
+      ...(statLines.length > MAX_STAT_LINES
+        ? [`(${statLines.length - MAX_STAT_LINES} more lines not shown)`]
+        : []),
     ].join('\n'),
     uncommitted: dirty.slice(0, MAX_UNCOMMITTED_SHOWN).map((line) => line.slice(0, 300)),
     uncommittedCount: dirty.length,
@@ -305,16 +333,28 @@ export async function removeWorktree(
   const root = await realish(input.worktreeDir);
   const path = await realish(input.path);
   if (!inside(path, root) || path === root) {
-    throw new WorktreeError('dir_unsafe', 'That directory is not under the worktree directory, so it was not removed.');
+    throw new WorktreeError(
+      'dir_unsafe',
+      'That directory is not under the worktree directory, so it was not removed.',
+    );
   }
-  if (await stat(path).then(() => true, () => false)) {
+  if (
+    await stat(path).then(
+      () => true,
+      () => false,
+    )
+  ) {
     const removed = await run(input.repoDir, ['worktree', 'remove', '--force', path], input);
     if (removed.code !== 0) {
       await rm(path, { recursive: true, force: true });
     }
   }
   await run(input.repoDir, ['worktree', 'prune'], input);
-  const there = await run(input.repoDir, ['rev-parse', '--verify', '--quiet', `refs/heads/${input.branch}`], input);
+  const there = await run(
+    input.repoDir,
+    ['rev-parse', '--verify', '--quiet', `refs/heads/${input.branch}`],
+    input,
+  );
   if (there.code === 0) {
     const deleted = await run(input.repoDir, ['branch', '-D', input.branch], input);
     if (deleted.code !== 0) {

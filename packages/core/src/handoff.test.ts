@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { readGateComment } from './gates.js';
 import {
   addHandoffLine,
   HANDOFF_GATE_ID,
@@ -10,7 +11,6 @@ import {
   MAX_HANDOFF_LINES,
   startIsFresh,
 } from './handoff.js';
-import { readGateComment } from './gates.js';
 
 const line = (over: Partial<Parameters<typeof addHandoffLine>[2]> = {}) => ({
   at: '2026-11-29T09:05:00.000Z',
@@ -23,7 +23,9 @@ const line = (over: Partial<Parameters<typeof addHandoffLine>[2]> = {}) => ({
 });
 
 test('the branch is rf/<key>-<slug> with safe characters only, bounded', () => {
-  expect(handoffBranch('CLAIM-12', 'See the status of a claim')).toBe('rf/CLAIM-12-see-the-status-of-a-claim');
+  expect(handoffBranch('CLAIM-12', 'See the status of a claim')).toBe(
+    'rf/CLAIM-12-see-the-status-of-a-claim',
+  );
   expect(handoffBranch('CLAIM-12', '  ../../Évil; rm -rf ~ "quotes" $(x) \n')).toBe(
     'rf/CLAIM-12-evil-rm-rf-quotes-x',
   );
@@ -46,7 +48,11 @@ test('lines are added at the end, never rewritten, and the oldest are dropped an
   record = addHandoffLine(record, 'CLAIM-1', line({ event: 'finished', commits: 2 }));
   expect(record.lines.map((one) => one.event)).toEqual(['started', 'finished']);
   for (let n = 0; n < MAX_HANDOFF_LINES + 5; n += 1) {
-    record = addHandoffLine(record, 'CLAIM-1', line({ at: `2026-11-29T10:${String(n % 60).padStart(2, '0')}:00.000Z` }));
+    record = addHandoffLine(
+      record,
+      'CLAIM-1',
+      line({ at: `2026-11-29T10:${String(n % 60).padStart(2, '0')}:00.000Z` }),
+    );
   }
   expect(record.lines).toHaveLength(MAX_HANDOFF_LINES);
   expect(record.dropped).toBe(7);
@@ -78,7 +84,9 @@ test('each line reads as plain words for whoever opens the ticket', () => {
     '2026-11-29 09:05 UTC: CLAIM-12 handed to an agent (claude-code, run) on branch rf/CLAIM-12-see-claim-status.',
   );
   expect(handoffLineWords(line({ event: 'finished', commits: 3 }))).toContain('finished with 3 commits');
-  expect(handoffLineWords(line({ event: 'finished', commits: 1 }))).toContain('finished with 1 commit on branch');
+  expect(handoffLineWords(line({ event: 'finished', commits: 1 }))).toContain(
+    'finished with 1 commit on branch',
+  );
   expect(handoffLineWords(line({ event: 'failed', reason: 'the agent timed out' }))).toContain(
     'failed: the agent timed out',
   );

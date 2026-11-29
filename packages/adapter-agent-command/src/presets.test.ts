@@ -210,16 +210,15 @@ test('the claude-code editing command is the exploring seal with edit tools in p
 });
 
 test('a written-out editCommand gets the worktree wherever {worktree} stands, and only {worktree}', () => {
-  expect(resolveEditCommand({ editCommand: ['agent', '--edit', '--dir={worktree}', '{worktree}'] }, '/wt/a b')).toEqual([
-    'agent',
-    '--edit',
-    '--dir=/wt/a b',
-    '/wt/a b',
-  ]);
+  expect(
+    resolveEditCommand({ editCommand: ['agent', '--edit', '--dir={worktree}', '{worktree}'] }, '/wt/a b'),
+  ).toEqual(['agent', '--edit', '--dir=/wt/a b', '/wt/a b']);
   expect(messages({ command: ['x'], editCommand: ['agent', '{prompt}', '{worktree}'] })).toContain(
     'takes only the {worktree} placeholder',
   );
   expect(messages({ command: ['x'], editCommand: ['agent', '--edit'] })).toContain('needs {worktree}');
   expect(messages({ command: ['x'], editCommand: ['{worktree}', 'x'] })).toContain('cannot be a placeholder');
-  expect(messages({ preset: 'claude-code', editCommand: ['agent', '{worktree}'] })).toContain('beside "command"');
+  expect(messages({ preset: 'claude-code', editCommand: ['agent', '{worktree}'] })).toContain(
+    'beside "command"',
+  );
 });

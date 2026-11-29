@@ -21,6 +21,7 @@ import type {
   FlowResponse,
   GateCommentsResponse,
   GateLogResponse,
+  HandoffView,
   IncidentPage,
   MeResponse,
   PackLineResponse,
@@ -57,6 +58,8 @@ import {
   DecisionFactsActSchema,
   environmentMapPage,
   FeatureShapeActSchema,
+  HandoffDiscardSchema,
+  HandoffStartSchema,
   LeftBehindActSchema,
   LinkCheckActSchema,
   OccurrenceActSchema,
@@ -81,6 +84,7 @@ import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
+import { discardHandoff, HandoffRequestError, readHandoffView, startHandoff } from './handoff.js';
 import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
@@ -210,6 +214,8 @@ export interface AppOptions {
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
   reporting?: Pick<ReportingOptions, 'now' | 'keptMs' | 'maxHeld' | 'budget' | 'build'>;
+  /** For handing work to an agent: the git program and a shorter time limit than the config allows. Tests pass them. */
+  handoff?: { git?: string; timeoutMs?: number; now?: () => number };
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -250,6 +256,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
           ...(error.reason ? { reason: error.reason } : {}),
           ...(error.tasks ? { tasks: [...error.tasks] } : {}),
         },
+        error.status,
+      );
+    }
+    if (error instanceof HandoffRequestError) {
+      return c.json<ErrorResponse>(
+        { error: error.code, ...(error.reason ? { reason: error.reason } : {}) },
         error.status,
       );
     }
@@ -352,6 +364,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     app.use('/api/slices/:key/plan/draft', loopbackOnly);
     app.use('/api/slices/:key/context', loopbackOnly);
   }
+  // Handing work to an agent starts it on this machine, in the person's own checkouts' worktrees.
+  if (config.handoff?.enabled === true) app.use('/api/slices/:key/handoff*', loopbackOnly);
 
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
 
@@ -826,6 +840,50 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // Aborted when the connection closes before the answer: a closed tab stops the agent.
         signal: c.req.raw.signal,
       }),
+    );
+  });
+
+  // Handing work to an agent of the person's own, on this machine. The request names the ticket,
+  // a task of it and a mode: the repo, the directories and the command come from the config.
+  const handoffs = new DraftGate();
+  const handoffOptions = (c: { req: { raw: Request } }) => ({
+    gate: handoffs,
+    logError,
+    signal: c.req.raw.signal,
+    ...(options.handoff?.git !== undefined ? { git: options.handoff.git } : {}),
+    ...(options.handoff?.timeoutMs !== undefined ? { timeoutMs: options.handoff.timeoutMs } : {}),
+    ...(options.handoff?.now !== undefined ? { now: options.handoff.now } : {}),
+  });
+  app.get('/api/slices/:key/handoff', async (c) => {
+    const task = c.req.query('task');
+    if (task !== undefined && !/^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/.test(task))
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<HandoffView>(
+      await readHandoffView(c.get('deps'), c.req.param('key'), task, handoffOptions(c)),
+    );
+  });
+  app.post('/api/slices/:key/handoff', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = HandoffStartSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<HandoffView>(
+      await startHandoff(c.get('deps'), c.req.param('key'), request.data, c.get('user'), handoffOptions(c)),
+    );
+  });
+  app.post('/api/slices/:key/handoff/discard', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = HandoffDiscardSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<HandoffView>(
+      await discardHandoff(
+        c.get('deps'),
+        c.req.param('key'),
+        request.data.task,
+        c.get('user'),
+        handoffOptions(c),
+      ),
     );
   });
 

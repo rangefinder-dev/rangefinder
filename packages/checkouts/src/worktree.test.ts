@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -40,11 +48,7 @@ function repo(name = 'claims', branch = 'main'): string {
 function recordingGit(): { program: string; asked: () => string[][] } {
   const log = join(scratch, 'asked.log');
   const program = join(scratch, 'git-recorder.sh');
-  writeFileSync(
-    program,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec git "$@"\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(program, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec git "$@"\n`, { mode: 0o755 });
   return {
     program,
     asked: () =>
@@ -84,11 +88,25 @@ test('a worktree is cut from the default branch as it is locally, and the checko
 
 test('the default branch is the one the remote names when there is one here, else main or master', async () => {
   const dir = repo('old', 'master');
-  expect((await createWorktree({ repoDir: dir, repoName: 'old', worktreeDir: join(scratch, 'wt'), branch: 'rf/A-1-x' })).baseBranch).toBe('master');
+  expect(
+    (
+      await createWorktree({
+        repoDir: dir,
+        repoName: 'old',
+        worktreeDir: join(scratch, 'wt'),
+        branch: 'rf/A-1-x',
+      })
+    ).baseBranch,
+  ).toBe('master');
   const other = repo('trunky', 'trunk');
   git(other, 'update-ref', 'refs/remotes/origin/trunk', 'HEAD');
   git(other, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
-  const made = await createWorktree({ repoDir: other, repoName: 'trunky', worktreeDir: join(scratch, 'wt'), branch: 'rf/A-2-x' });
+  const made = await createWorktree({
+    repoDir: other,
+    repoName: 'trunky',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/A-2-x',
+  });
   expect(made.baseBranch).toBe('trunk');
 });
 
@@ -96,7 +114,12 @@ test('a branch that exists is refused in plain words, and nothing is made', asyn
   const dir = repo();
   git(dir, 'branch', 'rf/CLAIM-1-x');
   await expect(
-    createWorktree({ repoDir: dir, repoName: 'claims', worktreeDir: join(scratch, 'wt'), branch: 'rf/CLAIM-1-x' }),
+    createWorktree({
+      repoDir: dir,
+      repoName: 'claims',
+      worktreeDir: join(scratch, 'wt'),
+      branch: 'rf/CLAIM-1-x',
+    }),
   ).rejects.toMatchObject({ code: 'branch_exists' });
   expect(existsSync(join(scratch, 'wt'))).toBe(false);
 });
@@ -130,7 +153,12 @@ test('the worktree directory must be outside every checkout, and not the root or
 
 test('what the branch holds is read back: commits, the diff and what is not committed', async () => {
   const dir = repo();
-  const made = await createWorktree({ repoDir: dir, repoName: 'claims', worktreeDir: join(scratch, 'wt'), branch: 'rf/CLAIM-12-x' });
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
   writeFileSync(join(made.path, 'b.txt'), 'new\n');
   git(made.path, 'add', '.');
   git(made.path, 'commit', '-q', '-m', 'add b');
@@ -147,24 +175,51 @@ test('what the branch holds is read back: commits, the diff and what is not comm
 
 test('removing takes away the worktree and its branch, and only inside the worktree directory', async () => {
   const dir = repo();
-  const made = await createWorktree({ repoDir: dir, repoName: 'claims', worktreeDir: join(scratch, 'wt'), branch: 'rf/CLAIM-12-x' });
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
   await expect(
     removeWorktree({ repoDir: dir, worktreeDir: join(scratch, 'wt'), path: dir, branch: 'rf/CLAIM-12-x' }),
   ).rejects.toMatchObject({ code: 'dir_unsafe' });
   expect(existsSync(join(dir, 'a.txt'))).toBe(true);
-  await removeWorktree({ repoDir: dir, worktreeDir: join(scratch, 'wt'), path: made.path, branch: 'rf/CLAIM-12-x' });
+  await removeWorktree({
+    repoDir: dir,
+    worktreeDir: join(scratch, 'wt'),
+    path: made.path,
+    branch: 'rf/CLAIM-12-x',
+  });
   expect(existsSync(made.path)).toBe(false);
   expect(git(dir, 'branch', '--list', 'rf/CLAIM-12-x')).toBe('');
   // Already gone: nothing to remove is not a failure.
-  await removeWorktree({ repoDir: dir, worktreeDir: join(scratch, 'wt'), path: made.path, branch: 'rf/CLAIM-12-x' });
+  await removeWorktree({
+    repoDir: dir,
+    worktreeDir: join(scratch, 'wt'),
+    path: made.path,
+    branch: 'rf/CLAIM-12-x',
+  });
 });
 
 test('git is only ever asked for local things: never push, fetch, pull, clone or remote', async () => {
   const dir = repo();
   const recorder = recordingGit();
-  const made = await createWorktree({ repoDir: dir, repoName: 'claims', worktreeDir: join(scratch, 'wt'), branch: 'rf/CLAIM-12-x', git: recorder.program });
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+    git: recorder.program,
+  });
   await inspectWorktree({ path: made.path, baseCommit: made.commit, git: recorder.program });
-  await removeWorktree({ repoDir: dir, worktreeDir: join(scratch, 'wt'), path: made.path, branch: 'rf/CLAIM-12-x', git: recorder.program });
+  await removeWorktree({
+    repoDir: dir,
+    worktreeDir: join(scratch, 'wt'),
+    path: made.path,
+    branch: 'rf/CLAIM-12-x',
+    git: recorder.program,
+  });
   const verbs = recorder.asked().flatMap((argv) => argv.filter((word) => /^[a-z-]+$/.test(word)));
   expect(recorder.asked().length).toBeGreaterThan(3);
   for (const forbidden of ['push', 'fetch', 'pull', 'clone', 'remote', 'ls-remote']) {

@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
+import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { expect, test } from 'vitest';
 import { assertSafeToServe } from './compose.js';
 import { loadConfig, RangefinderConfigSchema } from './config.js';
-import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const valid = () => ({
@@ -25,10 +25,18 @@ test('hand-off is off when absent and when not enabled, and a config without it 
 });
 
 test('enabled, it names the repos that may be handed off, each a checkout in plan.draft.checkouts', () => {
-  const ok = check({ enabled: true, mode: 'run', repos: ['insurer/claims'], timeoutMs: 120_000, worktreeDir: '/var/tmp/rf-wt' });
+  const ok = check({
+    enabled: true,
+    mode: 'run',
+    repos: ['insurer/claims'],
+    timeoutMs: 120_000,
+    worktreeDir: '/var/tmp/rf-wt',
+  });
   expect(ok.success).toBe(true);
   expect(said({ enabled: true, repos: [] })).toContain('needs at least one repo');
-  expect(said({ enabled: true, repos: ['insurer/other'] })).toContain('has no checkout in plan.draft.checkouts');
+  expect(said({ enabled: true, repos: ['insurer/other'] })).toContain(
+    'has no checkout in plan.draft.checkouts',
+  );
   expect(said({ enabled: true, repos: ['insurer/claims'] }, { plan: {} })).toContain('plan.draft.checkouts');
   // Not enabled: nothing else is asked.
   expect(check({ enabled: false, repos: ['insurer/other'] }).success).toBe(true);
@@ -39,9 +47,15 @@ test('the time limit is bounded, the mode is one of two, and the worktree direct
   expect(said({ enabled: true, repos: ['insurer/claims'], timeoutMs: 1_800_001 })).toContain('timeoutMs');
   expect(said({ enabled: true, repos: ['insurer/claims'], mode: 'push' })).toContain('mode');
   expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: 'relative' })).toContain('absolute');
-  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos/claims' })).toContain('outside every checkout');
-  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos/claims/inside' })).toContain('outside every checkout');
-  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos' })).toContain('outside every checkout');
+  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos/claims' })).toContain(
+    'outside every checkout',
+  );
+  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos/claims/inside' })).toContain(
+    'outside every checkout',
+  );
+  expect(said({ enabled: true, repos: ['insurer/claims'], worktreeDir: '/repos' })).toContain(
+    'outside every checkout',
+  );
   expect(said({ enabled: true, repos: ['insurer/claims'], extra: 1 })).not.toBe('');
 });
 
@@ -64,7 +78,13 @@ test('hand-off is refused wherever anyone but the person at the keyboard could s
     /handoff\.enabled.*identity is not local/is,
   );
   expect(() =>
-    assertSafeToServe({ ...base, plan: draft, handoff, identity: proxy, server: { host: '10.0.0.5', port: 4400 } }),
+    assertSafeToServe({
+      ...base,
+      plan: draft,
+      handoff,
+      identity: proxy,
+      server: { host: '10.0.0.5', port: 4400 },
+    }),
   ).toThrow(/handoff\.enabled.*10\.0\.0\.5/is);
   // Not enabled: none of it applies.
   expect(() =>

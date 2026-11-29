@@ -173,6 +173,8 @@ export function handoffPrompt(input: {
   repo: string | null;
   branch: string;
   baseCommit: string | null;
+  /** The worktree's path on this machine, for an agent that is given it and not started in it. */
+  worktree?: string | null;
   ready: readonly string[];
   taskText: readonly string[];
   planNote: string | null;
@@ -186,6 +188,7 @@ export function handoffPrompt(input: {
     `Title: ${one(input.title)}`,
     `Repo: ${input.repo === null ? '(none named)' : one(input.repo, 200)}`,
     `Branch: ${one(input.branch, 100)}`,
+    ...(input.worktree ? [`Worktree: ${one(input.worktree, 400)}`] : []),
     `Cut from commit: ${input.baseCommit === null ? '(not known)' : one(input.baseCommit, 40)}`,
     'Ready conditions:',
     listed(input.ready, '(not known)'),

@@ -5,6 +5,8 @@ export * from './board.js';
 export * from './board-views.js';
 export * from './defects.js';
 export * from './gate-log.js';
+export * from './handoff.js';
+export * from './handoff-notes.js';
 export { boardLearn } from './learn-undecided.js';
 export * from './plan-draft.js';
 export * from './plan-page.js';

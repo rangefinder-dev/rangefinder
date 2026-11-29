@@ -182,3 +182,25 @@ test('the hand-off pack appends the context pack apart from the data block, and 
   expect(prompt.indexOf('<<<END DATA hand-off>>>')).toBeLessThan(prompt.indexOf('PACK TEXT'));
   expect(prompt).toContain('No plan is approved for this slice.');
 });
+
+test('the hand-off pack names the worktree in the data block, where the agent is given it and not started in it', () => {
+  const base = {
+    key: 'CLAIM-12',
+    title: 'x',
+    kind: 'task' as const,
+    repo: 'insurer/claims-service',
+    branch: 'rf/CLAIM-12-x',
+    baseCommit: 'abc1234',
+    ready: [],
+    taskText: [],
+    planNote: null,
+    contextPack: null,
+  };
+  const { data, prose } = parts(
+    handoffPrompt({ ...base, worktree: '/cache/rf/claims/rf__CLAIM-12-x' }),
+    'hand-off',
+  );
+  expect(data).toContain('Worktree: /cache/rf/claims/rf__CLAIM-12-x');
+  expect(prose).not.toContain('/cache/rf');
+  expect(parts(handoffPrompt(base), 'hand-off').data.join('\n')).not.toContain('Worktree:');
+});
