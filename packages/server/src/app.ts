@@ -219,7 +219,12 @@ export interface AppOptions {
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
   reporting?: Pick<ReportingOptions, 'now' | 'keptMs' | 'maxHeld' | 'budget' | 'build'>;
   /** For handing work to an agent: the git program and a shorter time limit than the config allows. Tests pass them. */
-  handoff?: { git?: string; timeoutMs?: number; now?: () => number };
+  handoff?: {
+    git?: string;
+    timeoutMs?: number;
+    now?: () => number;
+    env?: Record<string, string | undefined>;
+  };
 }
 
 export const DEV_VERSION = '0.0.0-dev';
@@ -864,6 +869,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     ...(options.handoff?.git !== undefined ? { git: options.handoff.git } : {}),
     ...(options.handoff?.timeoutMs !== undefined ? { timeoutMs: options.handoff.timeoutMs } : {}),
     ...(options.handoff?.now !== undefined ? { now: options.handoff.now } : {}),
+    ...(options.handoff?.env !== undefined ? { env: options.handoff.env } : {}),
   });
   app.get('/api/slices/:key/handoff', async (c) => {
     const task = c.req.query('task');

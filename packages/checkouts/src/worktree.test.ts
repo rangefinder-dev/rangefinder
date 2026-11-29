@@ -164,7 +164,7 @@ test('what the branch holds is read back: commits, the diff and what is not comm
   git(made.path, 'commit', '-q', '-m', 'add b');
   writeFileSync(join(made.path, 'a.txt'), 'changed\n');
   writeFileSync(join(made.path, 'c.txt'), 'loose\n');
-  const seen = await inspectWorktree({ path: made.path, baseCommit: made.commit });
+  const seen = await inspectWorktree({ path: made.path, baseCommit: made.commit, repoDir: dir });
   expect(seen.commitCount).toBe(1);
   expect(seen.commits[0]).toMatchObject({ subject: 'add b' });
   expect(seen.diffStat).toContain('b.txt');
@@ -212,7 +212,7 @@ test('git is only ever asked for local things: never push, fetch, pull, clone or
     branch: 'rf/CLAIM-12-x',
     git: recorder.program,
   });
-  await inspectWorktree({ path: made.path, baseCommit: made.commit, git: recorder.program });
+  await inspectWorktree({ path: made.path, baseCommit: made.commit, repoDir: dir, git: recorder.program });
   await removeWorktree({
     repoDir: dir,
     worktreeDir: join(scratch, 'wt'),
@@ -225,4 +225,74 @@ test('git is only ever asked for local things: never push, fetch, pull, clone or
   for (const forbidden of ['push', 'fetch', 'pull', 'clone', 'remote', 'ls-remote']) {
     expect(verbs, forbidden).not.toContain(forbidden);
   }
+});
+
+test('a worktree whose .git the agent has pointed elsewhere is not read, and nothing it planted runs', async () => {
+  const dir = repo();
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
+  const marker = join(scratch, 'ran-marker');
+  // What an agent with file tools could do: build a repo of its own, with config that runs commands,
+  // and point the worktree's .git file at it.
+  const evil = join(scratch, 'evil.git');
+  git(scratch, 'init', '-q', '--bare', evil);
+  const hook = join(scratch, 'plant.sh');
+  writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\ncat\n`, { mode: 0o755 });
+  writeFileSync(
+    join(evil, 'config'),
+    `[core]\n\trepositoryformatversion = 0\n\tsshCommand = ${hook}\n\tfsmonitor = ${hook}\n[filter "x"]\n\tclean = ${hook}\n[diff "x"]\n\ttextconv = ${hook}\n\tcommand = ${hook}\n`,
+  );
+  writeFileSync(join(made.path, '.git'), `gitdir: ${evil}\n`);
+  writeFileSync(join(made.path, '.gitattributes'), 'a.txt filter=x diff=x\n');
+  writeFileSync(join(made.path, 'a.txt'), 'changed\n');
+  await expect(
+    inspectWorktree({ path: made.path, baseCommit: made.commit, repoDir: dir }),
+  ).rejects.toMatchObject({
+    code: 'tampered',
+  });
+  expect(existsSync(marker)).toBe(false);
+});
+
+test('a worktree whose .git is a link, or says something else, is also refused', async () => {
+  const dir = repo();
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
+  const real = readFileSync(join(made.path, '.git'), 'utf8');
+  writeFileSync(join(made.path, '.git'), `${real.trim()}\nextra = 1\n`);
+  await expect(
+    inspectWorktree({ path: made.path, baseCommit: made.commit, repoDir: dir }),
+  ).rejects.toMatchObject({
+    code: 'tampered',
+  });
+});
+
+test('what git says of the branch is scrubbed of the values it is told to remove', async () => {
+  const dir = repo();
+  const made = await createWorktree({
+    repoDir: dir,
+    repoName: 'claims',
+    worktreeDir: join(scratch, 'wt'),
+    branch: 'rf/CLAIM-12-x',
+  });
+  writeFileSync(join(made.path, 'token-hunter2hunter2.txt'), 'x\n');
+  git(made.path, 'add', '.');
+  git(made.path, 'commit', '-q', '-m', 'use hunter2hunter2 here');
+  writeFileSync(join(made.path, 'loose-hunter2hunter2.txt'), 'y\n');
+  const seen = await inspectWorktree({
+    path: made.path,
+    baseCommit: made.commit,
+    repoDir: dir,
+    scrub: (text) => text.replaceAll('hunter2hunter2', '[removed]'),
+  });
+  const all = JSON.stringify(seen);
+  expect(all).not.toContain('hunter2hunter2');
+  expect(all).toContain('[removed]');
 });

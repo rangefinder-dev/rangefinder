@@ -55,6 +55,12 @@ and a data line holds `{version: 1, sliceKey, lines: [{at, key, event, mode, pre
 
 **The gate `handoff-unready`** ("Hand-off before ready"), for a slice and for a task (held to its slice's conditions). With `modules.specify` on and the slice not ready, it asks for a comment and never prevents: with the comment the hand-off goes ahead. The comment is kept whole in the `started` line, and a line goes in the gate log. A spike or enabling work is not held to it. It guards no stage, because a hand-off is not a move. See [moves.md](moves.md).
 
+## Reading the work safely, and committing it
+
+The worktree is a directory the agent can write, so Rangefinder does not let git find its repository there. When it reads the branch (after a run, and every time the page is opened), it tells git which directory in your checkout's own `.git` belongs to the worktree, reads no personal or system git config, and turns off hooks, diff drivers, text conversion and filters. It also checks that the worktree's `.git` is still a plain file holding exactly the one line it was made with. If it is not, the page says the worktree was tampered with, shows nothing from it, and runs nothing in it. Values of the environment variables `agent.env` names are taken out of commit subjects, the diff stat and file names too, as they are from what the agent says.
+
+**Committing runs your repository's own hooks.** The commands the page prints include `git add -A && git commit`. That runs whatever hooks the repo has (a husky setup, a `.pre-commit-config.yaml`, anything in `.githooks`), and an agent with the Write tool can have changed those files in the worktree. Read the diff, including any such file, before you commit.
+
 ## What is not done
 
 - No push, pull request, ticket move, approval or merge: not by Rangefinder, not as an option.

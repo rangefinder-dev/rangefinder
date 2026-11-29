@@ -46,6 +46,7 @@ import {
   NoteUnreadableError,
   PortUnavailableError,
   taskTitle,
+  withoutValues,
 } from '@rangefinder-dev/ports';
 import { recordGate } from './gate-log.js';
 import { brokenHandoffGate, HANDOFF_GATE } from './gates.js';
@@ -75,6 +76,17 @@ export interface HandoffOptions {
   /** For tests: the git program, and a shorter time limit than the config allows. */
   git?: string | undefined;
   timeoutMs?: number | undefined;
+  /** The environment the agent's values are read from. Defaults to this process's. */
+  env?: Record<string, string | undefined> | undefined;
+}
+
+/** Takes the values of the agent's environment variables out of text: git output carries them as well as the agent's. */
+function scrubberFor(deps: Deps, options: HandoffOptions): (text: string) => string {
+  const agent = deps.config.agent;
+  const names = agent.kind === 'command' ? agent.env : agent.kind === 'api' ? [agent.apiKeyEnv] : [];
+  const env = options.env ?? process.env;
+  const values = names.map((name) => env[name]);
+  return (text) => withoutValues(text, values, 4);
 }
 
 /** How long past the time limit a start is taken to be still running. */
@@ -284,9 +296,10 @@ function resultCommands(
 
 /** The latest hand-off of a ticket that was not discarded, read from git now. */
 async function resultOf(
-  _deps: Deps,
+  deps: Deps,
   settings: Settings,
   repo: string,
+  repoDir: string,
   record: HandoffRecord | null,
   key: string,
   title: string,
@@ -313,7 +326,13 @@ async function resultOf(
   };
   if (there) {
     try {
-      state = await inspectWorktree({ path, baseCommit: started.commit, git: options.git });
+      state = await inspectWorktree({
+        path,
+        baseCommit: started.commit,
+        repoDir,
+        scrub: scrubberFor(deps, options),
+        git: options.git,
+      });
     } catch (error) {
       if (!(error instanceof WorktreeError)) throw error;
       notes.push(error.message);
@@ -422,6 +441,7 @@ export async function readHandoffView(
     deps,
     settings,
     prepared.target.repo,
+    prepared.target.repoDir,
     record,
     key,
     prepared.target.title,
@@ -626,7 +646,13 @@ export async function startHandoff(
     let counted = 0;
     try {
       counted = (
-        await inspectWorktree({ path: worktree.path, baseCommit: worktree.commit, git: options.git })
+        await inspectWorktree({
+          path: worktree.path,
+          baseCommit: worktree.commit,
+          repoDir: target.repoDir,
+          scrub: scrubberFor(deps, options),
+          git: options.git,
+        })
       ).commitCount;
     } catch (error) {
       if (!(error instanceof WorktreeError)) throw error;

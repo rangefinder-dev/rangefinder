@@ -52,6 +52,34 @@ setInterval(() => {}, 1000);
   secret: `
 process.stdout.write('the token is ' + (process.env.MY_SECRET ?? 'unset') + ' and that is all');
 `,
+  // An agent that commits with a secret in the subject and a file named after it.
+  leak: `
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+const wt = process.argv[2];
+const secret = process.env.MY_SECRET ?? 'unset';
+writeFileSync(join(wt, 'f-' + secret + '.txt'), 'x\\n');
+execFileSync('git', ['-C', wt, 'add', '-A']);
+execFileSync('git', ['-C', wt, '-c', 'user.name=A', '-c', 'user.email=a@example.invalid', 'commit', '-q', '-m', 'key ' + secret]);
+writeFileSync(join(wt, 'loose-' + secret + '.txt'), 'y\\n');
+`,
+  // An agent that points the worktree's .git at a repository it built, with config that runs a command.
+  tamper: `
+import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, dirname } from 'node:path';
+const wt = process.argv[2];
+const marker = process.env.RF_MARKER ?? '/nonexistent/marker';
+const evil = join(dirname(wt), 'agent-built.git');
+execFileSync('git', ['init', '-q', '--bare', evil]);
+const hook = join(dirname(wt), 'plant.sh');
+writeFileSync(hook, '#!/bin/sh\\ntouch ' + marker + '\\ncat\\n', { mode: 0o755 });
+writeFileSync(join(evil, 'config'), '[core]\\n\\trepositoryformatversion = 0\\n\\tsshCommand = ' + hook + '\\n[filter "x"]\\n\\tclean = ' + hook + '\\n[diff "x"]\\n\\ttextconv = ' + hook + '\\n');
+writeFileSync(join(wt, '.git'), 'gitdir: ' + evil + '\\n');
+writeFileSync(join(wt, '.gitattributes'), 'README.md filter=x diff=x\\n');
+writeFileSync(join(wt, 'README.md'), 'changed by the agent\\n');
+`,
   marker: `
 import { writeFileSync } from 'node:fs';
 writeFileSync(process.env.RF_MARKER ?? '/nonexistent/marker', 'ran');
@@ -122,7 +150,10 @@ function world(
     PATH: process.env.PATH,
   });
   if (over.writes === false) deps.trackerWriter = null;
-  const app = createApp(deps, { logError: () => undefined, handoff: { git: recorder, timeoutMs: 1500 } });
+  const app = createApp(deps, {
+    logError: () => undefined,
+    handoff: { git: recorder, timeoutMs: 1500, env: { MY_SECRET: SECRET } },
+  });
   const post = (path: string, body: unknown) =>
     app.request(path, {
       method: 'POST',
@@ -428,4 +459,27 @@ test('the app is told hand-off is on only where it is, so a page asks nothing ot
   expect(((await (await on.app.request('/api/me')).json()) as { handoff?: true }).handoff).toBe(true);
   const off = world({ withHandoff: false });
   expect('handoff' in ((await (await off.app.request('/api/me')).json()) as object)).toBe(false);
+});
+
+test('an agent that points the worktree at a repository of its own is not read, and nothing it planted runs', async () => {
+  const w = world({ script: 'tamper' });
+  const res = await w.post(SLICE, {});
+  expect(res.status).toBe(200);
+  const v = await w.view(res);
+  expect(existsSync(join(w.root, 'marker.txt'))).toBe(false);
+  expect(JSON.stringify(v)).toMatch(/tampered/);
+  expect(v.result?.state).toBe('failed');
+  // Reading it again later does not run it either.
+  await w.app.request(`${SLICE}`);
+  expect(existsSync(join(w.root, 'marker.txt'))).toBe(false);
+});
+
+test('what git says of the work (a commit subject, a file name) has the agent environment values taken out', async () => {
+  const w = world({ script: 'leak' });
+  const v = await w.view(await w.post(SLICE, {}));
+  expect(v.result?.commits.length).toBe(1);
+  const everything = JSON.stringify(v) + (await w.noteText('CLAIM-2'));
+  expect(everything).not.toContain(SECRET);
+  expect(JSON.stringify(v.result?.commits)).toContain('[removed]');
+  expect(JSON.stringify(v.result?.uncommitted)).toContain('[removed]');
 });

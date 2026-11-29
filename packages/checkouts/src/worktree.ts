@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 
@@ -19,6 +19,7 @@ export type WorktreeCode =
   | 'branch_exists'
   | 'path_exists'
   | 'dir_unsafe'
+  | 'tampered'
   | 'git_failed';
 
 /** Why a worktree could not be made, read, or removed, in words a page can show as they are. */
@@ -51,8 +52,8 @@ const MAX_UNCOMMITTED_SHOWN = 50;
 const plain = (text: string): string =>
   text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
 
-function gitEnv(): Record<string, string> {
-  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+function gitEnv(extra: Record<string, string> = {}): Record<string, string> {
+  const env: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...extra };
   for (const name of ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'LOGNAME', 'SystemRoot']) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
@@ -67,16 +68,31 @@ interface Ran {
 }
 
 /** One git command: fixed arguments, a made-up environment, a time limit. Never a shell. */
-function run(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<Ran> {
+function run(
+  cwd: string,
+  args: readonly string[],
+  options: GitOptions = {},
+  extraEnv: Record<string, string> = {},
+): Promise<Ran> {
   return new Promise((resolveRun, reject) => {
     // The person's own hooks are not run by Rangefinder's git commands.
-    const argv = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args];
+    const argv = [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'diff.external=',
+      '-c',
+      'core.pager=cat',
+      ...args,
+    ];
     execFile(
       options.git ?? 'git',
       argv,
       {
         cwd,
-        env: gitEnv(),
+        env: gitEnv(extraEnv),
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxBuffer: MAX_OUTPUT_BYTES,
         windowsHide: true,
@@ -282,26 +298,90 @@ export interface WorktreeState {
   uncommittedCount: number;
 }
 
-/** What the branch holds beyond the commit it was cut from, and what is not yet committed. Reads only. */
+const TAMPERED =
+  'The worktree was changed so that its .git file no longer points where Rangefinder made it, so it was not read: an agent may have tampered with it. Nothing in it was run. Look at it yourself before you trust anything in it.';
+
+/**
+ * The directory git keeps for this worktree in the checkout's own .git: somewhere an agent
+ * working in the worktree cannot write. Found from the checkout's list, never from the worktree.
+ */
+async function adminDirOf(repoDir: string, path: string, options: GitOptions): Promise<string | null> {
+  const common = await run(repoDir, ['rev-parse', '--git-common-dir'], options);
+  if (common.code !== 0) return null;
+  const commonDir = resolve(repoDir, common.stdout.trim());
+  const here = await realpath(path).catch(() => null);
+  if (here === null) return null;
+  const listed = await readdir(join(commonDir, 'worktrees')).catch(() => [] as string[]);
+  for (const id of listed) {
+    const admin = join(commonDir, 'worktrees', id);
+    const pointer = await readFile(join(admin, 'gitdir'), 'utf8').catch(() => null);
+    if (pointer === null) continue;
+    const dotGit = await realpath(pointer.trim()).catch(() => null);
+    if (dotGit === join(here, '.git')) return admin;
+  }
+  return null;
+}
+
+/** Whether the worktree's .git is a plain file holding exactly the one line that names its admin directory. */
+async function dotGitIsUntouched(path: string, admin: string): Promise<boolean> {
+  const file = join(path, '.git');
+  const info = await lstat(file).catch(() => null);
+  if (info === null || !info.isFile() || info.size > 4096) return false;
+  const text = await readFile(file, 'utf8').catch(() => '');
+  const match = /^gitdir: ([^\n\r]+)\n?$/.exec(text);
+  if (match?.[1] === undefined) return false;
+  const named = await realpath(match[1]).catch(() => null);
+  const expected = await realpath(admin).catch(() => null);
+  return named !== null && named === expected;
+}
+
+/**
+ * What the branch holds beyond the commit it was cut from, and what is not yet committed. Reads
+ * only. The worktree is a directory an agent could write, so git is not allowed to find its
+ * repository there: it is told the checkout's own directory for this worktree, and the worktree's
+ * .git must still be exactly what git wrote. Config of the person and of the system is not read
+ * and diff drivers, filters and hooks are off.
+ */
 export async function inspectWorktree(
-  input: { path: string; baseCommit: string } & GitOptions,
+  input: {
+    path: string;
+    baseCommit: string;
+    /** The checkout the worktree was made from. */
+    repoDir: string;
+    /** Takes values (an agent's environment) out of what git says. */
+    scrub?: ((text: string) => string) | undefined;
+  } & GitOptions,
 ): Promise<WorktreeState> {
   if (!/^[0-9a-f]{7,64}$/.test(input.baseCommit)) {
     throw new WorktreeError('git_failed', 'The commit the work was cut from is not known.');
   }
+  const admin = await adminDirOf(input.repoDir, input.path, input);
+  if (admin === null || !(await dotGitIsUntouched(input.path, admin))) {
+    throw new WorktreeError('tampered', TAMPERED);
+  }
+  const env = {
+    GIT_DIR: admin,
+    GIT_WORK_TREE: input.path,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_SYSTEM: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_ATTR_NOSYSTEM: '1',
+  };
+  const scrub = input.scrub ?? ((text: string) => text);
+  const read = (args: string[]) => run(input.path, args, input, env);
   const range = `${input.baseCommit}..HEAD`;
-  const count = await run(input.path, ['rev-list', '--count', range], input);
-  const log = await run(input.path, ['log', '--format=%h%x09%s', `-n${MAX_COMMITS_SHOWN}`, range], input);
-  const stat = await run(input.path, ['diff', '--stat=100', input.baseCommit, 'HEAD'], input);
-  const status = await run(input.path, ['status', '--porcelain=v1', '--untracked-files=all'], input);
+  const count = await read(['rev-list', '--count', range]);
+  const log = await read(['log', '--no-textconv', '--format=%h%x09%s', `-n${MAX_COMMITS_SHOWN}`, range]);
+  const stat = await read(['diff', '--no-textconv', '--no-ext-diff', '--stat=100', input.baseCommit, 'HEAD']);
+  const status = await read(['status', '--porcelain=v1', '--untracked-files=all']);
   if (count.code !== 0 || log.code !== 0) {
     throw new WorktreeError('git_failed', 'git could not read the branch in that worktree.');
   }
-  const statLines = plain(stat.stdout).split('\n').filter(Boolean);
-  const dirty = plain(status.stdout).split('\n').filter(Boolean);
+  const statLines = plain(scrub(stat.stdout)).split('\n').filter(Boolean);
+  const dirty = plain(scrub(status.stdout)).split('\n').filter(Boolean);
   return {
     commitCount: Number.parseInt(count.stdout.trim(), 10) || 0,
-    commits: log.stdout
+    commits: scrub(log.stdout)
       .split('\n')
       .filter(Boolean)
       .map((line) => {
