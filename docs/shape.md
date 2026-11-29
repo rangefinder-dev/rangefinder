@@ -103,6 +103,15 @@ They advise like the others, and like the others they are read by the gate into 
 
 **After an upgrade.** A slice that met the six conditions and already sits in Ready does not meet these two until its shape has a design and a solution design, or says why not. Until then the walk of the board lists it as not ready by its specification and as past the ready-conditions gate with no comment recorded, and a move into Ready asks for a comment. Nothing is blocked. See "Upgrading" in [moves.md](moves.md).
 
+## Two limits, one for each depth of shaping
+
+Shaping happens at two depths, and each has its own limit.
+
+- **First depth: features in Selected.** While a feature is in Selected it is sliced, with the rough design and direction. The limit on that is the Upstream board's own: one or two features in Selected (`board.selectedLimit`, suggested 2 until it is set). Over it, the board says slicing runs ahead of delivery. See [board.md](board.md).
+- **Second depth: a committed slice being prepared for the team**, with a designer and a technical lead named on its card. That is the limit below: slices shaped in detail and not started. It is kept as it was.
+
+**An open question, kept and not guessed at.** This limit (`board.shapedLimit`, "no more than two slices shaped and not started") was written before the board's Selected column existed. Whether the book's chapter 7 still says it in these words, or has folded it into the limit on Selected, was not checked: the book is not available where this was built. It is kept as it is, and the question is for the owner to answer against the chapter.
+
 ## No more than two shaped and not started
 
 The book: shaping far ahead is waste. No more than two slices shaped and not started.
