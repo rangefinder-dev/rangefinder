@@ -18,6 +18,9 @@ import { MAX_REPORT_TICKET_READS, REPORTING_KEPT_MS } from './reporting.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const quiet = { logError: () => undefined };
+/** The day the sample is dated from and the report is read on: a fixed Monday, never the real clock. */
+const FIXED_NOW = Date.parse('2026-11-23T09:00:00.000Z');
+const FIXED = { clock: { now: () => new Date(FIXED_NOW) } };
 
 function setup(
   options: {
@@ -34,9 +37,10 @@ function setup(
     ...(options.modules?.release ? { release: { flagLevel: 'gradual' } } : {}),
     ...options.config,
   });
-  let deps: Deps = compose(config, {});
+  // One clock for the sample, the app and the report cache: `later` moves all three together.
+  let now = FIXED_NOW;
+  let deps: Deps = compose(config, {}, { clock: { now: () => new Date(now) } });
   if (options.tracker) deps = { ...deps, tracker: options.tracker(deps.tracker) };
-  let now = Date.now();
   const app = createApp(deps, {
     ...quiet,
     reporting: { now: () => now, ...(options.keptMs === undefined ? {} : { keptMs: options.keptMs }) },
@@ -173,7 +177,7 @@ test('the report of the sample has the five parts, each line traced to a slice, 
 
 test('the period can be chosen by its first day, and a day that is none is refused', async () => {
   const { report, app } = setup();
-  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const since = new Date(FIXED_NOW - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const made = await report(`?since=${since}`);
   expect(made.period.since).toBe(`${since}T00:00:00.000Z`);
   const delivered = made.delivered.groups.flatMap((group) => group.lines.map((one) => one.ref?.key));
@@ -196,7 +200,7 @@ test('with the release module on, a release with a flag not on for users is "dep
 });
 
 test('a release that is due with no decision recorded is a decision needed, until one is recorded', async () => {
-  const { report, app } = setup({ modules: { release: true }, keptMs: 0 });
+  const { report, app, later } = setup({ modules: { release: true }, keptMs: 0 });
   const before = await report();
   const undecided = before.decisionsNeeded.lines.find((one) => one.rule === 'release-undecided');
   expect(undecided?.ref).toMatchObject({ kind: 'release', key: 'rel-2026-11', title: '2026.11' });
@@ -216,6 +220,8 @@ test('a release that is due with no decision recorded is a decision needed, unti
   });
   expect(decided.status).toBe(200);
   // The decision was made today: it is in a period that takes in today, not in last week's.
+  // The fixed clock does not move on its own, so the report is read a minute after the decision.
+  later(60_000);
   const after = await report(`?since=${daysAgo(0)}`);
   expect(after.decisionsNeeded.lines.some((one) => one.rule === 'release-undecided')).toBe(false);
   const recorded = after.changed.lines.find((one) => one.rule === 'release-decision');
@@ -245,7 +251,7 @@ test('a failed reading of the history gives a report that says what is missing, 
   const counts: Record<string, number> = {};
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } });
-  const deps = compose(config, {});
+  const deps = compose(config, {}, FIXED);
   const app = createApp(
     { ...deps, tracker: counting(counts, true)(deps.tracker) },
     { logError: (error) => logged.push(error) },
@@ -376,7 +382,7 @@ test('nothing in the reporting code asks a model or writes to the tracker', () =
 // --- after review: no confident sentence unless the data behind it was read ---
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const daysAgo = (days: number): string => new Date(Date.now() - days * DAY_MS).toISOString().slice(0, 10);
+const daysAgo = (days: number): string => new Date(FIXED_NOW - days * DAY_MS).toISOString().slice(0, 10);
 /** A tracker with some of its answers replaced. */
 function replacing(replace: (target: Tracker) => Partial<Record<keyof Tracker, unknown>>) {
   return (inner: Tracker): Tracker => {
@@ -425,7 +431,7 @@ test('C2: a period that begins before the history read is held to it, and the re
   const made = await report(`?since=${daysAgo(20 * 7)}`);
   const window = new Date(made.period.since).getTime();
   // The window is six whole weeks before the week under way: nothing earlier was read.
-  expect((Date.now() - window) / DAY_MS).toBeLessThan(7 * 7 + 1);
+  expect((FIXED_NOW - window) / DAY_MS).toBeLessThan(7 * 7 + 1);
   expect(made.period.note).toMatch(
     /^The period asked for began on \d{4}-\d{2}-\d{2}\. The history is read from \d{4}-\d{2}-\d{2} \(reporting\.weeks is 6\), so this report covers the time from then\.$/,
   );
@@ -505,8 +511,8 @@ test('the default period is the last whole week, Monday to Sunday in UTC', async
   const until = new Date(made.period.until);
   expect(since.getUTCDay()).toBe(1);
   expect(until.getTime() - since.getTime()).toBe(7 * DAY_MS);
-  expect(until.getTime()).toBeLessThanOrEqual(Date.now());
-  expect(Date.now() - until.getTime()).toBeLessThan(7 * DAY_MS);
+  expect(until.getTime()).toBeLessThanOrEqual(FIXED_NOW);
+  expect(FIXED_NOW - until.getTime()).toBeLessThan(7 * DAY_MS);
 });
 
 test('I6: text of any length from a ticket never breaks the report', async () => {
@@ -540,6 +546,7 @@ test('I6: a report that does not fit its own shape is an error that says so, nev
       modules: { ...loadConfig(DEMO).modules, reporting: true },
     }),
     {},
+    FIXED,
   );
   const app = createApp(deps, {
     logError: (error) => logged.push(error),
@@ -560,7 +567,7 @@ test('I7: a history that is not one is the history not being read: never a crash
       key: 'X-1',
       kind: 'slice',
       owningTeam: null,
-      transitions: [{ stage: 'nowhere', at: new Date().toISOString() }],
+      transitions: [{ stage: 'nowhere', at: new Date(FIXED_NOW).toISOString() }],
     },
     { key: 'X-1', kind: 'person', owningTeam: null, transitions: [] },
     'nonsense',
@@ -570,6 +577,7 @@ test('I7: a history that is not one is the history not being read: never a crash
     const deps = compose(
       RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
       {},
+      FIXED,
     );
     const tracker = replacing((target) => ({
       stageHistory: async (query: never, options: never) => {
@@ -616,6 +624,7 @@ test('I8: one person may build only so many reports in five minutes, and is told
   const deps = compose(
     RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
     {},
+    FIXED,
   );
   const app = createApp(deps, { ...quiet, reporting: { budget: 3 } });
   for (let days = 1; days <= 3; days += 1) {
@@ -634,6 +643,7 @@ test('I8: what is held is let go oldest first, never all at once', async () => {
   const deps = compose(
     RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, reporting: true } }),
     {},
+    FIXED,
   );
   const app = createApp(
     { ...deps, tracker: counting(counts)(deps.tracker) },

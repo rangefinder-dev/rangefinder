@@ -755,10 +755,14 @@ export class Reporting {
       try {
         const counted = await gateComments(deps, team, { movesOn: true });
         const from = new Date(period.since.getTime() - 7 * DAY_MS).toISOString().slice(0, 10);
-        const to = period.until.toISOString().slice(0, 10);
+        // A week is touched if it began before the period ended: by the instant, not the day, so that
+        // on the Monday a period ends (partway through) the week that began that morning is counted.
+        const until = period.until.getTime();
         report.gateComments = {
           gates: counted.gates,
-          weeks: counted.weeks.filter((week) => week.week > from && week.week < to),
+          weeks: counted.weeks.filter(
+            (week) => week.week > from && Date.parse(`${week.week}T00:00:00.000Z`) < until,
+          ),
           notes: counted.notes,
         };
       } catch (error) {

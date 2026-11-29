@@ -14,6 +14,8 @@ import { evidenceReportCommand } from './release-commands.js';
  * CLAIM-30 is such a slice, from CLAIM-30, CLAIM-31 and CLAIM-32; its one example is CLAIM-30-E1.
  */
 
+/** The day the sample is dated from and the evidence is read on: fixed, never the real clock. */
+const NOW = new Date('2026-11-23T09:00:00.000Z');
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'rf-grouped-cli-'));
 const junit = join(dir, 'junit.xml');
@@ -40,6 +42,7 @@ function deps(): Deps {
       tracker: { kind: 'memory', groupedSlice: true },
     }),
     {},
+    { clock: { now: () => NOW } },
   );
 }
 const report = (d: Deps, slice: string) =>
@@ -52,7 +55,7 @@ const report = (d: Deps, slice: string) =>
     settleMs: 0,
   });
 const held = async (d: Deps, key: string) =>
-  (await readEvidence(d.tracker, key, ['test', 'pre-production', 'production'], new Date())).evidence;
+  (await readEvidence(d.tracker, key, ['test', 'pre-production', 'production'], NOW)).evidence;
 
 test('given the key of any story of the slice, it records for the slice and says which slice that is', async () => {
   const d = deps();

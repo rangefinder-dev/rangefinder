@@ -30,7 +30,7 @@ function over(released: number, moves = false) {
       tasks: [],
       // A page of Jira's own size: the paging of the list is not what is being counted here.
     } as never,
-    { pageSize: 100 },
+    { pageSize: 100, now: () => NOW.getTime() },
   );
   const tracker = new JiraTracker(
     JiraTrackerConfigSchema.parse({
@@ -44,7 +44,7 @@ function over(released: number, moves = false) {
       owningTeamField: TEAM_FIELD,
     }),
     { email: 'bot@example.com', token: 'tok' },
-    { fetch: jira.fetch },
+    { fetch: jira.fetch, now: () => NOW.getTime() },
   );
   const base = loadConfig(DEMO);
   const composed = compose(
@@ -55,6 +55,7 @@ function over(released: number, moves = false) {
       ...(moves ? { tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } } } : {}),
     }),
     {},
+    { clock: { now: () => NOW } },
   );
   const deps: Deps = { ...composed, tracker, trackerWriter: null, clock: { now: () => NOW } };
   const app = createApp(deps, { logError: () => undefined });
