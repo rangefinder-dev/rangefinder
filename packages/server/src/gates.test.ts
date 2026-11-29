@@ -307,6 +307,33 @@ describe('one in, one out on Committed', () => {
     expect(await brokenGates(deps, { ...move, sitting: true }, only([other]))).toEqual([]);
   });
 
+  test('when the slices on the board cannot be read, the gate asks for the comment and says it could not be checked, and never lets the move pass unasked', async () => {
+    const { live } = make({ board: open });
+    const deps = live.deps();
+    const slice = await deps.tracker.getSlice('RENEW-4');
+    if (!slice) throw new Error('no RENEW-4');
+    const unreadable: GateReading = {
+      board: async () => {
+        throw new PortUnavailableError('tracker', new Error('Jira answered 503'));
+      },
+      slices: async () => {
+        throw new PortUnavailableError('tracker', new Error('Jira answered 503'));
+      },
+    };
+    const asked = await brokenGates(
+      deps,
+      { slice, stage: 'committed', team: null, sitting: false },
+      unreadable,
+    );
+    expect(asked).toEqual([
+      {
+        id: 'committed-one-in-one-out',
+        name: 'One in, one out on Committed',
+        reason: 'One in, one out on Committed could not be checked just now: the tracker could not be read.',
+      },
+    ]);
+  });
+
   test('a slice already in Committed (at Ready) moved to Committed, and a slice found sitting there, ask nothing of this gate', async () => {
     const { move } = make({ board: open });
     const asked = await move('CLAIM-2', { toStage: 'committed' });
