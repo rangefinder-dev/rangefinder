@@ -36,7 +36,7 @@ Nothing a person wrote in a specification is ever cut to make it fit: it is refu
 
 On a slice's evidence page each example says what its evidence rests on: **test evidence** (an automated test result recorded against the example in that environment) or **a person's check only** (someone stated it was checked, with no test result). An example with neither is said to have none. This is read from what is recorded; nothing new is written for it.
 
-The tester can also record **exploratory time**: how many minutes were spent exploring beyond the examples, and one plain line of what was found or looked at (up to 6000 minutes and 300 characters). It is kept as a note on the slice's ticket of its own kind, `proof-exploratory`, replaced in place, like the other proof notes, and read with the proof page at no extra request. It needs `tracker.writes.enabled`, a gate-log line is made, and it is never counted per person.
+The tester can also record **exploratory time**: how many minutes were spent exploring beyond the examples, and one plain line of what was found or looked at (up to 6000 minutes and 300 characters). It is kept as a note on the slice's ticket of its own kind, `proof-exploratory`, replaced in place, like the other proof notes (the readable lines of the note keep the words of up to five earlier records, newest first, while the data holds only the latest), and read with the proof page at no extra request. It needs `tracker.writes.enabled`, a gate-log line is made, and it is never counted per person.
 
 ## Write down why
 

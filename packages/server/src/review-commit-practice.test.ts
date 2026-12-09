@@ -77,3 +77,69 @@ test('reading the page costs one read of the commits, however many times the pag
   await page();
   expect(reads()).toBe(2);
 });
+
+test('the cost of the review page is pinned: one read of the checks and one of the commits for each page, a run, or a decision', async () => {
+  const base = loadConfig(DEMO);
+  const deps: Deps = compose({ ...base, modules: { ...base.modules, review: true } });
+  const sourceControl = new InMemorySourceControl(sampleSourceControl());
+  const counts = { checks: 0, commits: 0 };
+  const listChecks = sourceControl.listChecks?.bind(sourceControl);
+  const compare = sourceControl.compareRefs.bind(sourceControl);
+  sourceControl.listChecks = async (...args) => {
+    counts.checks += 1;
+    return listChecks ? listChecks(...args) : null;
+  };
+  sourceControl.compareRefs = async (...args) => {
+    counts.commits += 1;
+    return compare(...args);
+  };
+  deps.sourceControl = sourceControl;
+  deps.agent = {
+    run: async ({ prompt }) => ({
+      text: JSON.stringify({
+        marker: prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none',
+        findings: [
+          {
+            risk: 'low',
+            layer: 2,
+            lens: 'correctness',
+            file: 'src/claims/submit.ts',
+            line: 3,
+            title: 'One thing',
+            body: 'One thing. src/claims/submit.ts:3',
+            action: 'Look.',
+          },
+        ],
+      }),
+    }),
+  };
+  deps.config.review.disprove.enabled = false;
+  const app = createApp(deps, quiet);
+  const send = async (path: string, body?: unknown) =>
+    ReviewPageResponseSchema.parse(
+      await (
+        await app.request(path, {
+          method: body === undefined ? 'GET' : 'POST',
+          ...(body === undefined
+            ? {}
+            : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+        })
+      ).json(),
+    );
+  const used = async (act: () => Promise<unknown>) => {
+    counts.checks = 0;
+    counts.commits = 0;
+    await act();
+    return { ...counts };
+  };
+  expect(await used(() => send(PATH))).toEqual({ checks: 1, commits: 1 });
+  let fingerprint = '';
+  const run = await used(async () => {
+    fingerprint = (await send(`${PATH}/run`, { model: true })).review?.findings[0]?.fingerprint ?? '';
+  });
+  expect(run).toEqual({ checks: 1, commits: 1 });
+  expect(fingerprint).not.toBe('');
+  expect(
+    await used(() => send(`${PATH}/decisions`, { fingerprint, decision: 'comment', note: 'seen' })),
+  ).toEqual({ checks: 1, commits: 1 });
+});

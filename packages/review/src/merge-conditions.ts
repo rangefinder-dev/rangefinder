@@ -222,12 +222,20 @@ function findingsAnswered(input: MergeConditionsInput): Pick<MergeCondition, 'an
       evidence: `${open} of ${count(record.findings.length, 'finding has', 'findings have')} no answer yet, counted at every risk level.${rules}`,
     };
   }
+  // Marked must fix is an answer, not a fix: it is said how many still wait on one.
+  const toFix = record.findings.filter(
+    (f) => record.decisions[f.fingerprint]?.decision === 'must-fix',
+  ).length;
+  const fixes =
+    toFix === 0
+      ? ''
+      : ` ${toFix} ${toFix === 1 ? 'is' : 'are'} marked must fix: that is an answer, not a sign ${toFix === 1 ? 'it is' : 'they are'} fixed.`;
   return {
     answer: 'yes',
     evidence:
       record.findings.length === 0
         ? `The review found nothing to answer.${rules}`
-        : `All ${count(record.findings.length, 'finding', 'findings')} have an answer.${rules}`,
+        : `All ${count(record.findings.length, 'finding', 'findings')} have an answer.${fixes}${rules}`,
   };
 }
 

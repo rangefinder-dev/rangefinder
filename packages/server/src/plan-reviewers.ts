@@ -310,7 +310,9 @@ function withSections(named: NamedReviewer[], after: readonly string[]): NamedRe
       ...(because !== undefined && one.because === undefined
         ? { because: because.slice(0, MAX_NO_REVIEWER_WHY) }
         : {}),
-      ...(second !== undefined && one.second === undefined ? { second: second.slice(0, MAX_REVIEWER_NAME) } : {}),
+      ...(second !== undefined && one.second === undefined
+        ? { second: second.slice(0, MAX_REVIEWER_NAME) }
+        : {}),
     };
   });
 }

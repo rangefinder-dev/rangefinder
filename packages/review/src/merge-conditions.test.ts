@@ -143,6 +143,20 @@ test('every finding answered counts undecided findings at every risk level', () 
     }),
   );
   expect(by(all, 'findings-answered')).toMatchObject({ answer: 'yes' });
+  // Marked must fix is an answer, and not a sign that it was fixed: the panel says how many still wait on a fix.
+  expect(by(all, 'findings-answered').evidence).toMatch(
+    /3 are marked must fix: that is an answer, not a sign they are fixed/,
+  );
+  const kept = { ...decided, decision: 'comment' as const, note: 'Seen.' };
+  const noFix = mergeConditions(
+    input({
+      record: record({
+        findings,
+        decisions: Object.fromEntries(findings.map((f) => [f.fingerprint, kept])),
+      }),
+    }),
+  );
+  expect(by(noFix, 'findings-answered').evidence).not.toMatch(/must fix/);
 });
 
 test('with no review, or a review of an earlier version, findings and scope are not known, and nothing is guessed', () => {
