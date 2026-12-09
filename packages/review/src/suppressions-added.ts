@@ -80,7 +80,7 @@ const MARKS: readonly Mark[] = [
   { kind: 'python', re: /#[ \t]*nosec\b/, directive: () => 'nosec', rule: () => null },
   {
     kind: 'java',
-    re: /@SuppressWarnings\([ \t]*\{?[ \t]*"([^"]{1,80})"/,
+    re: /@SuppressWarnings\([ \t]*(?:\{[ \t]*)?"([^"]{1,80})"/,
     directive: () => '@SuppressWarnings',
     rule: (m) => m[1] ?? null,
   },

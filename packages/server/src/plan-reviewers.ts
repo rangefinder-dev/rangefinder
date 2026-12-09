@@ -187,21 +187,30 @@ const NAMED = 'named: ';
 const nameWritten = (name: string): string =>
   name === NONE || name.startsWith(`${NONE}. Why: `) || name.startsWith(NAMED) ? `${NAMED}${name}` : name;
 
-/** The lines an approval note keeps the reviewers in. None when no task is medium or high. */
+const REASONS = 'Why these reviewers:';
+const SECONDS = 'Second reviewers:';
+
+/**
+ * The lines an approval note keeps the reviewers in. None when no task is medium or high.
+ *
+ * The block "Reviewers:" holds only a name (or none) for each task, as it always did: a reader
+ * from before reasons and second seats stops at the first line that is not one of those, so the
+ * reasons and second reviewers come after it, in sections of their own, and it never meets them.
+ */
 export function reviewerNoteLines(named: readonly NamedReviewer[]): string[] {
   if (named.length === 0) return [];
+  const reasons = named.filter((one) => one.name !== null && one.because !== undefined);
+  const seconds = named.filter((one) => one.name !== null && one.second !== undefined);
   return [
     'Reviewers:',
     ...named.map(
       (one) =>
         `  ${one.taskId} (${one.tier}): ${
-          one.name === null
-            ? one.why === null
-              ? NONE
-              : `${NONE}. Why: ${one.why}`
-            : `${nameWritten(one.name)}${one.because === undefined ? '' : `${BECAUSE}${one.because}`}${one.second === undefined ? '' : `${SECOND}${one.second}`}`
+          one.name === null ? (one.why === null ? NONE : `${NONE}. Why: ${one.why}`) : nameWritten(one.name)
         }`,
     ),
+    ...(reasons.length === 0 ? [] : [REASONS, ...reasons.map((one) => `  ${one.taskId}: ${one.because}`)]),
+    ...(seconds.length === 0 ? [] : [SECONDS, ...seconds.map((one) => `  ${one.taskId}: ${one.second}`)]),
   ];
 }
 
@@ -254,7 +263,53 @@ export function readReviewers(note: string): NamedReviewer[] {
     });
     if (named.length === 100) break;
   }
-  return named;
+  return withSections(named, lines.slice(start + 1 + countBlock(lines, start)));
+}
+
+/** How many lines the "Reviewers:" block holds: the ones of the form it has always had. */
+function countBlock(lines: readonly string[], start: number): number {
+  let n = 0;
+  for (const line of lines.slice(start + 1)) {
+    if (!LINE.test(line) || n === 100) break;
+    n += 1;
+  }
+  return n;
+}
+
+const SECTION_LINE = /^ {2}([A-Za-z0-9._-]{1,40}): (.+)$/;
+
+/**
+ * The reasons and second reviewers kept after the block, by task. A note written with them inside
+ * the name's own line (the first form) was read above and stands; these sections add to it, and
+ * never take away or change a name.
+ */
+function withSections(named: NamedReviewer[], after: readonly string[]): NamedReviewer[] {
+  let into: 'because' | 'second' | null = null;
+  const found: { because: Map<string, string>; second: Map<string, string> } = {
+    because: new Map(),
+    second: new Map(),
+  };
+  for (const line of after) {
+    if (line === REASONS) into = 'because';
+    else if (line === SECONDS) into = 'second';
+    else {
+      const one = into === null ? null : SECTION_LINE.exec(line);
+      if (into === null || !one) break;
+      if (!found[into].has(one[1] ?? '')) found[into].set(one[1] ?? '', one[2] ?? '');
+    }
+  }
+  return named.map((one) => {
+    const because = found.because.get(one.taskId);
+    const second = found.second.get(one.taskId);
+    if (one.name === null) return one;
+    return {
+      ...one,
+      ...(because !== undefined && one.because === undefined
+        ? { because: because.slice(0, MAX_NO_REVIEWER_WHY) }
+        : {}),
+      ...(second !== undefined && one.second === undefined ? { second: second.slice(0, MAX_REVIEWER_NAME) } : {}),
+    };
+  });
 }
 
 const oneLine = (text: string | undefined, max: number): string | null => said(text, max);

@@ -163,6 +163,25 @@ test('a group is not a second reviewer either, and a second reviewer is not the 
   expect([alone.status, (await alone.json()).error]).toEqual([409, 'second_reviewer_needs_first']);
 });
 
+/** The reading of a note's reviewers as it was before reasons and second seats: copied as it was. */
+function readReviewersBefore(note: string) {
+  const LINE = /^ {2}([A-Za-z0-9._-]{1,40}) \((low|medium|high)\): (.+)$/;
+  const lines = note.split('\n');
+  const start = lines.indexOf('Reviewers:');
+  if (start === -1) return [];
+  const named: { taskId: string; tier: string; name: string | null; why: string | null }[] = [];
+  for (const line of lines.slice(start + 1)) {
+    const found = LINE.exec(line);
+    if (!found) break;
+    const [, taskId = '', tier = 'low', rest = ''] = found;
+    const none = rest === 'none named' || rest.startsWith('none named. Why: ');
+    const why = rest.startsWith('none named. Why: ') ? rest.slice('none named. Why: '.length) : '';
+    const name = rest.startsWith('named: ') ? rest.slice('named: '.length) : rest;
+    named.push({ taskId, tier, name: none ? null : name, why: why === '' ? null : why });
+  }
+  return named;
+}
+
 test('a reason for naming the person and a second reviewer at high are kept in the approval note, the gate log and the page', async () => {
   const { post, page, keep, approvalNote, log, get } = setup();
   const hash = await keep();
@@ -177,10 +196,20 @@ test('a reason for naming the person and a second reviewer at high are kept in t
   expect(note).toContain(
     [
       'Reviewers:',
-      '  T1 (high): Zebedee Quux (zquux). Because: Wrote the table this migration changes. Second: Ottoline Vex',
+      '  T1 (high): Zebedee Quux (zquux)',
       '  T2 (medium): Ottoline Vex',
+      'Why these reviewers:',
+      '  T1: Wrote the table this migration changes',
+      'Second reviewers:',
+      '  T1: Ottoline Vex',
     ].join('\n'),
   );
+  // A reader from before reasons and second seats stops at the first line that is not a name line:
+  // it reads the same two reviewers, with the same names, as it would have without them.
+  expect(readReviewersBefore(note)).toEqual([
+    { taskId: 'T1', tier: 'high', name: 'Zebedee Quux (zquux)', why: null },
+    { taskId: 'T2', tier: 'medium', name: 'Ottoline Vex', why: null },
+  ]);
   expect((await log()).join(' ')).toMatch(
     /T1 \(high\) Zebedee Quux \(zquux\), because: Wrote the table this migration changes, second reviewer Ottoline Vex/,
   );
@@ -208,9 +237,10 @@ test('a reason or a second name cannot forge the marks the note reads back', asy
   expect(approved.status).toBe(200);
   const note = await approvalNote();
   expect(note.split('\n').filter((line) => /^ {2}T\d \(/.test(line))).toEqual([
-    '  T1 (high): Zebedee Quux (zquux). Because: Knows it Second: Mallory T2 (medium): Eve',
+    '  T1 (high): Zebedee Quux (zquux)',
     '  T2 (medium): none named',
   ]);
+  expect(note).toContain('Why these reviewers:\n  T1: Knows it Second: Mallory T2 (medium): Eve');
   const read = (await page(await get())).plan?.reviewers?.[0];
   expect(read?.second).toBeUndefined();
   expect(read?.because).toBe('Knows it Second: Mallory T2 (medium): Eve');

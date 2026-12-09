@@ -126,3 +126,30 @@ test('a change with no suppression raises nothing', async () => {
   const result = await reviewDiff({ diff, pullRequest, slice: SLICE, agent: null });
   expect(result.findings.some((f) => f.title.startsWith('A rule was switched off'))).toBe(false);
 });
+
+test('a long line of spaces after any mark is read in linear time, never a quadratic search', () => {
+  const marks = [
+    '// eslint-disable',
+    '// biome-ignore',
+    '// @ts-ignore',
+    '# noqa:',
+    '# type:',
+    '# pylint: disable=',
+    '# nosec',
+    '@SuppressWarnings(',
+    '@SuppressWarnings({',
+    '// NOSONAR',
+    '// nolint:',
+    '#pragma warning disable',
+    '[SuppressMessage(',
+    '#[allow(',
+    '# rubocop:disable',
+    '#',
+    '#   #',
+  ];
+  const lines = marks.flatMap((mark) => Array.from({ length: 60 }, () => `+${mark}${' '.repeat(2000)}`));
+  const many = Array.from({ length: 1000 }, () => `+@SuppressWarnings(${' '.repeat(2000)}`);
+  const started = Date.now();
+  suppressionsIn(parseDiff(diffOf('src/A.java', [...lines, ...many], '@@ -1,1 +1,2000 @@')).files);
+  expect(Date.now() - started).toBeLessThan(1500);
+});
