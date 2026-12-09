@@ -15,14 +15,18 @@ import {
   flagState,
   flowMeasures,
   forecast,
+  fortnightView,
   historyWindow,
   isReleased,
   MAX_HISTORY_ITEMS,
+  passedOverView,
   type ReleaseDecision,
   type ReleaseVersion,
   type Report,
   type ReportResponse,
   ReportSchema,
+  type RitualsResponse,
+  RitualsResponseSchema,
   type Rung,
   reportPeriod,
   type Slice,
@@ -202,6 +206,8 @@ interface Holds {
   features: Held<string | null>;
   versions: Held<ReleaseVersion[]>;
   tickets: Held<{ slices: string[]; cut: boolean } | null>;
+  /** The history and slices of every team, for what a team's page cannot see of its own. */
+  everyone: Held<{ history: StageHistory[] | null; slices: Slice[] | null; missing: string[] }>;
 }
 
 export class Reporting {
@@ -245,6 +251,7 @@ export class Reporting {
         features: held(),
         versions: held(),
         tickets: held(),
+        everyone: held(),
       };
       this.#held.set(tracker, holds);
     }
@@ -273,6 +280,100 @@ export class Reporting {
       missing: bounded(base.missing),
     };
     return this.#checked(FlowResponseSchema, response, 'the measures');
+  }
+
+  /**
+   * The rituals' two views for a team, or for every team: the fortnight and the slices passed over.
+   * Made from the history the measures already read, so the fortnight costs the tracker nothing
+   * more. Passed-over slices are slices no team owns yet, which a team's own history does not
+   * hold: a team's page reads the history and the slices of every team once, held with the rest.
+   */
+  async rituals(deps: ReportingDeps, team: string | null): Promise<RitualsResponse> {
+    const base = await this.#base(deps, team);
+    const missing = [...base.missing];
+    const response = (parts: Pick<RitualsResponse, 'fortnight' | 'passedOver'>): RitualsResponse =>
+      this.#checked(
+        RitualsResponseSchema,
+        {
+          team: team === null ? null : team.slice(0, 200),
+          generatedAt: base.now.toISOString(),
+          ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
+          ...parts,
+          missing: bounded(missing),
+        },
+        'the rituals',
+      );
+    if (base.unknown !== null || base.history === null)
+      return response({ fortnight: null, passedOver: null });
+    const { config } = deps;
+    const window = historyWindow(
+      base.now,
+      config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS,
+      base.historyFrom,
+    );
+    const titles = new Map<string, { title: string; url: string | null }>();
+    for (const slice of base.slices ?? []) titles.set(slice.key, { title: slice.title, url: slice.url });
+    for (const defect of base.defects) titles.set(defect.key, { title: defect.title, url: defect.url });
+    const fortnight = fortnightView({
+      history: base.history,
+      now: base.now,
+      titles,
+      defectsRead: base.defectsRead,
+      reading: { weeks: base.flow?.weeks.length ?? window.wholeWeeks, tickets: base.history.length },
+      notBefore: window.from ?? undefined,
+    });
+
+    // --- passed over: needs the slices no team owns yet, which only the history of every team holds ---
+    let passedOver: RitualsResponse['passedOver'] = null;
+    const everyone =
+      team === null
+        ? { history: base.history, slices: base.slices, missing: [] as string[] }
+        : await this.#holds(deps.tracker).everyone.get('*', () => this.#everyone(deps, base));
+    missing.push(...everyone.missing);
+    if (everyone.history !== null && everyone.slices !== null) {
+      passedOver = passedOverView({
+        history: everyone.history,
+        slices: everyone.slices,
+        team,
+        now: base.now,
+        since: base.since,
+      });
+    }
+    return response({ fortnight, passedOver });
+  }
+
+  /** The history and the slices of every team, read once: for a team's page, which holds only its own. */
+  async #everyone(
+    deps: ReportingDeps,
+    base: Base,
+  ): Promise<{ history: StageHistory[] | null; slices: Slice[] | null; missing: string[] }> {
+    const { tracker } = deps;
+    const missing: string[] = [];
+    let history: StageHistory[] | null = null;
+    if (tracker.stageHistory) {
+      history = await this.#reading(
+        missing,
+        'The history of every team could not be read, so the slices that were passed over are not known.',
+        async () => {
+          const list = await tracker.stageHistory?.({}, { since: base.since });
+          const items = HistoryItemsSchema.safeParse(list?.items);
+          if (!items.success) {
+            throw new PortUnavailableError(
+              'tracker',
+              new Error('The tracker gave a history that is not one'),
+            );
+          }
+          return items.data;
+        },
+      );
+    }
+    const windowDays = Math.max(1, Math.ceil((base.now.getTime() - base.since.getTime()) / DAY_MS) + 1);
+    const listed = await this.#reading(
+      missing,
+      'The slices of every team could not be listed, so the slices that were passed over are not known.',
+      () => tracker.listSlices({ released: { withinDays: windowDays } }),
+    );
+    return { history, slices: listed?.slices ?? null, missing };
   }
 
   /**

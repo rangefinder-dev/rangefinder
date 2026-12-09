@@ -27,6 +27,7 @@ import type { ApiError } from './api';
 import { api } from './api';
 import { LoadError, Loading, type LoadState, TableRegion, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
+import { RitualsSection } from './ReportingRituals';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
@@ -813,7 +814,17 @@ function OwnPart({
 const asHeld = (lines: readonly ReportLine[]): Held[] =>
   lines.map((item, index) => ({ id: index + 1, item }));
 
-function ReportBody({ report }: { report: Report }) {
+function ReportBody({
+  report,
+  added,
+  onTaken,
+}: {
+  report: Report;
+  /** Lines added from the fortnight, to join part 4. */
+  added: readonly string[];
+  /** Said once they have joined it, so that they are not added twice. */
+  onTaken(): void;
+}) {
   // Parts 4 and 5 as the person has left them. Held here and nowhere else: a new reading of the
   // report starts them afresh.
   const [needed, setNeeded] = useState<Held[]>(() => asHeld(report.decisionsNeeded.lines));
@@ -822,6 +833,15 @@ function ReportBody({ report }: { report: Report }) {
     setNeeded(asHeld(report.decisionsNeeded.lines));
     setChanged(asHeld(report.changed.lines));
   }, [report]);
+  // Lines added from the fortnight join part 4, once, after the lines the report made.
+  useEffect(() => {
+    if (added.length === 0) return;
+    setNeeded((held) => {
+      const first = Math.max(0, ...held.map((one) => one.id)) + 1;
+      return [...held, ...added.map((text, index) => ({ id: first + index, item: { text } }))];
+    });
+    onTaken();
+  }, [added, onTaken]);
   const [said, setSaid] = useState('');
   const own = useMemo(
     () => ({ decisionsNeeded: needed.map((one) => one.item), changed: changed.map((one) => one.item) }),
@@ -1029,12 +1049,16 @@ function ReportSection({
   typed,
   onTyped,
   onSince,
+  added,
+  onTaken,
 }: {
   state: LoadState<{ report: Report }>;
   retry(): void;
   typed: string;
   onTyped(day: string): void;
   onSince(day: string): void;
+  added: readonly string[];
+  onTaken(): void;
 }) {
   const dayId = useId();
   return (
@@ -1067,7 +1091,7 @@ function ReportSection({
         ) : (
           <LoadError error={state.error} onRetry={retry} />
         ))}
-      {state.status === 'loaded' && <ReportBody report={state.data.report} />}
+      {state.status === 'loaded' && <ReportBody report={state.data.report} added={added} onTaken={onTaken} />}
     </>
   );
 }
@@ -1152,6 +1176,10 @@ function Reporting() {
   const [typed, setTyped] = useState('');
   const load = useCallback(() => api.getReport(query, since), [query, since]);
   const { state, retry } = useLoad(load);
+  // Lines added from the fortnight, waiting to join part 4 of the report.
+  const [added, setAdded] = useState<string[]>([]);
+  const addLine = useCallback((text: string) => setAdded((held) => [...held, text]), []);
+  const taken = useCallback(() => setAdded([]), []);
   return (
     <section>
       <h1>Reporting</h1>
@@ -1164,9 +1192,18 @@ function Reporting() {
       {state.status === 'loaded' && <DecisionsFirst report={state.data.report} />}
       <h2>Flow</h2>
       <FlowSection />
+      <RitualsSection onAdd={addLine} />
       <GateCommentsSection />
       <h2>Report</h2>
-      <ReportSection state={state} retry={retry} typed={typed} onTyped={setTyped} onSince={setSince} />
+      <ReportSection
+        state={state}
+        retry={retry}
+        typed={typed}
+        onTyped={setTyped}
+        onSince={setSince}
+        added={added}
+        onTaken={taken}
+      />
     </section>
   );
 }
