@@ -1280,6 +1280,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.use('/api/connection', personWrite);
   app.use('/api/connection/*', personWrite);
   app.use('/api/issues/*', personWrite);
+  app.use('/api/slices/:key/claim', personWrite);
   // A person's own connection. Every signed-in person has these four, and each acts only on the
   // row of whoever is asking: nothing in the address or the body names a person.
   app.get('/api/connection', (c) =>
@@ -1307,7 +1308,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // The three moves, each for the one issue the address names. Part of the boards: with that
   // module off, or with tracker.moves absent, they are not there at all. Each is a POST of JSON
   // sent as JSON, which a page on another site cannot make a browser send.
-  app.all('/api/slices/*', async (c, next) => {
+  app.all('/api/slices/:key/claim', async (c, next) => {
     if (!config.modules.boardSummary || !moves.enabled)
       return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     await next();

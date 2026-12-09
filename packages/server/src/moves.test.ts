@@ -293,6 +293,7 @@ describe('with tracker.moves absent', () => {
     expect(Object.keys(me.body).sort()).toEqual(['modules', 'user']);
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: ADA_TOKEN }],
@@ -674,6 +675,7 @@ describe('a move', () => {
     h.reset();
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: ADA_TOKEN }],
@@ -1529,6 +1531,7 @@ describe('after the security review', () => {
     h.reset();
     const routes: Array<[string, string, unknown]> = [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: BOB_TOKEN }],
