@@ -713,3 +713,58 @@ test('a defect says which releases it was raised against: its affected versions 
   // The same one search, asking for two more fields: no request is added.
   expect(searches(jira)).toHaveLength(1);
 });
+
+describe('a defect with a deployment set is urgent too', () => {
+  const DEPLOYMENT = 'customfield_20001';
+
+  test('the setting names a field or a label, and needs one of them', () => {
+    expect(config({ defects: { deployment: { field: DEPLOYMENT } } }).defects?.deployment).toEqual({
+      field: DEPLOYMENT,
+    });
+    expect(config({ defects: { deployment: { label: 'deploy-now' } } }).defects?.deployment).toEqual({
+      label: 'deploy-now',
+    });
+    expect(JiraTrackerConfigSchema.safeParse({ ...base, defects: { deployment: {} } }).success).toBe(false);
+    // Left out, nothing about a deployment is read.
+    expect(config().defects?.deployment).toBeUndefined();
+  });
+
+  test('a defect whose deployment field is filled is urgent whatever its priority; an empty one is not', async () => {
+    const { tracker } = over(
+      [
+        bug('CLAIM-801', 'In Dev', { [DEPLOYMENT]: 'Release 4.2' }),
+        bug('CLAIM-802', 'In Dev', { [DEPLOYMENT]: null }),
+        bug('CLAIM-803', 'In Dev', { [DEPLOYMENT]: [] }),
+        bug('CLAIM-804', 'In Dev', { [DEPLOYMENT]: { name: 'Release 4.2' } }),
+      ],
+      { defects: { deployment: { field: DEPLOYMENT } } },
+    );
+    const { defects } = await tracker.listDefects({});
+    const urgent = Object.fromEntries(defects.map((defect) => [defect.key, defect.urgent]));
+    expect(urgent).toEqual({ 'CLAIM-801': true, 'CLAIM-802': false, 'CLAIM-803': false, 'CLAIM-804': true });
+  });
+
+  test('a defect with the label is urgent, label names ignoring letter case; with no setting a label means nothing', async () => {
+    const issues = [
+      bug('CLAIM-811', 'In Dev', { labels: ['Deploy-Now'] }),
+      bug('CLAIM-812', 'In Dev', { labels: ['other'] }),
+    ];
+    const set = over(issues, { defects: { deployment: { label: 'deploy-now' } } });
+    const found = (await set.tracker.listDefects({})).defects;
+    expect(Object.fromEntries(found.map((defect) => [defect.key, defect.urgent]))).toEqual({
+      'CLAIM-811': true,
+      'CLAIM-812': false,
+    });
+    const unset = over(issues);
+    expect((await unset.tracker.listDefects({})).defects.every((defect) => !defect.urgent)).toBe(true);
+  });
+
+  test('the field is asked for with the defects, in the same search', async () => {
+    const { jira, tracker } = over([bug('CLAIM-821', 'In Dev')], {
+      defects: { deployment: { field: DEPLOYMENT, label: 'deploy-now' } },
+    });
+    await tracker.listDefects({});
+    const asked = searches(jira).map((call) => JSON.stringify(call.body));
+    expect(asked.join('\n')).toContain(DEPLOYMENT);
+  });
+});

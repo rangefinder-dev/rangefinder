@@ -284,6 +284,23 @@ const DefectsSchema = z.strictObject({
       });
     })
     .default(['Highest', 'High']),
+  /**
+   * A defect with a deployment set is urgent too, whatever its priority: the book's top row holds
+   * defects marked urgent and defects that have a deployment set. Named by a custom field (filled
+   * means set) or by a label, or by both. Left out, only the priority makes a defect urgent.
+   */
+  deployment: z
+    .strictObject({
+      field: FieldIdSchema.optional(),
+      label: z
+        .string()
+        .regex(/^[^\s\p{Cc}]{1,255}$/u, 'must be a Jira label: 1 to 255 characters with no spaces')
+        .optional(),
+    })
+    .refine((given) => given.field !== undefined || given.label !== undefined, {
+      message: 'needs a field or a label (or both) to tell that a deployment is set',
+    })
+    .optional(),
 });
 export type JiraDefects = z.infer<typeof DefectsSchema>;
 

@@ -762,8 +762,11 @@ export class JiraTracker implements Tracker {
     ];
     if (this.#config.owningTeamField) fields.push(this.#config.owningTeamField);
     if (this.#config.flaggedField) fields.push(this.#config.flaggedField);
+    // A deployment set makes a defect urgent: its field, or its label, is read with the defect.
+    const deployment = setting.deployment;
+    if (deployment?.field !== undefined) fields.push(deployment.field);
     // Where a label can make a ticket an incident or a toil item, it is read: such a ticket is no defect.
-    if (recognisedByLabel(this.#config)) fields.push('labels');
+    if (recognisedByLabel(this.#config) || deployment?.label !== undefined) fields.push('labels');
 
     /** Every defect read that the Team board shows, those at proved among them. */
     const found: Defect[] = [];
@@ -1100,6 +1103,30 @@ export class JiraTracker implements Tracker {
       : [];
   }
 
+  /** Whether the defect has a deployment set: its field filled, or its label there. Nothing is set where the file names neither. */
+  #deploymentSet(issue: Issue): boolean {
+    const how = this.#config.defects?.deployment;
+    if (!how) return false;
+    if (how.field !== undefined) {
+      const value = issue.fields[how.field];
+      const filled =
+        typeof value === 'string'
+          ? value.trim() !== ''
+          : Array.isArray(value)
+            ? value.length > 0
+            : typeof value === 'object' && value !== null
+              ? Object.keys(value).length > 0
+              : value === true || typeof value === 'number';
+      if (filled) return true;
+    }
+    if (how.label !== undefined) {
+      const wanted = how.label.toLowerCase();
+      const labels = Array.isArray(issue.fields.labels) ? issue.fields.labels : [];
+      if (labels.some((label) => typeof label === 'string' && label.toLowerCase() === wanted)) return true;
+    }
+    return false;
+  }
+
   #toDefect(issue: Issue): Defect | null {
     const stage = this.#stage(issue);
     if (!stage) return null;
@@ -1111,7 +1138,7 @@ export class JiraTracker implements Tracker {
       stage,
       url: this.#browseUrl(issue.key),
       priority,
-      urgent: priority !== null && this.#urgent.has(priority.toLowerCase()),
+      urgent: (priority !== null && this.#urgent.has(priority.toLowerCase())) || this.#deploymentSet(issue),
       owningTeam: this.#team(issue),
       updatedAt: utc(issue.fields.updated),
       blockers: this.#blockers(issue),
