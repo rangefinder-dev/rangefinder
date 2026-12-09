@@ -1,6 +1,9 @@
 import { stageLabel } from '@rangefinder-dev/board-summary';
 import { type Deps, movesOf, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  type CheckpointResponse,
+  CheckpointResponseSchema,
+  checkpointView,
   compareRank,
   DEFAULT_HISTORY_WEEKS,
   type Defect,
@@ -19,6 +22,7 @@ import {
   historyWindow,
   isReleased,
   MAX_HISTORY_ITEMS,
+  MAX_HISTORY_WEEKS,
   passedOverView,
   type ReleaseDecision,
   type ReleaseVersion,
@@ -206,6 +210,8 @@ interface Holds {
   features: Held<string | null>;
   versions: Held<ReleaseVersion[]>;
   tickets: Held<{ slices: string[]; cut: boolean } | null>;
+  /** The history read for a checkpoint that reaches back further than the page does, by team and its first day. */
+  checkpointHistory: Held<{ history: StageHistory[] | null; since: Date; missing: string[] }>;
   /** The history and slices of every team, for what a team's page cannot see of its own. */
   everyone: Held<{ history: StageHistory[] | null; slices: Slice[] | null; missing: string[] }>;
 }
@@ -252,6 +258,7 @@ export class Reporting {
         versions: held(),
         tickets: held(),
         everyone: held(),
+        checkpointHistory: held(),
       };
       this.#held.set(tracker, holds);
     }
@@ -374,6 +381,101 @@ export class Reporting {
       () => tracker.listSlices({ released: { withinDays: windowDays } }),
     );
     return { history, slices: listed?.slices ?? null, missing };
+  }
+
+  /**
+   * The six-week checkpoint: the six whole weeks from `adoption` beside the six before, for a team
+   * or for every team. Worked out from the history the page already reads when that reaches back
+   * far enough; otherwise from one more history read, held, reaching back as far as is allowed.
+   */
+  async checkpoint(
+    deps: ReportingDeps,
+    team: string | null,
+    adoption: string | undefined,
+  ): Promise<CheckpointResponse> {
+    // Refused before anything is read: a day that is not one, or that has not come.
+    const at =
+      adoption !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(adoption)
+        ? Date.parse(`${adoption}T00:00:00.000Z`)
+        : Number.NaN;
+    if (
+      !Number.isFinite(at) ||
+      new Date(at).toISOString().slice(0, 10) !== adoption ||
+      at > deps.clock.now().getTime()
+    ) {
+      throw new ReportingRequestError('bad_period', 400);
+    }
+    const day0 = adoption as string;
+    const base = await this.#base(deps, team);
+    const missing = [...base.missing];
+    const response = (checkpoint: CheckpointResponse['checkpoint']): CheckpointResponse =>
+      this.#checked(
+        CheckpointResponseSchema,
+        {
+          team: team === null ? null : team.slice(0, 200),
+          generatedAt: base.now.toISOString(),
+          ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
+          checkpoint,
+          missing: bounded(missing),
+        },
+        'the checkpoint',
+      );
+    if (base.unknown !== null) return response(null);
+    const { config, tracker } = deps;
+    // The first of the six weeks: the first Monday on or after the day. The six before reach back six weeks more.
+    const monday = Date.parse(`${day0}T00:00:00.000Z`);
+    const weekday = (new Date(monday).getUTCDay() + 6) % 7;
+    const first = weekday === 0 ? monday : monday + (7 - weekday) * DAY_MS;
+    const needed = first - 6 * 7 * DAY_MS;
+    let history = base.history;
+    let readSince = base.since;
+    if (base.history !== null && base.since.getTime() > needed && tracker.stageHistory) {
+      const wider = await this.#holds(tracker).checkpointHistory.get(team === null ? '*' : `=${team}`, () =>
+        this.#checkpointHistory(deps, team),
+      );
+      missing.push(...wider.missing);
+      if (wider.history !== null) {
+        history = wider.history;
+        readSince = wider.since;
+      }
+    }
+    if (history === null) return response(null);
+    const checkpoint = checkpointView({
+      history,
+      adoption: day0,
+      now: base.now,
+      limits: config.board.limits,
+      countBy: config.board.countBy,
+      defectsRead: base.defectsRead,
+      readSince,
+      historyFrom: base.historyFrom === null ? undefined : new Date(`${base.historyFrom}T00:00:00.000Z`),
+    });
+    return response(checkpoint);
+  }
+
+  /** The history for a checkpoint that reaches back past the page's own weeks: as far as the limit allows. */
+  async #checkpointHistory(
+    deps: ReportingDeps,
+    team: string | null,
+  ): Promise<{ history: StageHistory[] | null; since: Date; missing: string[] }> {
+    const now = deps.clock.now();
+    const window = historyWindow(now, MAX_HISTORY_WEEKS, deps.config.reporting?.historyFrom ?? null);
+    const missing: string[] = [];
+    const history = await this.#reading(
+      missing,
+      'The history reaching back six weeks before the date could not be read, so the checkpoint is made from the weeks the page reads.',
+      async () => {
+        const list = await deps.tracker.stageHistory?.(team === null ? {} : { owningTeam: team }, {
+          since: window.since,
+        });
+        const items = HistoryItemsSchema.safeParse(list?.items);
+        if (!items.success) {
+          throw new PortUnavailableError('tracker', new Error('The tracker gave a history that is not one'));
+        }
+        return items.data;
+      },
+    );
+    return { history, since: window.since, missing };
   }
 
   /**

@@ -27,6 +27,7 @@ import type { ApiError } from './api';
 import { api } from './api';
 import { LoadError, Loading, type LoadState, TableRegion, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
+import { CheckpointSection } from './ReportingCheckpoint';
 import { RitualsSection } from './ReportingRituals';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -1193,6 +1194,7 @@ function Reporting() {
       <h2>Flow</h2>
       <FlowSection />
       <RitualsSection onAdd={addLine} />
+      <CheckpointSection />
       <GateCommentsSection />
       <h2>Report</h2>
       <ReportSection

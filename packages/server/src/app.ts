@@ -15,6 +15,7 @@ import type {
   BoardColumnsResponse,
   BoardTopRow,
   ChangesResponse,
+  CheckpointResponse,
   ConnectionResponse,
   DiagnosisResponse,
   ErrorResponse,
@@ -1366,6 +1367,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     app.get('/api/reporting/rituals', async (c) =>
       c.json<RitualsResponse>(
         await reporting.rituals(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+      ),
+    );
+    // The six-week checkpoint: six whole weeks from a day beside the six before. Report only, never per person.
+    app.get('/api/reporting/checkpoint', async (c) =>
+      c.json<CheckpointResponse>(
+        await reporting.checkpoint(
+          c.get('deps'),
+          chooseTeam(config, c.req.query('team')),
+          c.req.query('since'),
+        ),
       ),
     );
     // Gate comments by week and by gate, for one team: counted from the slices' gate logs, never by person.

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import {
+  checkpointMarkdown,
   columnSays,
   type Distribution,
   type FlowResponse,
@@ -46,9 +47,17 @@ export interface ReportLines extends Lines {
  */
 export async function reportCommand(
   deps: ReportingDeps,
-  options: { team: string | null; since?: string | undefined; out?: string | undefined },
+  options: {
+    team: string | null;
+    since?: string | undefined;
+    out?: string | undefined;
+    checkpoint?: boolean | undefined;
+  },
 ): Promise<ReportLines> {
   moduleOrFail(deps);
+  if (options.checkpoint === true && options.since === undefined) {
+    throw new InputError('--checkpoint needs --since <day>: the day the team began, as YYYY-MM-DD.');
+  }
   if (reportPeriod(deps.clock.now(), options.since) === null) {
     throw new InputError('--since needs a day as YYYY-MM-DD, not after today and within the last 26 weeks.');
   }
@@ -60,7 +69,17 @@ export async function reportCommand(
   const err: string[] = [];
   let text: string;
   try {
-    text = reportMarkdown((await reporting(err).report(deps, options.team, options.since)).report);
+    if (options.checkpoint === true) {
+      const made = await reporting(err).checkpoint(deps, options.team, options.since);
+      if (made.checkpoint === null) {
+        throw new InputError(
+          `The checkpoint could not be made: ${made.missing.join(' ') || 'nothing is known.'}`,
+        );
+      }
+      text = checkpointMarkdown(made.checkpoint, options.team);
+    } else {
+      text = reportMarkdown((await reporting(err).report(deps, options.team, options.since)).report);
+    }
   } catch (error) {
     if (!(error instanceof ReportingRequestError)) throw error;
     throw new InputError('--since needs a day as YYYY-MM-DD, not after today and within the last 26 weeks.');
@@ -70,10 +89,14 @@ export async function reportCommand(
     // A directory made here is the owner's alone; one that exists is left as its owner set it.
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     writeFresh(dirname(file), basename(file), text);
-    err.push(`Wrote the report to ${file}. It names real tickets: treat it as the team's own data.`);
+    err.push(
+      `Wrote the ${options.checkpoint === true ? 'checkpoint' : 'report'} to ${file}. It is the team's own data: treat it so.`,
+    );
     return { out: [], err, writeFailed: false };
   } catch {
-    err.push(`Could not write the report to ${file}. It is printed instead.`);
+    err.push(
+      `Could not write the ${options.checkpoint === true ? 'checkpoint' : 'report'} to ${file}. It is printed instead.`,
+    );
     return { out: text.trimEnd().split('\n'), err, writeFailed: true };
   }
 }
