@@ -91,7 +91,8 @@ const item = (over: Partial<ReleaseItem>): ReleaseItem => ({
   dark: false,
   darkTasks: [],
   group: 'proved',
-  reason: 'Evidence complete in pre-production: 2 of 2 examples with the flag on, and the system with it off.',
+  reason:
+    'Evidence complete in pre-production: 2 of 2 examples with the flag on, and the system with it off.',
   proved: provedIn([e1, e2], evidence, 'pre-production', 'all-or-nothing'),
   rung: 'everyone',
   audience: null,

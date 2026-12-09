@@ -337,7 +337,7 @@ describe('part 2, in progress', () => {
   it('holds each column against its limit, in what the limit counts, and says what is over', () => {
     const report = buildReport(input());
     expect(texts(report.inProgress.lines.filter((one) => one.rule === 'column'))).toEqual([
-      'Ready: 1 of 6 tasks.',
+      'Planning: 1 of 6 tasks.',
       'In build: 5 of 4 tasks and defects, over the limit.',
       'In review: none, and no limit.',
       'Handover: none, and no limit.',

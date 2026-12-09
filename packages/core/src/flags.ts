@@ -116,7 +116,9 @@ export function flagAdvice(input: FlagAdviceInput): string[] {
   }
   if (proved === 'not-proved') advice.push(`The evidence for the slice is not complete in ${proveIn}.`);
   if (proved === 'n/a') {
-    advice.push(`Whether the evidence for the slice is complete in ${proveIn} cannot be known: it has no acceptance examples.`);
+    advice.push(
+      `Whether the evidence for the slice is complete in ${proveIn} cannot be known: it has no acceptance examples.`,
+    );
   }
   return advice;
 }

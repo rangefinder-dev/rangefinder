@@ -133,6 +133,8 @@ function sourceOfFile(suggested: readonly string[]): string {
 function words(key: string): string {
   // The stage's identifier keeps its first spelling; the book now calls it selected.
   if (key === 'being-sliced') return 'Selected';
+  // The limit's key keeps its first spelling; the column it limits is Planning.
+  if (key === 'ready') return 'Planning';
   const spaced = key.replace(/-/g, ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }

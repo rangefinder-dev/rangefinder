@@ -4,7 +4,7 @@ The book, chapter 7: between slicing and specifying, a slice is **shaped**. A de
 
 Rangefinder does not do the shaping and does not hold the design. It keeps a few links and two names on the ticket, answers two more ready conditions from them, and points out a team that has shaped further ahead than it is building. It advises only. Nothing here approves, blocks or moves anything, and nothing is written except by a signed-in person's own act.
 
-It is part of Specify: off unless the config says `modules.specify: true`. With it off there is no Shape section, none of the routes below exist, and nothing is read for it. (The count of slices sitting in Ready, under "No more than two", is the one thing that works with the module off.)
+It is part of Specify: off unless the config says `modules.specify: true`. With it off there is no Shape section, none of the routes below exist, and nothing is read for it. (The count of slices sitting in Planning, under "No more than two", is the one thing that works with the module off.)
 
 ## Where "discovery" fits
 
@@ -99,9 +99,9 @@ The rules are the ones the specification and "why this position" are kept by:
 | 7. The slice has a design          | A design is linked, or the shape says in a line why none is needed.          |
 | 8. The slice has a solution design | A solution design is linked, or the shape says in a line why none is needed. |
 
-They advise like the others, and like the others they are read by the gate into Ready ([moves.md](moves.md), "Gates"): a slice that fails only these is asked for a comment when it is moved into Ready through Rangefinder, and then moves. A condition is met by the link being there. Rangefinder does not know whether the design is any good, or whether the address still answers.
+They advise like the others, and like the others they are read by the gate into Planning ([moves.md](moves.md), "Gates"): a slice that fails only these is asked for a comment when it is moved into Planning through Rangefinder, and then moves. A condition is met by the link being there. Rangefinder does not know whether the design is any good, or whether the address still answers.
 
-**After an upgrade.** A slice that met the six conditions and already sits in Ready does not meet these two until its shape has a design and a solution design, or says why not. Until then the walk of the board lists it as not ready by its specification and as past the ready-conditions gate with no comment recorded, and a move into Ready asks for a comment. Nothing is blocked. See "Upgrading" in [moves.md](moves.md).
+**After an upgrade.** A slice that met the six conditions and already sits in Planning does not meet these two until its shape has a design and a solution design, or says why not. Until then the walk of the board lists it as not ready by its specification and as past the ready-conditions gate with no comment recorded, and a move into Planning asks for a comment. Nothing is blocked. See "Upgrading" in [moves.md](moves.md).
 
 ## Two limits, one for each depth of shaping
 
@@ -116,11 +116,11 @@ Shaping happens at two depths, and each has its own limit.
 
 The book: shaping far ahead is waste. No more than two slices shaped and not started.
 
-- **What is counted.** A slice that has not reached In build and either sits in Ready, or is before Ready and meets all eight ready conditions. They are counted for each owning team, and slices with no team together.
+- **What is counted.** A slice that has not reached In build and either sits in Planning, or is before Planning and meets all eight ready conditions. They are counted for each owning team, and slices with no team together.
 - **Where it is said.** A team with more than the limit is pointed out on the Upstream board, above the columns, and in Walk the board under "Shaped and not started", with the slices named. `rangefinder check` says the limit in force in its config section; it has no board section that reads the tracker, so it counts nothing.
 - **It advises. It is not a gate in this version.** No move is asked for a comment because of it and nothing is refused. A gate may follow.
 - **The number.** `board.shapedLimit`, a whole number from 1 to 1000, default 2: the book's. `null` turns the advice off, and nothing is then counted or read. It can be changed from the Settings page like the other limits.
-- **What it costs.** Slices in Ready are counted from the list the board already has. With `modules.specify` on, the notes of slices before Ready are read as well: at most 30 slices, nearest to Ready first, four at a time; the rest are counted as not looked at and are not in the count. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`). With the module off the board's own answer carries it, when a team is over.
+- **What it costs.** Slices in Planning are counted from the list the board already has. With `modules.specify` on, the notes of slices before Planning are read as well: at most 30 slices, nearest to Ready first, four at a time; the rest are counted as not looked at and are not in the count. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`). With the module off the board's own answer carries it, when a team is over.
 
 ## Slicing comes before it
 

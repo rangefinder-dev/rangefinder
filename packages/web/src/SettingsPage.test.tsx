@@ -134,7 +134,7 @@ describe('the settings page, for everyone', () => {
     const wip = await sectionOf('Work-in-progress limits');
     expect(
       within(wip).getByText(
-        'Ready and In testing: suggested by the book, in use because no limit is set for them. The rest: from the config file.',
+        'Planning and In testing: suggested by the book, in use because no limit is set for them. The rest: from the config file.',
       ),
     ).toBeVisible();
     expect(within(wip).queryByText('From the config file.')).toBeNull();
@@ -316,7 +316,7 @@ describe('the settings page, for an admin', () => {
     const { sent } = start(adminReads());
     const wip = await sectionOf('Work-in-progress limits');
     const group = within(wip).getByRole('group', { name: 'Work-in-progress limits' });
-    const ready = within(group).getByRole('spinbutton', { name: 'Ready' });
+    const ready = within(group).getByRole('spinbutton', { name: 'Planning' });
     const review = within(group).getByRole('spinbutton', { name: 'In review' });
     expect(ready).toHaveValue(6);
     expect(review).toHaveValue(null);
@@ -753,7 +753,7 @@ describe('after review', () => {
     const user = userEvent.setup();
     const world = changing(settings());
     const wip = await sectionOf('Work-in-progress limits');
-    const ready = within(wip).getByRole('spinbutton', { name: 'Ready' });
+    const ready = within(wip).getByRole('spinbutton', { name: 'Planning' });
     await user.clear(ready);
     await user.type(ready, '9');
     world.settings = settings({}, { 'board.limits': { value: { ...limits, ready: 2, 'in-testing': 7 } } });

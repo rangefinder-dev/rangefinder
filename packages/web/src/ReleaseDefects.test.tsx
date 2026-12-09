@@ -141,14 +141,14 @@ describe('defects on the release board', () => {
     );
     // Every defect at the stage is counted, listed or not, and never fewer than are listed.
     expect(releaseLine(withDefects({ slices: [], defectCounts: counts(0, 0, 5, 1) }))).toBe(
-      'No slice has complete evidence. 1 defect proved, 0 urgent. 5 defects deployed, 1 urgent.',
+      'No slice is at proved. 1 defect proved, 0 urgent. 5 defects deployed, 1 urgent.',
     );
     // How many are urgent is the server's count of every defect there, not a count of the cards listed.
     expect(releaseLine(withDefects({ slices: [], defectCounts: counts(4, 3, 9, 6) }))).toBe(
-      'No slice has complete evidence. 4 defects proved, 3 urgent. 9 defects deployed, 6 urgent.',
+      'No slice is at proved. 4 defects proved, 3 urgent. 9 defects deployed, 6 urgent.',
     );
     expect(releaseLine(withDefects({ slices: [], defects: [], defectCounts: counts(0, 0, 2, 2) }))).toBe(
-      'No slice has complete evidence. 2 defects deployed, 2 urgent.',
+      'No slice is at proved. 2 defects deployed, 2 urgent.',
     );
     expect(releaseLine(release())).not.toMatch(/defect/);
   });

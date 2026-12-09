@@ -591,7 +591,10 @@ describe('the Proof section of a slice', () => {
 
   it('points out what a step up the ladder draws, and records it only with a reason', async () => {
     const user = userEvent.setup();
-    const advice = ['Turning it off has not been rehearsed.', 'The evidence for the slice is not complete in production.'];
+    const advice = [
+      'Turning it off has not been rehearsed.',
+      'The evidence for the slice is not complete in production.',
+    ];
     const fetchMock = mockFetch(
       jsonResponse(200, proof),
       jsonResponse(409, { error: 'flag_advice', advice }),
@@ -647,7 +650,9 @@ describe('the Proof section of a slice', () => {
     await user.click(screen.getByRole('button', { name: 'Record this step' }));
     const pointed = await screen.findByRole('group', { name: 'Before you confirm' });
     expect(within(pointed).getByText(`${gate.name}: ${gate.reason}`)).toBeVisible();
-    expect(within(pointed).getByText('The evidence for the slice is not complete in production.')).toBeVisible();
+    expect(
+      within(pointed).getByText('The evidence for the slice is not complete in production.'),
+    ).toBeVisible();
     expect(
       within(pointed).getByText(
         'This asks for a comment and never stops you: with your comment the step is recorded, and the comment is kept in the gate log.',

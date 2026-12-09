@@ -75,25 +75,25 @@ test('the words: places free and what to pull; full; over; no limit; and an orde
     notes: [],
   };
   expect(replenishmentWords(base)).toBe(
-    'Ready holds 3 of 5 slices: 2 places are free. Next to pull from Committed, in rank order: A-1, A-2.',
+    'Planning holds 3 of 5 slices: 2 places are free. Next to pull from Committed, in rank order: A-1, A-2.',
   );
   expect(replenishmentWords({ ...base, ready: { ...base.ready, count: 5, free: 0 } })).toBe(
-    'Ready is full: 5 of 5 slices. Nothing is pulled until something leaves Ready.',
+    'Planning is full: 5 of 5 slices. Nothing is pulled until something leaves Planning.',
   );
   expect(replenishmentWords({ ...base, ready: { ...base.ready, count: 7, free: 0 } })).toBe(
-    'Ready is over its limit: 7 of 5 slices. Nothing is pulled until something leaves Ready.',
+    'Planning is over its limit: 7 of 5 slices. Nothing is pulled until something leaves Planning.',
   );
   expect(replenishmentWords({ ...base, ready: { ...base.ready, limit: null, free: null } })).toBe(
-    'Ready has no limit set (board.limits.ready), so there is no number of free places. Committed is in rank order: the first is A-1.',
+    'Planning has no limit set (board.limits.ready), so there is no number of free places. Committed is in rank order: the first is A-1.',
   );
   expect(replenishmentWords({ ...base, committed: { ...base.committed, ranked: false } })).toBe(
-    'Ready holds 3 of 5 slices: 2 places are free. Some committed slices have no rank, so the order to pull in is not known here.',
+    'Planning holds 3 of 5 slices: 2 places are free. Some committed slices have no rank, so the order to pull in is not known here.',
   );
   expect(replenishmentWords({ ...base, committed: { ranked: true, slices: [], notListed: 0 } })).toBe(
-    'Ready holds 3 of 5 slices: 2 places are free. Nothing is in Committed to pull.',
+    'Planning holds 3 of 5 slices: 2 places are free. Nothing is in Committed to pull.',
   );
   expect(replenishmentWords({ ...base, ready: { ...base.ready, countBy: 'task' as const } })).toBe(
-    'Ready holds 3 of 5 tasks: 2 places are free, counted in tasks as the limit is. Committed is in rank order: the first is A-1.',
+    'Planning holds 3 of 5 tasks: 2 places are free, counted in tasks as the limit is. Committed is in rank order: the first is A-1.',
   );
 });
 
@@ -114,12 +114,12 @@ test('with some committed slices unranked nothing is numbered and the view says 
   expect(claims.committed.slices.length).toBeLessThanOrEqual(every.committed.slices.length);
 });
 
-test('a Ready limit nobody set is the book’s suggestion, and is called suggested, as on the Team board', async () => {
+test('a Planning limit nobody set is the book’s suggestion, and is called suggested, as on the Team board', async () => {
   // No board.limits in the file: Ready's limit is the book's suggested 6.
   const suggested = await setup({ countBy: 'slice' }).get();
   expect(suggested.ready).toMatchObject({ limit: 6, limitSuggested: true });
   expect(suggested.words).toMatch(
-    /^Ready (holds \d+ of 6 slices, its suggested limit|is full: \d+ of 6 slices, its suggested limit|is over its suggested limit)/,
+    /^Planning (holds \d+ of 6 slices, its suggested limit|is full: \d+ of 6 slices, its suggested limit|is over its suggested limit)/,
   );
   const set = await setup({ countBy: 'slice', limits: { ready: 6 } }).get();
   expect(set.ready.limitSuggested).toBeUndefined();

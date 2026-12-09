@@ -20,7 +20,7 @@ const view = {
   committed: { ranked: true, slices: [slice('A-9', 1), slice('A-2', 2, { kind: 'spike' })], notListed: 3 },
   ready: { count: 3, limit: 5, free: 2, countBy: 'slice', slices: [slice('A-1', null)], notListed: 0 },
   words:
-    'Ready holds 3 of 5 slices: 2 places are free. Next to pull from Committed, in rank order: A-9, A-2.',
+    'Planning holds 3 of 5 slices: 2 places are free. Next to pull from Committed, in rank order: A-9, A-2.',
   notes: ['A note from the tracker.'],
 };
 const show = () =>
@@ -62,7 +62,7 @@ describe('the replenishment view', () => {
         committed: { ranked: false, slices: [slice('A-2', null), slice('A-9', null)], notListed: 0 },
         ready: { ...view.ready, limit: null, free: null },
         words:
-          'Ready has no limit set (board.limits.ready), so there is no number of free places. Some committed slices have no rank, so the order to pull in is not known here.',
+          'Planning has no limit set (board.limits.ready), so there is no number of free places. Some committed slices have no rank, so the order to pull in is not known here.',
       }),
     );
     show();

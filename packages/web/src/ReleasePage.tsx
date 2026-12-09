@@ -123,7 +123,7 @@ export function releaseLine(data: ReleaseResponse): string {
     released === 0 ? '' : ` ${plural(released, 'slice')} released in ${inDays(data.released.withinDays)}.`,
   ].join('');
   const ready = at('proved');
-  if (ready.length === 0) return `No slice has complete evidence.${after}`;
+  if (ready.length === 0) return `No slice is at proved.${after}`;
   const repos = new Set(ready.flatMap((slice) => slice.repos.flatMap(({ repo }) => (repo ? [repo] : []))));
   const blocked = ready.filter((slice) => slice.blockerCount > 0).length;
   const across = repos.size === 0 ? '' : ` across ${plural(repos.size, 'repo')}`;

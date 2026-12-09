@@ -224,7 +224,8 @@ function releaseNotes(input: PackInput): string {
   const out = proved.filter((item) => input.flagLevel === 'none' || item.rung === 'everyone');
   const waiting = proved.filter((item) => !out.includes(item));
   const intents = new Map(input.slices.map((slice) => [slice.key, slice.intent]));
-  if (out.length === 0) lines.push('Nothing in this release has complete evidence and is switched on for everyone yet.', '');
+  if (out.length === 0)
+    lines.push('Nothing in this release has complete evidence and is switched on for everyone yet.', '');
   const features = [...new Set(out.map((item) => item.feature))].sort((a, b) =>
     a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en'),
   );

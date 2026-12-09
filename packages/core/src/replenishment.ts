@@ -82,20 +82,20 @@ export function replenishmentWords(view: Pick<Replenishment, 'committed' | 'read
     return `Next to pull from Committed, in rank order: ${next.join(', ')}.`;
   };
   if (ready.limit === null) {
-    return `Ready has no limit set (board.limits.ready), so there is no number of free places. ${order(0)}`;
+    return `Planning has no limit set (board.limits.ready), so there is no number of free places. ${order(0)}`;
   }
   // A limit nobody set is the book's suggestion, and is called that wherever it is said.
   const suggested = ready.limitSuggested === true;
   const held = `${ready.count} of ${ready.limit} ${noun}${suggested ? ', its suggested limit' : ''}`;
   if (ready.count > ready.limit) {
-    return `Ready is over its ${suggested ? 'suggested limit' : 'limit'}: ${ready.count} of ${ready.limit} ${noun}. Nothing is pulled until something leaves Ready.`;
+    return `Planning is over its ${suggested ? 'suggested limit' : 'limit'}: ${ready.count} of ${ready.limit} ${noun}. Nothing is pulled until something leaves Planning.`;
   }
   if (ready.count === ready.limit) {
-    return `Ready is full: ${held}. Nothing is pulled until something leaves Ready.`;
+    return `Planning is full: ${held}. Nothing is pulled until something leaves Planning.`;
   }
   const free = ready.limit - ready.count;
   const places = `${free} ${free === 1 ? 'place is' : 'places are'} free${
     ready.countBy === 'task' ? ', counted in tasks as the limit is' : ''
   }`;
-  return `Ready holds ${held}: ${places}. ${order(free)}`;
+  return `Planning holds ${held}: ${places}. ${order(free)}`;
 }
