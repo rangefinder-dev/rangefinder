@@ -183,6 +183,12 @@ export const SliceSchema = z.object({
    * conditions, reporting counts it apart from slices, and the roadmap does not list it.
    */
   kind: z.enum(['spike', 'enabling']).optional(),
+  /**
+   * Set only for a slice the tracker recognises as improvement work (`tracker.workKinds.improvement`):
+   * it makes the next slices cheaper. It is still a slice in every way, so it is no `kind`; the boards
+   * say when it has waited near the top of Committed. Left out otherwise.
+   */
+  improvement: z.literal(true).optional(),
 });
 export type Slice = z.infer<typeof SliceSchema>;
 

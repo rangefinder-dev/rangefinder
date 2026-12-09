@@ -517,3 +517,31 @@ describe('linked documents not checked lately, in the walk', () => {
     expect(screen.queryByRole('heading', { name: 'Linked documents not checked lately' })).toBeNull();
   });
 });
+
+describe('improvement work that has waited near the top', () => {
+  const improvement = {
+    topN: 3,
+    ageWeeks: 6,
+    waiting: [{ key: 'CLAIM-9', title: 'Upgrade the claims library', position: 2, weeks: 9 }],
+    ageUnknown: 1,
+  };
+  it('names it with its weeks, says what the agreed rule is, and moves nothing', async () => {
+    mockFetch(jsonResponse(200, { ...board, improvement }));
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Improvement work waiting' });
+    const region = heading.closest('section') as HTMLElement;
+    expect(
+      within(region).getByText(/Upgrade the claims library is improvement work and has waited near the top/),
+    ).toBeVisible();
+    expect(within(region).getByText(/for 9 weeks, longer than the 6 weeks your team agreed/)).toBeVisible();
+    expect(within(region).getByText(/The rule agreed says it goes to the top/)).toBeVisible();
+    expect(within(region).getByText(/1 improvement slice near the top could not be dated/)).toBeVisible();
+    expect(within(region).queryByRole('button')).toBeNull();
+  });
+  it('says nothing where none is waiting and none is unknown', async () => {
+    mockFetch(jsonResponse(200, { ...board, improvement: { ...improvement, waiting: [], ageUnknown: 0 } }));
+    renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Improvement work waiting' })).toBeNull();
+  });
+});

@@ -9,6 +9,8 @@ import {
   type BoardLinkChecks,
   BoardLinkChecksSchema,
   BoardSpecifySchema,
+  ImprovementWaitingSchema,
+  improvementWords,
   linkedSaid,
   ShapedAheadSchema,
   SliceNamesSchema,
@@ -120,6 +122,8 @@ const BoardResponseSchema = z.object({
   activeSlices: ActiveSlicesSchema.optional(),
   /** Only when some slice in flight is not named in the form: how many, and the first few. */
   names: SliceNamesSchema.optional(),
+  /** Only when an age is agreed: improvement work that has waited near the top longer than it. */
+  improvement: ImprovementWaitingSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -517,6 +521,7 @@ function Board({
   learn,
   incidents,
   names,
+  improvement,
   activeSlices,
   level,
 }: BoardResponse & { level: Level }) {
@@ -577,6 +582,22 @@ function Board({
       {shaped && <ShapedAhead shaped={shaped} level={level} />}
       {links && <LinksNotChecked links={links} level={level} />}
       {activeSlices && <ActiveSlicesOver active={activeSlices} level={level} />}
+      {improvement && (improvement.waiting.length > 0 || improvement.ageUnknown > 0) && (
+        <section>
+          <Heading level={level}>Improvement work waiting</Heading>
+          {improvement.waiting.map((line) => (
+            <p key={line.key}>
+              <strong>{line.key}</strong> {improvementWords(line, improvement)}
+            </p>
+          ))}
+          {improvement.ageUnknown > 0 && (
+            <p>
+              {improvement.ageUnknown} improvement {improvement.ageUnknown === 1 ? 'slice' : 'slices'} near
+              the top could not be dated from the tracker's history.
+            </p>
+          )}
+        </section>
+      )}
       {names && names.count > 0 && <NamedOff names={names} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}

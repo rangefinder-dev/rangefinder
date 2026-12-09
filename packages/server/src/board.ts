@@ -20,6 +20,7 @@ import {
   type BoardSpecify,
   BoardSpecifySchema,
   flagState,
+  ImprovementWaitingSchema,
   isReleased,
   resolveSliceLimit,
   type ShapedAhead,
@@ -35,6 +36,7 @@ import {
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import { improvementOf } from './improvement.js';
 import { readFlagView, stageAgainstFlag } from './release-flags.js';
 import { inBatches, splitRankProblems, uniqueProblems } from './slices.js';
 import { titlePlatforms } from './slicing.js';
@@ -83,6 +85,11 @@ export const BoardResponseSchema = z.object({
    * how many, and the first few. Advice.
    */
   names: SliceNamesSchema.optional(),
+  /**
+   * Present only when `board.improvementAgeWeeks` is set: improvement slices near the top of
+   * Committed that have waited longer than that. Advice, and nothing is moved.
+   */
+  improvement: ImprovementWaitingSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -312,9 +319,11 @@ export async function buildBoard(
     platforms: titlePlatforms(config),
   });
   // Active slices: counted from the slices already read.
+  const improvement = await improvementOf({ tracker, config, clock }, list.slices, team);
   const active = activeSlices(list.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
   return {
     ...(active ? { activeSlices: active } : {}),
+    ...(improvement ? { improvement } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     ...(learn ? { learn } : {}),
     ...(incidents ? { incidents } : {}),

@@ -94,6 +94,17 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
   /**
+   * How many of the first slices of Committed count as "near the top" for improvement work (the
+   * book's chapter 5). Only used with `improvementAgeWeeks`. Only ever set in the file.
+   */
+  improvementTopN: z.number().int().min(1).max(1000).default(3),
+  /**
+   * The weeks an improvement slice may wait near the top of Committed before the Upstream board and
+   * the walk say it has, and that the rule the team agreed puts it at the top. Null, the default,
+   * is no advice and nothing is read for it. It never moves a slice and is no gate. Only in the file.
+   */
+  improvementAgeWeeks: z.number().int().min(1).max(520).nullable().default(null),
+  /**
    * The most slices one team may have in build at once: the book's "a team has one or two active
    * slices". More is pointed out on the Team board and in the walk of the board, and a move into
    * In build that would make one more asks for a comment (the gate `two-active-slices`): it never

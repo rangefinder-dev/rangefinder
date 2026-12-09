@@ -374,6 +374,12 @@ const WorkKindSchema = z
 const WorkKindsSchema = z.strictObject({
   spike: WorkKindSchema.optional(),
   enabling: WorkKindSchema.optional(),
+  /**
+   * Improvement work (the book's chapter 5): still a slice, marked as one that makes the next slices
+   * cheaper, so that the boards can say when it has waited near the top of Committed. A ticket may be
+   * a spike and improvement work both.
+   */
+  improvement: WorkKindSchema.optional(),
 });
 export type JiraWorkKinds = z.infer<typeof WorkKindsSchema>;
 
@@ -583,7 +589,7 @@ export const JiraTrackerConfigSchema = z
     // A type or a label that is two things would have a ticket mean two things.
     const kinds = config.workKinds;
     if (kinds) {
-      for (const kind of ['spike', 'enabling'] as const) {
+      for (const kind of ['spike', 'enabling', 'improvement'] as const) {
         const type = kinds[kind]?.issueType?.toLowerCase();
         if (type === undefined) continue;
         for (const other of ['slice', 'task', 'feature'] as const) {
@@ -591,7 +597,7 @@ export const JiraTrackerConfigSchema = z
             ctx.addIssue({
               code: 'custom',
               path: ['workKinds', kind, 'issueType'],
-              message: `is "${kinds[kind]?.issueType}", which is also tracker.issueTypes.${other}: to recognise ${kind === 'spike' ? 'a spike' : 'enabling work'} among stories, give a label instead (names ignore letter case)`,
+              message: `is "${kinds[kind]?.issueType}", which is also tracker.issueTypes.${other}: to recognise ${kind === 'spike' ? 'a spike' : kind === 'enabling' ? 'enabling work' : 'improvement work'} among stories, give a label instead (names ignore letter case)`,
             });
           }
         }
@@ -599,7 +605,7 @@ export const JiraTrackerConfigSchema = z
           ctx.addIssue({
             code: 'custom',
             path: ['workKinds', kind, 'issueType'],
-            message: `is "${kinds[kind]?.issueType}", which is also tracker.defects.issueType: a defect cannot be ${kind === 'spike' ? 'a spike' : 'enabling work'} as well (names ignore letter case)`,
+            message: `is "${kinds[kind]?.issueType}", which is also tracker.defects.issueType: a defect cannot be ${kind === 'spike' ? 'a spike' : kind === 'enabling' ? 'enabling work' : 'improvement work'} as well (names ignore letter case)`,
           });
         }
       }
@@ -626,10 +632,15 @@ const lower = (value: string): string => value.toLowerCase();
  * every search is exactly what it always was.
  */
 export function sliceIssueTypes(config: KindsConfig): string[] {
-  const extra = [config.workKinds?.spike?.issueType, config.workKinds?.enabling?.issueType].filter(
-    (type): type is string => type !== undefined,
+  const extra = [
+    config.workKinds?.spike?.issueType,
+    config.workKinds?.enabling?.issueType,
+    config.workKinds?.improvement?.issueType,
+  ].filter((type): type is string => type !== undefined);
+  // A type named for two kinds is searched once.
+  return [...new Set([config.issueTypes.slice, ...extra].map(lower))].map(
+    (name) => [config.issueTypes.slice, ...extra].find((type) => lower(type) === name) ?? name,
   );
-  return [config.issueTypes.slice, ...extra];
 }
 
 /** Whether an issue type's name is one read as a slice. Names ignore letter case. */
@@ -671,6 +682,21 @@ export function workKindOf(
     if (label !== undefined && held.includes(lower(label))) return kind;
   }
   return undefined;
+}
+
+/**
+ * Whether an issue read as a slice is improvement work: its type is the one named for that, or it
+ * carries the label named for that. Said apart from the kind: improvement work is still a slice.
+ */
+export function isImprovement(config: KindsConfig, typeName: string, labels: unknown): boolean {
+  const named = config.workKinds?.improvement;
+  if (!named) return false;
+  if (named.issueType !== undefined && lower(named.issueType) === lower(typeName)) return true;
+  if (named.label === undefined) return false;
+  const held = Array.isArray(labels)
+    ? labels.filter((label): label is string => typeof label === 'string').map(lower)
+    : [];
+  return held.includes(lower(named.label));
 }
 
 export interface JiraCredentials {

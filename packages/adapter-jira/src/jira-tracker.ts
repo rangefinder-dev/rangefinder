@@ -70,6 +70,7 @@ import {
   recognisedAs,
   recognisedByLabel,
   sliceIssueTypeJql,
+  isImprovement,
   workKindOf,
 } from './config.js';
 import { splitDescription } from './examples.js';
@@ -2661,6 +2662,7 @@ export class JiraTracker implements Tracker {
   ): Slice | null {
     if (!stage) return null;
     const kind = workKindOf(this.#config, typeName(issue), issue.fields.labels);
+    const improvement = isImprovement(this.#config, typeName(issue), issue.fields.labels);
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
       key: issue.key,
@@ -2678,6 +2680,8 @@ export class JiraTracker implements Tracker {
       grouped: null,
       // A spike or enabling work, where the config says how one is recognised; a slice says nothing.
       ...(kind ? { kind } : {}),
+      // Improvement work is still a slice: it says so beside its kind, never in place of it.
+      ...(improvement ? { improvement: true as const } : {}),
     };
   }
 
