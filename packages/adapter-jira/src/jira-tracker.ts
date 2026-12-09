@@ -1459,6 +1459,21 @@ export class JiraTracker implements Tracker {
    * kept for a few minutes; a reading that failed is not kept. A site's statuses change rarely,
    * and one that is new is simply not yet a status anything can be moved to.
    */
+  /**
+   * Which category Jira puts each of the project's statuses in (`new`, `indeterminate` or `done`),
+   * by the status's name as the site shows it. A status the site gives no category is left out.
+   * Read-only, and one reading of the statuses shared with `names()`.
+   */
+  async statusCategories(): Promise<ReadonlyMap<string, string>> {
+    const names = await this.names();
+    const out = new Map<string, string>();
+    for (const [id, name] of names.statuses) {
+      const category = names.categories.get(id);
+      if (category !== undefined) out.set(name, category);
+    }
+    return out;
+  }
+
   names(): Promise<JiraNames> {
     const held = this.#names;
     if (held && (held.until === null || this.#now() < held.until)) return held.reading;

@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { access, lstat, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { BOARD_COLUMNS } from '@rangefinder-dev/board-summary';
 import {
   apiBaseUrl,
   apiTokenLimitField,
@@ -31,6 +32,7 @@ import {
   SELECTED_SUGGESTED,
   STAGES,
   type Stage,
+  StageSchema,
   sliceStage,
   stageWritten,
   type TrackerProblem,
@@ -66,6 +68,7 @@ import {
   listSliceSummaries,
   resolveCheckout,
 } from '@rangefinder-dev/server';
+import { adoptionItems, adoptionLines } from './adoption.js';
 import { drawCheck } from './check-draw.js';
 import { describeSettings, type SettingsCheck } from './check-settings.js';
 
@@ -88,7 +91,8 @@ export type CheckSectionName =
   | 'settings'
   | 'release'
   | 'reporting'
-  | 'systems';
+  | 'systems'
+  | 'adoption';
 
 export interface CheckProblem {
   /** What went wrong, in words, with the adapter's own short cause where there is one. */
@@ -207,6 +211,7 @@ const TITLES: Record<CheckSectionName, string> = {
   release: 'Proof and release',
   reporting: 'Reporting',
   systems: 'Systems you do not control',
+  adoption: 'Adoption (advice only)',
 };
 
 class GaveUp extends Error {}
@@ -867,6 +872,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // released slices is tried here and not first met on a page.
     const days = config.board.releasedWithinDays;
     const listed = await before(deadline, listSliceSummaries({ tracker }, team, { withinDays: days }));
+    // Only a listing of every team says what share has none: one team's own all have it.
+    if (team === null) slicesRead.set(parts, listed.slices);
     const inFlight = listed.slices.filter((s) => !isReleased(s.stage));
     const features = new Set(inFlight.flatMap((s) => (s.featureKey ? [s.featureKey] : []))).size;
     lines.push(
@@ -2010,6 +2017,66 @@ async function automationLines(tracker: Tracker, deadline: number): Promise<stri
 }
 
 /** A section that failed in a way nobody planned for is still a section, so the others are still read. */
+/**
+ * Whether the setup carries what the book's practices lean on. Read-only: the statuses and one
+ * list of slices from the tracker, and what the file says. Each thing not yet in place says what
+ * to change; none is ever a problem, and one that cannot be read is said to be not known.
+ */
+/** The slices the tracker section read, for every team, kept for the adoption section so that the check lists them once. */
+const slicesRead = new WeakMap<CheckParts, ReadonlyArray<{ owningTeam?: string | null | undefined }>>();
+
+async function checkAdoption(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  let tracker: Tracker | null = null;
+  try {
+    tracker = parts.tracker().tracker;
+  } catch {
+    tracker = null;
+  }
+  const deadline = Date.now() + timeoutMs;
+  const read = async <T>(work: (() => Promise<T>) | undefined): Promise<T | null> => {
+    if (!work) return null;
+    try {
+      return await before(deadline, work());
+    } catch {
+      return null;
+    }
+  };
+  const categories = await read(
+    tracker?.statusCategories
+      ? () => (tracker as Tracker).statusCategories?.() as Promise<ReadonlyMap<string, string>>
+      : undefined,
+  );
+  const statusMap = config.tracker.kind === 'jira' ? config.tracker.statusMap : null;
+  let buildSignal: 'configured' | 'not' | 'unknown' = 'not';
+  if (config.sourceControl.kind !== 'none') {
+    try {
+      buildSignal = typeof parts.sourceControl()?.mainLineBuild === 'function' ? 'configured' : 'not';
+    } catch {
+      buildSignal = 'unknown';
+    }
+  }
+  const items = adoptionItems({
+    provedStatuses:
+      statusMap === null
+        ? null
+        : Object.entries(statusMap)
+            .filter(([, stage]) => StageSchema.safeParse(stage).data === 'proved')
+            .map(([name]) => name),
+    categories,
+    slices: slicesRead.get(parts) ?? null,
+    darkMarker: config.modules.release === true ? releaseSettings(config).darkLabel : null,
+    buildSignal,
+    unsetLimits: BOARD_COLUMNS.filter(
+      (column) =>
+        typeof config.board.limits[column] !== 'number' || config.board.suggestedLimits.includes(column),
+    ),
+    // No tracker setting says who tests for a team, so this is not checked: it is never guessed.
+    testersMissing: null,
+  });
+  return section('adoption', adoptionLines(items), []);
+}
+
 async function guarded(
   name: CheckSectionName,
   work: () => CheckSection | Promise<CheckSection>,
@@ -2045,6 +2112,8 @@ export async function checkSetup(parts: CheckParts): Promise<CheckReport> {
     // Only where the file has a map: without one the report is what it was.
     ...(map ? [guarded('systems', async () => checkSystems(parts, map))] : []),
   ]);
+  // Advice only, and last: after the tracker section, whose listing it uses. Never a problem.
+  sections.push(await guarded('adoption', () => checkAdoption(parts, timeoutMs)));
   return { ok: sections.every((s) => s.status !== 'problem'), sections };
 }
 

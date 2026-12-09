@@ -42,6 +42,7 @@ test('with the module off, the check has no release section and is otherwise as 
     'notifier',
     'identity',
     'settings',
+    'adoption',
   ]);
 });
 

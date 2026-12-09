@@ -103,6 +103,7 @@ test('a working setup is ok in every configured section, in a fixed order', asyn
     'notifier',
     'identity',
     'settings',
+    'adoption',
   ]);
   expect(report.sections.map((s) => s.status)).toEqual([
     'ok',
@@ -112,6 +113,7 @@ test('a working setup is ok in every configured section, in a fixed order', asyn
     'not configured',
     'ok',
     'not configured',
+    'ok',
   ]);
   expect(report.ok).toBe(true);
 });
@@ -2661,4 +2663,83 @@ test('a tracker that cannot say reads as "could not be read" for all three, neve
   }
   expect(automationLines(cannot)[1]).toContain('the sample data has no automation rules to read');
   expect(words(failed)).not.toContain(SECRET_TOKEN);
+});
+
+test('the adoption section is advice only: each thing not yet in place says what to change, and it is never a problem', async () => {
+  const report = await checkSetup(parts(config()));
+  const adoption = section(report, 'adoption');
+  expect(adoption.status).toBe('ok');
+  expect(adoption.problems).toEqual([]);
+  expect(report.ok).toBe(true);
+  const text = adoption.lines.join('\n');
+  // The sample has no status categories to read, no dark label configured and limits the book suggested.
+  expect(text).toMatch(/Not yet: No tracker status is mapped to Proved/);
+  expect(text).toMatch(/Not yet: No dark marker is configured/);
+  expect(text).toMatch(/To fix: Switch the release module on/);
+  expect(text).toMatch(/Not yet: No limit of the team's own is set for .*In review/);
+  expect(text).toMatch(/In place: Source control can say how the main line build went\./);
+});
+
+test("the adoption section reads Jira's done category through the tracker, and says it is in place when it is", async () => {
+  const base = new InMemoryTracker(sampleData());
+  const tracker = Object.assign(Object.create(base) as Tracker, {
+    statusCategories: async () => new Map([['Verified', 'done']]),
+  });
+  const given = config({
+    tracker: { ...jira, statusMap: { Verified: 'proved' } },
+    release: { darkLabel: 'dark' },
+    modules: { plan: true, review: true, boardSummary: true, release: true },
+    board: { limits: { ready: 2, 'in-build': 3, 'in-review': 3, handover: 2, 'in-testing': 2 } },
+  });
+  const adoption = section(
+    await checkSetup(parts(given, { tracker: () => ({ tracker, trackerWriter: null }) })),
+    'adoption',
+  );
+  const text = adoption.lines.join('\n');
+  expect(text).toContain(
+    'In place: The last team stage (Proved) maps to Verified, which Jira puts in its done category.',
+  );
+  expect(text).toContain('In place: Every team column has a limit.');
+  expect(text).toContain('In place: Work that is merged and not yet on is marked with the label dark.');
+});
+
+test('the adoption section says it could not tell, and carries on, when the tracker cannot be read', async () => {
+  const adoption = section(
+    await checkSetup(
+      parts(config(), {
+        tracker: () => {
+          throw new Error('JIRA_TOKEN is not set');
+        },
+      }),
+    ),
+    'adoption',
+  );
+  expect(adoption.status).toBe('ok');
+  expect(adoption.lines.join('\n')).toMatch(/Not known: The share of tickets/);
+});
+
+test('the adoption section gives the share of slices with no owning team from the one listing the tracker section made', async () => {
+  const memory = new InMemoryTracker(sampleData(), { now: () => Date.parse('2026-11-23T00:00:00.000Z') });
+  let asks = 0;
+  const stripped: Tracker = {
+    listSlices: async (query) => {
+      asks += 1;
+      const found = await memory.listSlices(query);
+      return { ...found, slices: found.slices.map((s, i) => (i < 2 ? { ...s, owningTeam: null } : s)) };
+    },
+    getSlice: (key) => memory.getSlice(key),
+    getFeature: (key) => memory.getFeature(key),
+    listTasks: (key) => memory.listTasks(key),
+    listTasksFor: (keys) => memory.listTasksFor(keys),
+    getNote: (key, marker) => memory.getNote(key, marker),
+  };
+  const adoption = section(
+    await checkSetup(parts(config(), { tracker: () => ({ tracker: stripped, trackerWriter: null }) })),
+    'adoption',
+  );
+  expect(asks).toBe(1);
+  expect(adoption.lines.join('\n')).toMatch(
+    /Not yet: 3 of 23 slices read \(13%\) have no owning-team value/,
+  );
+  expect(adoption.lines.join('\n')).toMatch(/To fix: Set the owning-team field/);
 });
