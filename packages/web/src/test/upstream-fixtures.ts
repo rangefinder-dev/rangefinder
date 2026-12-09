@@ -19,7 +19,7 @@ export const card = (
   team: over.team === undefined ? (over.featureKey === 'QUOTE' ? 'sales' : 'claims') : over.team,
 });
 
-/** A feature as a card in Proposed, Selected or Sliced, listing the slices not yet committed. */
+/** A feature as a card in Proposed or Selected, listing the slices still requests. */
 export const featureCard = (
   key: string,
   title: string,
@@ -109,9 +109,9 @@ export const sixColumns = (): UpstreamResponse => {
 };
 
 /**
- * The book's board whole: a feature card in Proposed, in Selected and in Sliced (this one listing
- * two slices not yet committed), a request, committed slices ranked, two teams claiming, and what
- * went out. Claimed is counted team by team against a limit of one or two each.
+ * The book's board whole: a feature card in Proposed and in Selected, a request, two slices in
+ * Sliced (each naming the feature that was sliced, which has no card), committed slices ranked, two
+ * teams claiming, and what went out. Claimed is counted team by team against a limit of one or two each.
  */
 export const wholeBoard = (): UpstreamResponse => {
   const board = rankedUpstream();
@@ -132,7 +132,6 @@ export const wholeBoard = (): UpstreamResponse => {
     features: [
       featureCard('RENEW', 'Renew a policy', 'proposed'),
       featureCard('MONTHLY', 'Pay monthly', 'being-sliced'),
-      featureCard('END', 'Cancel a policy', 'sliced', [sliceOne, sliceTwo]),
     ],
     selected: { count: 1, limit: 2, suggested: true, state: 'under' },
     inDelivery: { count: 7, limit: 3, state: 'over' },
@@ -145,6 +144,8 @@ export const wholeBoard = (): UpstreamResponse => {
     },
     cards: [
       ...board.cards,
+      sliceOne,
+      sliceTwo,
       card('CLAIM-20', 'committed', { title: 'Photos of the damage', rank: '0|d:' }),
       card('CLAIM-21', 'committed', { title: 'Claim by post', rank: '0|e:' }),
     ],

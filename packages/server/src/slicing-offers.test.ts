@@ -98,7 +98,8 @@ test('candidate slices for a feature: the model is given the feature’s title, 
   expect(answer.given).toEqual({ slices: feature.slices.length, notGiven: 0 });
   for (const title of feature.slices) expect(prompts[0]).toContain(title);
   expect(prompts[0]).toContain('Customers want to send a photo of the receipt.');
-  expect(prompts[0]).toContain('Feature, slice N: outcome');
+  expect(prompts[0]).toContain('Give each slice a name for what the user can do, in a few plain words');
+  expect(prompts[0]).not.toContain('slice N');
   // Rangefinder creates nothing: the candidates are text to copy into the tracker.
   expect((await deps.tracker.listSlices({})).slices.length).toBe(before);
   expect(agent.run).toHaveBeenCalledTimes(1);

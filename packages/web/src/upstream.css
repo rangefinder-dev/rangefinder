@@ -138,7 +138,7 @@
 }
 
 /*
- * A request or a feature is drawn with a dashed edge; a slice, from Committed on, with a solid one.
+ * A request or a feature is drawn with a dashed edge; a slice, from Sliced on, with a solid one.
  * Never the edge alone: a feature card says "Feature", and its slices say what stage they are at.
  */
 .upstream-card-dashed > .upstream-chip,
@@ -362,6 +362,16 @@
   border: 1px solid currentColor;
   color: inherit;
   font-weight: 600;
+}
+
+/* The feature a sliced or committed slice is part of: its own line under the title, in words. */
+.upstream-chip-feature {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.85;
 }
 
 /* Why the slice is where it is: one line under the title, cut short. The whole of it is on the slice's page. */

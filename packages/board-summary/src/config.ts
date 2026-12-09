@@ -98,18 +98,21 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   askRightSize: z.boolean().default(true),
   /**
-   * The form a slice's name is held to, as a template: the book's "Feature, slice N: outcome"
-   * unless set. A template is literal text and the placeholders `{feature}` and `{outcome}` (any
-   * text that is not empty) and `{n}` (digits); it is never read as a pattern, and a title is
-   * matched in time that grows only with its length. A platform prefix on a title is taken off
-   * first. A slice whose title does not follow it is counted on the Upstream board and in the
-   * walk of the board; it advises only. Null turns the advice off. Only ever set in the file.
+   * The form a slice's name is held to, as a template. Unless set it is `{outcome}`: a slice is
+   * named for what the user can do, which any title is, and a slice named by number ("Claims, slice
+   * 3") is pointed out (the book: do not name slices by number). A team that set the old
+   * "{feature}, slice {n}: {outcome}" keeps it, and is held to it. A template is literal text and
+   * the placeholders `{feature}` and `{outcome}` (any text that is not empty) and `{n}` (digits); it
+   * is never read as a pattern, and a title is matched in time that grows only with its length. A
+   * platform prefix on a title is taken off first. A slice whose title does not follow it (or, by
+   * default, is named by number) is counted on the Upstream board and in the walk of the board; it
+   * advises only. Null turns the advice off. Only ever set in the file.
    */
   sliceNameForm: z
     .string()
     .refine(
       isSliceNameForm,
-      'must be a template of at most 200 characters on one line: literal text and the placeholders {feature}, {n} and {outcome}, each used once at most, at least one of them, and never two side by side. For example "{feature}, slice {n}: {outcome}"',
+      'must be a template of at most 200 characters on one line: literal text and the placeholders {feature}, {n} and {outcome}, each used once at most, at least one of them, and never two side by side. For example "{feature}: {outcome}"',
     )
     .nullable()
     .default(DEFAULT_SLICE_NAME_FORM),
@@ -122,7 +125,7 @@ export const BoardSummaryFileSchema = z.strictObject({
     .optional()
     .refine((given) => given === undefined, {
       message:
-        'is no longer a setting: a pattern could take so long on one title that the server stopped answering. Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice',
+        'is no longer a setting: a pattern could take so long on one title that the server stopped answering. Set board.sliceNameForm to a template instead, such as "{feature}: {outcome}", or to null for no advice',
     }),
   /**
    * Not something to set: Rangefinder works it out and writes it when a config in use is written

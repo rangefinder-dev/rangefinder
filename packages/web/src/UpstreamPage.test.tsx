@@ -71,7 +71,7 @@ describe('the upstream board: two sections', () => {
     expect(heads('Discovery')).toEqual([
       ['Proposed', '1 feature, 1 request'],
       ['Selected', '1 of 2 features'],
-      ['Sliced', '1 feature'],
+      ['Sliced', '2 slices'],
       ['Committed', '2 slices'],
     ]);
     expect(heads('Delivery')).toEqual([
@@ -93,7 +93,7 @@ describe('the upstream board: two sections', () => {
     await renderUpstream(wholeBoard());
     expect(
       screen.getByText(
-        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 7 claimed, 1 deployed, 2 released in the last 14 days.',
+        '2 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 7 claimed, 1 deployed, 2 released in the last 14 days.',
       ),
     ).toBeVisible();
     expect(screen.queryByText(/in flight/)).not.toBeInTheDocument();
@@ -101,31 +101,37 @@ describe('the upstream board: two sections', () => {
 });
 
 describe('feature cards and slice cards', () => {
-  it('draws a feature as a card with a dashed edge and the word Feature, and a slice from Committed on with a solid one', async () => {
+  it('draws a feature as a card with a dashed edge and the word Feature, and a slice from Sliced on with a solid one', async () => {
     await renderUpstream(wholeBoard());
-    for (const name of ['Renew a policy', 'Pay monthly', 'Cancel a policy']) {
+    for (const name of ['Renew a policy', 'Pay monthly']) {
       const feature = screen.getByLabelText(`Feature: ${name}`);
       expect(feature).toHaveClass('upstream-card-dashed');
       // Said in words as well as drawn: the edge alone tells nobody.
       expect(within(feature).getByText('Feature')).toBeVisible();
     }
     const solid = (key: string) => screen.getByRole('link', { name: new RegExp(`^${key} `) }).closest('li');
+    expect(solid('END-1')).not.toHaveClass('upstream-card-dashed');
     expect(solid('CLAIM-20')).not.toHaveClass('upstream-card-dashed');
     expect(solid('CLAIM-1')).not.toHaveClass('upstream-card-dashed');
     // A request, which is no feature and no slice yet, is dashed too.
     expect(solid('OPS-7')).toHaveClass('upstream-card-dashed');
   });
 
-  it('puts a feature in the column its stage says; the one in Sliced lists the slices not yet committed, in order', async () => {
+  it('puts a feature in Proposed or Selected; once it is sliced its card is gone and each slice is a solid card in Sliced, naming it', async () => {
     await renderUpstream(wholeBoard());
     const inColumn = (name: string) => screen.getByRole('list', { name: `${name}: features` });
     expect(within(inColumn('Proposed')).getByText('Renew a policy')).toBeVisible();
     expect(within(inColumn('Selected')).getByText('Pay monthly')).toBeVisible();
-    const sliced = within(inColumn('Sliced')).getByLabelText('Feature: Cancel a policy');
-    expect(within(sliced).getByText('2 slices to come.')).toBeVisible();
-    const listed = within(sliced).getByRole('list', { name: 'Slices of Cancel a policy not yet committed' });
-    expect(keysOf(listed)).toEqual(['END-1', 'END-2']);
-    // Not a card of its own: a slice has one only from Committed on.
+    // The sliced feature has no card anywhere, and Sliced has no list of features.
+    expect(screen.queryByLabelText('Feature: Cancel a policy')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Sliced: features' })).not.toBeInTheDocument();
+    const sliced = screen.getByRole('list', { name: 'Sliced' });
+    expect(keysOf(sliced)).toEqual(['END-1', 'END-2']);
+    for (const link of within(sliced).getAllByRole('link')) {
+      expect(within(link).getByText('Feature: Cancel a policy')).toBeVisible();
+      expect(link.closest('li')).not.toHaveClass('upstream-card-dashed');
+    }
+    // One card each, never drawn twice.
     expect(screen.getAllByRole('link', { name: /^END-1 / })).toHaveLength(1);
   });
 
@@ -148,7 +154,7 @@ describe('feature cards and slice cards', () => {
   it('says how many slices a card does not list, and where the tracker could not say where a feature stands', async () => {
     const board = wholeBoard();
     board.features = [
-      featureCard('END', 'Cancel a policy', 'sliced', [], {
+      featureCard('END', 'Cancel a policy', 'being-sliced', [], {
         sliceCount: 23,
         slicesMore: 23,
         basis: 'slices',
@@ -610,17 +616,41 @@ describe('the filter', () => {
     expect(stored()).toMatchObject({ filter: 'photo' });
   });
 
-  it('lets a feature card through by its own name, and by any slice of it that matches', async () => {
+  it('lets a feature card through by its own name, and by any slice of it that matches; a sliced feature’s slices by its name', async () => {
+    const withListed = () => {
+      const board = wholeBoard();
+      const listed = card('MONTHLY-1', 'being-sliced', {
+        featureKey: 'MONTHLY',
+        title: 'Monthly by card',
+        feature: { key: 'MONTHLY', title: 'Pay monthly', url: null },
+      });
+      board.features = [
+        featureCard('RENEW', 'Renew a policy', 'proposed'),
+        featureCard('MONTHLY', 'Pay monthly', 'being-sliced', [listed]),
+      ];
+      return board;
+    };
+    await renderUpstream(withListed());
+    await filterBy('renew a');
+    expect(screen.getByLabelText('Feature: Renew a policy')).toBeVisible();
+    expect(screen.queryByLabelText('Feature: Pay monthly')).not.toBeInTheDocument();
+    cleanup();
+    localStorage.clear();
+    await renderUpstream(withListed());
+    await filterBy('by card');
+    const feature = screen.getByLabelText('Feature: Pay monthly');
+    expect(keysOf(within(feature).getByRole('list', { name: /Slices of/ }))).toEqual(['MONTHLY-1']);
+    cleanup();
+    localStorage.clear();
+    // The slices of a feature that was sliced are let through by the feature's name, and by their own.
     await renderUpstream(wholeBoard());
     await filterBy('cancel a');
-    expect(screen.getByLabelText('Feature: Cancel a policy')).toBeVisible();
-    expect(screen.queryByLabelText('Feature: Renew a policy')).not.toBeInTheDocument();
+    expect(keysOf(screen.getByRole('list', { name: 'Sliced' }))).toEqual(['END-1', 'END-2']);
     cleanup();
     localStorage.clear();
     await renderUpstream(wholeBoard());
     await filterBy('refund');
-    const feature = screen.getByLabelText('Feature: Cancel a policy');
-    expect(keysOf(within(feature).getByRole('list', { name: /Slices of/ }))).toEqual(['END-2']);
+    expect(keysOf(screen.getByRole('list', { name: 'Sliced' }))).toEqual(['END-2']);
   });
 
   it('filters what is in the columns shown: a hidden column is neither matched nor counted', async () => {

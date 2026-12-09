@@ -668,17 +668,17 @@ export const ClaimedSchema = z.object({
 });
 export type Claimed = z.infer<typeof ClaimedSchema>;
 
-/** A feature as a card in Proposed, Selected or Sliced: drawn with a dashed edge, never as a slice. */
+/** A feature as a card in Proposed or Selected: drawn with a dashed edge, never as a slice. A sliced feature is no card. */
 export const UpstreamFeatureCardSchema = z.object({
   key: z.string().min(1),
   /** As the tracker gave it: untrusted text. */
   title: z.string(),
   url: LinkUrlSchema.nullable(),
   /** The column it is in. */
-  stage: z.enum(['proposed', 'being-sliced', 'sliced']),
+  stage: z.enum(['proposed', 'being-sliced']),
   /** `feature`: the feature's own stage put it here. `slices`: the tracker could not say, so its slices did. */
   basis: z.enum(['feature', 'slices']),
-  /** Its slices not yet committed, in order, as many as a card lists: each with the controls a slice has. */
+  /** Its slices still in Proposed or Selected, in order, as many as a card lists: each with the controls a slice has. */
   slices: z.array(UpstreamCardSchema).max(MAX_FEATURE_CARD_SLICES),
   /** How many such slices it has in all. */
   sliceCount: z.number().int().min(0),
@@ -695,12 +695,13 @@ export const UpstreamResponseSchema = z.object({
   /**
    * By stage, left to right, then by key: not an order of priority. Each card carries its rank,
    * and whoever draws the board puts the cards in that order with `compareRank`. A slice not yet
-   * committed that is listed on a feature's card is not here: it is there.
+   * committed that is listed on a feature's card is not here: it is there. A slice in Sliced is
+   * here, as a card of its own, and names its feature.
    */
   cards: z.array(UpstreamCardSchema).max(MAX_UPSTREAM_CARDS),
   /**
-   * The features that have no slice committed (Proposed and Selected) and those with slices in
-   * Sliced, in column order. Read apart from the slices, in a bounded reading.
+   * The features not yet sliced (Proposed and Selected), in column order. Read apart from the
+   * slices, in a bounded reading. A feature with a slice in Sliced has no card: its slices have.
    */
   features: z.array(UpstreamFeatureCardSchema).max(MAX_FEATURE_CARDS).default([]),
   /**

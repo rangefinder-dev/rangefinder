@@ -4,7 +4,7 @@ import {
   type RequestOverlapResponse,
   type RequestSummaryResponse,
   type RequestText,
-  SLICE_NAME_FORM,
+  SLICE_NAME_RULE,
   type SliceCandidatesRequest,
   type SliceCandidatesResponse,
   type User,
@@ -54,8 +54,9 @@ export async function sliceCandidates(
         feature: { key: feature.key, title: feature.title },
         slices: given.map((slice) => ({ title: slice.title, intent: slice.intent })),
         ...(request.description ? { description: tidySourceText(request.description) } : {}),
-        // The book's form in words; a team's own template is not a form a model is asked to write to.
-        ...(form === DEFAULT_SLICE_NAME_FORM ? { nameForm: SLICE_NAME_FORM } : {}),
+        // The book's rule in words (a name for what the user can do, never a number); a team's own
+        // template is not a form a model is asked to write to.
+        ...(form === DEFAULT_SLICE_NAME_FORM ? { nameRule: SLICE_NAME_RULE } : {}),
         agent,
       }),
   );

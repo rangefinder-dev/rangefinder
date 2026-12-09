@@ -27,7 +27,6 @@ import {
   RUNG_WORDS,
   rungsFor,
   SELECTED_SUGGESTED,
-  SLICE_NAME_FORM,
   STAGES,
   type Stage,
   sliceStage,
@@ -407,7 +406,9 @@ function checkConfig(parts: CheckParts): CheckSection {
     lines.push(
       form === null
         ? 'Note: board.sliceNameForm is null, so the names of slices are not held to a form and nothing is said of them.'
-        : `Name form: slices ${form === DEFAULT_SLICE_NAME_FORM ? `not named "${SLICE_NAME_FORM}"` : `whose title does not follow the template "${form}"`} are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.`,
+        : form === DEFAULT_SLICE_NAME_FORM
+          ? 'Name form: a slice named by number, such as "Claims, slice 3", is counted on the Upstream board and in Walk the board, because the book names a slice for what the user can do (board.sliceNameForm; its default, "{outcome}", holds a title to nothing else). A team that set a template of its own is held to that instead. It advises: nothing is renamed or refused.'
+          : `Name form: slices whose title does not follow the template "${form}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.`,
     );
   }
   if (!config.modules.review)
@@ -838,7 +839,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
     if (!got('sliced')) {
       lines.push(
-        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.",
+        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column stays empty (a feature that has been sliced has no card, and its slices would have been in it): docs/jira-setup.md.",
       );
     }
   }

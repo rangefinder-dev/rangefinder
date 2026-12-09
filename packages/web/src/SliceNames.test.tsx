@@ -118,6 +118,37 @@ describe('the name form in the walk of the board', () => {
     ).toBeVisible();
   });
 
+  it('says by default that slices are named by number, under a heading that says so, and what the book asks for instead', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...walk,
+        names: {
+          form: 'a name for what the user can do',
+          by: 'number',
+          count: 2,
+          slices: [
+            { key: 'QUOTE-2', title: 'Quote, slice 2: pay monthly' },
+            { key: 'CLAIM-5', title: 'Claims, slice 5: save a claim' },
+          ],
+          more: 0,
+        },
+      }),
+    );
+    render(
+      <MemoryRouter>
+        <BoardPage />
+      </MemoryRouter>,
+    );
+    const heading = await screen.findByRole('heading', { name: 'Named by number' });
+    const part = heading.closest('section') as HTMLElement;
+    expect(
+      within(part).getByText(
+        '2 slices are named by number. The book names a slice for what the user can do, such as "Claim for one item".',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Not named in the form' })).not.toBeInTheDocument();
+  });
+
   it('is not there when every slice is named in the form', async () => {
     mockFetch(jsonResponse(200, walk));
     render(

@@ -164,7 +164,7 @@ test('config says the number of active slices and the name form, what each does,
     'Active slices: a team with more than 2 slices in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit; 2 is the book\u2019s number). Nothing is refused.',
   );
   expect(lines).toContain(
-    'Name form: slices not named "Feature, slice N: outcome" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+    'Name form: a slice named by number, such as "Claims, slice 3", is counted on the Upstream board and in Walk the board, because the book names a slice for what the user can do (board.sliceNameForm; its default, "{outcome}", holds a title to nothing else). A team that set a template of its own is held to that instead. It advises: nothing is renamed or refused.',
   );
   const off = section(
     await checkSetup(parts(config({ board: { activeSlicesLimit: null, sliceNameForm: null } }))),
@@ -187,6 +187,16 @@ test('config says the number of active slices and the name form, what each does,
   );
   expect(own).toContain(
     'Name form: slices whose title does not follow the template "{feature} / {outcome}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+  );
+});
+
+test('a team that set the old name form keeps it, and config says it is held to that template', async () => {
+  const lines = section(
+    await checkSetup(parts(config({ board: { sliceNameForm: '{feature}, slice {n}: {outcome}' } }))),
+    'config',
+  ).lines;
+  expect(lines).toContain(
+    'Name form: slices whose title does not follow the template "{feature}, slice {n}: {outcome}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
   );
 });
 
@@ -2059,7 +2069,7 @@ test('a Jira with nothing that says sliced is told that a sliced slice reads as 
       'tracker',
     ).lines;
   const SAID =
-    "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.";
+    "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column stays empty (a feature that has been sliced has no card, and its slices would have been in it): docs/jira-setup.md.";
   const base = { Backlog: 'backlog', 'To Do': 'ready', 'In Dev': 'in-build', Sel: 'being-shaped' };
   expect(await linesFor({ statusMap: base })).toContain(SAID);
   // Written the other ways, and said by a label, it is there: nothing to say.

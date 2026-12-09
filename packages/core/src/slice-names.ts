@@ -3,25 +3,29 @@ import { type PlatformPrefixes, platformTitle } from './platform-title.js';
 import { isReleased, type Stage } from './stage.js';
 
 /**
- * The name form (the book's chapter 6): a slice is named "Feature, slice N: outcome". A slice
- * whose title does not follow it is pointed out, as a count, on the Upstream board and in the
- * walk of the board. Advice only: nothing is renamed and nothing is stopped.
+ * The name form. The book (chapter 6) says a slice is named for what the user can do ("Claim for
+ * one item"), and not by number. So by default a slice named by number ("Claims, slice 3: photo")
+ * is pointed out, as a count, on the Upstream board and in the walk of the board. A team that wants
+ * its slices held to a template of its own (the old "{feature}, slice {n}: {outcome}" is one) sets
+ * `board.sliceNameForm`, and keeps it. Advice only: nothing is renamed and nothing is stopped.
  *
  * Schemas and pure rules only, so a browser can load this. It imports nothing that imports the
  * contract, so the contract can carry its shapes.
  */
 
-/** The book's form for a slice's name, in words. */
-export const SLICE_NAME_FORM = 'Feature, slice N: outcome';
+/** What the default form asks for, in words: the name says what the user can do. */
+export const SLICE_NAME_RULE = 'a name for what the user can do';
 /**
- * The book's form as a template: a feature's name, ", slice ", a number, ": ", and the outcome.
+ * The default form: the whole title is the outcome, which any title is. It is a template like
+ * another, but it holds a title to nothing; the advice it carries is that a slice is not named by
+ * number (`namedByNumber`). A team that sets a template of its own is held to that template instead.
  *
  * A template is literal text and placeholders. `{feature}` and `{outcome}` stand for any text
  * that is not empty; `{n}` stands for one or more digits. Each may be used once, a template has
  * at least one, and two placeholders never stand side by side: literal text parts them. Nothing
  * else in a template means anything: it is never read as a pattern.
  */
-export const DEFAULT_SLICE_NAME_FORM = '{feature}, slice {n}: {outcome}';
+export const DEFAULT_SLICE_NAME_FORM = '{outcome}';
 export const MAX_SLICE_NAME_FORM = 200;
 /** How many slices that are not named in the form one answer names. The rest are counted. */
 export const MAX_NAMES_LISTED = 10;
@@ -62,6 +66,43 @@ function formParts(form: string): FormPart[] | null {
     at = close + 1;
   }
   return used.size > 0 ? parts : null;
+}
+
+/** The most of a title read for a number in its name: a title is far shorter, and the work does not grow past this. */
+const MAX_TITLE_READ = 1000;
+
+const isWordCharacter = (character: string | undefined): boolean =>
+  character !== undefined && /[\p{L}\p{N}]/u.test(character);
+const isDigit = (character: string | undefined): boolean =>
+  character !== undefined && character >= '0' && character <= '9';
+
+/**
+ * Whether a title names its slice by number: the word "slice" on its own, then a number ("Claims,
+ * slice 3: photo", "slice #4", "Renew, slice 2 of 5"). A platform prefix is taken off first, and
+ * letter case is ignored. Fixed in the code, never a pattern read from a file: one pass over the
+ * first thousand characters, however the title is made. It points; a person judges, and a title that
+ * merely says "slice 3" of something else is pointed out with the rest.
+ */
+export function namedByNumber(title: string, platforms: readonly PlatformPrefixes[] = []): boolean {
+  const text = (platformTitle(title, platforms)?.rest ?? title).slice(0, MAX_TITLE_READ).toLowerCase();
+  let at = text.indexOf('slice');
+  while (at !== -1) {
+    if (!isWordCharacter(text[at - 1])) {
+      let place = at + 5;
+      const start = place;
+      while (place < text.length && /\s/u.test(text.charAt(place))) place += 1;
+      const spaced = place > start;
+      const hashed = text[place] === '#';
+      if (hashed) place += 1;
+      if (spaced || hashed) {
+        const digits = place;
+        while (isDigit(text[place])) place += 1;
+        if (place > digits && !isWordCharacter(text[place])) return true;
+      }
+    }
+    at = text.indexOf('slice', at + 1);
+  }
+  return false;
 }
 
 /** Whether text is a template a title can be held to. */
@@ -121,8 +162,10 @@ export function sliceNameFollows(
 
 /** The slices that are not named in the form: how many, and the first few. Advice only. */
 export const SliceNamesSchema = z.object({
-  /** The form meant, as a person reads it: the book's in words, or the team's own template as written. */
+  /** The form meant, as a person reads it: the book's rule in words, or the team's own template as written. */
   form: z.string().min(1).max(MAX_SLICE_NAME_FORM),
+  /** `number`: the default form, and these slices are named by number. Left out where a template of the team's own is held to. */
+  by: z.literal('number').optional(),
   count: z.number().int().min(0),
   slices: z
     .array(z.object({ key: z.string().min(1).max(100), title: z.string().max(500) }))
@@ -137,10 +180,18 @@ export function heldToNameForm(work: { stage: Stage; kind?: 'spike' | 'enabling'
   return work.kind === undefined && !isReleased(work.stage);
 }
 
+/** Whether a title is pointed out under the form: named by number, by default, or not following a team's own template. */
+export function nameIsOff(title: string, form: string, platforms: readonly PlatformPrefixes[] = []): boolean {
+  return form === DEFAULT_SLICE_NAME_FORM
+    ? namedByNumber(title, platforms)
+    : !sliceNameFollows(title, form, platforms);
+}
+
 /**
- * Which of these slices are not named in the form. Only a slice that has not gone out is held to
- * it: a spike or enabling work is not a slice, and what is released is not renamed. Null where
- * the form is null: the advice is off, and nothing is counted.
+ * Which of these slices are not named as asked. By default (`{outcome}`) that is a slice named by
+ * number; with a team's own template it is a slice whose title does not follow it. Only a slice
+ * that has not gone out is held to it: a spike or enabling work is not a slice, and what is released
+ * is not renamed. Null where the form is null: the advice is off, and nothing is counted.
  */
 export function slicesNamedOff(
   slices: ReadonlyArray<{
@@ -154,10 +205,12 @@ export function slicesNamedOff(
   const { form } = options;
   if (form === null) return null;
   const off = slices.filter(
-    (slice) => heldToNameForm(slice) && !sliceNameFollows(slice.title, form, options.platforms ?? []),
+    (slice) => heldToNameForm(slice) && nameIsOff(slice.title, form, options.platforms ?? []),
   );
+  const byDefault = form === DEFAULT_SLICE_NAME_FORM;
   return {
-    form: form === DEFAULT_SLICE_NAME_FORM ? SLICE_NAME_FORM : form,
+    form: byDefault ? SLICE_NAME_RULE : form,
+    ...(byDefault ? { by: 'number' as const } : {}),
     count: off.length,
     slices: off
       .slice(0, MAX_NAMES_LISTED)
@@ -166,7 +219,11 @@ export function slicesNamedOff(
   };
 }
 
-/** "3 slices are not named in the form "Feature, slice N: outcome"." */
+/** "3 slices are named by number." by default; "3 slices are not named in the form "..."." for a team's own template. */
 export function sliceNamesWords(names: SliceNames): string {
-  return `${names.count} ${names.count === 1 ? 'slice is' : 'slices are'} not named in the form "${names.form}".`;
+  const many = names.count === 1 ? 'slice is' : 'slices are';
+  if (names.by === 'number') {
+    return `${names.count} ${many} named by number. The book names a slice for what the user can do, such as "Claim for one item".`;
+  }
+  return `${names.count} ${many} not named in the form "${names.form}".`;
 }

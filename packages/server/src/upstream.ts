@@ -4,10 +4,10 @@ import {
   heldToNameForm,
   MAX_FEATURE_CARDS,
   MAX_UPSTREAM_CARDS,
+  nameIsOff,
   placeFeatureCards,
   type Stage,
   selectedState,
-  sliceNameFollows,
   sliceProgress,
   slicesNamedOff,
   stageIndex,
@@ -31,7 +31,9 @@ import { titlePlatforms } from './slicing.js';
  *
  * The cards are in stage order and then key order, each with the rank the tracker gave its slice:
  * the page puts them in the order of commitment, and says which order it is in. When the tracker
- * could give no rank, `problems` says so and why.
+ * could give no rank, `problems` says so and why. A request or a feature is a card in Proposed and
+ * Selected only: once a feature is sliced its card is gone, and each of its slices in Sliced is a
+ * card of its own, naming it.
  */
 export async function buildUpstream(
   { tracker, config, clock }: Pick<Deps, 'tracker' | 'config' | 'clock'>,
@@ -42,8 +44,8 @@ export async function buildUpstream(
   const now = clock.now();
   const { staleAfterDays, releasedWithinDays, upstreamLimit, claimedLimit, selectedLimit } = config.board;
 
-  // The name form: which slices are not named "Feature, slice N: outcome". Counted from the
-  // titles this answer already holds, over every slice read for the team: nothing more is read.
+  // The name form: which slices are named by number (or, with a template of the team's own, do not
+  // follow it). Counted from the titles this answer already holds, over every slice read for the team: nothing more is read.
   const names = slicesNamedOff(flight.slices, {
     form: config.board.sliceNameForm,
     platforms: titlePlatforms(config),
@@ -55,7 +57,7 @@ export async function buildUpstream(
           .filter(
             (slice) =>
               heldToNameForm(slice) &&
-              !sliceNameFollows(slice.title, config.board.sliceNameForm ?? '', titlePlatforms(config)),
+              nameIsOff(slice.title, config.board.sliceNameForm ?? '', titlePlatforms(config)),
           )
           .map((slice) => slice.key),
   );
@@ -83,9 +85,9 @@ export async function buildUpstream(
   });
   cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
 
-  // The features, read once, apart from the slices: a feature with no slice committed is a card in
-  // Proposed or Selected, and one with a slice in Sliced is in Sliced, listing the slices not yet
-  // committed. A slice listed on a feature's card is not drawn again as a card of its own.
+  // The features, read once, apart from the slices: a feature not yet sliced is a card in Proposed
+  // or Selected, listing its slices that are still requests. A sliced feature is no card, and its
+  // slices are cards of their own. A slice listed on a feature's card is not drawn again.
   const read = await readFeatures(tracker, options.logError ?? ((error: unknown) => console.error(error)));
   const placed = placeFeatureCards(
     read.listed,
@@ -133,7 +135,7 @@ export async function buildUpstream(
   if (placed.unplaced > 0) {
     problems.push({
       code: 'features_unplaced',
-      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is past Sliced, and it has' : 'they stand, or they are past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
+      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is sliced or past Sliced, and it has' : 'they stand, or they are sliced or past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
     });
   }
 
