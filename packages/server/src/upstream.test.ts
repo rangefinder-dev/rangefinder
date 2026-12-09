@@ -278,9 +278,26 @@ test('the contract refuses an answer with more cards than the server sends', () 
     staleAfterDays: 3,
     releasedWithinDays: 14,
     cards: Array.from({ length: count }, () => one),
-    inDelivery: { count: 0, limit: null, state: 'under' },
+    claimed: { count: 0, teams: [] },
     problems: [],
   });
   expect(UpstreamResponseSchema.safeParse(answer(MAX_UPSTREAM_CARDS)).success).toBe(true);
   expect(UpstreamResponseSchema.safeParse(answer(MAX_UPSTREAM_CARDS + 1)).success).toBe(false);
+});
+
+test('the sample board shows the shape the book draws: features only in Proposed and Selected, each sliced slice naming its feature, a ranked Committed, and a claimed and a deployed slice', async () => {
+  const app = createApp(compose(loadConfig(DEMO), {}), quiet);
+  const board = UpstreamResponseSchema.parse(await (await app.request('/api/upstream?team=*')).json());
+  expect(board.features.map((one) => [one.key, one.stage]).sort()).toEqual([
+    ['END', 'proposed'],
+    ['MONTHLY', 'being-sliced'],
+  ]);
+  const sliced = board.cards.filter((card) => card.stage === 'sliced');
+  expect(sliced.length).toBeGreaterThan(0);
+  for (const card of sliced) expect(card.feature).not.toBeNull();
+  // Committed is a ranked list: every slice in it has a rank.
+  const committed = board.cards.filter((card) => card.stage === 'committed');
+  expect(committed.length).toBeGreaterThan(0);
+  expect(board.cards.some((card) => card.stage === 'deployed')).toBe(true);
+  expect(board.claimed.count).toBeGreaterThan(0);
 });

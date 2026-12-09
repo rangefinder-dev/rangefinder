@@ -140,21 +140,21 @@ test('config points out that the limit on Selected is the book\u2019s suggestion
   expect(set.join(' ')).not.toContain('board.selectedLimit is not set');
 });
 
-test('config says how Claimed is limited: per team, or by the one total of board.upstreamLimit, or not at all', async () => {
+test('config says that limits on Claimed are on the team boards and the Upstream board counts none: per team, by the older board.upstreamLimit, or not set', async () => {
   const none = section(await checkSetup(parts(config())), 'config').lines;
   expect(none).toContain(
-    'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+    'Note: no limit on Claimed is set. Limits are on the team boards, not on the Upstream board: set board.claimedLimit (1 or 2 for each team) for the slice limit of a team board.',
   );
   const fallback = section(await checkSetup(parts(config({ board: { upstreamLimit: 5 } }))), 'config').lines;
   expect(fallback).toContain(
-    'Note: only board.upstreamLimit (5) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.',
+    'Note: board.upstreamLimit (5) is set, but the Upstream board counts nothing against a limit on Claimed any more: the book puts the limit on each team\u2019s own board. It is still read, so the file loads. Set board.claimedLimit per team (1 or 2) for the limit that is used.',
   );
   const perTeam = section(
     await checkSetup(parts(config({ board: { claimedLimit: { claims: 2, sales: 1 }, upstreamLimit: 5 } }))),
     'config',
   ).lines;
   expect(perTeam).toContain(
-    'Claimed: each team has its own limit (board.claimedLimit: claims 2, sales 1), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused. board.upstreamLimit is not read while teams have limits.',
+    'Claimed: each team has its own limit (board.claimedLimit: claims 2, sales 1), kept for the team boards. The Upstream board counts each team\u2019s claimed slices and no total against any limit, since a finished slice waits in Claimed until it is deployed. Nothing is refused. board.upstreamLimit is not read while teams have limits, and counts nothing on the Upstream board.',
   );
 });
 
@@ -164,7 +164,7 @@ test('config says the slice limit and the name form, what each does, and when it
     'Slice limit: a team with more than 2 slices claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (not set: 2 is the book\u2019s suggestion, set board.sliceLimit to change it). Nothing is refused.',
   );
   expect(lines).toContain(
-    'Name form: slices not named "Feature, slice N: outcome" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+    'Name form: a slice named by number, such as "Claims, slice 3", is counted on the Upstream board and in Walk the board, because the book names a slice for what the user can do (board.sliceNameForm; its default, "{outcome}", holds a title to nothing else). A team that set a template of its own is held to that instead. It advises: nothing is renamed or refused.',
   );
   const off = section(
     await checkSetup(parts(config({ board: { sliceLimit: null, sliceNameForm: null } }))),
@@ -198,6 +198,16 @@ test('the retired board.activeSlicesLimit is still read, and check says it is re
   );
 });
 
+test('a team that set the old name form keeps it, and config says it is held to that template', async () => {
+  const lines = section(
+    await checkSetup(parts(config({ board: { sliceNameForm: '{feature}, slice {n}: {outcome}' } }))),
+    'config',
+  ).lines;
+  expect(lines).toContain(
+    'Name form: slices whose title does not follow the template "{feature}, slice {n}: {outcome}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+  );
+});
+
 test('config says the limit on slices shaped and not started, that it only advises, and when it is switched off', async () => {
   const SAID =
     'Shaped and not started: a team with more than 2 slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit; 2 is the book\u2019s number). It advises: it is not a gate, and nothing is refused.';
@@ -210,6 +220,18 @@ test('config says the limit on slices shaped and not started, that it only advis
   expect(off).toContain(
     'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.',
   );
+  // Specify off: nothing is known to be shaped, so the limit counts nothing, and check says so.
+  const COUNTS_NOTHING = 'Note: board.shapedLimit counts nothing while modules.specify is off.';
+  expect(section(await checkSetup(parts(config())), 'config').lines).toContain(COUNTS_NOTHING);
+  expect(
+    section(
+      await checkSetup(
+        parts(config({ modules: { plan: false, review: false, boardSummary: true, specify: true } })),
+      ),
+      'config',
+    ).lines,
+  ).not.toContain(COUNTS_NOTHING);
+  expect(off).not.toContain(COUNTS_NOTHING);
   // With the boards off there is nowhere it would be said.
   const hidden = section(
     await checkSetup(parts(config({ modules: { plan: false, review: false, boardSummary: false } }))),
@@ -1959,7 +1981,7 @@ test('for Jira, the tracker section says which stages no status is mapped to', a
   const line = some.lines.find((l) => l.startsWith('Stages with no Jira status mapped'));
   // The test config maps only "In Dev" to in-build.
   expect(line).toBe(
-    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   expect(some.status).toBe('ok');
 });
@@ -2038,7 +2060,7 @@ test('the optional stages are never listed among the stages with no status, and 
   // A stage that is missing and is not optional is still said as before, with the optional ones apart.
   const few = await linesFor({ stageLabels: { closed: 'rf-closed' } });
   expect(few).toContain(
-    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
@@ -2067,13 +2089,33 @@ test('a Jira with nothing that says sliced is told that a sliced slice reads as 
       'tracker',
     ).lines;
   const SAID =
-    "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.";
+    "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column stays empty (a feature that has been sliced has no card, and its slices would have been in it): docs/jira-setup.md.";
   const base = { Backlog: 'backlog', 'To Do': 'ready', 'In Dev': 'in-build', Sel: 'being-shaped' };
   expect(await linesFor({ statusMap: base })).toContain(SAID);
   // Written the other ways, and said by a label, it is there: nothing to say.
   expect(await linesFor({ statusMap: { ...base, Sl: 'sliced' } })).not.toContain(SAID);
   expect(await linesFor({ statusMap: base, stageLabels: { sliced: 'rf-sliced' } })).not.toContain(SAID);
   expect(await linesFor({ statusMap: { ...base, Sel: 'selected' } })).toContain(SAID);
+});
+
+test('a Jira with no status for deployed is told that a deployed slice reads as Claimed; one that has it is not', async () => {
+  const linesFor = async (tracker: Record<string, unknown>) =>
+    section(
+      await checkSetup(
+        parts(config({ tracker: { ...jira, ...tracker } }), {
+          tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+        }),
+      ),
+      'tracker',
+    ).lines;
+  const SAID =
+    'Deployed has no Jira status here, so a slice whose every part is in production but not yet switched on reads as Proved, and the Upstream board draws it in Claimed, not in Deployed: docs/jira-setup.md.';
+  const base = { Backlog: 'backlog', 'To Do': 'ready', 'In Dev': 'in-build', Proved: 'proved' };
+  const lines = await linesFor({ statusMap: base });
+  expect(lines).toContain(SAID);
+  // It is said on its own line and not as a stage nothing is mapped to.
+  expect(lines.join('\n')).not.toMatch(/Stages with no Jira status mapped:[^.]*deployed/);
+  expect(await linesFor({ statusMap: { ...base, Deployed: 'deployed' } })).not.toContain(SAID);
 });
 
 test('a Jira with nothing that says specifying, planning or proved is told what reads in its place, and what it costs; one that has them is not', async () => {

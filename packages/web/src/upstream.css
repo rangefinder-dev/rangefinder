@@ -1,14 +1,14 @@
 /*
  * The upstream board: Discovery (Proposed, Selected, Sliced, Committed) and Delivery (Claimed,
- * Released, Closed, a row for each team). Written only with the shared design tokens, each with its
+ * Deployed, Released, Closed, a row for each team). Written only with the shared design tokens, each with its
  * light value as a fallback. State is always said in words; colour and form only back the words up.
  */
 
 .upstream-board {
-  /* Delivery: a team's own column, then Claimed, Released and Closed. Discovery: four columns of its own. */
-  --upstream-grid: minmax(150px, 1.2fr) repeat(3, minmax(130px, 1fr));
+  /* Delivery: a team's own column, then Claimed, Deployed, Released and Closed. Discovery: four columns of its own. */
+  --upstream-grid: minmax(150px, 1.2fr) repeat(4, minmax(130px, 1fr));
   --upstream-discovery-grid: repeat(4, minmax(150px, 1fr));
-  min-width: 700px;
+  min-width: 830px;
 }
 
 .upstream-section {
@@ -138,7 +138,7 @@
 }
 
 /*
- * A request or a feature is drawn with a dashed edge; a slice, from Committed on, with a solid one.
+ * A request or a feature is drawn with a dashed edge; a slice, from Sliced on, with a solid one.
  * Never the edge alone: a feature card says "Feature", and its slices say what stage they are at.
  */
 .upstream-card-dashed > .upstream-chip,
@@ -362,6 +362,16 @@
   border: 1px solid currentColor;
   color: inherit;
   font-weight: 600;
+}
+
+/* The feature a sliced or committed slice is part of: its own line under the title, in words. */
+.upstream-chip-feature {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.85;
 }
 
 /* Why the slice is where it is: one line under the title, cut short. The whole of it is on the slice's page. */

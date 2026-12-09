@@ -39,6 +39,7 @@ export * from './specify-contract.js';
 export * from './stage.js';
 export * from './systems.js';
 export * from './team-board.js';
+export * from './upstream-claimed.js';
 export * from './upstream-features.js';
 export * from './user.js';
 export * from './visible.js';

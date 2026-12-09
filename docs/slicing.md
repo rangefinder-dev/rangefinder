@@ -1,6 +1,6 @@
 # Slicing
 
-The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range with assumptions and stop conditions; it is roughly sliced early, which gives a rough count; each slice is named "Feature, slice N: outcome", has a tier, may have a needed-by point, and is small, medium or too big; and a team has one or two active slices.
+The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range with assumptions and stop conditions; it is roughly sliced early, which gives a rough count; each slice is named for what the user can do (never by number), has a tier, may have a needed-by point, and is small, medium or too big; and a team has one or two active slices.
 
 Rangefinder keeps what people write of that as notes on the tickets, and points things out from them. It decides nothing, creates no ticket and moves none. Every note here goes by the rules every note goes by ([jira.md](jira.md), "Notes"): it reads in Jira as plain words, it is written only by a signed-in person's explicit act and only where `tracker.writes.enabled` is on, a slice shown from several stories keeps it as it keeps its other notes that are one thing at a time, a note that is damaged or of a newer version is never written over, a comment by another account that imitates one is ignored, and writing another keeps the last five before it.
 
@@ -79,15 +79,16 @@ The roadmap's **Later** band then sizes the feature:
 
 ## The name form
 
-A slice is named "Feature, slice N: outcome". `board.sliceNameForm` holds the form as a **template**; the default is the book's, `{feature}, slice {n}: {outcome}`, and `null` turns the advice off.
+The book says a slice is named for what the user can do, "Claim for one item", and **not by number**. Rangefinder points out a slice named by number: the word "slice" and then a number, as in "Claims, slice 3: photo" or "slice #4". That is fixed in the code, never a pattern read from a file, and it reads the first thousand characters of a title in one pass. `board.sliceNameForm` holds a **template**; the default is `{outcome}`, which holds a title to nothing but that. A team that wants its slices held to a template of its own sets one (the old form, `{feature}, slice {n}: {outcome}`, is one) and **keeps it**: a team that set it before is held to it as it was. `null` turns the advice off.
 
 - **The template.** Literal text, and three placeholders: `{feature}` and `{outcome}` stand for any text that is not empty, `{n}` for one or more digits. Each may be used once, a template has at least one, and two never stand side by side (literal text parts them). A brace that is not one of these is refused, as is a template longer than 200 characters or of more than one line. Letter case is ignored and the whole title has to fit. `{feature} / {n} / {outcome}` and `S{n} {outcome}` are templates.
 - **It is never a pattern.** A template is matched by code that takes its parts in order and works out, in one pass over the title for each, where each can end: the work grows with the title's length and with nothing else, and nothing in a title or a template can make it go back. A title of 10,000 characters is matched in a few milliseconds.
-- **`board.sliceNamePattern` is gone.** It held a regular expression, and an ordinary pattern could keep the server busy for seconds on one ordinary title, with nobody else answered meanwhile. A config that still sets it is refused at start-up: "board.sliceNamePattern is no longer a setting ... Set board.sliceNameForm to a template instead, such as "{feature}, slice {n}: {outcome}" (the default), or to null for no advice". The default template counts exactly the titles the default pattern did.
+- **`board.sliceNamePattern` is gone.** It held a regular expression, and an ordinary pattern could keep the server busy for seconds on one ordinary title, with nobody else answered meanwhile. A config that still sets it is refused at start-up: "board.sliceNamePattern is no longer a setting ... Set board.sliceNameForm to a template instead, such as "{feature}: {outcome}", or to null for no advice".
   With `tracker.platformStories`, a platform prefix ("[iOS] ...") is taken off a title before the pattern is tried.
 
-- **The Upstream board** says it in one line, "7 slices are not named in the form "Feature, slice N: outcome".", with a filter beside it, "Show only these". There is no line on any card.
-- **Walk the board** has a part "Not named in the form": how many, the first ten by key and title, and the rest counted.
+- **The Upstream board** says it in one line, "7 slices are named by number. The book names a slice for what the user can do, such as "Claim for one item".", with a filter beside it, "Show only these". For a team's own template it says "7 slices are not named in the form "...".". There is no line on any card.
+- **Walk the board** has a part "Named by number" (or "Not named in the form"): how many, the first ten by key and title, and the rest counted.
+- **A model asked for candidate slices** is told to name each for what the user can do and not by number, unless a team's own template is set.
 
 Only a slice that has not gone out is held to the form: what is released is not renamed, and a spike or enabling work is not a slice. It is advice: nothing is renamed, blocked or moved. It costs the tracker nothing: titles are already read.
 

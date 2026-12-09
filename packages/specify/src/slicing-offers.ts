@@ -89,8 +89,10 @@ export interface SliceCandidatesInput {
   slices: ReadonlyArray<{ title: string; intent: string }>;
   /** What the person pasted about the feature. Rangefinder holds no description of a feature itself. */
   description?: string | undefined;
-  /** The form a slice's name is held to, in words. */
+  /** The form a slice's name is held to, in words: a team's own template. */
   nameForm?: string | undefined;
+  /** What a name is for, where no template is held to (the default): "a name for what the user can do". Never a number. */
+  nameRule?: string | undefined;
   agent: AgentRuntime;
 }
 
@@ -110,6 +112,11 @@ export async function offerSliceCandidates(
         ...RULES(marker),
         'Suggest candidate slices for the feature below that are not among its existing slices. A slice is one version of the feature that a user could use and that could be released on its own: thin, and with an outcome somebody could see.',
         ...(input.nameForm ? [`Name each in the form "${input.nameForm}".`] : []),
+        ...(input.nameRule && !input.nameForm
+          ? [
+              `Give each slice ${input.nameRule}, in a few plain words, such as "Claim for one item". Do not name a slice by number.`,
+            ]
+          : []),
         'Do not repeat an existing slice. A short true list is better than a long padded one.',
         'Reply with one JSON object and nothing else. It has two properties:',
         `  "marker": "${marker}"   (exactly this value; it shows the reply is yours)`,

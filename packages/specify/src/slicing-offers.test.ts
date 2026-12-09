@@ -66,6 +66,21 @@ describe('candidate slices for a feature', () => {
     expect(agent.run).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for a name that says what the user can do, and never a number, when no template of a team’s own is held to', async () => {
+    const { agent, prompts } = answering({ candidates: [{ title: 'Claim by phone', outcome: 'x' }] });
+    await offerSliceCandidates({
+      feature,
+      slices: existing,
+      nameRule: 'a name for what the user can do',
+      agent,
+    });
+    const prompt = prompts[0] ?? '';
+    expect(prompt).toContain(
+      'Give each slice a name for what the user can do, in a few plain words, such as "Claim for one item". Do not name a slice by number.',
+    );
+    expect(prompt).not.toContain('Name each in the form');
+  });
+
   it('keeps only what is in the form asked for, at most ten, and counts what it leaves out; a candidate that repeats an existing slice is left out', async () => {
     const { agent } = answering({
       candidates: [

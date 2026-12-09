@@ -61,6 +61,20 @@ export const RoadmapSliceSchema = z.strictObject({
    * slice's own team. Absent with no needed-by point, and where there is nothing to point out.
    */
   neededBySaid: z.string().min(1).max(400).optional(),
+  /**
+   * Only in Now and Next, on a slice with a feature: how far the feature has got. `total` is how
+   * many slices it has in all, or null where the tracker cannot say (then `released` is a count of
+   * those released within the last `withinDays` days, the only ones read).
+   */
+  ofFeature: z
+    .strictObject({
+      released: z.number().int().min(0),
+      total: z.number().int().min(1).nullable(),
+      withinDays: z.number().int().min(1).optional(),
+      /** True where the slices read were cut, so the count may be low. */
+      mayBeLow: z.literal(true).optional(),
+    })
+    .optional(),
   /** Why the slice sits where it does, where a person has written it: the position-why note, read for Now and Next. */
   why: z.string().min(1).max(MAX_ROADMAP_WHY).optional(),
 });
@@ -204,7 +218,26 @@ export function roadmapBandSays(roadmap: RoadmapDrawn, name: RoadmapBandName): s
   const dates = !dated
     ? ''
     : ` The dates depend on how far along each slice is${ordered ? ', so a slice lower down can be due sooner' : ''}. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.`;
-  return `Being built now${order}${dates}`;
+  return `Being built, or deployed and waiting to be switched on${order}${dates}`;
+}
+
+/**
+ * A feature's progress in one line under a slice: "2 of 5 slices released", or, where the tracker
+ * cannot say how many there are in all, "n released so far" with the window it counted over.
+ * Nothing where none is released and the total is not known: that would read as none.
+ */
+export function roadmapProgressWords(progress: NonNullable<RoadmapSlice['ofFeature']>): string | null {
+  const low = 'may be low: not every slice was read';
+  if (progress.total !== null) {
+    const said = `${progress.released} of ${progress.total} ${progress.total === 1 ? 'slice' : 'slices'} released`;
+    return progress.mayBeLow ? `${said} (${low})` : said;
+  }
+  if (progress.released === 0) return null;
+  const notes = [
+    ...(progress.withinDays === undefined ? [] : [`counting the last ${progress.withinDays} days`]),
+    ...(progress.mayBeLow ? [low] : []),
+  ];
+  return `${progress.released} released so far${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`;
 }
 
 /** What weakens a band, each in one line: its own slices with no place in the order, and why it has no dates. */
@@ -453,7 +486,9 @@ export interface RoadmapCopyOptions {
 
 /** The lines under a slice's title: its needed-by point and its why, each only when it has one. */
 function sliceExtras(slice: RoadmapSlice): string[] {
+  const progress = slice.ofFeature ? roadmapProgressWords(slice.ofFeature) : null;
   return [
+    ...(progress === null ? [] : [progress]),
     ...(slice.neededBy ? [`Needed by ${roadmapDay(slice.neededBy.date)}: ${slice.neededBy.name}`] : []),
     ...(slice.neededBySaid ? [asLine(slice.neededBySaid)] : []),
     ...(slice.why ? [`Why here: ${slice.why}`] : []),

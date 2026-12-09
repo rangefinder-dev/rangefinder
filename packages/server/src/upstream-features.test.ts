@@ -91,29 +91,31 @@ function setup(
   return { upstream, calls };
 }
 
-test('the features with no slice committed are cards in Proposed and Selected, and one with a slice in Sliced is in Sliced listing the slices not yet committed', async () => {
+test('a feature not yet sliced is a card in Proposed or Selected; one with slices in Sliced has no card, and each of its slices in Sliced is a card of its own that names it', async () => {
   const board = await setup().upstream();
   expect(board.features.map((card) => [card.key, card.stage, card.basis])).toEqual([
     ['F-ASK', 'proposed', 'feature'],
     ['F-SEL', 'being-sliced', 'feature'],
-    ['F-SLC', 'sliced', 'feature'],
   ]);
-  const sliced = board.features.find((card) => card.key === 'F-SLC');
-  // In order of rank: S-2 (a), S-1 (b), then the sales slice, which has none.
-  expect(sliced?.slices.map((s) => s.key)).toEqual(['S-2', 'S-1', 'S-7']);
-  expect(sliced?.sliceCount).toBe(3);
-  expect(sliced?.slicesMore).toBe(0);
-  // A slice on a feature's card is not a card of its own; a committed one is, and a request is.
+  // A request still in Selected is on its feature's card; the others have cards of their own.
+  expect(board.features.find((card) => card.key === 'F-SEL')?.slices.map((s) => s.key)).toEqual(['S-4']);
+  const sliced = board.cards.filter((card) => card.stage === 'sliced');
+  expect(sliced.map((card) => card.key).sort()).toEqual(['S-1', 'S-2', 'S-7']);
+  for (const card of sliced) {
+    expect(card.featureKey).toBe('F-SLC');
+    expect(card.feature?.title).toBe('Sliced one');
+  }
+  // The committed slice, the request with no feature and the one in build are cards too; S-4 is on its feature's.
   const keys = board.cards.map((card) => card.key);
   expect(keys).toEqual(expect.arrayContaining(['S-3', 'S-5', 'S-6']));
-  expect(keys).not.toEqual(expect.arrayContaining(['S-1']));
-  for (const listed of ['S-1', 'S-2', 'S-4', 'S-7']) expect(keys).not.toContain(listed);
+  expect(keys).not.toContain('S-4');
 });
 
 test('a slice listed on a feature card keeps the controls of a slice: its stage, rank and what may be done to it', async () => {
   const board = await setup().upstream();
-  const first = board.features.find((card) => card.key === 'F-SLC')?.slices[0];
-  expect(first).toMatchObject({ key: 'S-2', stage: 'sliced', rank: '0|a:', team: 'claims' });
+  const first = board.features.find((card) => card.key === 'F-SEL')?.slices[0];
+  expect(first).toMatchObject({ key: 'S-4', stage: 'being-sliced', team: 'claims' });
+  expect(board.cards.find((card) => card.key === 'S-2')).toMatchObject({ rank: '0|a:', team: 'claims' });
 });
 
 test('a feature the board cannot place is counted and said, and a feature past discovery is neither', async () => {
@@ -123,17 +125,16 @@ test('a feature the board cannot place is counted and said, and a feature past d
   expect(board.features.map((card) => card.key)).not.toContain('F-NONE');
   expect(board.problems.map((problem) => problem.code)).toContain('features_unplaced');
   expect(board.problems.find((problem) => problem.code === 'features_unplaced')?.message).toBe(
-    '1 open feature is not drawn here: nothing says where it stands, or it is past Sliced, and it has no slice that could. Map the status of its epic to a stage in tracker.statusMap (docs/jira-setup.md).',
+    '1 open feature is not drawn here: nothing says where it stands, or it is sliced or past Sliced, and it has no slice that could. Map the status of its epic to a stage in tracker.statusMap (docs/jira-setup.md).',
   );
 });
 
-test('a team’s board lists that team’s slices on a feature card and no other team’s title', async () => {
+test('a team’s board has that team’s slices in Sliced and no other team’s title', async () => {
   const board = await setup().upstream('?team=sales');
-  const sliced = board.features.find((card) => card.key === 'F-SLC');
-  expect(sliced?.slices.map((s) => s.key)).toEqual(['S-7']);
+  expect(board.cards.filter((card) => card.stage === 'sliced').map((card) => card.key)).toEqual(['S-7']);
   expect(JSON.stringify(board)).not.toContain('Slice S-1');
   // A feature nobody has sliced is on every team's board; one with slices only of another team is not.
-  expect(board.features.map((card) => card.key)).toEqual(['F-ASK', 'F-SLC']);
+  expect(board.features.map((card) => card.key)).toEqual(['F-ASK']);
 });
 
 test('the features in Selected are counted against the limit: the book’s two until one is set, and it says which', async () => {
@@ -148,26 +149,35 @@ test('the features in Selected are counted against the limit: the book’s two u
   expect(set.selected).toEqual({ count: 3, limit: 3, suggested: false, state: 'at' });
 });
 
-test('claimed is counted team by team against board.claimedLimit, and the total is their sum', async () => {
+test('claimed is counted team by team with no limit and no state, whatever board.claimedLimit says: limits are on the team boards', async () => {
   const claimed = seed();
   claimed.slices.push(
     slice('S-8', 'in-review', { owningTeam: 'sales' }),
     slice('S-9', 'in-build', { owningTeam: 'sales' }),
   );
-  const board = await setup({ seed: claimed, board: { claimedLimit: { claims: 1, sales: 2 } } }).upstream();
-  expect(board.claimed?.teams).toEqual([
-    { team: 'claims', count: 1, limit: 1, state: 'at' },
-    { team: 'sales', count: 2, limit: 2, state: 'at' },
-  ]);
-  expect(board.claimed?.total).toMatchObject({ count: 3, limit: 3, state: 'at', source: 'teams' });
-  expect(board.inDelivery).toEqual({ count: 3, limit: 3, state: 'at' });
+  const board = await setup({ seed: claimed, board: { claimedLimit: { claims: 1, sales: 1 } } }).upstream();
+  // Two claimed for sales against a limit of one is not a breach here.
+  expect(board.claimed).toEqual({
+    count: 3,
+    teams: [
+      { team: 'claims', count: 1 },
+      { team: 'sales', count: 2 },
+    ],
+  });
+  expect(JSON.stringify(board.claimed)).not.toMatch(/limit|state|over/);
+  expect(board).not.toHaveProperty('inDelivery');
   expect(board.cards.find((card) => card.key === 'S-8')?.team).toBe('sales');
 });
 
-test('board.upstreamLimit alone is still read, as the board’s total', async () => {
-  const board = await setup({ board: { upstreamLimit: 1 } }).upstream();
-  expect(board.inDelivery).toEqual({ count: 1, limit: 1, state: 'at' });
-  expect(board.claimed?.total.source).toBe('upstreamLimit');
+test('board.upstreamLimit is still read, and counts nothing on the board; a team page costs no more reading for it', async () => {
+  const plain = setup();
+  await plain.upstream('?team=sales');
+  const set = setup({ board: { upstreamLimit: 1 } });
+  const board = await set.upstream('?team=sales');
+  expect(JSON.stringify(board.claimed)).not.toMatch(/limit|state/);
+  expect(set.calls.filter((name) => name === 'listSlices')).toHaveLength(
+    plain.calls.filter((name) => name === 'listSlices').length,
+  );
 });
 
 test('the features are read once, however many there are', async () => {
@@ -202,17 +212,23 @@ test('a tracker that lists no features says so, and one that fails on them leave
   expect(failing.problems.some((problem) => /features could not be read/.test(problem.message))).toBe(true);
 });
 
-test('the sample data shows a feature in Proposed, in Selected and in Sliced, ranked committed slices, and two teams claiming', async () => {
+test('the sample data shows a feature in Proposed and in Selected, the slices of a sliced feature each in Sliced naming it, ranked committed slices, and two teams claiming', async () => {
   const app = createApp(compose(loadConfig(DEMO)), quiet);
   const body = UpstreamResponseSchema.parse(await (await app.request('/api/upstream')).json());
   const at = (stage: string) =>
     body.features.filter((card) => card.stage === stage).map((card) => card.title);
   expect(at('proposed')).toEqual(['Cancel a policy']);
   expect(at('being-sliced')).toEqual(['Pay monthly']);
-  expect(at('sliced')).toEqual(['Add extra cover to a policy']);
-  // The Sliced card lists its slices not yet committed, in order.
-  const sliced = body.features.find((card) => card.stage === 'sliced');
-  expect(sliced?.slices.map((one) => one.key)).toEqual(['ADDON-1', 'ADDON-2']);
+  // The sliced feature has no card: each of its slices does, in Sliced, and says whose it is.
+  expect(body.features.map((card) => card.title)).not.toContain('Add extra cover to a policy');
+  const sliced = body.cards.filter((card) => card.stage === 'sliced');
+  expect(sliced.map((one) => one.key)).toEqual(['ADDON-1', 'ADDON-2']);
+  expect(sliced.map((one) => one.feature?.title)).toEqual([
+    'Add extra cover to a policy',
+    'Add extra cover to a policy',
+  ]);
+  // A deployed slice is there too, for the Deployed column.
+  expect(body.cards.some((card) => card.stage === 'deployed')).toBe(true);
   // Committed is ranked: every slice in it has a place in the order.
   const committed = body.cards.filter((card) => card.stage === 'committed');
   expect(committed.length).toBeGreaterThan(0);
@@ -222,26 +238,4 @@ test('the sample data shows a feature in Proposed, in Selected and in Sliced, ra
     'claims',
     'sales',
   ]);
-});
-
-test('on one team’s page where only board.upstreamLimit is set, the total is the whole board’s, with the team’s own count beside it', async () => {
-  const both = seed();
-  both.slices.push(
-    slice('S-8', 'in-review', { owningTeam: 'sales' }),
-    slice('S-9', 'in-build', { owningTeam: 'sales' }),
-  );
-  const board = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream('?team=sales');
-  expect(board.claimed?.teams).toEqual([{ team: 'sales', count: 2, limit: null, state: null }]);
-  expect(board.claimed?.total).toMatchObject({
-    count: 3,
-    limit: 5,
-    source: 'upstreamLimit',
-    thisTeam: 2,
-  });
-  // The heading counts against the limit what the limit is of: the whole board.
-  expect(board.inDelivery).toEqual({ count: 3, limit: 5, state: 'under' });
-  // Every team's page, and the page of every team, give the board the same count.
-  const all = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream();
-  expect(all.claimed?.total.count).toBe(3);
-  expect(all.claimed?.total.thisTeam).toBeUndefined();
 });

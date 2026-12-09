@@ -16,6 +16,7 @@ import {
   roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
+  roadmapProgressWords,
 } from '@rangefinder-dev/core';
 import { buildRoadmap, Reporting } from '@rangefinder-dev/server';
 import type { Lines } from './plan-commands.js';
@@ -50,6 +51,8 @@ export function formatRoadmap(roadmap: RoadmapResponse): string[] {
       out.push(
         `  ${slice.ranked ? `${place}.` : '- '} ${line(slice.title)}${slice.feature ? ` (${line(slice.feature.title)})` : ''}${dates === null ? '' : `: ${line(dates)}`}`,
       );
+      const progress = slice.ofFeature ? roadmapProgressWords(slice.ofFeature) : null;
+      if (progress !== null) out.push(`     ${progress}`);
       if (slice.neededBy) {
         out.push(`     Needed by ${roadmapDay(slice.neededBy.date)}: ${line(slice.neededBy.name)}`);
       }

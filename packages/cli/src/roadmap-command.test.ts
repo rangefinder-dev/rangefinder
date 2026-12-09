@@ -78,7 +78,7 @@ test('with dates, roadmap says the list is in order of importance and the dates 
   const t = io(REPORTING);
   expect(await run(['roadmap'], t.value)).toBe(0);
   expect(t.out).toContain(
-    'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+    'Being built, or deployed and waiting to be switched on, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
   );
 });
 
@@ -199,4 +199,36 @@ test('roadmap prints a needed-by point under its slice, and says when the slice 
   );
   expect(out).toContain('     Needed by 1 Mar 2027: Pilot start');
   expect(out).toContain('     Late: needed by 1 Mar for Pilot start; likely by 14 Mar');
+});
+
+test('roadmap says, under a slice of Now or Next, how many of its feature’s slices are released', () => {
+  const slice = (key: string, more: Record<string, unknown> = {}) => ({
+    key,
+    title: `Title of ${key}`,
+    url: null,
+    feature: null,
+    ranked: true,
+    ...more,
+  });
+  const out = formatRoadmap(
+    RoadmapResponseSchema.parse({
+      drawnAt: '2026-11-26T03:00:00.000Z',
+      team: null,
+      order: { by: 'rank', note: null },
+      now: {
+        slices: [
+          slice('A-1', { ofFeature: { released: 2, total: 5 } }),
+          slice('A-2', { ofFeature: { released: 3, total: null, withinDays: 90 } }),
+        ],
+        datesNote: null,
+      },
+      next: { slices: [slice('B-1', { ofFeature: { released: 0, total: 1 } })] },
+      later: { slices: [], features: [], notes: [] },
+      neededByNote: null,
+      problems: [],
+    }),
+  );
+  expect(out).toContain('     2 of 5 slices released');
+  expect(out).toContain('     3 released so far (counting the last 90 days)');
+  expect(out).toContain('     0 of 1 slice released');
 });

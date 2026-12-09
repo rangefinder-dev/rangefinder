@@ -16,6 +16,7 @@ import {
   roadmapFeatureSized,
   roadmapMarkdown,
   roadmapOn,
+  roadmapProgressWords,
   roadmapSvg,
 } from '@rangefinder-dev/core/model';
 import { type ReactNode, useCallback, useId, useState } from 'react';
@@ -80,6 +81,7 @@ function Band({
 function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: string; keys: boolean }) {
   // Its range, or, where others in the band have one and it has none, why.
   const dates = roadmapDatesWords(slice, drawnAt);
+  const progress = slice.ofFeature ? roadmapProgressWords(slice.ofFeature) : null;
   return (
     <li className="roadmap-item">
       {keys && (
@@ -92,6 +94,7 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
       {dates !== null && (
         <span className={slice.forecast ? 'roadmap-range' : 'roadmap-undated muted'}>{dates}</span>
       )}
+      {progress !== null && <span className="roadmap-progress muted">{progress}</span>}
       {slice.neededBy && (
         <span className="roadmap-needed">
           Needed by {roadmapDay(slice.neededBy.date)}: {slice.neededBy.name}
