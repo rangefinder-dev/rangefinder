@@ -20,6 +20,7 @@ import { SliceIntent } from './SliceIntent';
 import { SliceLearn } from './SliceLearn';
 import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
+import { SlicePrompts } from './SlicePrompts';
 import { SliceProof } from './SliceProof';
 import { SlicePullRequests } from './SlicePullRequests';
 import { SliceShape } from './SliceShape';
@@ -307,6 +308,7 @@ function SliceDetail({
             onRecorded={noteRecorded}
             onShown={setSpecificationShown}
           />
+          {specificationShown && <SlicePrompts sliceKey={slice.key} />}
           <section hidden={specificationShown}>
             <h2>Examples</h2>
             {slice.examples.length === 0 ? (

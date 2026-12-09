@@ -283,7 +283,7 @@ export function buildContextPack({
       '- Each task lists the files or directories it expects to change, under "files", as paths in its repo: they are how a reviewer who knows that code is found.',
       '- Each task says how it is verified, under "verify", and any step somebody has to make by hand when it is deployed, under "manualDeployStep" (leave it empty when there is none).',
       '- Anything new (a dependency, a screen, an endpoint, a pattern, a table) is listed under "introduces", with the example that needs it and why nothing that already exists will do.',
-      '- Anything you cannot decide, and anything in the slice you found unclear, is an open question for the product owner, not a guess.',
+      '- Anything you cannot decide, and anything in the slice you found unclear, is an open question, not a guess. In "openQuestions", keep two groups in this order: first the questions about what to build, each starting "Build:", for the product owner; then the questions about how to build it, each starting "How:", for the technical lead.',
       '- It is short: about a page. A person reads it before anything is built.',
     ].join('\n'),
     '## The format',

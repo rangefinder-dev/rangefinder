@@ -241,3 +241,71 @@ export function handoffPrompt(input: {
     COPY_PROMPT_RULE,
   ].join('\n');
 }
+
+/** Checking the words of a slice: the same word for two things, two words for one, and words nobody has defined. A report only. */
+export function checkTheWordsPrompt(input: { slice: string }): string {
+  return [
+    'Check the words used in the slice named in the data block below: its title, its intent, its examples and what is out of scope. Report only. Do not change the slice, and do not rewrite it.',
+    '',
+    dataBlock('words-check', [`Slice: ${one(input.slice)}`]),
+    '',
+    'Look for these, and list each one with the line it is in:',
+    '- two words for one thing, so that a reader could think there are two things',
+    '- one word for two things, so that a reader could think there is one',
+    '- a word that only the team that wrote it would know, with no explanation',
+    '- a word that has no limit on it: "fast", "easy", "recent", "large", "all", "soon", "as needed"',
+    '- an example that says what happens without saying to whom, or what they see',
+    '',
+    'For each, say which question a reader would have to ask, and suggest one plain wording for a person to accept or refuse. If a word needs a definition, give the definition in one line, and say who can confirm it.',
+    '',
+    COPY_PROMPT_RULE,
+    '',
+    'This is a list for the people who wrote the slice to read. They decide what changes.',
+  ].join('\n');
+}
+
+/** Reviewing what an agent is given before it is given it: what is missing, wrong, stale or unsafe. A report only. */
+export function agentContextReviewPrompt(input: { slice: string }): string {
+  return [
+    'Review what an agent would be given to work on the slice named in the data block below: the slice as written, the standing guidance files of the repositories, and any context pack made for it. Report only. Do not change any of it.',
+    '',
+    dataBlock('agent-context', [`Slice: ${one(input.slice)}`]),
+    '',
+    'Say, for each of these, what you found and where:',
+    '- what the agent would need and is not given (a name, a rule, a command, a limit)',
+    '- what is stale: a file, a command or a rule that no longer matches the repository',
+    '- what contradicts something else it is given',
+    '- what would lead it to widen the work beyond the examples',
+    '- a secret, a password, a key or a personal detail in anything it is given',
+    '',
+    'Then say which of the findings you would fix before handing the work over, and which you would leave.',
+    '',
+    COPY_PROMPT_RULE,
+    '',
+    'This is a report for the person who hands the work over. They decide what to change.',
+  ].join('\n');
+}
+
+/**
+ * A first draft of the standing guidance a team keeps for its agents: five habits the book asks
+ * for, with a marked place for what only the team knows. Nothing from the tracker is filled in,
+ * so there is no data block.
+ */
+export function standingGuidancePrompt(): string {
+  return [
+    'Draft the standing guidance file for one repository: the short file that every agent working there reads first. Keep it to one page, in plain sentences, and write it as rules, not as advice.',
+    '',
+    'It must say:',
+    '- Write the test first. A test and the code that makes it pass go in separate commits, test first.',
+    '- The acceptance tests are fixed: the tests that check an example of a slice are not changed, skipped or loosened by an agent. If one seems wrong, stop and ask a person.',
+    '- A tidy-up or a rename goes in a commit of its own, apart from the change it was made beside.',
+    '- The accessibility level this repository works to: [the team fills this in]. Name the level, and the tool or check that shows it.',
+    '- Static analysis that blocks a merge: [the team fills this in]. Name the tools, and say that a finding is fixed or marked with a reason, never silenced.',
+    '',
+    'Add the commands to build, test and lint, the places in the repository that an agent must not edit, and where the written rules for risk tiers are kept. Where you do not know something, write [the team fills this in] and do not guess.',
+    '',
+    COPY_PROMPT_RULE,
+    '',
+    'This is a draft for the engineering lead to complete and own.',
+  ].join('\n');
+}
