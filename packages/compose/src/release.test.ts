@@ -30,6 +30,8 @@ describe('the release settings', () => {
       proveIn: 'pre-production',
       owners: [],
       flags: { kind: 'recorded' },
+      deploymentMeaning: 'deployment',
+      deploymentMarker: 'dark',
     });
     // A flag switched on for testers in production first is proved there.
     expect(releaseSettings(config({ ...on, release: { flagLevel: 'targeted' } })).proveIn).toBe('production');
@@ -39,6 +41,14 @@ describe('the release settings', () => {
     expect(releaseSettings(config({ ...on, release: { environments: ['staging'] } })).proveIn).toBe(
       'staging',
     );
+  });
+
+  test('a fix version is a deployment unless the file says it still means a release', () => {
+    expect(releaseSettings(config(on)).deploymentMeaning).toBe('deployment');
+    expect(
+      releaseSettings(config({ ...on, release: { deploymentMeaning: 'release' } })).deploymentMeaning,
+    ).toBe('release');
+    expect(parse({ ...on, release: { deploymentMeaning: 'both' } }).success).toBe(false);
   });
 
   test('anything it does not know, or that could not be meant, is refused', () => {
@@ -100,4 +110,11 @@ test('the demo with the module on loads, and so does the example with its releas
   expect(demo.modules.release).toBe(true);
   expect(releaseSettings(demo)).toMatchObject({ flagLevel: 'gradual', proveIn: 'production' });
   expect(loadConfig(at('example.jira.yaml')).modules.release).toBeUndefined();
+});
+
+test('the deployment board marker is the dark label unless a setting of its own says otherwise', () => {
+  expect(releaseSettings({ release: { darkLabel: 'hidden' } }).deploymentMarker).toBe('hidden');
+  expect(
+    releaseSettings({ release: { darkLabel: 'hidden', deploymentMarker: 'unreleased' } }).deploymentMarker,
+  ).toBe('unreleased');
 });

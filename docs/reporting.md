@@ -107,7 +107,11 @@ DORA measures **deployments**. The book separates a deployment (a technical even
 
 A measure of slices is never shown under a DORA name. No stand-in from merge time is offered either: it would cost a reading of source control for every slice, and would still not be a deployment.
 
-The `Deployments` port is in place, with no adapter. When a source of deployments is added, each measure is worked out only where its inputs exist: a deployment that does not say whether it failed leaves change fail rate n/a, and so on.
+Where `release.deploymentMeaning` is `deployment` (the default), a released fix version with a release date is a deployment at that date, so deployment frequency has a source; whether a deployment failed, when service was restored and when work began are not known from it, and those measures stay n/a and say so. The `Deployments` port is in place; a pipeline would be a better source. When a source of deployments is added, each measure is worked out only where its inputs exist: a deployment that does not say whether it failed leaves change fail rate n/a, and so on.
+
+### Slice measures
+
+Beside the cycle time are two spans and a stock, for a team and never a person: committed to proved, proved to released, and the slices that are proved or deployed and not yet released (the stock between the team being done and users having it, each week and now). They are slice measures and are never shown under a DORA name.
 
 ### The forecast
 

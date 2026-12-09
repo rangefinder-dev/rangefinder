@@ -499,7 +499,8 @@ test('with no flag at all there is no ladder, and a step is refused', async () =
 });
 
 test('a step up the ladder that draws advice is pointed out first, and recorded all the same once the person gives a reason', async () => {
-  const { post, deps, proof } = setup();
+  // Held against the slice's own flag, as it always was where a fix version still means a release.
+  const { post, deps, proof } = setup({ release: { flagLevel: 'gradual', deploymentMeaning: 'release' } });
   const step = {
     rung: 'everyone',
     audience: null,

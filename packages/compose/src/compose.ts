@@ -1,7 +1,7 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
-import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
+import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
   GitHubSourceControl,
@@ -11,12 +11,14 @@ import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import {
   apiTokenCredential,
   JiraMoves,
+  JiraReleaseRecords,
   JiraReleases,
   JiraTracker,
   JiraTrackerWriter,
   StoryLocks,
 } from '@rangefinder-dev/adapter-jira';
 import {
+  InMemoryReleaseRecords,
   InMemoryReleases,
   InMemorySourceControl,
   InMemoryTracker,
@@ -66,6 +68,7 @@ import type {
   Identity,
   Notifier,
   PersonCredential,
+  ReleaseRecords,
   Releases,
   SourceControl,
   Tracker,
@@ -75,6 +78,7 @@ import type {
 import { noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
+import { FixVersionDeployments } from './fix-version-deployments.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
@@ -118,8 +122,19 @@ export interface Deps {
    * `modules.release` is on and there is a tracker to ask.
    */
   releases?: Releases | null;
+  /**
+   * Releases as issues of their own (the book's release: a named decision behind one flag), where
+   * the tracker has them. Null (or absent) unless `modules.release` is on and there is a tracker
+   * to ask. With no issue type set it is still there, and says so when asked.
+   */
+  releaseRecords?: ReleaseRecords | null;
   /** Where the state of a slice's flag comes from. Null (or absent) unless `modules.release` is on. */
   flags?: Flags | null;
+  /**
+   * Where the state of a RELEASE's flag comes from: a person's record on the release's own issue,
+   * where the tracker keeps notes on one. Null (or absent) unless `modules.release` is on.
+   */
+  releaseFlags?: Flags | null;
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
@@ -142,11 +157,17 @@ export function compose(
 ): Deps {
   // The sample is dated from the clock given, where one is: never from another clock beside it.
   const today = options.today ?? options.clock;
-  const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, flags } = makeTracker(
-    config,
-    env,
-    today,
-  );
+  const {
+    tracker,
+    trackerWriter,
+    trackerMoves,
+    configuredAccount,
+    releases,
+    releaseRecords,
+    flags,
+    releaseFlags,
+    deployments,
+  } = makeTracker(config, env, today);
   return {
     config,
     tracker,
@@ -154,7 +175,9 @@ export function compose(
     trackerMoves,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true ? { releases, flags } : {}),
+    ...(config.modules.release === true
+      ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
+      : {}),
     agent: makeAgent(config, env),
     // Only where the config names one: a different model for the second check of a high-tier change.
     ...(config.review.disprove.highTierAgent
@@ -194,13 +217,34 @@ export function makeTracker(
   trackerMoves: TrackerMoves | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
+  releaseRecords: ReleaseRecords | null;
   flags: Flags | null;
+  releaseFlags: Flags | null;
+  /** The released fix versions as deployments, for the DORA measures: only where a fix version means a deployment. */
+  deployments: Deployments | null;
 } {
   const made = makeTrackerAlone(config, env, today);
-  if (config.modules.release !== true) return { ...made, releases: null, flags: null };
+  if (config.modules.release !== true) {
+    return {
+      ...made,
+      releases: null,
+      releaseRecords: null,
+      flags: null,
+      releaseFlags: null,
+      deployments: null,
+    };
+  }
   // The one adapter there is: a person's record on the slice, kept through the same tracker and
   // its writer. A flag service would be another case here, and nothing else would change.
-  return { ...made, flags: new RecordedFlags(made.tracker, made.trackerWriter) };
+  return {
+    ...made,
+    flags: new RecordedFlags(made.tracker, made.trackerWriter),
+    releaseFlags: made.releaseRecords ? releaseFlagsOver(made.tracker, made.trackerWriter) : null,
+    deployments:
+      made.releases && releaseSettings(config).deploymentMeaning === 'deployment'
+        ? new FixVersionDeployments(made.releases)
+        : null,
+  };
 }
 
 function makeTrackerAlone(
@@ -213,6 +257,7 @@ function makeTrackerAlone(
   trackerMoves: TrackerMoves | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
+  releaseRecords: ReleaseRecords | null;
 } {
   const made = makeBareTracker(config, env, today);
   // With the Specify module on, a slice is read with the examples of its specification where it
@@ -595,6 +640,7 @@ function makeBareTracker(
   trackerMoves: TrackerMoves | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
+  releaseRecords: ReleaseRecords | null;
 } {
   const tracker = config.tracker;
   const release = config.modules.release === true ? releaseSettings(config) : null;
@@ -610,6 +656,7 @@ function makeBareTracker(
         trackerMoves: null,
         configuredAccount: null,
         releases: null,
+        releaseRecords: null,
       };
     case 'memory': {
       // From the clock compose was given, so that a world made with a fixed clock is dated by
@@ -643,6 +690,7 @@ function makeBareTracker(
       return {
         tracker: memory,
         releases: release ? new InMemoryReleases(memory, { darkLabel: release.darkLabel }) : null,
+        releaseRecords: release ? new InMemoryReleaseRecords(memory) : null,
         trackerWriter: new InMemoryTrackerWriter(memory),
         trackerMoves: moves && own ? new InMemoryTrackerMoves(memory) : null,
         // The sample data has no accounts: this stands for "the one local person" and is sent nowhere.
@@ -661,6 +709,7 @@ function makeBareTracker(
         tracker: reader,
         // The same site and the same account as the reader, and it only reads.
         releases: release ? new JiraReleases(tracker, credentials, { darkLabel: release.darkLabel }) : null,
+        releaseRecords: release ? new JiraReleaseRecords(tracker, credentials) : null,
         // With stories shown together, the writer learns which story a slice is kept on from the
         // reader's grouping, as moves do, and from nowhere else.
         trackerWriter: tracker.writes.enabled

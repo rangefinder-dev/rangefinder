@@ -19,7 +19,6 @@ import {
   BoardLinkChecksSchema,
   type BoardSpecify,
   BoardSpecifySchema,
-  flagStageMismatch,
   flagState,
   isReleased,
   resolveSliceLimit,
@@ -36,6 +35,7 @@ import {
 import { isRepo, PortUnavailableError, type SourceControl } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import { readFlagView, stageAgainstFlag } from './release-flags.js';
 import { inBatches, splitRankProblems, uniqueProblems } from './slices.js';
 import { titlePlatforms } from './slicing.js';
 
@@ -195,6 +195,7 @@ async function flagMismatches(
   flags: NonNullable<Deps['flags']>,
   slices: readonly Slice[],
   notes: TrackerProblem[],
+  deps: Pick<Deps, 'config'> & Pick<Partial<Deps>, 'releaseRecords' | 'releaseFlags'>,
 ): Promise<Array<{ key: string; title: string; stage: Slice['stage']; message: string }> | null> {
   const near = slices
     .filter((slice) => stageIndex(slice.stage) >= stageIndex('in-testing'))
@@ -202,8 +203,18 @@ async function flagMismatches(
     .slice(0, MAX_FLAG_READS);
   try {
     const readings = await inBatches(near, 4, (slice) => flags.read(slice.key));
+    // A slice held by a release is held against that release's flag, not its own.
+    const view = await readFlagView(
+      deps,
+      near.map((slice) => slice.key),
+    );
     return near.flatMap((slice, index) => {
-      const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));
+      const { mismatch: message } = stageAgainstFlag(
+        view,
+        slice.key,
+        slice.stage,
+        flagState(readings[index]?.steps ?? []),
+      );
       return message ? [{ key: slice.key, title: slice.title, stage: slice.stage, message }] : [];
     });
   } catch (error) {
@@ -225,7 +236,10 @@ export async function buildBoard(
     clock,
     sourceControl,
     flags,
-  }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'> & Pick<Partial<Deps>, 'flags'>,
+    releaseRecords,
+    releaseFlags,
+  }: Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl'> &
+    Pick<Partial<Deps>, 'flags' | 'releaseRecords' | 'releaseFlags'>,
   team: string | null = config.defaultTeam,
   options: ReadDefectsOptions & {
     /** What the Specify module says of the slices listed. Left out, the walk says nothing of it. */
@@ -279,7 +293,12 @@ export async function buildBoard(
         return [];
       });
     released = lately;
-    if (flags) flagged = await flagMismatches(flags, [...list.slices, ...lately], notes);
+    if (flags)
+      flagged = await flagMismatches(flags, [...list.slices, ...lately], notes, {
+        config,
+        releaseRecords,
+        releaseFlags,
+      });
   }
   const specify = options.specify ? await options.specify(list.slices) : undefined;
   const gates = options.gates ? await options.gates([...list.slices, ...released], team) : undefined;

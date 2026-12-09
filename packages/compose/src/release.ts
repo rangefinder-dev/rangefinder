@@ -1,4 +1,10 @@
-import { EnvironmentSchema, type FlagLevel, FlagLevelSchema } from '@rangefinder-dev/core';
+import {
+  DEPLOYMENT_MEANINGS,
+  type DeploymentMeaning,
+  EnvironmentSchema,
+  type FlagLevel,
+  FlagLevelSchema,
+} from '@rangefinder-dev/core';
 import { z } from 'zod';
 import { asciiLower, type RangefinderConfig } from './config.js';
 
@@ -46,6 +52,22 @@ export const ReleaseConfigSchema = z
     flags: z
       .discriminatedUnion('kind', [z.strictObject({ kind: z.literal('recorded') })])
       .default({ kind: 'recorded' }),
+    /**
+     * What the tracker's fix version stands for. `deployment` (the default) is the book's reading:
+     * a fix version is a bundle of code in production, and a release is an issue of its own
+     * (tracker.releases) behind one release flag. `release` keeps the earlier reading, for a site
+     * whose fix versions mean a release users see: the decision, the documents and the flag are
+     * then on the fix version and the slice, exactly as they were. See docs/release.md.
+     */
+    deploymentMeaning: z.enum(DEPLOYMENT_MEANINGS).default('deployment'),
+    /**
+     * The word the deployment board puts on a task or defect that carries the marker: dark. Left
+     * out, it is the dark label (`release.darkLabel`), as before the board had a setting of its own.
+     */
+    deploymentMarker: z
+      .string()
+      .regex(/^[^\s\u0000-\u001f\u007f-\u009f]{1,255}$/, 'must be one label: 1 to 255 characters, no spaces')
+      .optional(),
   })
   .superRefine((release, ctx) => {
     if (release.proveIn !== undefined && !release.environments.includes(release.proveIn)) {
@@ -65,6 +87,9 @@ export interface ReleaseSettings {
   proveIn: string;
   owners: string[];
   flags: { kind: 'recorded' };
+  deploymentMeaning: DeploymentMeaning;
+  /** The marker label the deployment board reads: `release.deploymentMarker`, else the dark label. */
+  deploymentMarker: string;
 }
 
 /** The release settings in use: the file's, with the defaults filled in. */
@@ -74,7 +99,11 @@ export function releaseSettings(config: Pick<RangefinderConfig, 'release'>): Rel
     release.flagLevel === 'all-or-nothing' && release.environments.includes('pre-production')
       ? 'pre-production'
       : (release.environments.at(-1) as string);
-  return { ...release, proveIn: release.proveIn ?? fallback };
+  return {
+    ...release,
+    proveIn: release.proveIn ?? fallback,
+    deploymentMarker: release.deploymentMarker ?? release.darkLabel,
+  };
 }
 
 /**

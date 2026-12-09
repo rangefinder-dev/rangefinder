@@ -183,6 +183,15 @@ Only with `modules.release` on ([release.md](release.md)).
 
 It makes three kinds of request for this, all reads: the project's versions (`GET /rest/api/3/project/{key}/version`), the issues carrying a version (`fixVersion = <id>`), and which of some issues carry the label. A version is only ever searched for after it has been found among this project's own.
 
+## Releases and deployments
+
+Only with `modules.release` on ([release.md](release.md)).
+
+- **A release is an issue of its own.** Create an issue type for it (for example "Release") and name it in `tracker.releases.issueType`. Link each slice it holds to it with a link type named in `tracker.releases.linkType` (its name, or its outward or inward wording). Its needed-by day is a date field (`neededByField`) or a label with a prefix (`neededByLabelPrefix`); its owner a field (`ownerField`) or a label (`ownerLabelPrefix`). Rangefinder reads it. It never moves it.
+- **A deployment is a fix version.** Set it as before. Where one fix version holds more than one deployment, name each ticket's deployment in a text field (`tracker.deployment.field`) or a label (`tracker.deployment.label`, this prefix then the name). Without either, a fix version is one deployment, and the board says so.
+- **A site whose fix versions mean a release users see** sets `release.deploymentMeaning: release`.
+- Rangefinder keeps the release's flag steps and decision in notes on the release's own issue. That needs `tracker.writes.enabled` as for every note.
+
 ## Sprints and boards
 
 Rangefinder does not need sprints. If the team keeps them, the list can be narrowed to a board's current, upcoming and last few closed sprints (`tracker.scope.sprints`, in [jira.md](jira.md)). That needs:

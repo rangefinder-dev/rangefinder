@@ -3,8 +3,8 @@ import {
   answersDecision,
   brief,
   commentCounts,
+  type DocumentsBySubject,
   type Feature,
-  flagStageMismatch,
   flagState,
   type GateAnswer,
   GateIdSchema,
@@ -19,7 +19,6 @@ import {
   MAX_RELEASE_PACK_SLICES,
   MAX_RELEASE_ROW_KEYS,
   type MergeState,
-  offersReleased,
   type Proved,
   placeInRelease,
   proofGrid,
@@ -31,13 +30,16 @@ import {
   type ReleaseDecision,
   type ReleaseDecisionShown,
   type ReleaseDefectLine,
+  type ReleaseDocuments,
   type ReleaseItem,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
   type ReleaseTicket,
+  type ReleaseVersion,
   type ReleaseVersionsResponse,
   type Rung,
   releaseDecisionGateCommentLine,
+  releaseIsOut,
   type Slice,
   type SliceEvidence,
   type SliceFlagName,
@@ -60,15 +62,18 @@ import {
 import {
   buildDocuments,
   DecisionNoteFullError,
+  documentHash,
   keepDecision,
   keepGateAnswer,
   type PackChanges,
+  type PackInput,
   type PackPullRequest,
   type PackSlice,
   packHash,
   readDecisions,
   readEvidence,
   readGateAnswers,
+  releaseNotesFor,
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
@@ -83,6 +88,8 @@ import {
   releaseHealthGate,
 } from './health-signals.js';
 import { evidenceNotes, ReleaseRequestError, releaseMarkers, releaseNotesOnce } from './proof.js';
+import { type FlagView, readFlagView, rungHeldAgainst, stageAgainstFlag } from './release-flags.js';
+import { forgetReleaseList, releaseNeededByOf } from './release-records.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
@@ -595,6 +602,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     });
   });
   const taskList = await tracker.listTasksFor([...read.keys()]);
+  // A slice held by a release is checked against that release's flag, not its own.
+  const flagView = await readFlagView(deps, [...read.keys()]);
+  for (const problem of flagView.problems.slice(0, 3)) notes.push(problem);
   const featureKeys = [
     ...new Set([...read.values()].flatMap(({ slice }) => (slice.featureKey ? [slice.featureKey] : []))),
   ];
@@ -727,10 +737,15 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       rung: held?.rung ?? null,
       audience: held?.audience?.slice(0, 100) ?? null,
       mismatch:
-        isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
+        isSlice && held && stage
+          ? stageAgainstFlag(flagView, held.slice.key, stage, held.rung ? { rung: held.rung } : null).mismatch
+          : null,
       merged,
       ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
-      ...(isSlice && held && stage && offersReleased(stage, held.rung ? { rung: held.rung } : null)
+      ...(isSlice &&
+      held &&
+      stage &&
+      stageAgainstFlag(flagView, held.slice.key, stage, held.rung ? { rung: held.rung } : null).offerReleased
         ? { offerReleased: true as const }
         : {}),
       ...(map && isSlice && held
@@ -798,7 +813,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       : [];
   });
 
-  const documents = buildDocuments({
+  const packInput = {
     version: list.version,
     flagLevel: settings.flagLevel,
     proveIn: settings.proveIn,
@@ -809,7 +824,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     defects,
     changes,
     notes,
-  });
+  };
+  const documents = buildDocuments(packInput);
   const tickets = list.tickets.map((ticket) => ticket.key);
   // What identifies the pack knows a slice shown from stories by its title, not by the story it
   // happens to be shown under: when that story leaves scope the slice is the same slice, and a
@@ -857,6 +873,14 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     canonical,
   );
 
+  // The documents by their own subjects: the deployment's change log and test summary, and the
+  // release notes of each release that holds slices of it. Only where a fix version means a
+  // deployment; a site that still reads one as a release has the combined pack alone.
+  const bySubject =
+    settings.deploymentMeaning === 'deployment'
+      ? await documentsBySubject(deps, packInput, documents, list.version, tickets, sliceKeys, flagView)
+      : null;
+
   return {
     sliceKeys,
     apart,
@@ -877,6 +901,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       defects,
       changedAfterProof,
       documents,
+      ...(bySubject ? { bySubject } : {}),
       hash,
       tickets,
       decisions: decisionsShown(
@@ -891,11 +916,84 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
   };
 }
 
+/**
+ * Each document under its own subject. The change log and test summary are the deployment's (the
+ * fix version); the release notes are made again for each release that holds slices of it, from
+ * those slices alone, and are out only when that release's flag is on for customers. A slice
+ * that no release holds is named. A reading of releases that fails leaves the combined pack as
+ * it is, with nothing by subject.
+ */
+async function documentsBySubject(
+  deps: Deps,
+  input: PackInput,
+  documents: ReleaseDocuments,
+  version: ReleaseVersion,
+  tickets: readonly string[],
+  sliceKeys: readonly string[],
+  view: FlagView,
+): Promise<DocumentsBySubject | null> {
+  const releases = await releaseNeededByOf(deps);
+  if (releases.problem !== null || releases.records.length === 0) return null;
+  const inPack = new Set(sliceKeys);
+  const held = new Set<string>();
+  const shown = releases.records
+    .flatMap((record) => {
+      const slices = record.sliceKeys
+        .filter((key) => inPack.has(key))
+        .sort()
+        .slice(0, MAX_RELEASE_PACK_SLICES);
+      return slices.length === 0 ? [] : [{ record, slices }];
+    })
+    .slice(0, 50)
+    .map(({ record, slices }) => {
+      for (const key of slices) held.add(key);
+      const state = view.releaseState(record.key);
+      const out = state === undefined || state === null ? null : releaseIsOut(state);
+      const releaseNotes = releaseNotesFor(input, { name: record.name, out: out === true }, slices);
+      return {
+        key: record.key,
+        name: record.name.slice(0, 255),
+        out,
+        slices,
+        releaseNotes,
+        hash: documentHash(
+          { kind: 'release', id: record.key, name: record.name },
+          'release-notes',
+          slices,
+          releaseNotes,
+        ),
+      };
+    });
+  return {
+    deployment: {
+      id: version.id,
+      name: version.name.slice(0, 255),
+      changeLogHash: documentHash(
+        { kind: 'deployment', id: version.id, name: version.name },
+        'change-log',
+        tickets,
+        documents.changeLog,
+      ),
+      testSummaryHash: documentHash(
+        { kind: 'deployment', id: version.id, name: version.name },
+        'test-summary',
+        tickets,
+        documents.testSummary,
+      ),
+    },
+    releases: shown,
+    inNoRelease: sliceKeys.filter((key) => !held.has(key)).slice(0, MAX_RELEASE_PACK_SLICES),
+  };
+}
+
 /** Packs lately made, by the tracker they were read from. Dropped on any write through Rangefinder. */
 const kept = new WeakMap<object, Map<string, { at: number; pack: Promise<Pack> }>>();
 
 /** Drops every pack held: something was recorded, and what is held may now be out of date. */
-export function forgetReleasePacks(deps: Pick<Deps, 'tracker'>): void {
+export function forgetReleasePacks(
+  deps: Pick<Deps, 'tracker'> & Partial<Pick<Deps, 'releaseRecords'>>,
+): void {
+  forgetReleaseList(deps);
   kept.delete(deps.tracker);
 }
 
@@ -1230,7 +1328,8 @@ export interface ReleaseMarks {
  * is left out and said, and the board is never held up for it.
  */
 export async function readReleaseMarks(
-  deps: Pick<Deps, 'tracker' | 'releases' | 'flags' | 'config'>,
+  deps: Pick<Deps, 'tracker' | 'releases' | 'flags' | 'config'> &
+    Pick<Partial<Deps>, 'releaseRecords' | 'releaseFlags'>,
   slices: ReadonlyArray<{ key: string; stage: Slice['stage']; tasks: readonly string[] }>,
 ): Promise<ReleaseMarks> {
   const notes: string[] = [];
@@ -1258,12 +1357,19 @@ export async function readReleaseMarks(
       if (slices.length > asked.length)
         notes.push(`The flags of ${slices.length - asked.length} slices were not read.`);
       const readings = await inBatches(asked, READS_AT_ONCE, (slice) => flags.read(slice.key));
+      // A slice held by a release is held against the release's flag, not its own.
+      const view = await readFlagView(
+        deps,
+        asked.map((slice) => slice.key),
+      );
+      for (const problem of view.problems) notes.push(problem);
       asked.forEach((slice, index) => {
-        const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));
+        const own = flagState(readings[index]?.steps ?? []);
+        const { mismatch: message } = stageAgainstFlag(view, slice.key, slice.stage, own);
         if (message) mismatches.push({ key: slice.key, message });
         // The two released rows, from the same reading: nothing more is read for them.
         if (!noFlag && isReleased(slice.stage)) {
-          const rung = flagState(readings[index]?.steps ?? [])?.rung ?? null;
+          const rung = rungHeldAgainst(view, slice.key, own);
           if (rung === 'everyone') put('released-on-for-everyone', slice.key);
           else if (rung === 'testers' || rung === 'group') put('released-on-for-some', slice.key);
           else releasedInNeither += 1;

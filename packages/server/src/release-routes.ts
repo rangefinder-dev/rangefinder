@@ -1,17 +1,22 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
+  type DeploymentBoardResponse,
   type ErrorResponse,
   ExploratoryRequestSchema,
   FlagNameActSchema,
   isTeamDone,
+  type ReleaseDecisionPage,
+  type ReleaseFlagResponse,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
+  type ReleaseRecordsResponse,
   type ReleaseVersionsResponse,
   type SliceProofResponse,
   type User,
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
-import type { z } from 'zod';
+import { z } from 'zod';
+import { buildDeploymentBoard } from './deployment-board.js';
 import type { HealthSignalsList } from './health-signals.js';
 import { registerLearnRoutes } from './learn-routes.js';
 import {
@@ -31,6 +36,7 @@ import {
   SystemProofRequestSchema,
 } from './proof.js';
 import { MAX_TESTER_KEYS, TesterAnswerRequestSchema, type TesterAnswersList } from './proof-tester.js';
+import { readReleaseFlag, recordReleaseFlagStep } from './release-flag-page.js';
 import {
   buildReleasePack,
   forgetReleasePacks,
@@ -43,6 +49,14 @@ import {
   releaseHealthSignals,
   releaseOpenDefects,
 } from './release-pack.js';
+import {
+  ReleaseRecordDecisionRequestSchema,
+  raiseReleaseFlagRemovalTask,
+  readReleaseDecisions,
+  recordReleaseRecordDecision,
+} from './release-record-decisions.js';
+import { buildReleaseRecords } from './release-records.js';
+import type { Reporting } from './reporting.js';
 import { readFlightWithReleased } from './slices.js';
 
 /** The app's own: see ./app.ts. */
@@ -67,6 +81,8 @@ export interface ReleaseRouteOptions {
   gateNote?: ((deps: Deps, user: User, sliceKey: string, line: string) => Promise<boolean>) | undefined;
   /** How a release's pack is held between requests. */
   pack?: PackOptions | undefined;
+  /** Reporting's own readings, where `modules.reporting` is on: a release's forecast is made from its rates. */
+  reporting?: Reporting | null | undefined;
 }
 
 /**
@@ -214,6 +230,73 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     '/api/releases/:id/decision',
     writing(ReleaseDecisionRequestSchema, (c, request) =>
       recordReleaseDecision(c.get('deps'), id(c), request, c.get('user')),
+    ),
+  );
+
+  // Releases as issues of their own, with the slices they hold. Reads only.
+  app.get(
+    '/api/release-records',
+    answering<ReleaseRecordsResponse>(async (c) => {
+      const page = await buildReleaseRecords(c.get('deps'), options.reporting ?? null);
+      if (page === null) throw new ReleaseRequestError('release_not_found', 404);
+      return page;
+    }),
+  );
+  app.get(
+    '/api/release-records/:key',
+    answering<ReleaseRecordsResponse>(async (c) => {
+      const page = await buildReleaseRecords(c.get('deps'), options.reporting ?? null);
+      const one = page?.releases.find((release) => release.key === key(c).toUpperCase());
+      if (page === null || !one) throw new ReleaseRequestError('release_not_found', 404);
+      // One release's page: the same reading, with only that release in it, and what is said of it.
+      return {
+        ...page,
+        releases: [one],
+        said: page.said.filter(
+          (line) => line.includes(`(${one.key})`) || one.slices.some((slice) => line.startsWith(slice.key)),
+        ),
+      };
+    }),
+  );
+
+  // The deployment board: what goes out in one deployment, as tasks and defects. Reads only.
+  app.get(
+    '/api/deployment-board',
+    answering<DeploymentBoardResponse>((c) =>
+      buildDeploymentBoard(c.get('deps'), {
+        versionId: c.req.query('version') ?? null,
+        deployment: c.req.query('deployment') ?? null,
+      }),
+    ),
+  );
+
+  // The owner's decision on a release: kept on the release's own issue.
+  app.get(
+    '/api/release-records/:key/decision',
+    answering<ReleaseDecisionPage>((c) => readReleaseDecisions(c.get('deps'), key(c), c.get('user'))),
+  );
+  app.post(
+    '/api/release-records/:key/decision',
+    writing(ReleaseRecordDecisionRequestSchema, (c, request) =>
+      recordReleaseRecordDecision(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+
+  // One person's act: raise the release flag's removal task, apart from each slice's.
+  app.post(
+    '/api/release-records/:key/flag-removal',
+    writing(z.strictObject({}), (c) => raiseReleaseFlagRemovalTask(c.get('deps'), key(c), c.get('user'))),
+  );
+
+  // The release flag: the one switch behind which a release's slices go out. A person records each step.
+  app.get(
+    '/api/release-records/:key/flag',
+    answering<ReleaseFlagResponse>((c) => readReleaseFlag(c.get('deps'), key(c))),
+  );
+  app.post(
+    '/api/release-records/:key/flag',
+    writing(FlagStepRequestSchema, (c, request) =>
+      recordReleaseFlagStep(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
 

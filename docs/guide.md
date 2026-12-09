@@ -23,6 +23,8 @@ Rangefinder points things out. It never approves, blocks or merges, and it never
 | See what is committed to, in what order, and what each team has claimed | **Upstream**                                  |                                                   |
 | Look across the board, column by column                                 | **Team board**                                |                                                   |
 | See what is proved or nearly so                                         | **Release**                                   |                                                   |
+| See what one deployment (a fix version) holds, and whether it can go    | `/deployment`                                 |                                                   |
+| See a release (a named business decision), its flag and its decision    | `/release-records`                            |                                                   |
 | Walk the board at stand-up                                              | **Team board**, then **Walk the board**       | `rangefinder board`                               |
 | Post the morning summary to chat                                        |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan                                  |                                               | `rangefinder context <slice>`                     |

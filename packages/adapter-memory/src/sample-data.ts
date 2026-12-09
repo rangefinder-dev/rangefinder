@@ -10,6 +10,7 @@ import {
   PlanSchema,
   PROOF_NOTE_MARKER,
   planHash,
+  type ReleaseRecord,
   type ReleaseVersion,
   type Slice,
   type SliceEvidence,
@@ -42,6 +43,11 @@ export interface TrackerSeed {
   toil?: ToilItem[];
   /** Absent, the tracker has no releases. */
   releases?: ReleaseSeed;
+  /**
+   * Releases as issues of their own, with the slices linked to them. Absent, the tracker has
+   * none, and says the issue type is not set.
+   */
+  releaseRecords?: ReleaseRecord[];
   /**
    * For tests: which of the book's three automations this pretend tracker has. One left out
    * cannot be read, as none can in the sample data.
@@ -469,6 +475,23 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
     },
     dark: ['CLAIM-11', 'CLAIM-12', 'CLAIM-13', 'CLAIM-14', 'QUOTE-3', 'QUOTE-31', 'QUOTE-32', 'CLAIM-6'],
   };
+
+  // The release these slices go out with: its own issue, holding two slices (CLAIM-1 went out in
+  // two deployments, 2026.10 and 2026.11). Its state is the tracker's; its flag is recorded below.
+  seed.releaseRecords = [
+    {
+      key: 'REL-1',
+      name: 'Claims pilot',
+      url: null,
+      outcome:
+        'Policy holders in the pilot can claim for one lost or damaged item with a photo of the receipt, and see where their claim is.',
+      owner: 'Priya Nair',
+      neededBy: day('2026-12-15'),
+      sliceKeys: ['CLAIM-1', 'CLAIM-2'],
+      status: 'In progress',
+      done: false,
+    },
+  ];
 
   const note = (
     sliceKey: string,

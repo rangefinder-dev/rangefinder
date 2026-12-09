@@ -274,6 +274,20 @@ export const SliceCardResponseSchema = z.object({
    * forecast)". Null with no needed-by point, with nothing to point out, or once it is out.
    */
   neededBySaid: z.string().max(400).nullable().default(null),
+  /**
+   * Where the slice's needed-by point comes from, when it is held by a release: the release's
+   * own. A slice's needed-by belongs to its release; the card's, where it differs, is below.
+   */
+  neededByRelease: z
+    .strictObject({
+      release: z.string().min(1).max(100),
+      name: z.string().min(1).max(255),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    })
+    .nullable()
+    .default(null),
+  /** Set when the card's needed-by is earlier than its release's: advice only, and said in plain words. */
+  neededByException: z.string().max(600).nullable().default(null),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type SliceCardResponse = z.infer<typeof SliceCardResponseSchema>;
@@ -287,6 +301,19 @@ export const SliceCardsResponseSchema = z.object({
   whys: z.record(z.string().max(100), PositionWhySchema),
   /** By key: where the slice stands against its needed-by point, in plain words. Only slices with something to say. */
   neededBySaid: z.record(z.string().max(100), z.string().max(400)).default({}),
+  /** By key: the release a slice takes its needed-by point from. Only slices held by a release that has one. */
+  neededByRelease: z
+    .record(
+      z.string().max(100),
+      z.strictObject({
+        release: z.string().min(1).max(100),
+        name: z.string().min(1).max(255),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      }),
+    )
+    .default({}),
+  /** By key: a card's needed-by that is earlier than its release's, in plain words. */
+  neededByException: z.record(z.string().max(100), z.string().max(600)).default({}),
   /** The keys of those that are late, at risk or past their needed-by date: what a board names above its columns. */
   atRisk: z.array(z.string().max(100)).max(MAX_SLICE_CARDS_READ).default([]),
   /** How many of the keys asked for were not read: more than are read for one request. */

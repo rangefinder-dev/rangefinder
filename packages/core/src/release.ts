@@ -74,6 +74,11 @@ export const ReleaseTicketSchema = z.strictObject({
   /** For a defect: the tracker's name for its priority, and whether that means fix first. */
   priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
   urgent: z.boolean(),
+  /**
+   * The deployment the ticket names beside its fix version, where the tracker records one
+   * (`tracker.deployment`): a field's value or a label. Left out where it records none.
+   */
+  deployment: z.string().min(1).max(255).optional(),
 });
 export type ReleaseTicket = z.infer<typeof ReleaseTicketSchema>;
 
@@ -367,6 +372,38 @@ export type ReleaseVersionsResponse = z.infer<typeof ReleaseVersionsResponseSche
 export const RELEASE_DRAWN_FROM =
   'the tickets that carry the release in the tracker, the evidence, flag and decision notes on its slices, and the merges source control shows';
 
+/**
+ * The documents of a deployment and of its releases, each with a hash of its OWN subject: the
+ * change log and test summary are the deployment's (a fix version, from source control and the
+ * build); release notes are a release's. Left out where a fix version still means a release.
+ */
+export const DocumentsBySubjectSchema = z.strictObject({
+  deployment: z.strictObject({
+    id: z.string().min(1).max(200),
+    name: z.string().min(1).max(255),
+    changeLogHash: z.string().regex(/^[0-9a-f]{64}$/),
+    testSummaryHash: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
+  /** The releases that hold slices of this deployment, each with the release notes of its own slices in it. */
+  releases: z
+    .array(
+      z.strictObject({
+        key: z.string().min(1).max(100),
+        name: z.string().min(1).max(255),
+        /** Whether customers can see the release: its flag. Null where nothing is recorded of it. */
+        out: z.boolean().nullable(),
+        /** The slices of the release that are in this deployment. */
+        slices: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_PACK_SLICES),
+        releaseNotes: z.string().max(MAX_DOCUMENT_CHARS),
+        hash: z.string().regex(/^[0-9a-f]{64}$/),
+      }),
+    )
+    .max(50),
+  /** Slices of this deployment that no release holds: their notes stay in the combined release notes. */
+  inNoRelease: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_PACK_SLICES),
+});
+export type DocumentsBySubject = z.infer<typeof DocumentsBySubjectSchema>;
+
 export const ReleasePackResponseSchema = z.object({
   /**
    * When the pack and its documents were drawn, what from, and for how many seconds a drawn
@@ -403,6 +440,8 @@ export const ReleasePackResponseSchema = z.object({
     )
     .max(MAX_RELEASE_PACK_SLICES),
   documents: ReleaseDocumentsSchema,
+  /** The same documents by their own subjects. Left out where a fix version still means a release, and by a server from before it. */
+  bySubject: DocumentsBySubjectSchema.optional(),
   /** Identifies exactly this pack: the three documents and the list of tickets. */
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   tickets: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_TICKETS),
@@ -459,6 +498,18 @@ export const SliceFlagSchema = z.object({
   /** Whether a person records the steps here. False where a flag service is the source. */
   recordable: z.boolean(),
   mismatch: z.string().max(300).nullable(),
+  /**
+   * Set where a release holds the slice: its stage is then held against the RELEASE's flag, not
+   * this one, and `mismatch` and the offer to move it to Released are about that. `rung` is where
+   * the release's flag stands, null where nothing is recorded for it.
+   */
+  heldBy: z
+    .strictObject({
+      release: z.string().min(1).max(100),
+      name: z.string().min(1).max(255),
+      rung: RungSchema.nullable(),
+    })
+    .optional(),
   /** How many of the oldest steps are no longer kept. */
   dropped: z.number().int().min(0),
   /**

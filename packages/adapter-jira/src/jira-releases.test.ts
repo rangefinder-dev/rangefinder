@@ -166,3 +166,13 @@ test('no failure says anything of the credentials or of what Jira answered', asy
     expect(said).not.toContain(Buffer.from('bot@example.test:SECRET-token-value').toString('base64'));
   }
 });
+
+test('where tracker.deployment names a label prefix, a ticket names its deployment beside its fix version; with none set, no ticket does', async () => {
+  const withPrefix = make({}, { deployment: { labelPrefix: 'deploy-' } }, 'deploy-2026.11');
+  const named = (await withPrefix.releases.listTickets(open))?.tickets.filter((one) => one.deployment);
+  expect(named?.length).toBeGreaterThan(0);
+  expect(named?.every((one) => one.deployment === '2026.11')).toBe(true);
+  const without = make({}, {}, 'deploy-2026.11');
+  const plain = (await without.releases.listTickets(open))?.tickets ?? [];
+  expect(plain.every((one) => one.deployment === undefined)).toBe(true);
+});

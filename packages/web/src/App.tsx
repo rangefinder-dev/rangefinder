@@ -6,12 +6,14 @@ import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
+import { DeploymentBoardPage } from './DeploymentBoardPage';
 import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
+import { ReleaseRecordsPage } from './ReleaseRecordsPage';
 import { ReleasesPage } from './ReleasesPage';
 import { ReplenishmentPage } from './ReplenishmentPage';
 import { ReportingPage } from './ReportingPage';
@@ -221,8 +223,13 @@ export function App() {
                 <Route path="/features" element={<Navigate to="/upstream" replace />} />
                 {/* One feature: its slices in order, its rough count and how it was funded. */}
                 <Route path="/features/:key" element={<FeaturePage />} />
+                {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
+                <Route path="/deployment" element={<DeploymentBoardPage />} />
                 <Route path="/release" element={<ReleasePage />} />
                 {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+                {/* A release as an issue of its own, with its slices, forecast and flag. */}
+                <Route path="/release-records" element={<ReleaseRecordsPage />} />
+                <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
                 <Route path="/releases" element={<ReleasesPage />} />
                 <Route path="/releases/:id" element={<ReleasesPage />} />
                 <Route path="/walk" element={<BoardPage />} />

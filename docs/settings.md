@@ -130,6 +130,10 @@ The command-line tools that read the tracker (`slices`, `board`, `audit` and the
 
 **One stored value that no longer fits** never stops anything: it is left out, the file's value is used, and it is listed on the Settings page and by `rangefinder check` until an admin saves the setting again or removes it with the button beside it. That button also clears a value kept for something that is no longer a setting at all, after an upgrade; clearing is recorded in the history like any change.
 
+## Release and deployment settings
+
+The file's alone, none changed from the app: `release.deploymentMeaning` (`deployment` or `release`), `release.deploymentMarker`, `tracker.releases` (`issueType`, `linkType`, `neededByField`, `neededByLabelPrefix`, `ownerField`, `ownerLabelPrefix`) and `tracker.deployment` (`field`, `label`). Every setting that read before still reads. See [release.md](release.md) and [jira-setup.md](jira-setup.md).
+
 ## The API
 
 For the record; the Settings page is the only client.

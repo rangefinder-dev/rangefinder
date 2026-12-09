@@ -304,6 +304,53 @@ const DefectsSchema = z.strictObject({
 });
 export type JiraDefects = z.infer<typeof DefectsSchema>;
 
+/** A label prefix: what follows it on a label is the value. One word, no spaces. */
+const LabelPrefixSchema = z
+  .string()
+  .regex(/^[^\s\p{Cc}]{1,100}$/u, 'must be one label prefix: 1 to 100 characters with no spaces');
+
+/**
+ * Releases as issues of their own (the book's chapter 13): a release is a named business
+ * decision that holds one or more slices behind one release flag. It is read from issues of one
+ * type, with the slices it holds linked to it. Absent, no release is read, and nothing more is
+ * asked of Jira. Every part is optional so that a half-written setting is said plainly by the
+ * page rather than refused at start-up: with no `issueType` nothing is read, and with no
+ * `linkType` no slice is known to be in any release.
+ */
+const ReleasesSchema = z.strictObject({
+  /** The issue type that is a release. A release is not a slice, a task, a feature or a defect. */
+  issueType: jiraName('an issue type').optional(),
+  /**
+   * The link type that holds a slice in a release: its name, or its outward or inward wording
+   * as Jira shows it (letter case ignored). A slice linked to the release this way is in it.
+   */
+  linkType: jiraName('a link type').optional(),
+  /** The id of a date field holding the day the release is needed by. */
+  neededByField: FieldIdSchema.optional(),
+  /** Or a label such as `needed-by:2027-03-01`: this prefix, then the day. The field is looked at first. */
+  neededByLabelPrefix: LabelPrefixSchema.optional(),
+  /** The id of a user or text field naming the release's owner. */
+  ownerField: FieldIdSchema.optional(),
+  /** Or a label such as `owner:priya`: this prefix, then the name. The field is looked at first. */
+  ownerLabelPrefix: LabelPrefixSchema.optional(),
+});
+export type JiraReleaseIssues = z.infer<typeof ReleasesSchema>;
+
+/**
+ * Where a deployment is recorded on a task or a defect, besides the fix version: a text field
+ * (its value is the deployment's name) or a label (this prefix, then the name). The fix version
+ * is always read. Absent, a deployment is its fix version alone.
+ */
+const DeploymentSchema = z
+  .strictObject({
+    field: FieldIdSchema.optional(),
+    labelPrefix: LabelPrefixSchema.optional(),
+  })
+  .refine((given) => given.field !== undefined || given.labelPrefix !== undefined, {
+    message: 'needs a field or a label prefix (or both) to read a deployment from',
+  });
+export type JiraDeployment = z.infer<typeof DeploymentSchema>;
+
 /** How one kind of work is recognised: by its issue type, by a label on a story, or by either. */
 const WorkKindSchema = z
   .strictObject({
@@ -405,6 +452,16 @@ export const JiraTrackerConfigSchema = z
      */
     defects: DefectsSchema.optional(),
     /**
+     * Releases as issues of their own, with the slices they hold linked to them. Absent, none is
+     * read and nothing more is asked of Jira. See docs/jira-setup.md, "Releases".
+     */
+    releases: ReleasesSchema.optional(),
+    /**
+     * Where a deployment is recorded besides the fix version. Absent, the deployment board groups
+     * by fix version and says so. See docs/jira-setup.md, "Deployments".
+     */
+    deployment: DeploymentSchema.optional(),
+    /**
      * Spikes and enabling work, recognised by an issue type or a label and shown on the boards
      * beside the slices. Absent, none is recognised. See docs/jira.md, "Spikes and enabling work".
      */
@@ -455,6 +512,30 @@ export const JiraTrackerConfigSchema = z
             code: 'custom',
             path: ['defects', 'issueType'],
             message: `is "${config.defects.issueType}", which is also tracker.issueTypes.${kind}: a ${kind} cannot be a defect as well. Name the issue type your site raises defects as (names ignore letter case)`,
+          });
+        }
+      }
+    }
+    // A release is an issue of its own type: a type that is also a slice, a task, a feature or a
+    // defect would have every ticket of it read as two things.
+    const releaseType = config.releases?.issueType?.toLowerCase();
+    if (releaseType !== undefined) {
+      const others: Array<[string, string | undefined]> = [
+        ['tracker.issueTypes.feature', config.issueTypes.feature],
+        ['tracker.issueTypes.slice', config.issueTypes.slice],
+        ['tracker.issueTypes.task', config.issueTypes.task],
+        ['tracker.defects.issueType', config.defects?.issueType],
+        ['tracker.incidents.issueType', config.incidents?.issueType],
+        ['tracker.toil.issueType', config.toil?.issueType],
+        ['tracker.workKinds.spike.issueType', config.workKinds?.spike?.issueType],
+        ['tracker.workKinds.enabling.issueType', config.workKinds?.enabling?.issueType],
+      ];
+      for (const [setting, other] of others) {
+        if (other !== undefined && releaseType === other.toLowerCase()) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['releases', 'issueType'],
+            message: `is "${config.releases?.issueType}", which is also ${setting}: one issue type cannot be two kinds of thing. Name an issue type that only releases use (names ignore letter case)`,
           });
         }
       }

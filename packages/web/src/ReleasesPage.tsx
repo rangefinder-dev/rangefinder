@@ -576,6 +576,34 @@ function Pack({
           file={`${stem}-${name}.md`}
         />
       ))}
+      {pack.bySubject && (
+        <>
+          <h3>Release notes of each release</h3>
+          <p className="muted">
+            The change log and the test summary above are of this deployment. Release notes are of a release:
+            each is made from the slices of that release that are in this deployment, and is out once the
+            release flag is on for customers.
+            {pack.bySubject.inNoRelease.length > 0
+              ? ` No release holds: ${pack.bySubject.inNoRelease.join(', ')}.`
+              : ''}
+          </p>
+          {pack.bySubject.releases.map((release) => (
+            <Document
+              key={release.key}
+              title={`Release notes: ${release.name}`}
+              about={`${release.key}, ${release.slices.join(', ')}. ${
+                release.out === null
+                  ? 'Nothing is recorded of its flag.'
+                  : release.out
+                    ? 'Customers can see it.'
+                    : 'Customers cannot see it yet.'
+              }`}
+              text={release.releaseNotes}
+              file={`${fileStem(release.name)}-release-notes.md`}
+            />
+          ))}
+        </>
+      )}
       <Decision pack={pack} onDecided={onDecided} />
     </>
   );
