@@ -125,7 +125,16 @@ export function DefectCard({
 }: {
   defect: Pick<
     BoardDefect,
-    'key' | 'title' | 'stage' | 'url' | 'priority' | 'urgent' | 'owningTeam' | 'blockers' | 'blockerCount'
+    | 'key'
+    | 'title'
+    | 'stage'
+    | 'url'
+    | 'priority'
+    | 'urgent'
+    | 'owningTeam'
+    | 'blockers'
+    | 'blockerCount'
+    | 'suggestedTeam'
   >;
   routing: boolean;
   children?: ReactNode;
@@ -155,6 +164,13 @@ export function DefectCard({
       {blocked && <div className="board-flagged">{blocked}</div>}
       {/* Nobody owns it, so nobody will pick it up: this is the defect that vanishes if it is not said. */}
       {routing && defect.owningTeam === null && <div className="board-flagged">No team: needs routing</div>}
+      {/* An offer by rule, from the repo the title names: for a person to set in the tracker. Nothing is set here. */}
+      {routing && defect.owningTeam === null && defect.suggestedTeam !== undefined && (
+        <div className="board-card-note">
+          Suggested team: {defect.suggestedTeam.team}, for a person to set in the tracker.{' '}
+          {defect.suggestedTeam.why}
+        </div>
+      )}
       {children}
       {move.control}
       {/* Draws nothing unless the person can move work: then, the priorities Jira allows them to give it. */}

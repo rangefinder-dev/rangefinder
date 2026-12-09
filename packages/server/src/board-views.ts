@@ -11,6 +11,7 @@ import {
   cardChangesWords,
   compareRank,
   countAgainstLimits,
+  defectShareAdvice,
   isActiveSlice,
   isNotStarted,
   isReleased,
@@ -20,6 +21,7 @@ import {
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
   MAX_CARD_TASKS,
+  repoOwners,
   resolveSliceLimit,
   type Slice,
   STAGES,
@@ -28,6 +30,7 @@ import {
   sliceColumnOf,
   sliceProgress,
   stageIndex,
+  suggestTeam,
   type Task,
   TEAM_BOARD_COLUMNS,
   usesSliceSlot,
@@ -255,10 +258,17 @@ export async function buildBoardColumns(
   }
 
   const ordered = urgentFirst(read.listed);
-  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => ({
-    ...defectCard(defect),
-    staleDays: staleDays(defect, now.getTime(), staleAfterDays),
-  }));
+  // A defect no team owns is offered the one team whose slices have tasks in a repo its title names:
+  // from the slices and tasks already read, so it costs the tracker nothing. Names a team, never a title.
+  const owners = repoOwners(whole.slices, whole.tasks);
+  const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => {
+    const offer = defect.owningTeam === null ? suggestTeam(defect.title, owners) : null;
+    return {
+      ...defectCard(defect),
+      staleDays: staleDays(defect, now.getTime(), staleAfterDays),
+      ...(offer === null ? {} : { suggestedTeam: offer }),
+    };
+  });
 
   // Only what concerns this board: a cut of the Release board's list is that board's to say.
   const problems = uniqueProblems([...flight.problems, ...read.problems.team]);
@@ -299,6 +309,12 @@ export async function buildBoardColumns(
     ...(active ? { activeSlices: active } : {}),
     ...(bySlice
       ? {
+          defectShare: defectShareAdvice({
+            defects: columns
+              .filter((column) => usesSliceSlot(column.stage))
+              .reduce((sum, column) => sum + column.defects, 0),
+            slices: used,
+          }),
           sliceLimit: { limit: slot.limit, used, suggested: slot.suggested },
           committed: { ranked: flight.slices.some((slice) => slice.rank != null), claimedByOthers },
         }
