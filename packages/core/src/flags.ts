@@ -86,7 +86,7 @@ export interface FlagAdviceInput {
   to: Rung;
   /** What the person says of the rehearsal for this step. Null when it was not asked. */
   rehearsed: boolean | null;
-  /** Whether the slice is proved in the environment its flag level says it must be. */
+  /** Whether the evidence for the slice is complete in the environment its flag level says it must be. */
   proved: 'proved' | 'not-proved' | 'n/a';
   proveIn: string;
 }
@@ -114,9 +114,11 @@ export function flagAdvice(input: FlagAdviceInput): string[] {
       `Turning it off has not been rehearsed. Turning the flag off is the rollback: rehearse it before it is ${RUNG_WORDS[to]}.`,
     );
   }
-  if (proved === 'not-proved') advice.push(`The slice is not proved in ${proveIn}.`);
+  if (proved === 'not-proved') advice.push(`The evidence for the slice is not complete in ${proveIn}.`);
   if (proved === 'n/a') {
-    advice.push(`Whether the slice is proved in ${proveIn} cannot be known: it has no acceptance examples.`);
+    advice.push(
+      `Whether the evidence for the slice is complete in ${proveIn} cannot be known: it has no acceptance examples.`,
+    );
   }
   return advice;
 }

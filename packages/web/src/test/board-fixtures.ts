@@ -67,6 +67,15 @@ export const boardColumns = (): BoardColumnsResponse => ({
       state: 'under',
     },
     {
+      stage: 'specifying',
+      count: 0,
+      defects: 0,
+      defectsNotCounted: 0,
+      defectsUrgent: 0,
+      limit: null,
+      state: 'under',
+    },
+    {
       stage: 'ready',
       count: 2,
       defects: 0,
@@ -112,7 +121,7 @@ export const boardColumns = (): BoardColumnsResponse => ({
       state: 'at',
     },
     {
-      stage: 'ready-for-release',
+      stage: 'proved',
       count: 2,
       defects: 0,
       defectsNotCounted: 0,
@@ -123,7 +132,7 @@ export const boardColumns = (): BoardColumnsResponse => ({
   ],
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
-    card('QUOTE-2', 'ready', {
+    card('QUOTE-2', 'planning', {
       featureKey: 'QUOTE',
       feature: quote,
       title: 'Pay monthly',
@@ -139,7 +148,7 @@ export const boardColumns = (): BoardColumnsResponse => ({
       ],
       blockerCount: 3,
       tasks: [
-        // Past ready for release: done for the team, so the Team board shows it there.
+        // Past proved: done for the team, so the Team board shows it there.
         boardTask('CLAIM-11', 'released', { title: 'Upload endpoint', repo: 'insurer/claims-service' }),
         boardTask('CLAIM-12', 'in-build', { title: 'Camera screen' }),
         boardTask('CLAIM-13', 'in-build', {
@@ -160,7 +169,7 @@ export const boardColumns = (): BoardColumnsResponse => ({
       title: 'Save a claim for later',
       staleDays: 5,
       tasks: [
-        boardTask('CLAIM-51', 'ready-for-release'),
+        boardTask('CLAIM-51', 'proved'),
         boardTask('CLAIM-52', 'in-build'),
         boardTask('CLAIM-53', 'ready'),
         boardTask('CLAIM-54', 'backlog'),
@@ -178,15 +187,15 @@ export const boardColumns = (): BoardColumnsResponse => ({
       title: 'Claim status',
       progress: { total: 3, teamDone: 2 },
       tasks: [
-        boardTask('CLAIM-31', 'ready-for-release'),
-        boardTask('CLAIM-32', 'ready-for-release'),
+        boardTask('CLAIM-31', 'proved'),
+        boardTask('CLAIM-32', 'proved'),
         boardTask('CLAIM-33', 'in-testing'),
       ],
     }),
-    card('CLAIM-4', 'ready-for-release', {
+    card('CLAIM-4', 'proved', {
       title: 'Claim receipt',
       progress: { total: 2, teamDone: 2 },
-      tasks: [boardTask('CLAIM-41', 'ready-for-release'), boardTask('CLAIM-42', 'ready-for-release')],
+      tasks: [boardTask('CLAIM-41', 'proved'), boardTask('CLAIM-42', 'proved')],
     }),
   ],
   defects: [],
@@ -248,27 +257,27 @@ const releaseTask = (key: string, stage: Stage, url: string | null = null) => ({
 /** A release board with something in every column and every state the page has words for. */
 export const release = (): ReleaseResponse => ({
   slices: [
-    releaseSlice('CLAIM-3', 'in-release-testing', {
+    releaseSlice('CLAIM-3', 'deployed', {
       title: 'Claim status',
       progress: { total: 1, teamDone: 1 },
-      repos: [{ repo: null, tasks: [releaseTask('CLAIM-31', 'in-release-testing')] }],
+      repos: [{ repo: null, tasks: [releaseTask('CLAIM-31', 'deployed')] }],
       plan: { state: 'unreadable' },
     }),
-    releaseSlice('QUOTE-5', 'in-release-testing', {
+    releaseSlice('QUOTE-5', 'deployed', {
       title: 'Pay monthly',
       featureKey: null,
       feature: null,
       plan: { state: 'not-read' },
     }),
-    releaseSlice('CLAIM-4', 'ready-for-release', {
+    releaseSlice('CLAIM-4', 'proved', {
       title: 'Claim receipt',
       url: 'https://tracker.example/browse/CLAIM-4',
       progress: { total: 2, teamDone: 2 },
       repos: [
-        { repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-41', 'ready-for-release')] },
+        { repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-41', 'proved')] },
         {
           repo: 'insurer/ios-app',
-          tasks: [releaseTask('CLAIM-42', 'ready-for-release', 'https://tracker.example/browse/CLAIM-42')],
+          tasks: [releaseTask('CLAIM-42', 'proved', 'https://tracker.example/browse/CLAIM-42')],
         },
       ],
       plan: {
@@ -278,14 +287,14 @@ export const release = (): ReleaseResponse => ({
         mergeDark: 2,
       },
     }),
-    releaseSlice('CLAIM-6', 'ready-for-release', {
+    releaseSlice('CLAIM-6', 'proved', {
       progress: { total: 1, teamDone: 1 },
-      repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-61', 'ready-for-release')] }],
+      repos: [{ repo: 'insurer/claims-service', tasks: [releaseTask('CLAIM-61', 'proved')] }],
       blockers: [{ on: 'CLAIM-6', key: 'OPS-3', title: 'Release window' }],
       blockerCount: 2,
       plan: { state: 'kept', flag: null, tasks: 3, mergeDark: 1 },
     }),
-    releaseSlice('CLAIM-8', 'ready-for-release', { plan: { state: 'none' } }),
+    releaseSlice('CLAIM-8', 'proved', { plan: { state: 'none' } }),
     releaseSlice('CLAIM-2', 'released', {
       title: 'Claim by phone',
       updatedAt: '2026-11-20T12:00:00.000Z',
@@ -295,8 +304,8 @@ export const release = (): ReleaseResponse => ({
   ],
   defects: [],
   defectCounts: {
-    readyForRelease: { count: 0, urgent: 0 },
-    inReleaseTesting: { count: 0, urgent: 0 },
+    proved: { count: 0, urgent: 0 },
+    deployed: { count: 0, urgent: 0 },
   },
   teamsKnown: true,
   released: { withinDays: 14, notListed: 0 },

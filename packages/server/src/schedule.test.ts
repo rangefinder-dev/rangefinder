@@ -249,7 +249,7 @@ describe('the message that is posted', () => {
       'Handover',
       'In review',
       'In build',
-      'Ready',
+      'Planning',
     ]);
     expect(card.facts.find((f) => f.label === 'In build')?.value).toMatch(/^\d+ of 4/);
     expect(card.sections.every((s) => s.items.length > 0)).toBe(true);

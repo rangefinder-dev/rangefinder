@@ -23,8 +23,8 @@ const member = (key: string, platform: string, over: Record<string, unknown> = {
   platform,
   title: `[${platform}] Buy monthly`,
   status: 'Ready for Dev',
-  from: 'ready',
-  to: 'in-review',
+  from: 'planning',
+  to: 'in-testing',
   outcome: 'will_move',
   reason: null,
   said: null,
@@ -43,7 +43,7 @@ const refused = (status: number, error: keyof typeof MOVE_PHRASES, more: Record<
 const toConfirm = (members = three(), plan = PLAN) => refused(409, 'confirm_group', { members, plan });
 const done = (members: unknown[]) =>
   jsonResponse(200, {
-    now: { key: 'QUOTE-2', stage: 'in-review', status: null, priority: null, rank: null },
+    now: { key: 'QUOTE-2', stage: 'in-testing', status: null, priority: null, rank: null },
     written: 'QUOTE-2, QUOTE-21 and QUOTE-22 were moved.',
     members,
   });
@@ -81,7 +81,7 @@ async function board(body = grouped(), view: Record<string, unknown> = { cards: 
 }
 const boardReads = (routes: { asked: string[] }) =>
   routes.asked.filter((path) => path === '/api/board/columns').length;
-const confirmList = () => screen.findByRole('group', { name: /^Moving QUOTE-2 to In review changes/ });
+const confirmList = () => screen.findByRole('group', { name: /^Moving QUOTE-2 to In testing changes/ });
 
 beforeEach(() => {
   localStorage.clear();
@@ -96,27 +96,27 @@ describe('the confirm step', () => {
       MOVE,
       toConfirm(
         three([
-          { labels: { add: ['rf-review'], remove: ['rf-build'] } },
+          { labels: { add: ['rf-testing'], remove: ['rf-build'] } },
           {},
-          { from: 'in-review', status: 'Code Review', outcome: 'already' },
+          { from: 'in-testing', status: 'Code Review', outcome: 'already' },
         ]),
       ),
       done(three().map((m) => ({ ...m, outcome: 'moved' }))),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     // Asked with nothing but the stage: the server says which tickets there are.
     expect(routes.sent).toEqual([
-      { method: 'POST', path: MOVE, body: { toStage: 'in-review' }, contentType: 'application/json' },
+      { method: 'POST', path: MOVE, body: { toStage: 'in-testing' }, contentType: 'application/json' },
     ]);
     const list = await confirmList();
-    expect(list).toHaveAccessibleName('Moving QUOTE-2 to In review changes 2 tickets in Jira');
+    expect(list).toHaveAccessibleName('Moving QUOTE-2 to In testing changes 2 tickets in Jira');
     const lines = within(list)
       .getAllByRole('listitem')
       .map((item) => item.textContent);
     expect(lines).toEqual([
-      'QUOTE-2 (ios) [ios] Buy monthly: Ready (Ready for Dev in Jira) to In review; adds label rf-review, removes label rf-build',
-      'QUOTE-21 (android) [android] Buy monthly: Ready (Ready for Dev in Jira) to In review',
-      'QUOTE-22 (web) [web] Buy monthly: already in In review (Code Review in Jira): left as it is',
+      'QUOTE-2 (ios) [ios] Buy monthly: Planning (Ready for Dev in Jira) to In testing; adds label rf-testing, removes label rf-build',
+      'QUOTE-21 (android) [android] Buy monthly: Planning (Ready for Dev in Jira) to In testing',
+      'QUOTE-22 (web) [web] Buy monthly: already in In testing (Code Review in Jira): left as it is',
     ]);
     // Each ticket can be opened in the tracker from the list.
     expect(within(list).getByRole('link', { name: /QUOTE-21 in the tracker/ })).toHaveAttribute(
@@ -131,7 +131,7 @@ describe('the confirm step', () => {
     await userEvent.click(go);
     // Exactly the keys it was shown, and what stood for that list: nothing of the page's own.
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       confirmMembers: STORIES,
       confirmPlan: PLAN,
     });
@@ -148,22 +148,22 @@ describe('the confirm step', () => {
       'POST',
       MOVE,
       toConfirm([
-        member('QUOTE-2', 'ios', { from: 'in-testing', status: 'In QA' }),
-        member('QUOTE-21', 'android', { from: 'ready', status: 'Ready for Dev', outcome: 'left' }),
+        member('QUOTE-2', 'ios', { from: 'in-testing', to: 'in-build', status: 'In QA' }),
+        member('QUOTE-21', 'android', { from: 'planning', status: 'Ready for Dev', outcome: 'left' }),
         member('QUOTE-22', 'web', { from: 'released', status: 'Released', outcome: 'skipped' }),
       ]),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In build');
     const list = await screen.findByRole('group', {
-      name: 'Moving QUOTE-2 to In review changes 1 ticket in Jira',
+      name: 'Moving QUOTE-2 to In build changes 1 ticket in Jira',
     });
     expect(
       within(list)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([
-      'QUOTE-2 (ios) [ios] Buy monthly: In testing (In QA in Jira) back to In review: a move backwards',
-      'QUOTE-21 (android) [android] Buy monthly: already in Ready (Ready for Dev in Jira): left as it is',
+      'QUOTE-2 (ios) [ios] Buy monthly: In testing (In QA in Jira) back to In build: a move backwards',
+      'QUOTE-21 (android) [android] Buy monthly: already in Planning (Ready for Dev in Jira): left as it is',
       'QUOTE-22 (web) [web] Buy monthly: Released (Released in Jira): not moved from this board',
     ]);
     expect(within(list).getByRole('button', { name: 'Move 1 ticket' })).toBeVisible();
@@ -172,7 +172,7 @@ describe('the confirm step', () => {
   it('a title is shown as the text it is, whatever is in it', async () => {
     const routes = await board();
     routes.on('POST', MOVE, toConfirm(three([{ title: '<img src=x onerror=alert(1)> **bold**' }])));
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const list = await confirmList();
     expect(within(list).getByText(/<img src=x onerror=alert\(1\)> \*\*bold\*\*/)).toBeVisible();
     expect(list.querySelector('img')).toBeNull();
@@ -181,7 +181,7 @@ describe('the confirm step', () => {
   it('Escape puts it away, and a key held down never confirms it', async () => {
     const routes = await board();
     routes.on('POST', MOVE, toConfirm(), toConfirm(), done([]));
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const list = await confirmList();
     const go = within(list).getByRole('button', { name: 'Move 3 tickets' });
     // A key that is still down when the list appears repeats: what it presses is not a decision.
@@ -196,7 +196,7 @@ describe('the confirm step', () => {
     expect(routes.sent).toHaveLength(1);
     expect(await moveButton('QUOTE-2')).toHaveFocus();
     // Asked again, and the key let go: a press of its own does confirm.
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const again = within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' });
     fireEvent.keyDown(again, { key: 'Enter', repeat: true });
     fireEvent.keyUp(again, { key: 'Enter' });
@@ -207,7 +207,7 @@ describe('the confirm step', () => {
   it('can be put away with nothing more sent', async () => {
     const routes = await board();
     routes.on('POST', MOVE, toConfirm());
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const list = await confirmList();
     await userEvent.click(within(list).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('group', { name: /^Moving QUOTE-2/ })).not.toBeInTheDocument();
@@ -219,16 +219,16 @@ describe('the confirm step', () => {
     const routes = await board();
     const four = [...three(), member('QUOTE-24', 'ios')];
     routes.on('POST', MOVE, toConfirm(), toConfirm(four, 'b'.repeat(64)), done([]));
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     await userEvent.click(within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' }));
     const again = await screen.findByRole('group', {
-      name: 'Moving QUOTE-2 to In review changes 4 tickets in Jira',
+      name: 'Moving QUOTE-2 to In testing changes 4 tickets in Jira',
     });
     expect(within(again).getByText(/no longer what you were shown/)).toBeVisible();
     expect(within(again).getAllByRole('listitem')).toHaveLength(4);
     await userEvent.click(within(again).getByRole('button', { name: 'Move 4 tickets' }));
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       confirmMembers: [...STORIES, 'QUOTE-24'],
       confirmPlan: 'b'.repeat(64),
     });
@@ -237,7 +237,7 @@ describe('the confirm step', () => {
   it('a list the page cannot read is never confirmed', async () => {
     const routes = await board();
     routes.on('POST', MOVE, refused(409, 'confirm_group', { members: three(), plan: null }));
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     expect(await screen.findByRole('alert')).toHaveTextContent(MOVE_PHRASES.confirm_group);
     expect(screen.queryByRole('button', { name: /^Move \d+ tickets?$/ })).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
@@ -264,9 +264,9 @@ describe('several ways to make the move', () => {
       refused(409, 'choose_transition', { members: three([{}, {}, needs(other)]) }),
       toConfirm(),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const first = await screen.findByRole('group', {
-      name: 'Jira offers more than one way to move QUOTE-2 and QUOTE-21 to In review',
+      name: 'Jira offers more than one way to move QUOTE-2 and QUOTE-21 to In testing',
     });
     // The keyboard is on Cancel: no way is chosen by a key that was already down.
     expect(within(first).getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -277,21 +277,21 @@ describe('several ways to make the move', () => {
     fireEvent.keyUp(held, { key: 'Enter' });
     await userEvent.click(within(first).getByRole('button', { name: 'Start pairing (to Pairing)' }));
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       transitions: { 'QUOTE-2': '12', 'QUOTE-21': '12' },
     });
     const second = await screen.findByRole('group', {
-      name: 'Jira offers more than one way to move QUOTE-22 to In review',
+      name: 'Jira offers more than one way to move QUOTE-22 to In testing',
     });
     await userEvent.click(within(second).getByRole('button', { name: 'Begin (to In Dev)' }));
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       transitions: { 'QUOTE-2': '12', 'QUOTE-21': '12', 'QUOTE-22': '31' },
     });
     // Only then the list to confirm, and the choices go with the confirmation.
     await userEvent.click(within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' }));
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       transitions: { 'QUOTE-2': '12', 'QUOTE-21': '12', 'QUOTE-22': '31' },
       confirmMembers: STORIES,
       confirmPlan: PLAN,
@@ -313,8 +313,8 @@ describe('several ways to make the move, put away', () => {
         members: three([{ outcome: 'refused', reason: 'choose_transition', choices: ways }]),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
-    await screen.findByRole('group', { name: /more than one way to move QUOTE-2 to In review/ });
+    await chooseMove('QUOTE-2', 'In testing');
+    await screen.findByRole('group', { name: /more than one way to move QUOTE-2 to In testing/ });
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('group', { name: /more than one way/ })).not.toBeInTheDocument();
     expect(routes.sent).toHaveLength(1);
@@ -333,11 +333,11 @@ describe('what became of it', () => {
         members: three([
           {},
           { outcome: 'refused', reason: 'no_such_move', said: MOVE_PHRASES.no_such_move },
-          { outcome: 'already', from: 'in-review' },
+          { outcome: 'already', from: 'in-testing' },
         ]),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(MOVE_PHRASES.group_refused);
     const failed = alert.closest('.move-failed') as HTMLElement;
@@ -348,7 +348,7 @@ describe('what became of it', () => {
     ).toEqual([
       `QUOTE-21 (android): ${MOVE_PHRASES.no_such_move}`,
       'QUOTE-2 (ios): could make the move',
-      'QUOTE-22 (web): already in In review',
+      'QUOTE-22 (web): already in In testing',
     ]);
     expect(within(failed).getByText('Cannot make the move')).toBeVisible();
     expect(boardReads(routes)).toBe(1);
@@ -377,7 +377,7 @@ describe('what became of it', () => {
         ]),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     await userEvent.click(within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(message);
@@ -406,7 +406,7 @@ describe('what became of it', () => {
         members: three().map((m) => ({ ...m, outcome: 'moved' })),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     await userEvent.click(within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' }));
     expect(await screen.findByText(/The move was made, but Rangefinder could not read/)).toHaveTextContent(
       'QUOTE-2, QUOTE-21 and QUOTE-22 were moved.',
@@ -436,7 +436,7 @@ describe('a ticket Jira did not answer for', () => {
         ]),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     await userEvent.click(within(await confirmList()).getByRole('button', { name: 'Move 3 tickets' }));
     const failed = (await screen.findByRole('alert')).closest('.move-failed') as HTMLElement;
     const unknown = within(failed).getByRole('list', { name: 'May or may not have been moved' });
@@ -459,13 +459,13 @@ describe('nothing to move', () => {
       refused(409, 'nothing_to_move', {
         changed: false,
         members: three([
-          { from: 'in-review', outcome: 'already' },
+          { from: 'in-testing', outcome: 'already' },
           { from: 'in-testing', outcome: 'left' },
           { from: 'released', outcome: 'skipped' },
         ]),
       }),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(MOVE_PHRASES.nothing_to_move);
     const failed = alert.closest('.move-failed') as HTMLElement;
@@ -474,7 +474,7 @@ describe('nothing to move', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([
-      'QUOTE-2 (ios): already in In review',
+      'QUOTE-2 (ios): already in In testing',
       'QUOTE-21 (android): already in In testing: left as it is',
       'QUOTE-22 (web): Released: not moved from this board',
     ]);
@@ -491,11 +491,11 @@ describe('dragging the card of a slice shown from several stories', () => {
     expect(item).toHaveAttribute('draggable', 'true');
     fireEvent.dragStart(item);
     const target = screen
-      .getByRole('region', { name: 'In review' })
+      .getByRole('region', { name: 'In testing' })
       .querySelector('.board-column-body') as HTMLElement;
     fireEvent.dragOver(target);
     fireEvent.drop(target);
-    await waitFor(() => expect(routes.sent.map((sent) => sent.body)).toEqual([{ toStage: 'in-review' }]));
+    await waitFor(() => expect(routes.sent.map((sent) => sent.body)).toEqual([{ toStage: 'in-testing' }]));
     // Nothing moves on the drop: the list is shown, as for the control.
     expect(await confirmList()).toBeVisible();
   });
@@ -524,7 +524,7 @@ describe('what the cards offer', () => {
   it('with the list to confirm open, it is shown once, by the slice', async () => {
     const routes = await board(grouped(), { cards: 'tasks' });
     routes.on('POST', MOVE, toConfirm());
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     await confirmList();
     expect(screen.getAllByRole('group', { name: /^Moving QUOTE-2/ })).toHaveLength(1);
   });
@@ -561,7 +561,11 @@ describe('a column limit', () => {
 });
 
 describe('a slice of several tickets whose move breaks a gate', () => {
-  const LIMIT = { id: 'column-limit', name: 'Column limit', reason: 'In review already holds 3 of 3 tasks.' };
+  const LIMIT = {
+    id: 'column-limit',
+    name: 'Column limit',
+    reason: 'In testing already holds 3 of 3 tasks.',
+  };
 
   it('is confirmed once: the list and the comment together, in one request', async () => {
     const routes = await board();
@@ -571,11 +575,11 @@ describe('a slice of several tickets whose move breaks a gate', () => {
       refused(409, 'confirm_group', { members: three(), plan: PLAN, gates: [LIMIT] }),
       done(three().map((m) => ({ ...m, outcome: 'moved' }))),
     );
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const list = await confirmList();
     // The tickets and the gate in the one list to confirm.
     expect(within(list).getAllByRole('listitem').length).toBeGreaterThanOrEqual(3);
-    expect(within(list).getByText(/In review already holds 3 of 3 tasks\./)).toBeVisible();
+    expect(within(list).getByText(/In testing already holds 3 of 3 tasks\./)).toBeVisible();
     const go = within(list).getByRole('button', { name: 'Move 3 tickets' });
     expect(go).toBeDisabled();
     expect(within(list).getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -586,7 +590,7 @@ describe('a slice of several tickets whose move breaks a gate', () => {
     await userEvent.click(go);
     expect(routes.sent).toHaveLength(2);
     expect(routes.sent.at(-1)?.body).toEqual({
-      toStage: 'in-review',
+      toStage: 'in-testing',
       confirmMembers: STORIES,
       confirmPlan: PLAN,
       comment: 'Agreed.',
@@ -597,7 +601,7 @@ describe('a slice of several tickets whose move breaks a gate', () => {
   it('with no gate broken the list is as it was: no comment box, and the button is ready', async () => {
     const routes = await board();
     routes.on('POST', MOVE, toConfirm());
-    await chooseMove('QUOTE-2', 'In review');
+    await chooseMove('QUOTE-2', 'In testing');
     const list = await confirmList();
     expect(within(list).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(list).getByRole('button', { name: 'Move 3 tickets' })).toBeEnabled();

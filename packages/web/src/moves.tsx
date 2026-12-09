@@ -784,7 +784,7 @@ function MemberName({ member }: { member: GroupMember }) {
   );
 }
 
-/** "Ready (Ready for Dev in Jira)": a stage as the boards name it, with the ticket's own status in Jira. */
+/** "Planning (Ready for Dev in Jira)": a stage as the boards name it, with the ticket's own status in Jira. */
 function stood(member: GroupMember, stage: Stage | null): string {
   const name = stage === null ? 'no stage' : stageLabel(stage);
   return member.status === null || member.status === '' ? name : `${name} (${member.status} in Jira)`;

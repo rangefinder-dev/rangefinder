@@ -12,6 +12,7 @@ import {
   isNotStarted,
   isReleased,
   isTeamDone,
+  limitColumn,
   MAX_BOARD_DEFECTS,
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
@@ -28,13 +29,14 @@ import { type Movable, sliceMovable, taskMovable } from './movable.js';
 import { compareSliceKeys, type FlightData, readFlight, uniqueProblems } from './slices.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
+/** Work before specifying has not started, and the rest is done for the team: nothing there can be stuck. */
 const neverStuck = (stage: Stage): boolean => isNotStarted(stage) || isTeamDone(stage);
 /**
  * Released and closed slices are not in the tracker's list of work in flight, so there is no column
- * for them.
+ * for them. Planning has none of its own: it is counted, limited and shown in the column that Ready
+ * was (see `limitColumn`), which the Team board calls Planning.
  */
-const COLUMN_STAGES = STAGES.filter((stage) => !isReleased(stage));
+const COLUMN_STAGES = STAGES.filter((stage) => !isReleased(stage) && limitColumn(stage) === stage);
 
 /**
  * What is in the way of a slice: its own blockers first, then its tasks', the task nearest to done
@@ -144,8 +146,8 @@ export async function buildBoardColumns(
   const urgentAt = new Map(read.byStage.map((at) => [at.stage, Math.min(at.urgent, at.count)]));
   const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
     const { count, defects, defectsNotCounted } = countAt(stage);
-    // Only the columns a team works in can be limited; work that has not started, "ready for
-    // release" and "in release testing" never are.
+    // Only the columns a team works in can be limited; work that has not started, proved and
+    // deployed work never are.
     const limit = (limits as Partial<Record<Stage, number | null>>)[stage] ?? null;
     const state = limit === null || count < limit ? 'under' : count === limit ? 'at' : 'over';
     return {

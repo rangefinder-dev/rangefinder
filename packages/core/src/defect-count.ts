@@ -1,21 +1,19 @@
 import type { TrackerProblem } from './contract.js';
 import type { Defect } from './defect.js';
-import { isReleased, STAGES, type Stage, stageIndex } from './stage.js';
+import { isReleased, limitColumn, STAGES, type Stage, stageIndex } from './stage.js';
 
 /**
- * Whether a defect at this stage is on the Team board, backlog included. Past ready for release it
+ * Whether a defect at this stage is on the Team board, backlog included. Past proved it
  * is the release owner's, and on the Release board.
  */
-export const defectOnTeamBoard = (stage: Stage): boolean =>
-  stageIndex(stage) <= stageIndex('ready-for-release');
+export const defectOnTeamBoard = (stage: Stage): boolean => stageIndex(stage) <= stageIndex('proved');
 
 /**
- * Whether a defect at this stage is on the Release board. At ready for release it is on both
+ * Whether a defect at this stage is on the Release board. At proved it is on both
  * boards, as a slice there is. A released defect is on neither: there is no Released column for
  * defects.
  */
-export const defectOnReleaseBoard = (stage: Stage): boolean =>
-  stage === 'ready-for-release' || stage === 'in-release-testing';
+export const defectOnReleaseBoard = (stage: Stage): boolean => stage === 'proved' || stage === 'deployed';
 
 /** Every defect at one stage of the Team board, whether or not a list names each of them. */
 export interface DefectStageCount {
@@ -31,7 +29,7 @@ export interface DefectStageCount {
 export interface DefectTally {
   /** In board order; only stages of the Team board that hold a defect. */
   byStage: DefectStageCount[];
-  /** Past ready for release and not yet released: on the Release board, with the release owner. */
+  /** Past proved and not yet released: on the Release board, with the release owner. */
   pastBoard: number;
   /** How many of `pastBoard` are to be fixed first. Left out by a tracker that cannot say: read as none. */
   pastBoardUrgent?: number;
@@ -110,20 +108,24 @@ export interface StageCount {
 export function countAgainstLimits(input: LimitCountInput): (stage: Stage) => StageCount {
   const work = new Map<Stage, number>();
   for (const item of input.countBy === 'task' ? input.tasks : input.slices) {
-    work.set(item.stage, (work.get(item.stage) ?? 0) + 1);
+    const column = limitColumn(item.stage);
+    work.set(column, (work.get(column) ?? 0) + 1);
   }
   const leaveOutUnrouted =
     input.defects !== undefined && input.defects.team !== null && input.defects.teamsKnown;
   const defects = new Map<Stage, { counted: number; not: number }>();
   for (const at of input.defects?.byStage ?? []) {
     const not = leaveOutUnrouted ? Math.min(at.noTeam, at.count) : 0;
-    const held = defects.get(at.stage) ?? { counted: 0, not: 0 };
-    defects.set(at.stage, { counted: held.counted + at.count - not, not: held.not + not });
+    const column = limitColumn(at.stage);
+    const held = defects.get(column) ?? { counted: 0, not: 0 };
+    defects.set(column, { counted: held.counted + at.count - not, not: held.not + not });
   }
   return (stage) => {
-    const here = defects.get(stage) ?? { counted: 0, not: 0 };
+    // Asked at Planning, it answers for the column Planning is counted in.
+    const column = limitColumn(stage);
+    const here = defects.get(column) ?? { counted: 0, not: 0 };
     return {
-      count: (work.get(stage) ?? 0) + here.counted,
+      count: (work.get(column) ?? 0) + here.counted,
       defects: here.counted,
       defectsNotCounted: here.not,
     };

@@ -201,13 +201,13 @@ function placeByProof(input: PlaceInput): { group: ReleaseGroup; reason: string 
     const flagWords = level === 'none' ? '' : ' with the flag on';
     return {
       group: 'proved',
-      reason: `Proved in ${where}: ${total} of ${total} example${total === 1 ? '' : 's'}${flagWords}${proved.flagOff === 'passed' || proved.flagOff === 'overridden' ? ', and the system with it off' : ''}${overridden > 0 ? ` (${overridden} by a person's override of a failing run)` : ''}.`,
+      reason: `Evidence complete in ${where}: ${total} of ${total} example${total === 1 ? '' : 's'}${flagWords}${proved.flagOff === 'passed' || proved.flagOff === 'overridden' ? ', and the system with it off' : ''}${overridden > 0 ? ` (${overridden} by a person's override of a failing run)` : ''}.`,
     };
   }
   return {
     group: 'attention',
     reason:
-      `Not dark, and ${proved.state === 'n/a' ? 'whether it is proved cannot be known' : `not proved in ${where}`}. ${proved.reasons.slice(0, 3).join(' ')}`.trim(),
+      `Not dark, and ${proved.state === 'n/a' ? 'whether its evidence is complete cannot be known' : `evidence not complete in ${where}`}. ${proved.reasons.slice(0, 3).join(' ')}`.trim(),
   };
 }
 

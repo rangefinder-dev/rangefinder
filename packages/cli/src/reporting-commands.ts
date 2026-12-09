@@ -104,11 +104,11 @@ export function formatFlow(data: FlowResponse): string[] {
       ...(data.notes.length > 0
         ? ['The figures below are weakened by this:', ...data.notes.map((note) => `  ${note}`), '']
         : []),
-      `Slices reaching ready for release each week (the team's throughput): ${weekly(flow.throughput.teamDone, 'ready for release')}`,
-      `Tasks reaching ready for release each week: ${weekly(flow.throughput.tasksTeamDone, 'ready for release')}`,
+      `Slices reaching proved each week (the team's throughput): ${weekly(flow.throughput.teamDone, 'proved')}`,
+      `Tasks reaching proved each week: ${weekly(flow.throughput.tasksTeamDone, 'proved')}`,
       `Slices released each week (the slice's own measure): ${weekly(flow.throughput.released, 'released')}`,
       '',
-      `The team's cycle time, in build to ready for release: ${spread(flow.cycleTime.buildToTeamDone)}`,
+      `The team's cycle time, planning to proved: ${spread(flow.cycleTime.planningToTeamDone)}`,
       `The slice's cycle time, committed to released: ${spread(flow.cycleTime.committedToReleased)}`,
       '',
     );

@@ -344,18 +344,18 @@ describe('listing defects', () => {
     ]);
   });
 
-  test('lists defects in release testing with the rest, for the Release board, and counts them apart', async () => {
+  test('lists defects at Deployed with the rest, for the Release board, and counts them apart', async () => {
     const { tracker } = over([
-      bug('CLAIM-1', 'Ready for Release'),
-      bug('CLAIM-2', 'Release Testing'),
-      bug('CLAIM-3', 'Release Testing', { priority: { name: 'Highest' } }),
+      bug('CLAIM-1', 'Proved'),
+      bug('CLAIM-2', 'Deployed'),
+      bug('CLAIM-3', 'Deployed', { priority: { name: 'Highest' } }),
       bug('CLAIM-4', 'In Dev'),
     ]);
     const list = await tracker.listDefects({});
     expect(list.defects.map((d) => [d.key, d.stage, d.urgent])).toEqual([
-      ['CLAIM-1', 'ready-for-release', false],
-      ['CLAIM-2', 'in-release-testing', false],
-      ['CLAIM-3', 'in-release-testing', true],
+      ['CLAIM-1', 'proved', false],
+      ['CLAIM-2', 'deployed', false],
+      ['CLAIM-3', 'deployed', true],
       ['CLAIM-4', 'in-build', false],
     ]);
     for (const defect of list.defects) DefectSchema.parse(defect);
@@ -363,7 +363,7 @@ describe('listing defects', () => {
     expect(list.tally).toEqual({
       byStage: [
         { stage: 'in-build', count: 1, urgent: 0, noTeam: 1 },
-        { stage: 'ready-for-release', count: 1, urgent: 0, noTeam: 1 },
+        { stage: 'proved', count: 1, urgent: 0, noTeam: 1 },
       ],
       pastBoard: 2,
       pastBoardUrgent: 1,
@@ -373,7 +373,7 @@ describe('listing defects', () => {
 
   test('keeps at most 200 in release testing, urgent first and then the most recently updated, counts them all, and says so of the Release board', async () => {
     const issues = Array.from({ length: 203 }, (_, i) =>
-      bug(`CLAIM-${i + 1}`, 'Release Testing', {
+      bug(`CLAIM-${i + 1}`, 'Deployed', {
         // The first is urgent and the oldest of all; the next three are old and not urgent, and are cut.
         priority: { name: i === 0 ? 'High' : 'Medium' },
         updated:
@@ -400,7 +400,7 @@ describe('listing defects', () => {
         cut: 'release-listed',
         count: 3,
         message:
-          'Only 200 of the 203 defects in release testing are listed on the Release board, the urgent ones first and then the most recently updated. The 3 not listed are still counted.',
+          'Only 200 of the 203 defects at Deployed are listed on the Release board, the urgent ones first and then the most recently updated. The 3 not listed are still counted.',
       },
     ]);
   });
@@ -409,7 +409,7 @@ describe('listing defects', () => {
     const issues = [
       // Old and not urgent: by urgency and age alone, the first to be cut.
       ...Array.from({ length: 3 }, (_, i) =>
-        bug(`CLAIM-${i + 1}`, 'Ready for Release', { updated: '2025-01-01T10:00:00.000+1100' }),
+        bug(`CLAIM-${i + 1}`, 'Proved', { updated: '2025-01-01T10:00:00.000+1100' }),
       ),
       ...Array.from({ length: 250 }, (_, i) =>
         bug(`CLAIM-${i + 100}`, 'In Dev', { priority: { name: 'Highest' } }),
@@ -417,7 +417,7 @@ describe('listing defects', () => {
     ];
     const list = await over(issues).tracker.listDefects({});
     expect(list.defects).toHaveLength(200);
-    expect(list.defects.filter((d) => d.stage === 'ready-for-release').map((d) => d.key)).toEqual([
+    expect(list.defects.filter((d) => d.stage === 'proved').map((d) => d.key)).toEqual([
       'CLAIM-1',
       'CLAIM-2',
       'CLAIM-3',
@@ -425,7 +425,7 @@ describe('listing defects', () => {
     expect(list.tally).toEqual({
       byStage: [
         { stage: 'in-build', count: 250, urgent: 250, noTeam: 250 },
-        { stage: 'ready-for-release', count: 3, urgent: 0, noTeam: 3 },
+        { stage: 'proved', count: 3, urgent: 0, noTeam: 3 },
       ],
       pastBoard: 0,
       pastBoardUrgent: 0,
@@ -437,7 +437,7 @@ describe('listing defects', () => {
         cut: 'listed',
         count: 53,
         message:
-          'Only 200 of the 253 defects on the Team board are listed: those ready for release, which the Release board lists too, then the urgent ones, then the most recently updated. The 53 not listed, 53 of them urgent, are still counted.',
+          'Only 200 of the 253 defects on the Team board are listed: those at Proved, which the Release board lists too, then the urgent ones, then the most recently updated. The 53 not listed, 53 of them urgent, are still counted.',
       },
     ]);
   });
@@ -445,20 +445,20 @@ describe('listing defects', () => {
   test('more than 200 ready for release is a cut of both boards, each said in its own words; release testing is not squeezed', async () => {
     const issues = [
       ...Array.from({ length: 202 }, (_, i) =>
-        bug(`CLAIM-${i + 1}`, 'Ready for Release', {
+        bug(`CLAIM-${i + 1}`, 'Proved', {
           priority: { name: i === 0 ? 'High' : 'Medium' },
           updated: i < 3 ? '2025-01-01T10:00:00.000+1100' : '2026-11-20T10:00:00.000+1100',
         }),
       ),
-      bug('CLAIM-900', 'Release Testing'),
+      bug('CLAIM-900', 'Deployed'),
       bug('CLAIM-901', 'In Dev', { priority: { name: 'Highest' } }),
     ];
     const list = await over(issues).tracker.listDefects({});
     const at = (stage: string) => list.defects.filter((d) => d.stage === stage).map((d) => d.key);
-    expect(at('ready-for-release')).toHaveLength(200);
+    expect(at('proved')).toHaveLength(200);
     // The urgent one is kept though it is the oldest; the two old ones that are not urgent are cut.
-    expect(at('ready-for-release').slice(0, 2)).toEqual(['CLAIM-1', 'CLAIM-4']);
-    expect(at('in-release-testing')).toEqual(['CLAIM-900']);
+    expect(at('proved').slice(0, 2)).toEqual(['CLAIM-1', 'CLAIM-4']);
+    expect(at('deployed')).toEqual(['CLAIM-900']);
     expect(at('in-build')).toEqual([]);
     expect(list.problems).toEqual([
       {
@@ -466,14 +466,14 @@ describe('listing defects', () => {
         cut: 'listed',
         count: 3,
         message:
-          'Only 200 of the 203 defects on the Team board are listed: those ready for release, which the Release board lists too, then the urgent ones, then the most recently updated. The 3 not listed, 1 of them urgent, are still counted.',
+          'Only 200 of the 203 defects on the Team board are listed: those at Proved, which the Release board lists too, then the urgent ones, then the most recently updated. The 3 not listed, 1 of them urgent, are still counted.',
       },
       {
         code: 'too_many_defects',
         cut: 'release-listed',
         count: 2,
         message:
-          'Only 200 of the 202 defects ready for release are listed on the Release board, the urgent ones first and then the most recently updated. The 2 not listed are still counted.',
+          'Only 200 of the 202 defects at Proved are listed on the Release board, the urgent ones first and then the most recently updated. The 2 not listed are still counted.',
       },
     ]);
   });
@@ -482,7 +482,7 @@ describe('listing defects', () => {
     const issues = [
       // Past the Team board: they have room of their own, and must not use up any of the 200.
       ...Array.from({ length: 30 }, (_, i) =>
-        bug(`CLAIM-${i + 1000}`, 'Release Testing', { updated: '2026-11-23T10:00:00.000+1100' }),
+        bug(`CLAIM-${i + 1000}`, 'Deployed', { updated: '2026-11-23T10:00:00.000+1100' }),
       ),
       ...Array.from({ length: 205 }, (_, i) =>
         bug(`CLAIM-${i + 1}`, i < 100 ? 'Ready for Dev' : 'In Dev', {

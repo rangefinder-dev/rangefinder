@@ -242,7 +242,7 @@ describe('the walk of the board, on slices shaped and not started', () => {
       ['RENEW-1', '/slices/RENEW-1'],
       ['RENEW-9', '/slices/RENEW-9'],
     ]);
-    expect(section).toHaveTextContent('4 more slices before Ready were not looked at.');
+    expect(section).toHaveTextContent('4 more slices before Planning were not looked at.');
     expect(section).toHaveTextContent(
       'This advises: it is not a gate, and nothing is blocked or moved by it.',
     );
@@ -260,7 +260,7 @@ describe('the walk of the board', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('points out slices in Ready or later that are not ready, in words, with a link to each', async () => {
+  it('points out slices in Planning or later that are not ready, in words, with a link to each', async () => {
     mockFetch(
       jsonResponse(200, {
         ...board,
@@ -290,12 +290,12 @@ describe('the walk of the board', () => {
     const section = heading.closest('section') as HTMLElement;
     const items = within(section).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent(
-      'CLAIM-2 See the status <b>of a claim</b>: in Ready, but 2 open questions would change what gets built.',
+      'CLAIM-2 See the status <b>of a claim</b>: in Planning, but 2 open questions would change what gets built.',
     );
     expect(items[1]).toHaveTextContent('CLAIM-1 Claim for one item: in build, but no three-perspectives');
     expect(within(section).getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
     expect(section).toHaveTextContent('And 3 more.');
-    expect(section).toHaveTextContent('4 slices in Ready or later have no specification.');
+    expect(section).toHaveTextContent('4 slices in Planning or later have no specification.');
     expect(section).toHaveTextContent('2 more were not looked at.');
     expect(section).toHaveTextContent('This advises: nothing is blocked or moved by it.');
     expect(section.querySelector('b')).toBeNull();
@@ -312,7 +312,9 @@ describe('the walk of the board', () => {
     );
     renderBoard();
     const heading = await screen.findByRole('heading', { name: 'Not ready by their specification' });
-    expect(heading.closest('section')).toHaveTextContent('1 slice in Ready or later has no specification.');
+    expect(heading.closest('section')).toHaveTextContent(
+      '1 slice in Planning or later has no specification.',
+    );
     await waitFor(() => expect(screen.queryByText(/And \d+ more/)).not.toBeInTheDocument());
   });
 
@@ -369,7 +371,7 @@ describe('the walk of the board, of gates', () => {
     const section = heading.closest('section') as HTMLElement;
     const items = within(section).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent(
-      'CLAIM-2 See the status <b>of a claim</b>: in Ready. Ready conditions: This slice has no specification, so none of its ready conditions is met.',
+      'CLAIM-2 See the status <b>of a claim</b>: in Planning. Ready conditions: This slice has no specification, so none of its ready conditions is met.',
     );
     expect(items[1]).toHaveTextContent(
       'CLAIM-1 Claim for one item: in build. Column limit: In build holds 5 of 4 tasks: over the limit the team set.',
@@ -391,12 +393,12 @@ describe('the walk of the board, of gates', () => {
     expect(screen.queryByRole('heading', { name: /Past a gate/ })).not.toBeInTheDocument();
   });
 
-  it('says how many items in Ready are a spike or enabling work and were not asked the ready conditions', async () => {
+  it('says how many items in Planning are a spike or enabling work and were not asked the ready conditions', async () => {
     mockFetch(jsonResponse(200, { ...board, gates: { sitting: [], more: 0, notLookedAt: 0, exempt: 2 } }));
     renderBoard();
     expect(
       await screen.findByText(
-        '2 items in Ready are a spike or enabling work: the ready conditions were not asked of them.',
+        '2 items in Planning are a spike or enabling work: the ready conditions were not asked of them.',
       ),
     ).toBeInTheDocument();
     // Nothing sits past a gate, so that heading is not there, and there is nothing to press.
@@ -408,7 +410,7 @@ describe('the walk of the board, of gates', () => {
     renderBoard();
     expect(
       await screen.findByText(
-        '1 item in Ready is a spike or enabling work: the ready conditions were not asked of it.',
+        '1 item in Planning is a spike or enabling work: the ready conditions were not asked of it.',
       ),
     ).toBeInTheDocument();
   });

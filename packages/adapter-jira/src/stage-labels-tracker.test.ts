@@ -125,7 +125,7 @@ describe('labels as a fallback', () => {
       'CLAIM-2': 'proposed',
       'CLAIM-3': 'being-sliced',
       'CLAIM-4': 'committed',
-      'CLAIM-5': 'ready',
+      'CLAIM-5': 'planning',
       'CLAIM-6': 'in-build',
       'CLAIM-7': 'released',
       'CLAIM-8': 'closed',
@@ -140,7 +140,7 @@ describe('labels as a fallback', () => {
     const { tracker } = make(ISSUES);
     const list = await tracker.listSlices({ released: { withinDays: 14 } });
     expect(new Set(Object.values(stages(list)))).toEqual(
-      new Set(['backlog', 'ready', 'in-build', 'released']),
+      new Set(['backlog', 'planning', 'in-build', 'released']),
     );
   });
 

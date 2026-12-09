@@ -45,7 +45,7 @@ describe('walk the board', () => {
     renderBoard();
     expect(await screen.findByText(board.summary.headline)).toBeVisible();
     const cells = screen.getAllByRole('columnheader').map((c) => c.textContent);
-    expect(cells).toEqual(['In testing', 'Handover', 'In review', 'In build', 'Ready']);
+    expect(cells).toEqual(['In testing', 'Handover', 'In review', 'In build', 'Planning']);
   });
 
   it('calls a limit nobody set the suggested limit: over it, at it, and under it', async () => {
@@ -300,7 +300,7 @@ describe('walk the board: defects', () => {
     // No address in the tracker: the key is plain words, and still not a link to a slice that is not there.
     expect(screen.queryByRole('link', { name: /CLAIM-71/ })).not.toBeInTheDocument();
     expect(screen.getByText(/Defect CLAIM-71/).closest('li')).toHaveTextContent(
-      'Defect CLAIM-71 Wrong date after midnight (ready)',
+      'Defect CLAIM-71 Wrong date after midnight (planning)',
     );
     expect(screen.getByRole('link', { name: 'CLAIM-2' })).toHaveAttribute('href', '/slices/CLAIM-2');
     expect(screen.getByText('And 2 more blocked slices or defects.')).toBeVisible();

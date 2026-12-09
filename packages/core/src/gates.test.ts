@@ -55,15 +55,21 @@ describe('a gate asks for a comment', () => {
 describe('the line a gate comment leaves in the gate log', () => {
   const line = gateCommentLine({
     gate: { id: 'ready-conditions', name: 'Ready conditions', reason: 'There is no specification yet.' },
-    toStage: 'ready',
+    toStage: 'planning',
     comment: 'The customer call is tomorrow: we start now.',
   });
 
   it('says the gate, the move, the reason and the words, and is read back as that gate', () => {
     expect(line).toBe(
-      'Gate comment [ready-conditions] on the move to Ready: There is no specification yet. Comment: The customer call is tomorrow: we start now.',
+      'Gate comment [ready-conditions] on the move to Planning: There is no specification yet. Comment: The customer call is tomorrow: we start now.',
     );
-    expect(readGateComment(line)).toEqual({ gate: 'ready-conditions', followUp: false, stage: 'ready' });
+    expect(readGateComment(line)).toEqual({ gate: 'ready-conditions', followUp: false, stage: 'planning' });
+  });
+
+  it('still reads a line stored before Planning, which says Ready, as that gate and as the move into Planning', () => {
+    const stored =
+      'Gate comment [ready-conditions] on the move to Ready: There is no specification yet. Comment: The customer call is tomorrow.';
+    expect(readGateComment(stored)).toEqual({ gate: 'ready-conditions', followUp: false, stage: 'planning' });
   });
 
   it('says so when only part of the move was made', () => {
@@ -163,11 +169,11 @@ describe('fix pass: comments nobody can see, and which move a line is for', () =
     expect(readGateComment(line)).toEqual({ gate: 'column-limit', followUp: false, stage: 'in-testing' });
     const partly = gateCommentLine({
       gate: { id: 'ready-conditions', name: 'Ready conditions', reason: 'r.' },
-      toStage: 'ready',
+      toStage: 'planning',
       comment: 'c',
       partly: true,
     });
-    expect(readGateComment(partly)?.stage).toBe('ready');
+    expect(readGateComment(partly)?.stage).toBe('planning');
     expect(
       readGateComment('Gate comment [column-limit] on the move to Nowhere: r. Comment: c')?.stage,
     ).toBeNull();
@@ -326,13 +332,19 @@ describe('gate-log lines written before the stages were renamed', () => {
     ['Selected', 'being-sliced'],
     ['Sliced', 'sliced'],
     ['Committed', 'committed'],
-    ['Ready', 'ready'],
+    // A stored line that says Ready is for the move into Planning: the gate it answers is still asked.
+    ['Ready', 'planning'],
+    ['Specifying', 'specifying'],
+    ['Planning', 'planning'],
     ['In build', 'in-build'],
     ['In review', 'in-review'],
     ['Handover', 'handover'],
     ['In testing', 'in-testing'],
-    ['Ready for release', 'ready-for-release'],
-    ['In release testing', 'in-release-testing'],
+    ['Ready for release', 'proved'],
+    // The wait for a deployment is outside the team's clock, so this stage reads as Proved too.
+    ['In release testing', 'proved'],
+    ['Proved', 'proved'],
+    ['Deployed', 'deployed'],
     ['Released', 'released'],
     ['Closed', 'closed'],
   ];

@@ -494,10 +494,10 @@ export function formatProof(sliceKey: string, proof: SliceProofResponse): string
   lines.push('');
   lines.push(
     proof.proved.state === 'proved'
-      ? `Proved in ${proof.proved.environment}.`
+      ? `Evidence complete in ${proof.proved.environment}.`
       : proof.proved.state === 'n/a'
-        ? `Whether it is proved in ${proof.proved.environment}: n/a.`
-        : `Not proved in ${proof.proved.environment}.`,
+        ? `Whether the evidence is complete in ${proof.proved.environment}: n/a.`
+        : `Evidence not complete in ${proof.proved.environment}.`,
   );
   for (const reason of proof.proved.reasons) lines.push(`  ${brief(reason, 600)}`);
   for (const note of proof.proved.pointedOut) lines.push(`  Worth a look: ${brief(note, 600)}`);
@@ -559,7 +559,7 @@ export function formatRelease(pack: ReleasePackResponse): string[] {
   const { version } = pack;
   const lines = [
     `Release ${brief(version.name, 100)}${version.released ? ' (released)' : ''}${version.releaseDate ? `, ${version.releaseDate}` : ''}`,
-    `A slice counts as proved in ${pack.proveIn}; the flag is ${pack.flagLevel}.`,
+    `A slice's evidence counts as complete in ${pack.proveIn}; the flag is ${pack.flagLevel}.`,
     '',
   ];
   for (const group of RELEASE_GROUPS) {

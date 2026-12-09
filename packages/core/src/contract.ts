@@ -396,7 +396,7 @@ export type OpenReleaseDefect = z.infer<typeof OpenReleaseDefectSchema>;
 
 /**
  * The Release board's "Open release defects" column: the defects raised against a release that
- * are still open (not yet ready for release), urgent first, counted, and counted by priority.
+ * are still open (not yet proved), urgent first, counted, and counted by priority.
  */
 export const OpenReleaseDefectsSchema = z.object({
   /** Every one found, listed or not. */
@@ -428,14 +428,42 @@ export type ReleaseOpenDefects = z.infer<typeof ReleaseOpenDefectsSchema>;
 
 /** The Release board's four rows, top to bottom. */
 export const RELEASE_ROWS = [
-  { id: 'in-release-testing', title: 'In release testing' },
-  { id: 'ready-for-release', title: 'Ready for release' },
+  { id: 'deployed', title: 'Deployed' },
+  { id: 'proved', title: 'Proved' },
   { id: 'released-on-for-some', title: 'Released, on for some' },
   { id: 'released-on-for-everyone', title: 'Released, on for everyone' },
 ] as const;
+/**
+ * The names the release board used before the stage change, read as the ones it uses now: the row
+ * and stage ids `ready-for-release` (proved) and `in-release-testing` (deployed, the column that
+ * took its place), and the defect-count keys `readyForRelease` and `inReleaseTesting`. Only read;
+ * what is written is always the new name.
+ */
+const OLD_RELEASE_STAGES: Readonly<Record<string, string>> = {
+  'ready-for-release': 'proved',
+  'in-release-testing': 'deployed',
+};
+const releaseStageNamed = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (value) =>
+      typeof value === 'string' && Object.hasOwn(OLD_RELEASE_STAGES, value)
+        ? OLD_RELEASE_STAGES[value]
+        : value,
+    schema,
+  );
+const oldDefectCountKeys = (value: unknown): unknown => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const { readyForRelease, inReleaseTesting, ...rest } = value as Record<string, unknown>;
+  return {
+    ...rest,
+    ...(readyForRelease !== undefined && !('proved' in rest) ? { proved: readyForRelease } : {}),
+    ...(inReleaseTesting !== undefined && !('deployed' in rest) ? { deployed: inReleaseTesting } : {}),
+  };
+};
+
 export const MAX_RELEASE_ROW_KEYS = 100;
 export const ReleaseBoardRowSchema = z.object({
-  id: z.enum(['in-release-testing', 'ready-for-release', 'released-on-for-some', 'released-on-for-everyone']),
+  id: releaseStageNamed(z.enum(['deployed', 'proved', 'released-on-for-some', 'released-on-for-everyone'])),
   title: z.string().min(1).max(60),
   /** Every slice in the row, listed or not. */
   count: z.number().int().min(0),
@@ -552,10 +580,10 @@ export const BoardColumnsResponseSchema = z.object({
   cards: z.array(BoardCardSchema),
   /**
    * The defects on the Team board: urgent first, then the most recently updated, then by key. None
-   * past ready for release, and none from a tracker that reads no defects.
+   * past proved, and none from a tracker that reads no defects.
    */
   defects: z.array(BoardDefectSchema).max(MAX_BOARD_DEFECTS).default([]),
-  /** Defects past ready for release and not yet released: on the Release board, and said here in words. */
+  /** Defects past proved and not yet released: on the Release board, and said here in words. */
   defectsPastBoard: z.number().int().min(0).default(0),
   /**
    * False when the tracker has no way to say which team owns a defect. A defect with no team is
@@ -767,7 +795,7 @@ export const ReleaseSliceSchema = z.object({
    * The release board's three columns; a closed slice is shown in Released, and says so. A slice in
    * testing or handed over is the team board's.
    */
-  stage: z.enum(['ready-for-release', 'in-release-testing', 'released', 'closed']),
+  stage: releaseStageNamed(z.enum(['proved', 'deployed', 'released', 'closed'])),
   url: LinkUrlSchema.nullable(),
   featureKey: z.string().min(1).nullable(),
   feature: FeatureSchema.nullable(),
@@ -809,24 +837,24 @@ const ReleaseStageDefectsSchema = z.object({
  */
 export const ReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
   /** The two columns that hold defects. A released defect is not shown: there is no Released column for defects. */
-  stage: z.enum(['ready-for-release', 'in-release-testing']),
+  stage: releaseStageNamed(z.enum(['proved', 'deployed'])),
   /** When the tracker last recorded a change. Null when it does not say. */
   updatedAt: z.iso.datetime().nullable(),
 });
 export type ReleaseDefect = z.infer<typeof ReleaseDefectSchema>;
 
 /**
- * The release board: what is ready for release, what is in release testing, and what was released
- * lately. Nothing here releases anything.
+ * The release board: what is proved, what is deployed (every part in production, not yet switched on),
+ * and what was released lately. Nothing here releases anything.
  */
 export const ReleaseResponseSchema = z.object({
   /**
-   * In release testing, then ready for release, each by key: nearest to release first, the order
+   * Deployed, then proved, each by key: nearest to release first, the order
    * plans are read in. Then the released, most recently updated first.
    */
   slices: z.array(ReleaseSliceSchema).max(MAX_RELEASE_SLICES),
   /**
-   * The defects ready for release and in release testing: urgent first, then the most recently
+   * The defects proved and deployed: urgent first, then the most recently
    * updated, then by key, at most `MAX_RELEASE_STAGE_DEFECTS` of each stage. None that is released,
    * and none from a tracker that reads no defects.
    */
@@ -836,13 +864,16 @@ export const ReleaseResponseSchema = z.object({
    * fewer than `defects` holds there. What the page counts comes from here, not from the cards.
    */
   defectCounts: z
-    .object({
-      readyForRelease: ReleaseStageDefectsSchema,
-      inReleaseTesting: ReleaseStageDefectsSchema,
-    })
+    .preprocess(
+      oldDefectCountKeys,
+      z.object({
+        proved: ReleaseStageDefectsSchema,
+        deployed: ReleaseStageDefectsSchema,
+      }),
+    )
     .default({
-      readyForRelease: { count: 0, urgent: 0 },
-      inReleaseTesting: { count: 0, urgent: 0 },
+      proved: { count: 0, urgent: 0 },
+      deployed: { count: 0, urgent: 0 },
     }),
   /**
    * False when the tracker has no way to say which team owns a defect. A defect with no team is

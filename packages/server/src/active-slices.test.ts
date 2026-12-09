@@ -98,7 +98,7 @@ test('the registry holds the two new gates, by their ids, each guarding the move
   const guarding = gatesGuarding(deps.config, 'in-build').map((gate) => gate.id);
   expect(guarding).toContain('two-active-slices');
   expect(guarding).toContain('too-big');
-  expect(gatesGuarding(deps.config, 'ready').map((gate) => gate.id)).not.toContain('too-big');
+  expect(gatesGuarding(deps.config, 'planning').map((gate) => gate.id)).not.toContain('too-big');
   expect(gatesThere(deps.config).map((gate) => gate.name)).toEqual(
     expect.arrayContaining(['More than two active slices', 'Too big to start']),
   );
@@ -124,14 +124,14 @@ test('two-active-slices: a move into In build when the team already has two slic
   // One slice in build: a second may start with nothing asked.
   const one = setup({
     board,
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'ready', [c.key]: 'ready' },
+    stages: { ...building, [a.key]: 'in-build', [b.key]: 'planning', [c.key]: 'planning' },
   });
   expect(await one.inBuild('claims')).toHaveLength(1);
   expect(await one.moving(b.key)).toEqual([]);
   // Two in build: the third is asked.
   const two = setup({
     board,
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'ready' },
+    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'planning' },
   });
   expect(await two.moving(c.key)).toEqual([
     {
@@ -146,12 +146,12 @@ test('two-active-slices: a move into In build when the team already has two slic
   // The limit is the setting's; null asks nothing.
   const off = setup({
     board: { ...board, activeSlicesLimit: null },
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'ready' },
+    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'planning' },
   });
   expect(await off.moving(c.key)).toEqual([]);
   const strict = setup({
     board: { ...board, activeSlicesLimit: 1 },
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'ready', [c.key]: 'ready' },
+    stages: { ...building, [a.key]: 'in-build', [b.key]: 'planning', [c.key]: 'planning' },
   });
   expect((await strict.moving(b.key))[0]?.reason).toBe(
     'The team claims already has 1 slice in build. The team’s limit is 1 active slice: this would be one more.',
@@ -161,7 +161,7 @@ test('two-active-slices: a move into In build when the team already has two slic
 test('too-big: a slice marked too big moving into In build asks for a comment; one that is small, or has no card, does not', async () => {
   const board = { limits: { ready: null, 'in-build': null, 'in-testing': null }, activeSlicesLimit: null };
   const probe = setup({ board });
-  const [a, b] = (await probe.slices()).filter((s) => s.stage === 'ready' || s.stage === 'committed');
+  const [a, b] = (await probe.slices()).filter((s) => s.stage === 'planning' || s.stage === 'committed');
   if (!a || !b) throw new Error('the sample has two slices waiting');
   const { moving } = setup({ board, cards: { [a.key]: { size: 'too-big' }, [b.key]: { size: 'medium' } } });
   expect(await moving(a.key)).toEqual([
@@ -209,7 +209,7 @@ test('too-big: a slice card that cannot be read (damaged, or of a newer version)
   const probe = setup({ board });
   // Slices, that is: a spike or enabling work is not asked by this gate at all.
   const [a, b, c] = (await probe.slices()).filter(
-    (s) => s.kind === undefined && ['ready', 'committed', 'being-sliced', 'proposed'].includes(s.stage),
+    (s) => s.kind === undefined && ['planning', 'committed', 'being-sliced', 'proposed'].includes(s.stage),
   );
   if (!a || !b || !c) throw new Error('the sample has three slices waiting');
   const { moving } = setup({

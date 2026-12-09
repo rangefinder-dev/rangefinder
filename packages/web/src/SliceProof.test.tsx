@@ -287,7 +287,7 @@ describe('the Proof section of a slice', () => {
     expect(within(second).getByText('Failed')).toBeVisible();
     // A name with markup in it is text, never markup.
     expect(document.querySelector('b')).toBeNull();
-    expect(screen.getByText(/Not proved in production/)).toBeVisible();
+    expect(screen.getByText(/Evidence not complete in production/)).toBeVisible();
     expect(screen.getByText(/No passing evidence in production with the flag on: CLAIM-1-E2/)).toBeVisible();
     const runs = screen.getByRole('list', { name: 'Runs reported' });
     expect(within(runs).getByRole('listitem')).toHaveTextContent(
@@ -332,7 +332,7 @@ describe('the Proof section of a slice', () => {
     );
     expect(
       screen.getByText(
-        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+        'Evidence only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
       ),
     ).toBeVisible();
   });
@@ -591,7 +591,10 @@ describe('the Proof section of a slice', () => {
 
   it('points out what a step up the ladder draws, and records it only with a reason', async () => {
     const user = userEvent.setup();
-    const advice = ['Turning it off has not been rehearsed.', 'The slice is not proved in production.'];
+    const advice = [
+      'Turning it off has not been rehearsed.',
+      'The evidence for the slice is not complete in production.',
+    ];
     const fetchMock = mockFetch(
       jsonResponse(200, proof),
       jsonResponse(409, { error: 'flag_advice', advice }),
@@ -636,7 +639,7 @@ describe('the Proof section of a slice', () => {
       jsonResponse(409, {
         error: 'comment_needed',
         gates: [gate],
-        advice: ['The slice is not proved in production.'],
+        advice: ['The evidence for the slice is not complete in production.'],
       }),
       jsonResponse(200, proof),
     );
@@ -647,7 +650,9 @@ describe('the Proof section of a slice', () => {
     await user.click(screen.getByRole('button', { name: 'Record this step' }));
     const pointed = await screen.findByRole('group', { name: 'Before you confirm' });
     expect(within(pointed).getByText(`${gate.name}: ${gate.reason}`)).toBeVisible();
-    expect(within(pointed).getByText('The slice is not proved in production.')).toBeVisible();
+    expect(
+      within(pointed).getByText('The evidence for the slice is not complete in production.'),
+    ).toBeVisible();
     expect(
       within(pointed).getByText(
         'This asks for a comment and never stops you: with your comment the step is recorded, and the comment is kept in the gate log.',

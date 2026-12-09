@@ -45,21 +45,22 @@ test('the roadmap is on with the boards unless the setting says otherwise', () =
   expect(roadmapOn({ plan: false, review: false, boardSummary: false, roadmap: true })).toBe(true);
 });
 
-test('now holds what is claimed and next what is committed (Ready included), each in rank order across features', () => {
+test('now holds what is claimed, and what is deployed and not yet released; next what is committed, each in rank order across features', () => {
   const bands = roadmapBands(
     input({
       slices: [
         slice('A-1', 'in-build', 'c', 'F-1'),
-        slice('A-2', 'in-release-testing', 'a', 'F-2'),
-        slice('A-3', 'ready-for-release', 'b', 'F-1'),
+        slice('A-2', 'deployed', 'a', 'F-2'),
+        slice('A-3', 'proved', 'b', 'F-1'),
         slice('A-4', 'committed', 'e', 'F-1'),
         slice('A-5', 'being-sliced', 'd', 'F-2'),
-        slice('A-6', 'ready', 'f', 'F-1'),
+        slice('A-6', 'planning', 'f', 'F-1'),
       ],
     }),
   );
-  expect(bands.now.map((one) => one.key)).toEqual(['A-2', 'A-3', 'A-1']);
-  expect(bands.next.map((one) => one.key)).toEqual(['A-4', 'A-6']);
+  // Planning is claimed, so it is in now; deployed is not claimed but is not out, so it stays there.
+  expect(bands.now.map((one) => one.key)).toEqual(['A-2', 'A-3', 'A-1', 'A-6']);
+  expect(bands.next.map((one) => one.key)).toEqual(['A-4']);
   // A slice still in Selected is a request: no band of slices holds it, and it is counted.
   expect(bands.sliced).toEqual([]);
   expect(bands.proposedElsewhere).toBe(1);
@@ -170,13 +171,15 @@ test('a slice is in exactly one band, or counted in exactly one place', () => {
     'being-sliced',
     'sliced',
     'committed',
+    'specifying',
+    'planning',
     'ready',
     'in-build',
     'in-review',
     'handover',
     'in-testing',
-    'ready-for-release',
-    'in-release-testing',
+    'proved',
+    'deployed',
     'released',
     'closed',
   ];
@@ -194,8 +197,9 @@ test('a slice is in exactly one band, or counted in exactly one place', () => {
   const open = slices.length + proposedOnly.length - 3 * 2;
   const underLater = bands.later.reduce((sum, one) => sum + one.slices, 0);
   expect(now.length + next.length + sliced.length + underLater + bands.proposedElsewhere).toBe(open);
-  expect(now).toHaveLength(3 * 6);
-  expect(next).toHaveLength(3 * 2);
+  // Everything from Specifying to Proved is claimed, and Deployed is not out yet: they are all now.
+  expect(now).toHaveLength(3 * 9);
+  expect(next).toHaveLength(3 * 1);
   expect(sliced).toHaveLength(3);
   expect(underLater).toBe(2);
   expect(bands.proposedElsewhere).toBe(3 * 3);

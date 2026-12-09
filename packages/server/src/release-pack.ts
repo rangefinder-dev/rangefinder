@@ -1216,7 +1216,7 @@ export interface ReleaseMarks {
   mismatches: Array<{ key: string; message: string }>;
   notes: string[];
   /**
-   * The board's four rows: in release testing; ready for release; released, on for some;
+   * The board's four rows: deployed; proved; released, on for some;
    * released, on for everyone. The two released rows are from where each slice's flag stands.
    */
   rows: ReleaseBoardRow[];
@@ -1241,8 +1241,7 @@ export async function readReleaseMarks(
     inRow.get(id)?.push(key);
   };
   for (const slice of slices) {
-    if (slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
-      put(slice.stage, slice.key);
+    if (slice.stage === 'deployed' || slice.stage === 'proved') put(slice.stage, slice.key);
   }
   const everyReleased = slices.filter((slice) => isReleased(slice.stage));
   // Behind no flag at all, what is released is on for everyone.

@@ -19,7 +19,7 @@ export const DEFECTS_LANE = ':defects';
 export const repoLaneKey = (repo: string | null): string =>
   repo === null ? '' : repo.startsWith(':') ? `:${repo}` : repo;
 
-const DEFECT_STAGES = ['ready-for-release', 'in-release-testing'] as const;
+const DEFECT_STAGES = ['proved', 'deployed'] as const;
 
 /** The book's two kinds of defect, as the Team board names them: what is fixed first, then the rest. */
 const KINDS = [
@@ -41,8 +41,7 @@ export function defectsAt(
   stage: DefectStage,
 ): { listed: number; all: number; urgent: number; notListed: number } {
   const here = data.defects.filter((defect) => defect.stage === stage);
-  const said =
-    stage === 'ready-for-release' ? data.defectCounts.readyForRelease : data.defectCounts.inReleaseTesting;
+  const said = stage === 'proved' ? data.defectCounts.proved : data.defectCounts.deployed;
   const all = Math.max(here.length, said.count);
   const urgent = Math.max(here.filter((defect) => defect.urgent).length, said.urgent);
   return { listed: here.length, all, urgent: Math.min(urgent, all), notListed: all - here.length };
@@ -68,7 +67,7 @@ export function defectsCountText(data: ReleaseResponse, stage: DefectStage): str
     : plural(listed, 'defect');
 }
 
-/** One sentence of the opening line: " 2 defects in release testing, 1 urgent." Empty when there are none. */
+/** One sentence of the opening line: " 2 defects deployed, 1 urgent." Empty when there are none. */
 export function defectsLine(data: ReleaseResponse, stage: DefectStage): string {
   const { all, urgent } = defectsAt(data, stage);
   if (all === 0) return '';

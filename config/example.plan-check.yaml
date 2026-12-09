@@ -23,13 +23,13 @@ tracker:
     task: Sub-task
   statusMap:
     Backlog: backlog
-    To Do: ready
-    Ready for Dev: ready
+    To Do: planning
+    Ready for Dev: planning
     In Dev: in-build
     Code Review: in-review
     Handover: handover
     In QA: in-testing
-    Ready for Release: ready-for-release
+    Ready for Release: proved
     Released: released
     Done: released
   owningTeamField: customfield_10001

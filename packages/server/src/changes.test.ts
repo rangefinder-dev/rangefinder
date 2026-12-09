@@ -86,7 +86,7 @@ function setup(
         kind: 'slice',
         owningTeam: 'sales',
         transitions: [
-          { stage: 'ready-for-release', at: ago(400) },
+          { stage: 'proved', at: ago(400) },
           { stage: 'released', at: ago(30) },
         ],
         partial: false,

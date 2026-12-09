@@ -28,18 +28,18 @@ export interface BoardDefects {
   listed: Defect[];
   /** Every defect on the Team board by stage, listed or not: what a count is made from. */
   byStage: DefectStageCount[];
-  /** Past ready for release and not released: the Release board's alone, and said in words on the Team board. */
+  /** Past proved and not released: the Release board's alone, and said in words on the Team board. */
   pastBoard: number;
   /**
-   * Every defect the tracker listed that is on the Release board: ready for release, which the Team
-   * board holds too, and in release testing. None that is released.
+   * Every defect the tracker listed that is on the Release board: proved, which the Team
+   * board holds too, and deployed. None that is released.
    */
   forRelease: Defect[];
   /**
    * Every defect at each of the Release board's two stages, listed or not, and how many of them are
    * urgent: what that board counts, so that it never has to count its cards.
    */
-  release: { readyForRelease: ReleaseStageCount; inReleaseTesting: ReleaseStageCount };
+  release: { proved: ReleaseStageCount; deployed: ReleaseStageCount };
   /** False when the tracker cannot say who owns a defect. */
   teamsKnown: boolean;
   /**
@@ -73,7 +73,7 @@ const NONE: Omit<BoardDefects, 'problems' | 'read'> = {
   byStage: [],
   pastBoard: 0,
   forRelease: [],
-  release: { readyForRelease: { count: 0, urgent: 0 }, inReleaseTesting: { count: 0, urgent: 0 } },
+  release: { proved: { count: 0, urgent: 0 }, deployed: { count: 0, urgent: 0 } },
   teamsKnown: true,
 };
 
@@ -142,7 +142,7 @@ export async function readBoardDefects(
       });
     }
     const pastBoard = Math.max(list.tally?.pastBoard ?? 0, own.pastBoard);
-    const ready = counts.get('ready-for-release');
+    const ready = counts.get('proved');
     return {
       read: true,
       listed,
@@ -150,8 +150,8 @@ export async function readBoardDefects(
       pastBoard,
       forRelease: list.defects.filter((defect) => defectOnReleaseBoard(defect.stage)),
       release: {
-        readyForRelease: { count: ready?.count ?? 0, urgent: ready?.urgent ?? 0 },
-        inReleaseTesting: {
+        proved: { count: ready?.count ?? 0, urgent: ready?.urgent ?? 0 },
+        deployed: {
           count: pastBoard,
           // Never more urgent than there are, whatever a tracker says.
           urgent: Math.min(pastBoard, Math.max(list.tally?.pastBoardUrgent ?? 0, own.pastBoardUrgent)),
@@ -179,7 +179,7 @@ export async function readBoardDefects(
 
 /**
  * The defects raised against a release that are still open: one that names a release (any, or
- * the one given) and is not yet ready for release. Urgent first, counted, and counted by
+ * the one given) and is not yet proved. Urgent first, counted, and counted by
  * priority. From the defects a board already read: nothing more is asked of the tracker. No
  * person is on a defect's card.
  */
@@ -188,7 +188,7 @@ export function openReleaseDefects(listed: readonly Defect[], release?: string):
     listed.filter(
       (defect) =>
         defectOnTeamBoard(defect.stage) &&
-        defect.stage !== 'ready-for-release' &&
+        defect.stage !== 'proved' &&
         (defect.releases ?? []).length > 0 &&
         (release === undefined || (defect.releases ?? []).includes(release)),
     ),

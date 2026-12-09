@@ -43,8 +43,8 @@ import { useTeam } from './team';
 import './release-board.css';
 
 type ReleaseStage = ReleaseSlice['stage'];
-/** Left to right, as work moves: what could go, what is being tested to go, what has gone. */
-const COLUMN_STAGES = ['ready-for-release', 'in-release-testing', 'released'] as const;
+/** Left to right, as work moves: proved, deployed (every part in production, dark), released. */
+const COLUMN_STAGES = ['proved', 'deployed', 'released'] as const;
 type ColumnStage = (typeof COLUMN_STAGES)[number];
 /** The column a slice is shown in. A closed slice has been released: it stays in Released, and its card says "Closed". */
 const columnOf = (stage: ReleaseStage): ColumnStage => (stage === 'closed' ? 'released' : stage);
@@ -112,24 +112,24 @@ function columnName(stage: ColumnStage, withinDays: number): string {
  */
 export function releaseLine(data: ReleaseResponse): string {
   const at = (stage: ColumnStage) => data.slices.filter((slice) => columnOf(slice.stage) === stage);
-  const testing = at('in-release-testing').length;
+  const testing = at('deployed').length;
   // Those past the list's end were released all the same.
   const released = at('released').length + data.released.notListed;
   // Defects are said by stage, after the slices there: they are on the board until they are released.
   const after = [
-    defectsLine(data, 'ready-for-release'),
-    testing === 0 ? '' : ` ${plural(testing, 'slice')} in release testing.`,
-    defectsLine(data, 'in-release-testing'),
+    defectsLine(data, 'proved'),
+    testing === 0 ? '' : ` ${plural(testing, 'slice')} deployed.`,
+    defectsLine(data, 'deployed'),
     released === 0 ? '' : ` ${plural(released, 'slice')} released in ${inDays(data.released.withinDays)}.`,
   ].join('');
-  const ready = at('ready-for-release');
-  if (ready.length === 0) return `No slice is ready for release.${after}`;
+  const ready = at('proved');
+  if (ready.length === 0) return `No slice is at proved.${after}`;
   const repos = new Set(ready.flatMap((slice) => slice.repos.flatMap(({ repo }) => (repo ? [repo] : []))));
   const blocked = ready.filter((slice) => slice.blockerCount > 0).length;
   const across = repos.size === 0 ? '' : ` across ${plural(repos.size, 'repo')}`;
   const inTheWay =
     blocked === 0 ? 'none is blocked' : blocked === 1 ? '1 is blocked' : `${blocked} are blocked`;
-  return `${plural(ready.length, 'slice')} ready for release${across}; ${inTheWay}.${after}`;
+  return `${plural(ready.length, 'slice')} proved${across}; ${inTheWay}.${after}`;
 }
 
 /**
@@ -416,7 +416,7 @@ function Column({
   );
 }
 
-/** What a lane holds, in words that still say something when it is folded: "3 slices: 2 ready for release, 1 released". */
+/** What a lane holds, in words that still say something when it is folded: "3 slices: 2 proved, 1 released". */
 function laneSummary(slices: readonly ReleaseSlice[], columns: readonly ColumnInfo[]): string {
   const where = columns
     .map(({ stage }) => ({ stage, count: slices.filter((slice) => columnOf(slice.stage) === stage).length }))

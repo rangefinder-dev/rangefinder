@@ -61,7 +61,7 @@ test('the sample has an open incident, two closed lately, and two toil items', a
 test('an item recognised as an incident or a toil item is that and nothing else: it is no slice, no defect and in no history; an incident comes before a toil item', async () => {
   const sample = sampleData(new Date(NOW));
   const slice = sample.slices.find((one) => one.stage === 'in-build');
-  const other = sample.slices.find((one) => one.stage === 'ready');
+  const other = sample.slices.find((one) => one.stage === 'planning');
   const defect = sample.defects?.[0];
   if (!slice || !other || !defect) throw new Error('the sample has slices and a defect');
   const tracker = new InMemoryTracker(

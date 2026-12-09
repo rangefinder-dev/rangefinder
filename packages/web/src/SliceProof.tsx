@@ -737,9 +737,9 @@ function Proof({
   return (
     <>
       <p>
-        {proved.state === 'proved' && `Proved in ${proved.environment}.`}
-        {proved.state === 'not-proved' && `Not proved in ${proved.environment}.`}
-        {proved.state === 'n/a' && `Whether it is proved in ${proved.environment}: n/a.`}{' '}
+        {proved.state === 'proved' && `Evidence complete in ${proved.environment}.`}
+        {proved.state === 'not-proved' && `Evidence not complete in ${proved.environment}.`}
+        {proved.state === 'n/a' && `Whether the evidence is complete in ${proved.environment}: n/a.`}{' '}
         <span className="muted">{LEVEL_RULE[proof.flag.level]}</span>
       </p>
       {proved.reasons.length > 0 && (

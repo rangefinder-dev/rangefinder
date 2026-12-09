@@ -6,24 +6,26 @@ const slice = (stage: Stage, team: string | null) => ({ stage, owningTeam: team 
 const NONE = { claimedLimit: {}, upstreamLimit: null };
 
 describe('claimed, team by team', () => {
-  test('counts what is in build until it is out, never ready, and gives each team its own row', () => {
+  test('counts what is claimed, Specifying to Proved, never committed or what is deployed or out, and gives each team its own row', () => {
     const claimed = claimedByTeam(
       [
+        slice('specifying', 'claims'),
+        slice('planning', 'claims'),
         slice('in-build', 'claims'),
-        slice('in-review', 'claims'),
-        slice('ready', 'claims'),
-        slice('in-release-testing', 'sales'),
+        slice('in-testing', 'sales'),
+        slice('proved', 'sales'),
+        slice('deployed', 'sales'),
         slice('released', 'sales'),
         slice('committed', 'sales'),
       ],
-      { claimedLimit: { claims: 2, sales: 1 }, upstreamLimit: null },
+      { claimedLimit: { claims: 3, sales: 2 }, upstreamLimit: null },
       null,
     );
     expect(claimed.teams).toEqual([
-      { team: 'claims', count: 2, limit: 2, state: 'at' },
-      { team: 'sales', count: 1, limit: 1, state: 'at' },
+      { team: 'claims', count: 3, limit: 3, state: 'at' },
+      { team: 'sales', count: 2, limit: 2, state: 'at' },
     ]);
-    expect(claimed.total).toEqual({ count: 3, limit: 3, state: 'at', source: 'teams', teamsWithoutLimit: 0 });
+    expect(claimed.total).toEqual({ count: 5, limit: 5, state: 'at', source: 'teams', teamsWithoutLimit: 0 });
   });
 
   test('the board’s limit is the sum of the teams’ limits, a team with a limit and nothing claimed included', () => {

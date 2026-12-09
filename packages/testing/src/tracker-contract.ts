@@ -23,7 +23,7 @@ function asSeeded<T>(value: T): T {
  *
  * Expectations are worked out from the seed, so an adapter can be given a seed in the shape
  * its system allows (one project, real issue keys). The seed must hold: a released slice with
- * tasks and a time it was last updated, a slice in release testing,
+ * tasks and a time it was last updated, a slice deployed,
  * two teams, a slice with a feature and several tasks, a slice with no feature, a slice in flight
  * with a blocker and a task with a blocker. Blockers in the seed are still open, and name a ticket.
  * For a tracker that reads defects, the seed must also hold an urgent defect, one that is not, one
@@ -55,7 +55,7 @@ export function trackerContract(
       expect(blockedSlice && blockedTask).toBeTruthy();
       expect(inFlight.some((s) => s.blockers.length === 0)).toBe(true);
       expect(seed.tasks.some((t) => t.blockers.length === 0)).toBe(true);
-      expect(inFlight.some((s) => s.stage === 'in-release-testing')).toBe(true);
+      expect(inFlight.some((s) => s.stage === 'deployed')).toBe(true);
       for (const stage of ['proposed', 'being-sliced', 'committed'] as const) {
         expect(inFlight.some((s) => s.stage === stage)).toBe(true);
       }

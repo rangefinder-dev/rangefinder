@@ -80,8 +80,8 @@ test('the Release board lists the defects raised against a release that are stil
       // Raised against no release: not a release defect.
       defect('D-4', { priority: 'Highest', urgent: true }),
       // Fixed and with the release owner: in its own column of the board, not open.
-      defect('D-5', { releases: ['2026.11'], stage: 'in-release-testing' }),
-      defect('D-6', { releases: ['2026.11'], stage: 'ready-for-release' }),
+      defect('D-5', { releases: ['2026.11'], stage: 'deployed' }),
+      defect('D-6', { releases: ['2026.11'], stage: 'proved' }),
     ],
   });
   const board = ReleaseResponseSchema.parse((await get('/api/release')).body);
@@ -137,8 +137,8 @@ test('the four rows: in release testing; ready for release; released, on for som
     releasedInNeither?: number;
   };
   expect(marks.rows?.map((row) => row.id)).toEqual([
-    'in-release-testing',
-    'ready-for-release',
+    'deployed',
+    'proved',
     'released-on-for-some',
     'released-on-for-everyone',
   ]);
@@ -146,8 +146,8 @@ test('the four rows: in release testing; ready for release; released, on for som
   const at = (stage: string) =>
     board.slices.filter((slice) => slice.stage === stage).map((slice) => slice.key);
   const row = (id: string) => marks.rows?.find((one) => one.id === id);
-  expect(row('in-release-testing')?.keys.slice().sort()).toEqual(at('in-release-testing').sort());
-  expect(row('ready-for-release')?.keys.slice().sort()).toEqual(at('ready-for-release').sort());
+  expect(row('deployed')?.keys.slice().sort()).toEqual(at('deployed').sort());
+  expect(row('proved')?.keys.slice().sort()).toEqual(at('proved').sort());
   for (const one of marks.rows ?? []) expect(one.count).toBe(one.keys.length + one.notListed);
   // Every released slice whose flag was read is in one of the two released rows or counted as in neither.
   const released = [...at('released'), ...at('closed')];
@@ -158,7 +158,7 @@ test('the four rows: in release testing; ready for release; released, on for som
   expect(placed).toBe(released.length);
   // One flag reading for each slice, as before the rows.
   expect(reads).toBeLessThanOrEqual(30);
-  expect(reads).toBe(new Set([...at('in-release-testing'), ...at('ready-for-release'), ...released]).size);
+  expect(reads).toBe(new Set([...at('deployed'), ...at('proved'), ...released]).size);
 });
 
 test('a release with open defects raised against it is pointed out beside its page: advice, counted, by priority', async () => {

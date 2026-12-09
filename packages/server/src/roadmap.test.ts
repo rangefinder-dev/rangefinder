@@ -76,28 +76,23 @@ test('the sample is drawn in three bands, in rank order across features, and say
   const { slices } = await deps.tracker.listSlices({});
   const stageOf = new Map(slices.map((slice) => [slice.key, slice.stage]));
   const rankOf = new Map(slices.map((slice) => [slice.key, slice.rank]));
-  // Now is what the Upstream board counts as in delivery; next is committed (Ready is part of Committed).
+  // Now is what a team has claimed, and what is deployed and not yet released; next is committed.
   expect(drawn.now.slices.length).toBeGreaterThan(3);
   for (const one of drawn.now.slices) {
-    expect([
-      'in-build',
-      'in-review',
-      'handover',
-      'in-testing',
-      'ready-for-release',
-      'in-release-testing',
-    ]).toContain(stageOf.get(one.key));
+    expect(['specifying', 'planning', 'in-build', 'in-testing', 'proved', 'deployed']).toContain(
+      stageOf.get(one.key),
+    );
   }
   for (const one of drawn.next.slices) {
-    expect(['committed', 'ready']).toContain(stageOf.get(one.key));
+    expect(['committed']).toContain(stageOf.get(one.key));
   }
-  expect(drawn.next.slices.length).toBeGreaterThan(1);
+  expect(drawn.next.slices.length).toBeGreaterThan(0);
   for (const band of [drawn.now.slices, drawn.next.slices]) {
     const ranks = band.map((one) => rankOf.get(one.key) ?? '');
     expect(ranks).toEqual([...ranks].sort());
   }
-  // By slice, not by feature: one feature's slices are not all together in Next.
-  const features = drawn.next.slices.map((one) => one.feature?.key ?? '');
+  // By slice, not by feature: one feature's slices are not all together in Now.
+  const features = drawn.now.slices.map((one) => one.feature?.key ?? '');
   expect(features.some((key, at) => key !== features[at - 1] && features.indexOf(key) < at - 1)).toBe(true);
   expect(drawn.later.features.map((one) => [one.title, one.slices, one.firstSlice?.key ?? null])).toEqual([
     ['Cancel a policy', 2, 'END-1'],
@@ -485,7 +480,7 @@ test('with no rank there are no places in the order, and with some each band kee
       seeded('A-2', 'in-build'),
       seeded('B-1', 'committed', { rank: 'a' }),
       seeded('B-2', 'committed'),
-      seeded('B-3', 'ready'),
+      seeded('B-3', 'committed'),
     ],
     tasks: [],
   });

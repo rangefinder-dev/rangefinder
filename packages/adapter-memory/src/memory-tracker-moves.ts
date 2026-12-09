@@ -9,6 +9,7 @@ import {
   platformTitle,
   STAGES,
   type Stage,
+  sliceStage,
   stageIndex,
 } from '@rangefinder-dev/core';
 import {
@@ -24,6 +25,8 @@ import {
 import { type MemoryStore, storeOf } from './memory-store.js';
 import type { InMemoryTracker } from './memory-tracker.js';
 import type { TrackerSeed } from './sample-data.js';
+
+const isStageName = (value: string): value is Stage => (STAGES as readonly string[]).includes(value);
 
 /** The priorities the sample data's defects may be given, and which of them mean "fix first". */
 const PRIORITIES = ['Highest', 'High', 'Medium', 'Low'] as const;
@@ -66,25 +69,25 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (slice && stories.length > 1) return this.#moveGroup(slice, stories, to);
     if (!slice && this.#sliceOfStory(key)) throw new MoveRefusedError('move_the_slice');
     const found = this.#find(key);
-    if (
-      !(STAGES as readonly string[]).includes(to.stage) ||
-      !moveAllowed(found.issue.stage, to.stage, found.kind)
-    ) {
+    // A slice has no Ready, In review or Handover: a move asked for one of them is to Planning, In build
+    // or In testing, as a tracker reads the old names. A task and a defect keep theirs.
+    const target = found.kind === 'slice' && isStageName(to.stage) ? sliceStage(to.stage) : to.stage;
+    if (!isStageName(target) || !moveAllowed(found.issue.stage, target, found.kind)) {
       throw new MoveRefusedError('stage_not_on_board');
     }
     // Held: everything was checked, and this is where it would be made.
     if (to.hold === true) throw new MoveRefusedError('comment_needed');
-    this.#entered(key, found.kind, found.issue.stage, to.stage);
-    found.issue.stage = to.stage;
+    this.#entered(key, found.kind, found.issue.stage, target);
+    found.issue.stage = target;
     // An incident is closed in a done stage and open in any other, with when, as a tracker says it.
     const incident = (this.#seed.incidents ?? []).find((held) => held.key === key);
     if (incident) {
       const at = new Date(this.#store.now()).toISOString();
-      incident.open = !isReleased(to.stage);
+      incident.open = !isReleased(target);
       incident.closedAt = incident.open ? null : at;
       incident.updatedAt = at;
     }
-    return { now: this.#now(key), written: `The sample data now has it at ${to.stage}.` };
+    return { now: this.#now(key), written: `The sample data now has it at ${target}.` };
   }
 
   async rank(
@@ -201,12 +204,13 @@ export class InMemoryTrackerMoves implements TrackerMoves {
   /** Every story of a slice shown from several, together: listed to be confirmed, then all moved. */
   #moveGroup(slice: { key: string; stage: Stage }, stories: readonly string[], to: MoveTo): MoveDone {
     if (stories.length > GROUP_MOVE_CAP) throw new MoveRefusedError('group_too_large');
-    const target = to.stage;
+    // A slice is at Planning, In build or In testing, whatever name the move asked for.
+    const target = isStageName(to.stage) ? sliceStage(to.stage) : to.stage;
     const tasks = stories.flatMap((key) => {
       const task = this.#seed.tasks.find((held) => held.key === key && held.sliceKey === slice.key);
       return task ? [task] : [];
     });
-    if (!(STAGES as readonly string[]).includes(target)) throw new MoveRefusedError('stage_not_on_board');
+    if (!isStageName(target)) throw new MoveRefusedError('stage_not_on_board');
     // Where the slice is shown is where the least advanced of its stories stands: that, against
     // the stage asked for, is the direction of the move, and no story is moved against it.
     const shown = tasks.reduce<Stage | null>(

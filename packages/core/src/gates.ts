@@ -59,13 +59,15 @@ const STAGE_SAID: Record<Stage, string> = {
   'being-sliced': 'Selected',
   sliced: 'Sliced',
   committed: 'Committed',
+  specifying: 'Specifying',
+  planning: 'Planning',
   ready: 'Ready',
   'in-build': 'In build',
   'in-review': 'In review',
   handover: 'Handover',
   'in-testing': 'In testing',
-  'ready-for-release': 'Ready for release',
-  'in-release-testing': 'In release testing',
+  proved: 'Proved',
+  deployed: 'Deployed',
   released: 'Released',
   closed: 'Closed',
 };
@@ -133,6 +135,12 @@ const STAGE_BY_NAME = new Map<string, Stage>([
   // What the log said before the stage was renamed: lines already kept on tickets are never rewritten.
   ['Being shaped', 'being-sliced'],
   ['Being sliced', 'being-sliced'],
+  // The stages of the model before Specifying, Planning and Proved. A line that says Ready is for the
+  // move into Planning, so the gate it answers is still asked there. The two release stages are Proved:
+  // the wait for a deployment is outside the team's clock.
+  ['Ready', 'planning'],
+  ['Ready for release', 'proved'],
+  ['In release testing', 'proved'],
 ]);
 
 /**

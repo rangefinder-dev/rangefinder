@@ -82,9 +82,8 @@ const GONE_OUT: readonly ColumnId[] = ['released', 'closed'];
 
 /**
  * Where each stage is drawn. Backlog (the tracker says no more than "not ready") is with what has
- * been asked for; ready is committed work waiting for a team to start, and its chip says so (a
- * choice: it stays under Committed until a team starts building); everything from in build until
- * it is out is Claimed, and each chip there says which. Every stage is named, so one added later
+ * been asked for; everything from specifying until it is out is Claimed (a slice leaves Committed
+ * when a team claims it), and each chip there says which. Every stage is named, so one added later
  * does not compile until it has been given a column: nothing is ever drawn under a column that
  * does not exist.
  */
@@ -94,19 +93,23 @@ const COLUMN_OF: Record<Stage, ColumnId> = {
   'being-sliced': 'being-sliced',
   sliced: 'sliced',
   committed: 'committed',
-  ready: 'committed',
+  specifying: 'claimed',
+  planning: 'claimed',
+  // Not a slice's stage, and read as planning where a tracker still has one there.
+  ready: 'claimed',
   'in-build': 'claimed',
   'in-review': 'claimed',
   handover: 'claimed',
   'in-testing': 'claimed',
-  'ready-for-release': 'claimed',
-  'in-release-testing': 'claimed',
+  proved: 'claimed',
+  // Deployed has no column of its own on this board yet: it is drawn under Claimed, and says so.
+  deployed: 'claimed',
   released: 'released',
   closed: 'closed',
 };
 
 /** Whether a chip says its stage: where its column holds more than one, and the stage is not the column's own. */
-const saysStage = (stage: Stage): boolean => columnOf(stage) === 'claimed' || stage === 'ready';
+const saysStage = (stage: Stage): boolean => columnOf(stage) === 'claimed';
 
 const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
 
@@ -965,10 +968,10 @@ function Board({ board }: { board: UpstreamResponse }) {
       )}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
-      {/* For the replenishment meeting: what to pull into Ready next, and how many. Read-only. */}
+      {/* For the replenishment meeting: what to pull into Planning next, and how many. Read-only. */}
       <p className="board-note">
-        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside Ready and its free
-        places.
+        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside Planning and its
+        free places.
       </p>
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (

@@ -119,10 +119,10 @@ test('flow prints the measures in words, each with what it rests on, and names n
   expect(await run(['flow'], t.value)).toBe(0);
   const text = t.out.join('\n');
   expect(text).toContain(REPORT_BANNER);
-  expect(text).toMatch(/Slices reaching ready for release each week \(the team's throughput\): [\d, ]+/);
+  expect(text).toMatch(/Slices reaching proved each week \(the team's throughput\): [\d, ]+/);
   expect(text).toMatch(/Slices released each week \(the slice's own measure\): [\d, ]+/);
   expect(text).toMatch(
-    /The team's cycle time, in build to ready for release: median [\d.]+ days, 85th percentile [\d.]+ days, from \d+ slices/,
+    /The team's cycle time, planning to proved: median [\d.]+ days, 85th percentile [\d.]+ days, from \d+ slices/,
   );
   expect(text).toMatch(/Change lead time: n\/a: needs /);
   expect(text).toMatch(/Forecast: /);
@@ -246,7 +246,7 @@ test('flow says beside each figure what was left out of it, and gets one slice r
     flow: {
       ...sampleFlow(),
       cycleTime: {
-        buildToTeamDone: {
+        planningToTeamDone: {
           n: 1,
           median: null,
           p85: null,
@@ -277,12 +277,10 @@ test('flow says beside each figure what was left out of it, and gets one slice r
   );
   // What weakens the figures is said with them, at the top of the figures, not after everything else.
   const caveat = lines.findIndex((line) => line.includes('3 tickets have in their past'));
-  const throughput = lines.findIndex((line) => line.startsWith('Slices reaching ready for release'));
+  const throughput = lines.findIndex((line) => line.startsWith('Slices reaching proved'));
   expect(caveat).toBeGreaterThan(-1);
   expect(caveat).toBeLessThan(throughput);
-  expect(text).toMatch(
-    /2 not counted: created already at or past ready for release, so their histories show no entry/,
-  );
+  expect(text).toMatch(/2 not counted: created already at or past proved, so their histories show no entry/);
   expect(text).toMatch(/Read at 2026-11-25 09:00 UTC/);
 });
 
@@ -294,7 +292,7 @@ function sampleFlow() {
         key: 'A-1',
         kind: 'slice',
         owningTeam: null,
-        transitions: [{ stage: 'ready-for-release', at: '2026-11-17T00:00:00.000Z' }],
+        transitions: [{ stage: 'proved', at: '2026-11-17T00:00:00.000Z' }],
       },
       {
         key: 'A-2',

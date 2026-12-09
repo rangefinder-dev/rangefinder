@@ -13,6 +13,7 @@ import {
   isFlagStepComment,
   isReleaseDecisionComment,
   isReleased,
+  limitColumn,
   MAX_BROKEN_GATES,
   MAX_GATE_REASON,
   notReadyWords,
@@ -138,10 +139,9 @@ const isHandoffGate = (gate: Gate): gate is HandoffGate =>
   (gate.appliesTo as readonly GatedKind[]).includes('task');
 const isSliceGate = (gate: Gate): gate is SliceGate => !isIncidentGate(gate) && !isHandoffGate(gate);
 
-/** Into Ready without Specify's ready conditions. Only where the Specify module is on. */
 /**
  * Why a slice's ready conditions are not met, from its specification and shape as kept, in one
- * sentence. Null when they are. The one reading both the move into Ready and a hand-off go by.
+ * sentence. Null when they are. The one reading both the move into Planning and a hand-off go by.
  */
 async function readyReason(deps: GateDeps, slice: Slice): Promise<string | null> {
   const kept = await readSpecification(deps.tracker, slice.key);
@@ -159,7 +159,9 @@ const readyConditionsGate: SliceGate = {
   id: 'ready-conditions',
   name: 'Ready conditions',
   appliesTo: ['slice'],
-  guards: (config, stage) => config.modules.specify === true && stage === 'ready',
+  // The move into Planning, where the ready conditions are met. A move into the name it had, Ready,
+  // is the same thing, and asks the same.
+  guards: (config, stage) => config.modules.specify === true && (stage === 'planning' || stage === 'ready'),
   broken: async (deps, at) => {
     // A spike or enabling work is not held to the ready conditions: a spike has no examples.
     if (workKind(at.slice) !== 'slice') return null;
@@ -188,7 +190,7 @@ const columnLimitGate: SliceGate = {
   name: 'Column limit',
   appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) =>
-    ((config.board.limits as Partial<Record<Stage, number | null>>)[stage] ?? null) !== null ||
+    ((config.board.limits as Partial<Record<Stage, number | null>>)[limitColumn(stage)] ?? null) !== null ||
     (isClaimed(stage) && Object.keys(config.board.claimedLimit).length > 0),
   broken: async (deps, at, reading) => {
     const own = await columnBroken(deps, at, reading);
@@ -226,11 +228,13 @@ async function claimedBroken(deps: GateDeps, at: GateCase, reading: GateReading)
 async function columnBroken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null> {
   {
     // Only where the file gives the stage a limit: the claimed limits alone ask nothing of the column.
-    if (((deps.config.board.limits as Partial<Record<Stage, number | null>>)[at.stage] ?? null) === null) {
+    // Planning is the column that Ready was: the limit set for Ready is its limit.
+    const columnStage = limitColumn(at.stage);
+    if (((deps.config.board.limits as Partial<Record<Stage, number | null>>)[columnStage] ?? null) === null) {
       return null;
     }
     const board = await reading.board(at.team);
-    const column = board.columns.find((held) => held.stage === at.stage);
+    const column = board.columns.find((held) => held.stage === columnStage);
     if (!column || column.limit === null) return null;
     const noun = `${board.countBy === 'task' ? 'tasks' : 'slices'}${column.defects > 0 ? ' and defects' : ''}`;
     const which = column.limitSuggested === true ? 'the suggested limit' : 'the limit the team set';
@@ -246,16 +250,18 @@ async function columnBroken(deps: GateDeps, at: GateCase, reading: GateReading):
   }
 }
 
-/** The stages that make up the Committed column of the upstream board: Ready is part of it. */
-const isInCommittedColumn = (stage: Stage): boolean => stage === 'committed' || stage === 'ready';
+/**
+ * The stages that make up the Committed column of the upstream board: Committed alone. A slice a
+ * team has claimed (specifying onward) has left it; what was once Ready is Planning, and claimed.
+ */
+const isInCommittedColumn = (stage: Stage): boolean => stage === 'committed';
 
 /**
  * One in, one out on Committed (the book's second control): nothing is added to what has been
  * promised without something taken out, or a date or cost moving. A slice moved into Committed
  * through Rangefinder while Committed already holds other slices is asked what it displaces, or
  * which date or cost moves. Committed is one list across teams, so every team's slices count.
- * A move inside the column (Committed to Ready) adds nothing and is not asked; a slice found
- * sitting there is not asked either: the gate is of the move. Like every gate it asks for a
+ * A slice found sitting there is not asked: the gate is of the move. Like every gate it asks for a
  * comment and never prevents the move.
  */
 const committedOneInOneOutGate: SliceGate = {
@@ -287,7 +293,9 @@ function bringing(board: BoardColumnsResponse, at: GateCase): number {
   const stories = card?.stories ?? at.slice.grouped?.from ?? [];
   if (stories.length <= 1) return 0;
   const there = new Set(
-    (card?.tasks ?? []).filter((task) => task.stage === at.stage).map((task) => task.key),
+    (card?.tasks ?? [])
+      .filter((task) => limitColumn(task.stage) === limitColumn(at.stage))
+      .map((task) => task.key),
   );
   return stories.filter((key) => !there.has(key)).length;
 }
@@ -769,7 +777,8 @@ export async function gatesSitting(
           continue;
         }
         const board = await reading.board(team);
-        const column = board.columns.find((held) => held.stage === stage);
+        // Planning is the column that Ready was: its column is found by the stage the limit is kept under.
+        const column = board.columns.find((held) => held.stage === limitColumn(stage));
         if (!column || column.limit === null) continue;
         const arrival = (key: string): number => enteredAt(key, stage) ?? 0;
         const latestFirst = [...here].sort((a, b) => arrival(b.slice.key) - arrival(a.slice.key));
@@ -777,7 +786,7 @@ export async function gatesSitting(
         if (board.countBy === 'slice') {
           // Everything the column counts, oldest first: those past the limit came into a full column.
           const defects = board.defects
-            .filter((defect) => defect.stage === stage)
+            .filter((defect) => limitColumn(defect.stage) === limitColumn(stage))
             .map((defect) => defect.key);
           const order = [...here.map((one) => one.slice.key), ...defects].sort(
             (a, b) => arrival(a) - arrival(b),

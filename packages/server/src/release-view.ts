@@ -94,14 +94,14 @@ function updatedMs(slice: Slice): number {
 
 /** The two stages of the Release board that hold defects, in board order, and where each is counted. */
 const RELEASE_DEFECT_STAGES = [
-  { stage: 'ready-for-release', words: 'ready for release', counted: 'readyForRelease' },
-  { stage: 'in-release-testing', words: 'in release testing', counted: 'inReleaseTesting' },
+  { stage: 'proved', words: 'at Proved', counted: 'proved' },
+  { stage: 'deployed', words: 'at Deployed', counted: 'deployed' },
 ] as const;
 
 /**
- * The release board, for one team or for all when `team` is null: the slices ready for release, in
- * release testing and released lately, with what each would deploy and what keeps it dark, and the
- * defects at the first two of those stages. Work still in testing is the team board's, and is only
+ * The release board, for one team or for all when `team` is null: the slices proved, deployed and
+ * released lately, with what each would deploy and what keeps it dark, and the defects at the
+ * first two of those stages. Work still in testing is the team board's, and is only
  * counted here. It releases nothing.
  */
 export async function buildReleaseView(
@@ -116,7 +116,7 @@ export async function buildReleaseView(
   ]);
   // Nearest to release first: the order the board's detail is read in, and so the order of plans.
   const everyWaiting = flight.slices
-    .filter((slice) => slice.stage === 'in-release-testing' || slice.stage === 'ready-for-release')
+    .filter((slice) => slice.stage === 'deployed' || slice.stage === 'proved')
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   const everyReleased = flight.slices
     // Closed is released and since reviewed: it stays in Released, and its card says so.
@@ -138,11 +138,11 @@ export async function buildReleaseView(
   if (cut > 0) {
     problems.push({
       code: 'too_many_slices',
-      message: `Only ${MAX_RELEASE_SLICES.toLocaleString('en')} slices are listed on the release board, those nearest to release first: ${cut.toLocaleString('en')} more that ${cut === 1 ? 'is' : 'are'} ready for release or in release testing ${cut === 1 ? 'is' : 'are'} not shown.`,
+      message: `Only ${MAX_RELEASE_SLICES.toLocaleString('en')} slices are listed on the release board, those nearest to release first: ${cut.toLocaleString('en')} more that ${cut === 1 ? 'is' : 'are'} proved or deployed ${cut === 1 ? 'is' : 'are'} not shown.`,
     });
   }
 
-  // Each stage has its own room: any number ready for release squeezes out none in release testing.
+  // Each stage has its own room: any number proved squeezes out none deployed.
   const orderedDefects = urgentFirst(read.forRelease);
   const defects: ReleaseDefect[] = RELEASE_DEFECT_STAGES.flatMap(({ stage }) =>
     orderedDefects

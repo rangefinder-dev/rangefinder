@@ -188,7 +188,7 @@ describe('the Roadmap page', () => {
     const text = document.querySelector('main, section')?.textContent ?? document.body.textContent ?? '';
     expect(text).not.toMatch(/QUOTE-5|CLAIM-4|QUOTE-2|OPS-7|END-1/);
     expect(text).not.toMatch(
-      /in build|in review|handover|in testing|ready for release|committed|being shaped|proposed/i,
+      /in build|in review|handover|in testing|proved|committed|being shaped|proposed/i,
     );
     expect(text).not.toMatch(/\btasks?\b|assignee|assigned/i);
     expect(text).not.toContain('—');

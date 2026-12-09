@@ -87,7 +87,7 @@ import {
 } from './platform-stories.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
-import { refineStage } from './stage-labels.js';
+import { refineSliceStage } from './stage-labels.js';
 
 /** An issue key such as CLAIM-12. Anything else never reaches Jira. */
 const KEY = /^([A-Za-z][A-Za-z0-9_]*)-\d+$/;
@@ -108,14 +108,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far this host's clock and Jira's may differ before a released ticket Jira sent is doubted. */
 const RELEASED_CLOCK_MARGIN_MS = DAY_MS;
 /**
- * The most defects one list holds for the Team board: those ready for release that the Release
+ * The most defects one list holds for the Team board: those at proved that the Release
  * board lists, then the urgent ones, then the most recently updated.
  */
 const MAX_DEFECTS = 200;
 /**
- * The most defects one list holds at each of the Release board's two stages, ready for release and
- * in release testing: each has room of its own, which no other cut can take. Never more than
- * MAX_DEFECTS, since those ready for release are on the Team board too and are listed there first.
+ * The most defects one list holds at each of the Release board's two stages, proved and
+ * deployed: each has room of its own, which no other cut can take. Never more than
+ * MAX_DEFECTS, since those at proved are on the Team board too and are listed there first.
  */
 const MAX_DEFECTS_RELEASE_STAGE = 200;
 /** How many defects one list looks through for them: a team's may be few among many. */
@@ -326,7 +326,7 @@ export class JiraTracker implements Tracker {
         const name = status.toLowerCase();
         const stage = this.#stages.get(name);
         // A label refines a story's stage and nothing else's, as on the boards.
-        return stage && kind === 'slice' ? refineStage(stage, labels, config.stageLabels) : stage;
+        return stage && kind === 'slice' ? refineSliceStage(stage, labels, config.stageLabels) : stage;
       },
       isIgnored: (status) => this.#ignored.has(status.toLowerCase()),
       isBlocked: (status) => this.#blocked.has(status.toLowerCase()),
@@ -463,7 +463,7 @@ export class JiraTracker implements Tracker {
   #epicStage(issue: Issue): Stage | undefined {
     const status = text((issue.fields.status as { name?: unknown } | undefined)?.name).toLowerCase();
     const stage = this.#stages.get(status);
-    return stage && refineStage(stage, issue.fields.labels, this.#config.stageLabels);
+    return stage && refineSliceStage(stage, issue.fields.labels, this.#config.stageLabels);
   }
 
   /**
@@ -718,14 +718,14 @@ export class JiraTracker implements Tracker {
    * `tracker.defects` there are none, and Jira is asked nothing.
    *
    * Nothing in `tracker.scope` is applied, sprints included, and the board is never asked for its
-   * sprints: a defect raised in release testing with no sprint, label, epic or team is the one a
+   * sprints: a defect raised deployed with no sprint, label, epic or team is the one a
    * scope would hide, and it is the one that must not vanish. A team is shown its own defects and
    * those with no team, which need routing.
    *
    * Looked through from the highest issue number down, which no edit can disturb. The Release
-   * board's defects have room of their own at each of its two stages. One in release testing is on
+   * board's defects have room of their own at each of its two stages. One deployed is on
    * that board alone: it takes no room from a defect the Team board shows, and is counted apart.
-   * One ready for release is on both boards, so those kept for the Release board are kept ahead of
+   * One at proved is on both boards, so those kept for the Release board are kept ahead of
    * the Team board's cut: a defect listed on neither board would have vanished. Where there are
    * more than a list holds, the urgent ones are kept first and then the most recently updated, the
    * tally still counts every one, and each cut is said as a problem of the board it is a cut of. A
@@ -765,9 +765,9 @@ export class JiraTracker implements Tracker {
     // Where a label can make a ticket an incident or a toil item, it is read: such a ticket is no defect.
     if (recognisedByLabel(this.#config)) fields.push('labels');
 
-    /** Every defect read that the Team board shows, those ready for release among them. */
+    /** Every defect read that the Team board shows, those at proved among them. */
     const found: Defect[] = [];
-    /** Those past ready for release: the Release board's alone. */
+    /** Those past proved: the Release board's alone. */
     const past: Defect[] = [];
     const updated = new Map<string, number>();
     const seen = new Set<string>();
@@ -841,14 +841,14 @@ export class JiraTracker implements Tracker {
         : [...all]
             .sort((a, b) => Number(b.urgent) - Number(a.urgent) || at(b) - at(a) || compareKeys(a.key, b.key))
             .slice(0, max);
-    // The Release board's two stages first, each in its own room. Those ready for release are then
+    // The Release board's two stages first, each in its own room. Those at proved are then
     // the first of the Team board's list too, and only what room is left goes to the rest.
-    const ready = found.filter((defect) => defect.stage === 'ready-for-release');
+    const ready = found.filter((defect) => defect.stage === 'proved');
     const readyKept = kept(ready, MAX_DEFECTS_RELEASE_STAGE);
     const teamKept = [
       ...readyKept,
       ...kept(
-        found.filter((defect) => defect.stage !== 'ready-for-release'),
+        found.filter((defect) => defect.stage !== 'proved'),
         MAX_DEFECTS - readyKept.length,
       ),
     ];
@@ -880,8 +880,8 @@ export class JiraTracker implements Tracker {
       });
     }
     for (const [stage, all, listed] of [
-      ['ready for release', ready, readyKept],
-      ['in release testing', past, pastKept],
+      ['at Proved', ready, readyKept],
+      ['at Deployed', past, pastKept],
     ] as const) {
       if (all.length === listed.length) continue;
       problems.push({
@@ -1902,7 +1902,7 @@ export class JiraTracker implements Tracker {
     }
     // Every story that can be placed is released, and one cannot be placed. Whether the work is done
     // is then not known, and "released" would say it is: it is shown one stage short, with the reason.
-    if (stage !== null && isReleased(stage) && hidden.length > 0) stage = 'ready-for-release';
+    if (stage !== null && isReleased(stage) && hidden.length > 0) stage = 'proved';
     if (all.length > members.length) {
       const extra = all.length - members.length;
       problems.push(
@@ -2618,7 +2618,7 @@ export class JiraTracker implements Tracker {
    */
   #sliceStage(issue: Issue): Stage | undefined {
     const stage = this.#stage(issue);
-    return stage && refineStage(stage, issue.fields.labels, this.#config.stageLabels);
+    return stage && refineSliceStage(stage, issue.fields.labels, this.#config.stageLabels);
   }
 
   /** Whether a story is out to users: released, or closed. */
@@ -2921,14 +2921,14 @@ function teamCutMessage(cut: {
   readyFirst: boolean;
 }): string {
   const order = cut.readyFirst
-    ? 'those ready for release, which the Release board lists too, then the urgent ones, then the most recently updated'
+    ? 'those at Proved, which the Release board lists too, then the urgent ones, then the most recently updated'
     : 'the urgent ones first, then the most recently updated';
   return `Only ${cut.listed} of the ${cut.all} defects on the Team board are listed: ${order}. ${notListed(cut.all - cut.listed, cut.urgentCut)}`;
 }
 
 /** What the Release board's list left out at one of its two stages. It names its board, as the Team board's does. */
 function releaseCutMessage(
-  stage: 'ready for release' | 'in release testing',
+  stage: 'at Proved' | 'at Deployed',
   all: number,
   listed: number,
   urgentCut: number,

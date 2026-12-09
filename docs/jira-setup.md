@@ -13,34 +13,88 @@ Nothing here is done by Rangefinder. Change the workflow and fields in Jira, the
 | Task        | Sub-task         | `tracker.issueTypes.task`    |
 | Defect      | Bug              | `tracker.defects.issueType`  |
 
-A slice is something a user can use when it is released. A task is one change in one repo. A defect is something broken, raised as a ticket of its own: the Team board shows defects in two rows above the slices, and the Release board shows those that are ready for release or in release testing, once `tracker.defects` is set (without it they are not read). Raise a defect as the Bug type, not as a story; a bug raised as a sub-task of a story stays a task of that story. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
+A slice is something a user can use when it is released. A task is one change in one repo. A defect is something broken, raised as a ticket of its own: the Team board shows defects in two rows above the slices, and the Release board shows those that are proved or deployed, once `tracker.defects` is set (without it they are not read). Raise a defect as the Bug type, not as a story; a bug raised as a sub-task of a story stays a task of that story. If the project has one story per platform for the same work (an iOS story and an Android story with the same title), keep the titles identical after a fixed prefix and Rangefinder can show them as one slice: see "Stories that are really tasks" in [jira.md](jira.md).
 
 ## Statuses
 
-Rangefinder has fourteen stages, five of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
+A slice has twelve stages, five of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
 
-| Stage                | What a ticket there means                                                       | Needed?                 | Jira status category |
-| :------------------- | :------------------------------------------------------------------------------ | :---------------------- | :------------------- |
-| `backlog`            | Not ready to start, and Jira says no more than that.                            | Yes                     | To do                |
-| `proposed`           | Someone has asked for it. Nothing has been promised.                            | Optional (upstream)     | To do                |
-| `selected`           | The prioritisation session agreed it is worth slicing. While here it is sliced. | Optional (upstream)     | To do                |
-| `sliced`             | Its slices are named and in order. None is promised.                            | Optional (upstream)     | To do                |
-| `committed`          | Sliced, sized as a range, funded, with a needed-by point.                       | Optional (upstream)     | To do                |
-| `ready`              | Specified and challenged. Can be started.                                       | Yes                     | To do                |
-| `in-build`           | Being built. Cycle time starts here.                                            | Yes                     | In progress          |
-| `in-review`          | The change is waiting for, or in, review.                                       | If your workflow has it | In progress          |
-| `handover`           | Deployed to the test environment; the engineer walks the tester through it.     | If your workflow has it | In progress          |
-| `in-testing`         | The tester is proving it against its examples.                                  | Yes                     | In progress          |
-| `ready-for-release`  | Proved. Done for the team. Cycle time stops here.                               | Yes                     | **Done**             |
-| `in-release-testing` | With the release owner, being tested for release.                               | If you test releases    | Done                 |
-| `released`           | Users can use it.                                                               | Yes                     | Done                 |
-| `closed`             | Reviewed against what was expected.                                             | Optional (upstream)     | Done                 |
+| Stage        | What a slice there means                                                                               | Needed?                        | Jira status category |
+| :----------- | :----------------------------------------------------------------------------------------------------- | :----------------------------- | :------------------- |
+| `proposed`   | Someone has asked for it. Nothing has been promised.                                                   | Optional (upstream)            | To do                |
+| `selected`   | The prioritisation session agreed it is worth slicing. While here it is sliced.                        | Optional (upstream)            | To do                |
+| `sliced`     | Its slices are named and in order. None is promised.                                                   | Optional (upstream)            | To do                |
+| `committed`  | Sliced, sized as a range, funded, with a needed-by point.                                              | Optional (upstream)            | To do                |
+| `specifying` | A team has claimed it and is writing what it must do: examples, out of scope, open questions.          | If your workflow has it        | In progress          |
+| `planning`   | Specified and challenged; the team is planning the tasks and can start. This is what Ready used to be. | If your workflow has it        | In progress          |
+| `in-build`   | Being built, reviewed and merged. Cycle time starts at planning, or here where there is no planning.   | Yes                            | In progress          |
+| `in-testing` | The tester is proving it against its examples, in a test environment.                                  | Yes                            | In progress          |
+| `proved`     | Proved. Done for the team. Cycle time and throughput stop here.                                        | Yes                            | **Done**             |
+| `deployed`   | Every part is in production, dark, behind a flag that is off. With the release owner.                  | If you deploy ahead of release | Done                 |
+| `released`   | Users can use it.                                                                                      | Yes                            | Done                 |
+| `closed`     | Reviewed against what was expected.                                                                    | Optional (upstream)            | Done                 |
+
+`backlog` is also a stage: not ready to start, and Jira says no more than that. It is needed, and it is a To do status.
+
+**Tasks and defects** are not slices, and their workflow has two more stages that a slice does not have: `in-review` (the change is waiting for, or in, review) and `handover` (deployed to the test environment; the engineer walks the tester through it). They also use `planning`, `in-build`, `in-testing`, `proved` and `deployed`, with the same meanings. A task or defect at `proved` is done for the team. A slice is never in review or handover: map those two for the sub-task and bug workflows, and a story that a workflow still puts there reads as In build (review) or In testing (handover).
+
+**Done from Proved on.** Proved, Deployed, Released and Closed are in Jira's **Done** category. Everything from Specifying to In testing is **In progress**. Proved is the team's done; the rest of the Done statuses are the release owner's.
+
+**The old ids still read, and are not a mode.** A config written for the earlier stages needs no change to keep working. They are aliases, read one way only:
+
+| Old id                         | Read as      | For                                                            |
+| :----------------------------- | :----------- | :------------------------------------------------------------- |
+| `ready`                        | `planning`   | a slice; a task or defect keeps `ready` as its Planning column |
+| `ready-for-release`            | `proved`     | everything                                                     |
+| `in-release-testing`           | `proved`     | everything: it is not `deployed`                               |
+| `in-review`                    | `in-build`   | a slice only                                                   |
+| `handover`                     | `in-testing` | a slice only                                                   |
+| `being-shaped`, `being-sliced` | `selected`   | everything                                                     |
+
+`in-release-testing` is read as `proved`, not `deployed`, because it did not mean that every part is in production. Where your workflow had a status for that, map it to `deployed` yourself. Two things follow from it:
+
+- **Two statuses of one stage may ask which transition.** If "Ready for Release" and "Release Testing" are both mapped to `proved` (the old ids, left as they were), a move into Proved offers both and the person is asked to choose between them by name, as with any two statuses of one stage. Map the second to `deployed`, or merge them in Jira, to stop being asked.
+- **A defect in the old Release Testing status now shows on the Team board, at Proved**, where before it was only on the Release board. It is counted in the Proved column, and on the Release board it sits in the Proved column too, not in Deployed. Map the status to `deployed` to have it where it was.
+
+### The default `tracker.statusMap`
+
+Rangefinder has no built-in map: a status that is not listed is reported, never guessed. The starting point in [config/example.jira.yaml](../config/example.jira.yaml) is:
+
+```yaml
+tracker:
+  statusMap:
+    Backlog: backlog
+    # Proposed: proposed        # the upstream stages, optional
+    # Selected: selected
+    # Sliced: sliced
+    # Committed: committed
+    # Specifying: specifying    # optional
+    To Do: planning
+    Ready for Dev: planning
+    In Dev: in-build
+    Code Review: in-review # tasks and defects; a slice reads as in build
+    Handover: handover # tasks and defects; a slice reads as in testing
+    In QA: in-testing
+    Ready for Release: proved
+    Release Testing: deployed
+    Released: released
+    Done: released
+    # Closed: closed
+```
 
 Three points that matter more than the names:
 
-- **Ready for release is done.** Put that status in Jira's "Done" category. If it sits under "In progress", Jira treats finished work as unfinished: it rolls over at the end of each sprint and distorts Jira's own charts. Rangefinder does not read the category, so this is for Jira's sake, but it is the commonest fault in a board.
-- **A stage with no status is an empty column.** If no Jira status means "handover", nothing can ever show under Handover. That is fine if your workflow has no such step: `rangefinder check` lists the stages nothing is mapped to, so that it is a choice and not a surprise. It lists the four optional stages on a line of their own.
+- **Proved is done.** Put that status in Jira's "Done" category. If it sits under "In progress", Jira treats finished work as unfinished: it rolls over at the end of each sprint and distorts Jira's own charts. Rangefinder does not read the category, only the status you map, so this is for Jira's sake, not the boards'.
+- **A stage with no status is an empty column.** If no Jira status means "planning", nothing can ever show under Planning. That is fine if your workflow has no such step: `rangefinder check` lists the stages nothing is mapped to, so that it is a choice and not an accident.
 - **Keep statuses few.** Each should mean something a person would act on differently. Two statuses that lead to the same behaviour can share a stage, or be merged in Jira.
+
+**A Jira that cannot say Planning, Specifying or Proved.** Not every workflow has a status for each, and that is not wrong. `rangefinder check` says what reads in their place and what it costs, as it does for Sliced:
+
+- With no Specifying status, "a slice that is being specified reads as the stage before it that has a status or a label, and the Specifying column of the Team board stays empty".
+- With no Planning status (nor Ready), the slice reads as the stage before it, the Planning column and its limit stay empty, and the cycle time starts when work in build starts instead. The report says how many slices were measured that way.
+- With no Proved status (nor Ready for Release), "a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted".
+
+Specifying has no work-in-progress limit and no column of the morning summary yet: it is a column on the Team board and counts for nothing else.
 
 ### Statuses that are not stages
 
@@ -51,15 +105,15 @@ Three points that matter more than the names:
 
 The book's upstream board has seven columns in two sections, and Rangefinder's Upstream board (`/upstream`) is exactly those:
 
-| Column    | In the book's words                                       | Rangefinder's stages                                                                         |
-| :-------- | :-------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
-| Proposed  | Asked for. Nothing has been agreed.                       | `proposed`, and `backlog`                                                                    |
-| Selected  | Agreed worth slicing. While here it is sliced.            | `selected` (older files say `being-shaped` or `being-sliced`: still read)                    |
-| Sliced    | Its slices are named and in order. None is promised.      | `sliced`                                                                                     |
-| Committed | A slice sized as a range, funded, with a needed-by point. | `committed`, and `ready`                                                                     |
-| Claimed   | A team has taken the slice and is building it.            | `in-build`, `in-review`, `handover`, `in-testing`, `ready-for-release`, `in-release-testing` |
-| Released  | Users can use it.                                         | `released`                                                                                   |
-| Closed    | Reviewed against what was expected, and a decision made.  | `closed`                                                                                     |
+| Column    | In the book's words                                       | Rangefinder's stages                                                                                                   |
+| :-------- | :-------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| Proposed  | Asked for. Nothing has been agreed.                       | `proposed`, and `backlog`                                                                                              |
+| Selected  | Agreed worth slicing. While here it is sliced.            | `selected` (older files say `being-shaped` or `being-sliced`: still read)                                              |
+| Sliced    | Its slices are named and in order. None is promised.      | `sliced`                                                                                                               |
+| Committed | A slice sized as a range, funded, with a needed-by point. | `committed`                                                                                                            |
+| Claimed   | A team has taken the slice and is building it.            | `specifying`, `planning`, `in-build`, `in-testing`, `proved` (and `deployed`, drawn there until it has its own column) |
+| Released  | Users can use it.                                         | `released`                                                                                                             |
+| Closed    | Reviewed against what was expected, and a decision made.  | `closed`                                                                                                               |
 
 Proposed, Selected, Sliced and Committed are the board's Discovery section; Claimed, Released and Closed its Delivery section, with a row for each team. A feature (an epic, in Jira) is a card in Proposed, Selected and Sliced, and its stage is read from the epic's status through the same `tracker.statusMap`.
 
@@ -145,7 +199,7 @@ Only if `tracker.moves` is switched on ([moves.md](moves.md)). People then move 
 | :------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
 | any two columns of the Team board                              | between the statuses mapped to those two stages, in the direction of the move          |
 | Proposed, Selected, Sliced and Committed on the Upstream board | between the statuses mapped to them; or none at all where labels say the stage (below) |
-| Ready for release, In release testing and Released             | between the statuses mapped to them                                                    |
+| Proved, Deployed and Released                                  | between the statuses mapped to them                                                    |
 | Released and Closed                                            | between the two statuses; or none where a label says closed                            |
 
 - The simplest workflow for this is one where every status can be reached from every other ("All" transitions). A stricter workflow works too: people are then offered only the moves it allows.
@@ -185,7 +239,7 @@ These are Jira's to do, not Rangefinder's. They keep the board honest with no on
 
 Run `rangefinder check` after any change. Under the tracker it says:
 
-- which stages no Jira status is mapped to, and, on a line of their own, which of the optional upstream stages neither a status nor a label says ("Optional stages with no status or label: ...");
+- which stages no Jira status is mapped to (with, for Specifying, Planning and Proved, a line each saying what reads in their place and what it costs, as above), and, on a line of their own, which of the optional upstream stages neither a status nor a label says ("Optional stages with no status or label: ...");
 - every Jira status that is not mapped, with how many tickets it hides and the lines to paste into `statusMap`;
 - whether Rank was found, and from which field;
 - which sprints are in scope, when the scope is by sprints;
@@ -193,7 +247,7 @@ Run `rangefinder check` after any change. Under the tracker it says:
 - how many defects were read and how many are urgent, or that defects are not read because `tracker.defects` is not set.
 - for each of the book's three automations (close tickets on release; flag a defect with no team; record when resolved) whether the tracker appears to have it. Rangefinder performs none of them. For Jira this always reads "could not be read", with why and what to look for by hand: Jira's automation rules are not readable at the site's own address with an API token, and Rangefinder never says "there" or "missing" on a guess.
 
-With `modules.release` on, under "Proof and release" it says the flag level and where a slice is proved, the dark label, who may record a decision, whether anything can be kept, and how many releases it could read.
+With `modules.release` on, under "Proof and release" it says the flag level and where a slice's evidence must be complete, the dark label, who may record a decision, whether anything can be kept, and how many releases it could read.
 
 Under "Settings and store" it says whether moving work is on, how people connect and how many have. It does not check the workflow's transitions: those are not known until a person tries a move.
 

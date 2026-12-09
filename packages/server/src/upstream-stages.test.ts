@@ -51,8 +51,8 @@ const seed = (): TrackerSeed => ({
     slice('S-5', 'ready', { updatedAt: OLD }),
     slice('S-6', 'in-build'),
     slice('S-7', 'in-testing'),
-    slice('S-8', 'ready-for-release'),
-    slice('S-9', 'in-release-testing'),
+    slice('S-8', 'proved'),
+    slice('S-9', 'deployed'),
     slice('S-10', 'released'),
     slice('S-11', 'closed'),
     // Closed long ago: outside the window, like any released slice.
@@ -98,13 +98,14 @@ test('the column board has a column for every stage but released and closed, the
     'being-sliced',
     'sliced',
     'committed',
+    'specifying',
     'ready',
     'in-build',
     'in-review',
     'handover',
     'in-testing',
-    'ready-for-release',
-    'in-release-testing',
+    'proved',
+    'deployed',
   ]);
   expect(body.cards.some((card) => card.stage === 'released' || card.stage === 'closed')).toBe(false);
 });
@@ -139,8 +140,8 @@ test('the upstream board lists closed slices within the window beside the releas
     ['S-6', 'in-build'],
     ['S-13', 'in-review'],
     ['S-7', 'in-testing'],
-    ['S-8', 'ready-for-release'],
-    ['S-9', 'in-release-testing'],
+    ['S-8', 'proved'],
+    ['S-9', 'deployed'],
     ['S-10', 'released'],
     ['S-11', 'closed'],
   ]);
@@ -174,8 +175,8 @@ test('where only board.upstreamLimit is set, the count against it is of the whol
 test('the release board shows a closed slice with the released, at its own stage, and reads no plan for it', async () => {
   const body = await setup().release();
   expect(body.slices.map((s) => [s.key, s.stage])).toEqual([
-    ['S-9', 'in-release-testing'],
-    ['S-8', 'ready-for-release'],
+    ['S-9', 'deployed'],
+    ['S-8', 'proved'],
     ['S-10', 'released'],
     ['S-11', 'closed'],
   ]);

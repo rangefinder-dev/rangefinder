@@ -18,7 +18,7 @@ const renderPage = () =>
 async function renderRelease(body = release()) {
   const fetchMock = mockFetch(jsonResponse(200, body));
   const view = renderPage();
-  await screen.findByRole('heading', { level: 2, name: /Ready for release/ });
+  await screen.findByRole('heading', { level: 2, name: /Proved/ });
   return { ...view, fetchMock };
 }
 const column = (name: string | RegExp) => screen.getByRole('region', { name });
@@ -57,56 +57,56 @@ describe('the release board', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/release');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Ready for release',
-      'In release testing',
+      'Proved',
+      'Deployed',
       'Released, last 14 days',
     ]);
-    expect(within(column('Ready for release')).getByText('3 slices')).toBeVisible();
-    expect(within(column('In release testing')).getByText('2 slices')).toBeVisible();
+    expect(within(column('Proved')).getByText('3 slices')).toBeVisible();
+    expect(within(column('Deployed')).getByText('2 slices')).toBeVisible();
     expect(within(column('Released, last 14 days')).getByText('1 slice')).toBeVisible();
-    expect(keysIn(column('Ready for release'))).toEqual(['CLAIM-4', 'CLAIM-6', 'CLAIM-8']);
-    expect(keysIn(column('In release testing'))).toEqual(['CLAIM-3', 'QUOTE-5']);
+    expect(keysIn(column('Proved'))).toEqual(['CLAIM-4', 'CLAIM-6', 'CLAIM-8']);
+    expect(keysIn(column('Deployed'))).toEqual(['CLAIM-3', 'QUOTE-5']);
     expect(keysIn(column(/^Released/))).toEqual(['CLAIM-2']);
     await waitFor(() => expect(document.title).toBe('Release - Rangefinder'));
   });
 
-  it('opens with a line in words: ready for release, then in release testing, then released', async () => {
+  it('opens with a line in words: proved, then deployed, then released', async () => {
     await renderRelease();
     expect(
       screen.getByText(
-        '3 slices ready for release across 2 repos; 1 is blocked. 2 slices in release testing. 1 slice released in the last 14 days.',
+        '3 slices proved across 2 repos; 1 is blocked. 2 slices deployed. 1 slice released in the last 14 days.',
       ),
     ).toBeVisible();
   });
 
   it.each([
-    [[releaseSlice('A-1', 'ready-for-release')], 14, '1 slice ready for release; none is blocked.'],
+    [[releaseSlice('A-1', 'proved')], 14, '1 slice proved; none is blocked.'],
     [
       [releaseSlice('A-1', 'released'), releaseSlice('A-2', 'released')],
       1,
-      'No slice is ready for release. 2 slices released in the last day.',
+      'No slice is at proved. 2 slices released in the last day.',
     ],
     [
-      [releaseSlice('A-1', 'in-release-testing'), releaseSlice('A-2', 'ready-for-release')],
+      [releaseSlice('A-1', 'deployed'), releaseSlice('A-2', 'proved')],
       14,
-      '1 slice ready for release; none is blocked. 1 slice in release testing.',
+      '1 slice proved; none is blocked. 1 slice deployed.',
     ],
     [
-      [releaseSlice('A-1', 'in-release-testing'), releaseSlice('A-2', 'in-release-testing')],
+      [releaseSlice('A-1', 'deployed'), releaseSlice('A-2', 'deployed')],
       14,
-      'No slice is ready for release. 2 slices in release testing.',
+      'No slice is at proved. 2 slices deployed.',
     ],
     [
       [
-        releaseSlice('A-1', 'ready-for-release', {
+        releaseSlice('A-1', 'proved', {
           repos: [{ repo: 'insurer/a', tasks: [] }],
           blockerCount: 1,
           blockers: [{ on: 'A-1', key: null, title: 'Flagged' }],
         }),
-        releaseSlice('A-2', 'ready-for-release', { repos: [{ repo: null, tasks: [] }], blockerCount: 1 }),
+        releaseSlice('A-2', 'proved', { repos: [{ repo: null, tasks: [] }], blockerCount: 1 }),
       ],
       14,
-      '2 slices ready for release across 1 repo; 2 are blocked.',
+      '2 slices proved across 1 repo; 2 are blocked.',
     ],
   ])('words that line for what there is', async (slices, withinDays, line) => {
     await renderRelease({ ...release(), slices, released: { withinDays, notListed: 0 } });
@@ -140,13 +140,13 @@ describe('the release board', () => {
     await renderRelease();
     const first = item('CLAIM-4');
     const api = within(first).getByRole('list', { name: 'Tasks in insurer/claims-service' });
-    expect(within(api).getByRole('listitem')).toHaveTextContent('CLAIM-41Task CLAIM-41Ready for release');
+    expect(within(api).getByRole('listitem')).toHaveTextContent('CLAIM-41Task CLAIM-41Proved');
     const ios = within(first).getByRole('list', { name: 'Tasks in insurer/ios-app' });
     expect(
       within(ios).getByRole('link', { name: 'CLAIM-42 in the tracker (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-42');
     expect(within(item('CLAIM-3')).getByRole('list', { name: 'Tasks with no repo' })).toHaveTextContent(
-      'In release testing',
+      'Deployed',
     );
     // No tasks: it says so once, and lists nothing.
     expect(within(item('CLAIM-8')).getByText('No tasks yet')).toBeVisible();
@@ -216,7 +216,7 @@ describe('the release board', () => {
   it('says "No tasks recorded" of a released slice with none, and "No tasks yet" of one still to go', async () => {
     await renderRelease({
       ...release(),
-      slices: [releaseSlice('A-1', 'released'), releaseSlice('A-2', 'ready-for-release')],
+      slices: [releaseSlice('A-1', 'released'), releaseSlice('A-2', 'proved')],
     });
     expect(within(item('A-1')).getByText('No tasks recorded')).toBeVisible();
     expect(within(item('A-1')).getByRole('img', { name: 'No tasks recorded' })).toBeVisible();
@@ -242,7 +242,7 @@ describe('the release board', () => {
     expect(screen.getByText(/4 slices released in the last 14 days\.$/)).toBeVisible();
     // The heading counts what was released, and says how many of them are listed.
     expect(within(column(/^Released/)).getByText('1 of 4 slices')).toBeVisible();
-    expect(within(column('Ready for release')).getByText('3 slices')).toBeVisible();
+    expect(within(column('Proved')).getByText('3 slices')).toBeVisible();
   });
 
   it('says nothing of released slices left off the list while the Released column is hidden', async () => {
@@ -254,15 +254,15 @@ describe('the release board', () => {
   });
 
   it('says a column is empty instead of leaving it out', async () => {
-    await renderRelease({ ...release(), slices: [releaseSlice('A-1', 'ready-for-release')] });
-    expect(within(column('In release testing')).getByText('Nothing here')).toBeVisible();
+    await renderRelease({ ...release(), slices: [releaseSlice('A-1', 'proved')] });
+    expect(within(column('Deployed')).getByText('Nothing here')).toBeVisible();
     expect(within(column(/^Released/)).getByText('Nothing here')).toBeVisible();
   });
 
   it('renders ticket text as text', async () => {
     await renderRelease({
       ...release(),
-      slices: [releaseSlice('A-1', 'ready-for-release', { title: '<img src=x onerror=alert(1)>' })],
+      slices: [releaseSlice('A-1', 'proved', { title: '<img src=x onerror=alert(1)>' })],
     });
     expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
     expect(document.querySelector('img[src="x"]')).toBeNull();
@@ -296,7 +296,7 @@ describe('the release board', () => {
     renderPage();
     expect(await screen.findByText('The tracker could not be reached')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { level: 2, name: /Ready for release/ })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 2, name: /Proved/ })).toBeVisible();
   });
 
   it('says the module is switched off, with no retry', async () => {
@@ -320,7 +320,7 @@ describe('the release board', () => {
     );
     expect(screen.queryByText(/not switched on/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { level: 2, name: /Ready for release/ })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 2, name: /Proved/ })).toBeVisible();
   });
 
   it('refuses an answer that is not the shape it expects, says why, and offers Retry', async () => {
@@ -333,7 +333,7 @@ describe('the release board', () => {
       await screen.findByText('The page and the server are different versions: rebuild, restart and reload'),
     ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('heading', { level: 2, name: /Ready for release/ })).toBeVisible();
+    expect(await screen.findByRole('heading', { level: 2, name: /Proved/ })).toBeVisible();
   });
 });
 
@@ -380,13 +380,13 @@ describe('the release board, filtered', () => {
     await userEvent.type(filter, 'make a claim');
     expect(screen.getByRole('status')).toHaveTextContent('Showing 5 of 6 slices');
     // The headings still count what is there, not what the filter lets through.
-    expect(within(column('Ready for release')).getByText('3 slices')).toBeVisible();
+    expect(within(column('Proved')).getByText('3 slices')).toBeVisible();
   });
 
   it('says nothing matches the filter, not that nothing is there', async () => {
     await renderRelease();
     await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'receipt');
-    expect(within(column('In release testing')).getByText('Nothing matches the filter')).toBeVisible();
+    expect(within(column('Deployed')).getByText('Nothing matches the filter')).toBeVisible();
     expect(within(column(/^Released/)).getByText('Nothing matches the filter')).toBeVisible();
     expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
   });
@@ -432,8 +432,8 @@ describe('the release board grouped by repo', () => {
     await userEvent.click(tick('Group by repo'));
     expect(laneNames()).toEqual(['insurer/claims-service', 'insurer/ios-app', 'No repo']);
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Ready for release',
-      'In release testing',
+      'Proved',
+      'Deployed',
       'Released, last 14 days',
     ]);
     expect(keysIn(lane('insurer/claims-service'))).toEqual(['CLAIM-4', 'CLAIM-6', 'CLAIM-2']);
@@ -441,9 +441,7 @@ describe('the release board grouped by repo', () => {
     // A slice with no tasks at all has no repo either.
     expect(keysIn(lane('No repo'))).toEqual(['CLAIM-8', 'CLAIM-3', 'QUOTE-5']);
     expect(
-      within(lane('insurer/claims-service')).getByText(
-        '3 slices: 2 ready for release, 1 released, 1 blocked',
-      ),
+      within(lane('insurer/claims-service')).getByText('3 slices: 2 proved, 1 released, 1 blocked'),
     ).toBeVisible();
   });
 
@@ -472,7 +470,7 @@ describe('the release board grouped by repo', () => {
     expect(fold).toHaveAttribute('aria-expanded', 'false');
     expect(keysIn(lane('insurer/ios-app'))).toEqual([]);
     // Folded, the lane still says what it holds.
-    expect(within(lane('insurer/ios-app')).getByText('1 slice: 1 ready for release')).toBeVisible();
+    expect(within(lane('insurer/ios-app')).getByText('1 slice: 1 proved')).toBeVisible();
     expect(stored().collapsedLanes).toEqual({ all: false, except: ['insurer/ios-app'] });
 
     await userEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
@@ -509,7 +507,7 @@ describe('the release board grouped by repo', () => {
     localStorage.setItem(VIEW_KEY, JSON.stringify({ groupByRepo: true, filter: 'receipt' }));
     await renderRelease();
     const service = lane('insurer/claims-service');
-    expect(within(service).getByText(/^3 slices: 2 ready for release, 1 released, 1 blocked/)).toBeVisible();
+    expect(within(service).getByText(/^3 slices: 2 proved, 1 released, 1 blocked/)).toBeVisible();
     expect(within(service).getByText('1 of 3 slices matches the filter')).toBeVisible();
     expect(keysIn(service)).toEqual(['CLAIM-4']);
     // A lane with nothing matching is left out.
@@ -585,7 +583,7 @@ describe('what the release board remembers', () => {
   it('survives rubbish, and a list far too long', async () => {
     localStorage.setItem(VIEW_KEY, '{not json');
     const { unmount } = await renderRelease();
-    expect(column('Ready for release')).toBeVisible();
+    expect(column('Proved')).toBeVisible();
     unmount();
     localStorage.setItem(
       VIEW_KEY,
@@ -600,20 +598,17 @@ describe('the release board on a phone', () => {
   it('stacks the columns as sections that fold, and remembers which are folded', async () => {
     narrow(true);
     const { unmount } = await renderRelease();
-    const fold = screen.getByRole('button', { name: 'Ready for release' });
+    const fold = screen.getByRole('button', { name: 'Proved' });
     expect(fold).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(fold);
     expect(fold).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByRole('link', { name: 'CLAIM-4' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'CLAIM-3' })).toBeVisible();
-    expect(within(column('Ready for release')).getByText('3 slices')).toBeVisible();
-    expect(stored().collapsed).toEqual(['ready-for-release']);
+    expect(within(column('Proved')).getByText('3 slices')).toBeVisible();
+    expect(stored().collapsed).toEqual(['proved']);
     unmount();
     await renderRelease();
-    expect(screen.getByRole('button', { name: 'Ready for release' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
+    expect(screen.getByRole('button', { name: 'Proved' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('puts the repos inside each column as sub-headings when grouped, with nothing to collapse all at once', async () => {
@@ -621,15 +616,16 @@ describe('the release board on a phone', () => {
     localStorage.setItem(VIEW_KEY, JSON.stringify({ groupByRepo: true }));
     await renderRelease();
     expect(screen.queryByRole('button', { name: 'Collapse all' })).not.toBeInTheDocument();
-    const ready = column('Ready for release');
+    const ready = column('Proved');
     expect(
       within(ready)
         .getAllByRole('heading', { level: 3 })
         .map((h) => h.textContent),
     ).toEqual(['insurer/claims-service', 'insurer/ios-app', 'No repo']);
-    expect(
-      keysIn(within(ready).getByRole('list', { name: 'Ready for release: insurer/claims-service' })),
-    ).toEqual(['CLAIM-4', 'CLAIM-6']);
+    expect(keysIn(within(ready).getByRole('list', { name: 'Proved: insurer/claims-service' }))).toEqual([
+      'CLAIM-4',
+      'CLAIM-6',
+    ]);
   });
 
   it('caps a very long list under a repo sub-heading too', async () => {
@@ -647,10 +643,10 @@ describe('the release board on a phone', () => {
   });
 
   it('on a wide screen there is nothing to fold, whatever was folded on a phone', async () => {
-    localStorage.setItem(VIEW_KEY, JSON.stringify({ collapsed: ['ready-for-release'] }));
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ collapsed: ['proved'] }));
     narrow(false);
     await renderRelease();
-    expect(screen.queryByRole('button', { name: 'Ready for release' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Proved' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'CLAIM-4' })).toBeVisible();
   });
 });

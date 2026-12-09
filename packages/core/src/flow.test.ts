@@ -52,11 +52,10 @@ const measure = (history: StageHistory[], now = MONDAY, weeks = 12, defectsRead 
 const releasedAt = (key: string, released: number): StageHistory =>
   item(key, [
     ['committed', released - 6 * DAY],
-    ['ready', released - 5 * DAY],
+    ['planning', released - 5 * DAY],
     ['in-build', released - 4 * DAY],
-    ['in-review', released - 3 * DAY],
     ['in-testing', released - 2 * DAY],
-    ['ready-for-release', released - DAY],
+    ['proved', released - DAY],
     ['released', released],
   ]);
 
@@ -225,13 +224,13 @@ describe('the measures', () => {
     expect(flow.historyWeeks).toBe(4);
   });
 
-  it("counts the team's throughput as what reached ready for release: slices, and tasks apart where the history has them", () => {
+  it("counts the team's throughput as what reached proved: slices, and tasks apart where the history has them", () => {
     const task = (key: string, at: number): StageHistory =>
       item(
         key,
         [
           ['in-build', at - 2 * DAY],
-          ['ready-for-release', at],
+          ['proved', at],
         ],
         { kind: 'task' },
       );
@@ -240,7 +239,7 @@ describe('the measures', () => {
     expect(without.throughput.teamDone.weeks.at(-1)).toBe(1);
     expect(without.throughput.tasksTeamDone.total).toBeNull();
     expect(without.throughput.tasksTeamDone.why).toBe(
-      'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+      'n/a: the history read holds no tasks, so tasks reaching proved cannot be counted.',
     );
     const withTasks = measure([
       ...slices,
@@ -268,20 +267,60 @@ describe('the measures', () => {
     expect(flow.throughput.released.total).toBe(1);
   });
 
-  it("measures cycle time from committed to released, and the team's own from ready to ready for release", () => {
+  it("measures cycle time from committed to released, and the team's own from planning to proved", () => {
     const history = [1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, MONDAY - n * WEEK + DAY));
     const flow = measure(history);
     expect(flow.cycleTime.committedToReleased).toEqual({ n: 5, median: 6, p85: 6, why: null, leftOut: null });
-    // The clock starts when it enters in build and stops when it enters ready for release: not at ready.
-    expect(flow.cycleTime.buildToTeamDone).toEqual({ n: 5, median: 3, p85: 3, why: null, leftOut: null });
+    // The clock starts when it enters planning and stops when it enters proved: not at in build.
+    expect(flow.cycleTime.planningToTeamDone).toEqual({ n: 5, median: 4, p85: 4, why: null, leftOut: null });
+  });
+
+  it('starts the clock of an older history, which has no entry into planning, when the slice entered in build, and says how many', () => {
+    const released = MONDAY - WEEK;
+    // The tracker had no Planning: the slice went from committed straight into build, three days before proved.
+    const older = item('A-9', [
+      ['committed', released - 6 * DAY],
+      ['in-build', released - 4 * DAY],
+      ['proved', released - DAY],
+      ['released', released],
+    ]);
+    const flow = measure([older, ...[1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
+    // Five clocks of four days, from planning, and one of three, from in build.
+    expect(flow.cycleTime.planningToTeamDone).toEqual({
+      n: 6,
+      median: 4,
+      p85: 4,
+      why: null,
+      leftOut:
+        '1 slice has no entry into planning: its clock starts when it entered in build, so it is not counted from planning.',
+    });
+    // Nothing is said when every clock starts at planning.
+    expect(
+      measure([1, 2, 3, 4, 5].map((n) => releasedAt(`B-${n}`, released - n * DAY))).cycleTime
+        .planningToTeamDone.leftOut,
+    ).toBeNull();
+  });
+
+  it('takes an entry into ready, the name planning had, as an entry into planning', () => {
+    const released = MONDAY - WEEK;
+    const stored = (key: string, offset: number) =>
+      item(key, [
+        ['committed', released - offset - 6 * DAY],
+        ['ready', released - offset - 5 * DAY],
+        ['in-build', released - offset - 4 * DAY],
+        ['proved', released - offset - DAY],
+        ['released', released - offset],
+      ]);
+    const flow = measure([1, 2, 3, 4, 5].map((n) => stored(`A-${n}`, n * DAY)));
+    expect(flow.cycleTime.planningToTeamDone).toEqual({ n: 5, median: 4, p85: 4, why: null, leftOut: null });
   });
 
   it('leaves out of cycle time a slice that never entered the stage the clock starts at, and says how many', () => {
     const released = MONDAY - WEEK;
-    // Never in committed or in build: from being shaped straight to review, and out.
+    // Never in committed, in planning or in build: from being shaped straight to testing, and out.
     const skipper = item('A-9', [
       ['being-sliced', released - 10 * DAY],
-      ['in-review', released - 3 * DAY],
+      ['in-testing', released - 3 * DAY],
       ['released', released],
     ]);
     const flow = measure([skipper, ...[1, 2, 3, 4, 5].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
@@ -289,9 +328,9 @@ describe('the measures', () => {
     expect(flow.cycleTime.committedToReleased.leftOut).toBe(
       '1 slice left out: its history shows no entry into committed, so there is nowhere to start its clock.',
     );
-    expect(flow.cycleTime.buildToTeamDone.n).toBe(5);
-    expect(flow.cycleTime.buildToTeamDone.leftOut).toBe(
-      '1 slice left out: its history shows no entry into in build, so there is nowhere to start its clock.',
+    expect(flow.cycleTime.planningToTeamDone.n).toBe(5);
+    expect(flow.cycleTime.planningToTeamDone.leftOut).toBe(
+      '1 slice left out: its history shows no entry into planning or in build, so there is nowhere to start its clock.',
     );
     // It was still released, and its history shows the entry: it is in the throughput.
     expect(flow.throughput.released.total).toBe(6);
@@ -300,7 +339,7 @@ describe('the measures', () => {
   it('does not count as released, or as done, a ticket created already there: its history shows no entry', () => {
     const flow = measure([
       item('A-1', [['released', MONDAY - WEEK + DAY]]),
-      item('A-2', [['ready-for-release', MONDAY - WEEK + DAY]]),
+      item('A-2', [['proved', MONDAY - WEEK + DAY]]),
       releasedAt('A-3', MONDAY - WEEK + 2 * DAY),
     ]);
     expect(flow.throughput.released.total).toBe(1);
@@ -445,10 +484,10 @@ describe('the measures', () => {
     const flow = measure([
       ...done,
       item('B-1', [
-        ['ready', MONDAY - 30 * DAY],
+        ['planning', MONDAY - 30 * DAY],
         ['in-build', MONDAY - 9 * DAY],
       ]),
-      item('B-2', [['in-review', MONDAY - DAY / 2]]),
+      item('B-2', [['in-testing', MONDAY - DAY / 2]]),
       item('B-3', [['committed', MONDAY - 40 * DAY]]),
     ]);
     // Not started is not in flight, so it has no age here.
@@ -456,12 +495,38 @@ describe('the measures', () => {
     expect(flow.ageing.items[0]).toMatchObject({
       stage: 'in-build',
       days: 9,
-      p85: 1,
+      p85: 2,
       over: true,
       blockedDays: null,
     });
-    expect(flow.ageing.items[1]).toMatchObject({ stage: 'in-review', days: 0.5, p85: 1, over: false });
+    expect(flow.ageing.items[1]).toMatchObject({ stage: 'in-testing', days: 0.5, p85: 1, over: false });
     expect(flow.ageing.over).toBe(1);
+  });
+
+  it('counts, times and ages what is in Specifying, which has no limit', () => {
+    // Five slices that were specified for two days each, a week apart, then built and proved.
+    const done = [1, 2, 3, 4, 5].map((n) =>
+      item(`A-${n}`, [
+        ['specifying', MONDAY - n * WEEK - 4 * DAY],
+        ['planning', MONDAY - n * WEEK - 2 * DAY],
+        ['in-build', MONDAY - n * WEEK - DAY],
+        ['proved', MONDAY - n * WEEK],
+      ]),
+    );
+    const flow = measure([...done, item('B-1', [['specifying', MONDAY - 6 * DAY]])]);
+    const column = flow.wip.columns.find((one) => one.stage === 'specifying');
+    expect(column).toMatchObject({ limit: null, comparable: false, why: 'This column has no limit.' });
+    // At the end of the last week B-1 was in it; the finished ones had left it.
+    expect(column?.weeks.at(-1)).toBe(1);
+    // Finished stays there are counted, so the one in flight is aged against them.
+    expect(flow.ageing.stages.find((one) => one.stage === 'specifying')?.stay.median).toBe(2);
+    expect(flow.ageing.items[0]).toMatchObject({
+      key: 'B-1',
+      stage: 'specifying',
+      days: 6,
+      p85: 2,
+      over: true,
+    });
   });
 
   it('says n/a for the comparison when too few have passed through the stage', () => {
@@ -479,12 +544,18 @@ describe('the measures', () => {
         ['in-build', released - 10 * DAY],
         ['released', released],
       ],
-      { firstEntered: { committed: iso(released - 30 * DAY), 'in-build': iso(released - 25 * DAY) } },
+      {
+        firstEntered: {
+          committed: iso(released - 30 * DAY),
+          planning: iso(released - 28 * DAY),
+          'in-build': iso(released - 25 * DAY),
+        },
+      },
     );
     const flow = measure([grouped, ...[1, 2, 3, 4].map((n) => releasedAt(`A-${n}`, released - n * DAY))]);
     expect(flow.cycleTime.committedToReleased.p85).toBe(30);
-    // From the first story entering build (25 days before), to the slice as shown being released.
-    expect(flow.cycleTime.buildToTeamDone.p85).toBe(25);
+    // From the first story entering planning (28 days before), to the slice as shown being released.
+    expect(flow.cycleTime.planningToTeamDone.p85).toBe(28);
   });
 
   it('leaves out of cycle time a slice whose beginning the tracker no longer has, and says how many', () => {
@@ -717,7 +788,7 @@ describe('spikes and enabling work in the measures', () => {
       key,
       [
         ['in-build', at - 2 * DAY],
-        ['ready-for-release', at],
+        ['proved', at],
         ['released', at + DAY / 2],
       ],
       { kind },
@@ -737,7 +808,7 @@ describe('spikes and enabling work in the measures', () => {
     expect(flow.throughput.otherWorkTeamDone?.weeks.slice(-2)).toEqual([1, 2]);
     expect(flow.throughput.otherWorkTeamDone?.total).toBe(3);
     // And they are in no cycle time of slices: one slice finished, and that is what the reason counts.
-    expect(flow.cycleTime.buildToTeamDone.n).toBe(1);
+    expect(flow.cycleTime.planningToTeamDone.n).toBe(1);
     expect(FlowMeasuresSchema.parse(flow)).toEqual(flow);
   });
 

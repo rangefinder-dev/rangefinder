@@ -14,15 +14,15 @@ const VIEW_KEY = 'rangefinder.release-view';
 
 /** Every defect at each stage and how many are urgent, as the server counts them: listed or not. */
 const counts = (ready: number, readyUrgent: number, testing: number, testingUrgent: number) => ({
-  readyForRelease: { count: ready, urgent: readyUrgent },
-  inReleaseTesting: { count: testing, urgent: testingUrgent },
+  proved: { count: ready, urgent: readyUrgent },
+  deployed: { count: testing, urgent: testingUrgent },
 });
 
 /** The release board of the fixtures with defects in both of the columns that hold them. */
 const withDefects = (over: Partial<ReleaseResponse> = {}): ReleaseResponse => ({
   ...release(),
   defects: [
-    releaseDefect('CLAIM-72', 'in-release-testing', {
+    releaseDefect('CLAIM-72', 'deployed', {
       title: 'Payout is sent twice',
       url: 'https://tracker.example/browse/CLAIM-72',
       priority: 'Highest',
@@ -31,8 +31,8 @@ const withDefects = (over: Partial<ReleaseResponse> = {}): ReleaseResponse => ({
       blockers: [{ on: 'CLAIM-72', key: 'OPS-9', title: 'Test data' }],
       blockerCount: 2,
     }),
-    releaseDefect('CLAIM-73', 'in-release-testing', { title: 'Typo on the receipt screen', priority: null }),
-    releaseDefect('QUOTE-71', 'ready-for-release', { title: 'Quote total is rounded down', updatedAt: null }),
+    releaseDefect('CLAIM-73', 'deployed', { title: 'Typo on the receipt screen', priority: null }),
+    releaseDefect('QUOTE-71', 'proved', { title: 'Quote total is rounded down', updatedAt: null }),
   ],
   defectCounts: counts(1, 0, 2, 1),
   ...over,
@@ -45,7 +45,7 @@ async function renderRelease(body: ReleaseResponse = withDefects()) {
       <ReleasePage />
     </MemoryRouter>,
   );
-  await screen.findByRole('heading', { level: 2, name: /Ready for release/ });
+  await screen.findByRole('heading', { level: 2, name: /Proved/ });
   return view;
 }
 const column = (name: string | RegExp) => screen.getByRole('region', { name });
@@ -81,14 +81,12 @@ beforeEach(() => {
 describe('defects on the release board', () => {
   it('come first in their column, under a sub-heading for each kind that is there, then the slices', async () => {
     await renderRelease();
-    expect(headings(3, column('In release testing'))).toEqual([URGENT, OTHER]);
-    expect(keysIn(column('In release testing'))).toEqual(['CLAIM-72', 'CLAIM-73', 'CLAIM-3', 'QUOTE-5']);
+    expect(headings(3, column('Deployed'))).toEqual([URGENT, OTHER]);
+    expect(keysIn(column('Deployed'))).toEqual(['CLAIM-72', 'CLAIM-73', 'CLAIM-3', 'QUOTE-5']);
     // Only the kind that is there has a heading.
-    expect(headings(3, column('Ready for release'))).toEqual([OTHER]);
-    expect(keysIn(column('Ready for release'))).toEqual(['QUOTE-71', 'CLAIM-4', 'CLAIM-6', 'CLAIM-8']);
-    expect(
-      within(column('In release testing')).getByRole('list', { name: 'In release testing: Urgent defects' }),
-    ).toBeVisible();
+    expect(headings(3, column('Proved'))).toEqual([OTHER]);
+    expect(keysIn(column('Proved'))).toEqual(['QUOTE-71', 'CLAIM-4', 'CLAIM-6', 'CLAIM-8']);
+    expect(within(column('Deployed')).getByRole('list', { name: 'Deployed: Urgent defects' })).toBeVisible();
     // Released defects are not shown: that column holds slices only.
     expect(headings(3, column(/^Released/))).toEqual([]);
   });
@@ -128,31 +126,29 @@ describe('defects on the release board', () => {
 
   it('says slices and defects apart in the column headings, and how many defects are not listed', async () => {
     const view = await renderRelease();
-    expect(within(column('Ready for release')).getByText('1 defect, 3 slices')).toBeVisible();
-    expect(within(column('In release testing')).getByText('2 defects, 2 slices')).toBeVisible();
+    expect(within(column('Proved')).getByText('1 defect, 3 slices')).toBeVisible();
+    expect(within(column('Deployed')).getByText('2 defects, 2 slices')).toBeVisible();
     expect(within(column(/^Released/)).getByText('1 slice')).toBeVisible();
     view.unmount();
     forgetEverything();
     await renderRelease(withDefects({ defectCounts: counts(1, 0, 5, 1) }));
-    expect(
-      within(column('In release testing')).getByText('2 defects listed, 3 not listed, 2 slices'),
-    ).toBeVisible();
+    expect(within(column('Deployed')).getByText('2 defects listed, 3 not listed, 2 slices')).toBeVisible();
   });
 
   it('counts them in the opening line, by stage, with how many are urgent', () => {
     expect(releaseLine(withDefects())).toBe(
-      '3 slices ready for release across 2 repos; 1 is blocked. 1 defect ready for release, 0 urgent. 2 slices in release testing. 2 defects in release testing, 1 urgent. 1 slice released in the last 14 days.',
+      '3 slices proved across 2 repos; 1 is blocked. 1 defect proved, 0 urgent. 2 slices deployed. 2 defects deployed, 1 urgent. 1 slice released in the last 14 days.',
     );
     // Every defect at the stage is counted, listed or not, and never fewer than are listed.
     expect(releaseLine(withDefects({ slices: [], defectCounts: counts(0, 0, 5, 1) }))).toBe(
-      'No slice is ready for release. 1 defect ready for release, 0 urgent. 5 defects in release testing, 1 urgent.',
+      'No slice is at proved. 1 defect proved, 0 urgent. 5 defects deployed, 1 urgent.',
     );
     // How many are urgent is the server's count of every defect there, not a count of the cards listed.
     expect(releaseLine(withDefects({ slices: [], defectCounts: counts(4, 3, 9, 6) }))).toBe(
-      'No slice is ready for release. 4 defects ready for release, 3 urgent. 9 defects in release testing, 6 urgent.',
+      'No slice is at proved. 4 defects proved, 3 urgent. 9 defects deployed, 6 urgent.',
     );
     expect(releaseLine(withDefects({ slices: [], defects: [], defectCounts: counts(0, 0, 2, 2) }))).toBe(
-      'No slice is ready for release. 2 defects in release testing, 2 urgent.',
+      'No slice is at proved. 2 defects deployed, 2 urgent.',
     );
     expect(releaseLine(release())).not.toMatch(/defect/);
   });
@@ -164,29 +160,29 @@ describe('defects on the release board', () => {
     expect(keysIn(document.body)).toEqual(['CLAIM-72']);
     expect(headings(3)).toEqual([URGENT]);
     expect(screen.getByRole('status')).toHaveTextContent('Showing 0 of 6 slices · 1 of 3 defects');
-    expect(within(column('Ready for release')).getByText('Nothing matches the filter')).toBeVisible();
-    expect(within(column('In release testing')).queryByText(/Nothing/)).not.toBeInTheDocument();
+    expect(within(column('Proved')).getByText('Nothing matches the filter')).toBeVisible();
+    expect(within(column('Deployed')).queryByText(/Nothing/)).not.toBeInTheDocument();
     await userEvent.clear(filter);
     await userEvent.type(filter, 'quote-71');
     expect(keysIn(document.body)).toEqual(['QUOTE-71']);
     // The headings still count what is there, not what the filter lets through.
-    expect(within(column('In release testing')).getByText('2 defects, 2 slices')).toBeVisible();
+    expect(within(column('Deployed')).getByText('2 defects, 2 slices')).toBeVisible();
   });
 
   it('does not call a column empty that holds only defects', async () => {
     await renderRelease(withDefects({ slices: [] }));
-    expect(within(column('In release testing')).queryByText('Nothing here')).not.toBeInTheDocument();
+    expect(within(column('Deployed')).queryByText('Nothing here')).not.toBeInTheDocument();
     expect(within(column(/^Released/)).getByText('Nothing here')).toBeVisible();
   });
 
   it('never says "Nothing here" of a column whose defects are counted and not listed: it says how many are not listed', async () => {
     await renderRelease(withDefects({ slices: [], defects: [], defectCounts: counts(3, 1, 0, 0) }));
-    const ready = column('Ready for release');
+    const ready = column('Proved');
     expect(within(ready).queryByText('Nothing here')).not.toBeInTheDocument();
     expect(within(ready).getByText('0 defects listed, 3 not listed, 0 slices')).toBeVisible();
     expect(within(ready).getByText('3 defects are not listed')).toBeVisible();
     // A column with none at all is still empty, and says so.
-    expect(within(column('In release testing')).getByText('Nothing here')).toBeVisible();
+    expect(within(column('Deployed')).getByText('Nothing here')).toBeVisible();
     // Under a filter the cards that are not listed cannot be looked through, and the column still says they are there.
     await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'payout');
     expect(within(ready).getByText('Nothing matches the filter')).toBeVisible();
@@ -195,8 +191,8 @@ describe('defects on the release board', () => {
 
   it('says in a column how many defects are not listed, under those that are', async () => {
     await renderRelease(withDefects({ defectCounts: counts(1, 0, 3, 1) }));
-    expect(within(column('In release testing')).getByText('1 defect is not listed')).toBeVisible();
-    expect(within(column('Ready for release')).queryByText(/not listed/)).not.toBeInTheDocument();
+    expect(within(column('Deployed')).getByText('1 defect is not listed')).toBeVisible();
+    expect(within(column('Proved')).queryByText(/not listed/)).not.toBeInTheDocument();
   });
 
   it('says under the board that released defects are not shown', async () => {
@@ -214,7 +210,7 @@ describe('defects on the release board grouped by repo', () => {
     expect(headings(4, lane('Defects'))).toEqual([OTHER, URGENT, OTHER]);
     expect(
       within(lane('Defects')).getByText(
-        '3 defects: 1 ready for release, 2 in release testing, 1 urgent, 1 blocked, 1 with no team',
+        '3 defects: 1 proved, 2 deployed, 1 urgent, 1 blocked, 1 with no team',
       ),
     ).toBeVisible();
     // No repo lane holds a defect.
@@ -268,7 +264,7 @@ describe('defects on the release board grouped by repo', () => {
     await userEvent.click(tick('Group by repo'));
     expect(
       within(lane('Defects')).getByText(
-        '6 defects: 1 ready for release, 5 in release testing, 2 urgent, 3 not listed; of those listed, 1 blocked, 1 with no team',
+        '6 defects: 1 proved, 5 deployed, 2 urgent, 3 not listed; of those listed, 1 blocked, 1 with no team',
       ),
     ).toBeVisible();
     expect(within(lane('Defects')).getByText('3 defects are not listed')).toBeVisible();
@@ -282,9 +278,7 @@ describe('defects on the release board grouped by repo', () => {
     await userEvent.click(tick('Group by repo'));
     expect(headings(3)).toEqual(['Defects']);
     expect(screen.queryByText('Nothing here')).not.toBeInTheDocument();
-    expect(
-      within(lane('Defects')).getByText('4 defects: 4 in release testing, 1 urgent, 4 not listed'),
-    ).toBeVisible();
+    expect(within(lane('Defects')).getByText('4 defects: 4 deployed, 1 urgent, 4 not listed')).toBeVisible();
     expect(within(lane('Defects')).getByText('4 defects are not listed')).toBeVisible();
   });
 
@@ -324,8 +318,8 @@ describe('defects on the release board grouped by repo', () => {
     narrow(true);
     localStorage.setItem(VIEW_KEY, JSON.stringify({ groupByRepo: true }));
     await renderRelease();
-    expect(headings(3, column('In release testing'))).toEqual([URGENT, OTHER, 'No repo']);
-    expect(keysIn(column('In release testing'))).toEqual(['CLAIM-72', 'CLAIM-73', 'CLAIM-3', 'QUOTE-5']);
+    expect(headings(3, column('Deployed'))).toEqual([URGENT, OTHER, 'No repo']);
+    expect(keysIn(column('Deployed'))).toEqual(['CLAIM-72', 'CLAIM-73', 'CLAIM-3', 'QUOTE-5']);
     expect(screen.queryByRole('region', { name: 'Defects' })).not.toBeInTheDocument();
   });
 });

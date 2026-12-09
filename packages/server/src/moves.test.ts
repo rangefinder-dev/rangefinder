@@ -665,7 +665,7 @@ describe('a move', () => {
     }
     expect((await h.as(CAT).get('/api/issues/CLAIM-71/priorities')).body.error).toBe('not_connected');
     expect(h.jira.calls).toEqual([]);
-    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect(statusOf(h, 'CLAIM-2')).toBe('Planning');
   });
 
   test('signed out, never', async () => {
@@ -699,7 +699,7 @@ describe('a move', () => {
       MOVE_PHRASES.not_allowed_by_jira,
     ]);
     expect(h.jira.calls.every((c) => c.headers.authorization === authOf(BOB, BOB_TOKEN))).toBe(true);
-    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect(statusOf(h, 'CLAIM-2')).toBe('Planning');
     h.reset();
     expect((await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' })).status).toBe(
       200,
@@ -708,14 +708,14 @@ describe('a move', () => {
     // Nothing in a request can name whose credential to use.
     const named = await h
       .as(BOB)
-      .send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-review', as: `id-of-${ADA}` });
+      .send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing', as: `id-of-${ADA}` });
     expect(named.status).toBe(400);
     const header = await h
       .as(BOB)
       .send(
         'POST',
         '/api/issues/CLAIM-2/move',
-        { toStage: 'in-review' },
+        { toStage: 'in-testing' },
         { ...JSON_HEADERS, authorization: authOf(ADA, ADA_TOKEN) },
       );
     expect(header.body.error).toBe('not_allowed_by_jira');
@@ -797,7 +797,7 @@ describe('a move', () => {
       MOVE_PHRASES.move_in_jira,
       'https://example.atlassian.net/browse/CLAIM-2',
     ]);
-    const none = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-review' });
+    const none = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([none.status, none.body.error, none.body.message, none.body.url]).toEqual([
       409,
       'no_such_move',
@@ -1385,7 +1385,7 @@ describe('after the security review', () => {
     expect(app.forgotten()).toBe(1);
     // Jira not answering a write: whether it was made is not known, so the board is read again.
     h.jira.failWhen((call) => call.method === 'POST' && call.path.includes('/transitions'), 'network');
-    const down = await app.send('/api/issues/CLAIM-3/move', { toStage: 'in-testing' });
+    const down = await app.send('/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([down.body.error, down.body.changed]).toEqual(['jira_unavailable', true]);
     expect(app.forgotten()).toBe(2);
   });
@@ -1752,9 +1752,9 @@ describe('a slice shown from several stories moves all of them together', () => 
     });
     expect(asked.body.plan).toMatch(/^[a-f0-9]{64}$/);
     expect(asked.body.members.map((m: Body) => [m.key, m.platform, m.from, m.to, m.outcome])).toEqual([
-      ['CLAIM-812', 'android', 'ready', 'in-build', 'will_move'],
-      ['CLAIM-813', 'ios', 'ready', 'in-build', 'will_move'],
-      ['CLAIM-814', 'web', 'ready', 'in-build', 'will_move'],
+      ['CLAIM-812', 'android', 'planning', 'in-build', 'will_move'],
+      ['CLAIM-813', 'ios', 'planning', 'in-build', 'will_move'],
+      ['CLAIM-814', 'web', 'planning', 'in-build', 'will_move'],
     ]);
     expect(h.writes()).toEqual([]);
   });
@@ -1819,7 +1819,9 @@ describe('a slice shown from several stories moves all of them together', () => 
 
   test('a story that cannot make the move refuses them all: 409, each ticket with its reason, nothing changed', async () => {
     const transitions = open.map((t) =>
-      t.to === 'In Dev' ? { ...t, onlyIssues: ['CLAIM-812', 'CLAIM-814', 'CLAIM-2'] } : t,
+      ['In Dev', 'Code Review'].includes(t.to)
+        ? { ...t, onlyIssues: ['CLAIM-812', 'CLAIM-814', 'CLAIM-2'] }
+        : t,
     );
     const h = await grouped({ enabled: true }, { transitions });
     const refused = await move(h, {});
@@ -1864,7 +1866,7 @@ describe('a slice shown from several stories moves all of them together', () => 
     const card = (await h.as(ADA).get('/api/board/columns')).body.cards.find(
       (c: Body) => c.key === 'CLAIM-812',
     );
-    expect(card.stage).toBe('ready');
+    expect(card.stage).toBe('planning');
     expect(card.tasks.find((task: Body) => task.key === 'CLAIM-812').stage).toBe('in-build');
     // Making it again moves the two that are left.
     const again = await confirmedMove(h);
@@ -1977,8 +1979,8 @@ describe('a slice shown from several stories moves all of them together', () => 
     expect(
       asked.body.members.map((m: Body) => [m.key, m.title, m.status, m.from, m.outcome, m.said]),
     ).toEqual([
-      ['CLAIM-812', '[And] Status polling', 'Ready for Dev', 'ready', 'will_move', null],
-      ['CLAIM-813', '[iOS] Status polling', 'Ready for Dev', 'ready', 'will_move', null],
+      ['CLAIM-812', '[And] Status polling', 'Ready for Dev', 'planning', 'will_move', null],
+      ['CLAIM-813', '[iOS] Status polling', 'Ready for Dev', 'planning', 'will_move', null],
       ['CLAIM-814', '[Web] Status polling', 'In QA', 'in-testing', 'left', null],
     ]);
     const done = await move(h, {
@@ -2130,7 +2132,7 @@ describe('a move that breaks a gate', () => {
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
     expect(h.writes()).toEqual([]);
-    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect(statusOf(h, 'CLAIM-2')).toBe('Planning');
 
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-build',
@@ -2209,7 +2211,7 @@ describe('a move that breaks a gate', () => {
         reason: `${name} could not be checked just now: the tracker could not be read.`,
       })),
     );
-    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect(statusOf(h, 'CLAIM-2')).toBe('Planning');
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-build',
       comment: WHY,
@@ -2534,12 +2536,12 @@ describe('a move that breaks a gate', () => {
       const moved = await h.as(ADA).send('POST', `/api/issues/${tasks[at]}/move`, { toStage: 'in-testing' });
       expect(moved.status).toBe(200);
     }
-    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', { toStage: 'in-testing' });
+    const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates[0].reason).toMatch(
       /^In testing already holds \d+ of 3 tasks( and defects)?\. That is the suggested limit\.$/,
     );
-    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-3/move', {
+    const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-testing',
       comment: WHY,
       gates: ['column-limit'],
@@ -2722,7 +2724,7 @@ describe('right-sizing at the pull, on the default (board.askRightSize left out)
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.rightSize?.question).toBe(QUESTION);
     expect(asked.body.gates).toEqual([]);
-    expect(statusOf(h, 'CLAIM-2')).toBe('Ready for Dev');
+    expect(statusOf(h, 'CLAIM-2')).toBe('Planning');
     expect((await move(h, 'CLAIM-2', { rightSize: 'yes' })).status).toBe(200);
     expect(statusOf(h, 'CLAIM-2')).toBe('In Dev');
   });

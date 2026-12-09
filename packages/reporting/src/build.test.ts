@@ -337,7 +337,7 @@ describe('part 2, in progress', () => {
   it('holds each column against its limit, in what the limit counts, and says what is over', () => {
     const report = buildReport(input());
     expect(texts(report.inProgress.lines.filter((one) => one.rule === 'column'))).toEqual([
-      'Ready: 1 of 6 tasks.',
+      'Planning: 1 of 6 tasks.',
       'In build: 5 of 4 tasks and defects, over the limit.',
       'In review: none, and no limit.',
       'Handover: none, and no limit.',
@@ -359,7 +359,7 @@ describe('part 2, in progress', () => {
       key,
       [
         ['in-build', days + 3],
-        ['ready-for-release', days],
+        ['proved', days],
       ],
       kind,
     );
@@ -384,9 +384,34 @@ describe('part 2, in progress', () => {
       rule: 'unplanned',
       ref: null,
       // Each side of the share says exactly what it counts.
-      says: 'Unplanned work: of the 2 slices and 1 defect that reached «ready-for-release» in the period, the 1 defect was unplanned. Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.',
+      says: 'Unplanned work: of the 2 slices and 1 defect that reached «proved» in the period, the 1 defect was unplanned. Only defects can be counted as unplanned: the tracker carries no mark of urgency on a slice.',
       quoted: [],
     });
+  });
+
+  it('ends the share at proved: one still in testing, or only deployed past it, is judged by its first entry into proved', () => {
+    const report = buildReport(
+      input({
+        history: [
+          finished('S-1', 2, 'slice'),
+          // Still in testing: not finished by the team's measure.
+          history('D-1', [['in-testing', 2]], 'defect'),
+          // Reached proved, then went on: counted once, at proved.
+          history(
+            'D-2',
+            [
+              ['in-build', 6],
+              ['proved', 4],
+              ['deployed', 1],
+            ],
+            'defect',
+          ),
+        ],
+      }),
+    );
+    expect(unplanned(report)?.says).toMatch(
+      /^Unplanned work: of the 1 slice and 1 defect that reached «proved» in the period, the 1 defect was unplanned\./,
+    );
   });
 
   it('a spike and enabling work are not slices: neither is in the count of slices finished, nor in the share', () => {
@@ -401,7 +426,7 @@ describe('part 2, in progress', () => {
       }),
     );
     expect(unplanned(report)?.says).toMatch(
-      /^Unplanned work: of the 1 slice and 1 defect that reached «ready-for-release» in the period, the 1 defect was unplanned\./,
+      /^Unplanned work: of the 1 slice and 1 defect that reached «proved» in the period, the 1 defect was unplanned\./,
     );
   });
 
@@ -411,13 +436,13 @@ describe('part 2, in progress', () => {
         history: [
           finished('S-1', 2, 'slice'),
           // Created already there: its history shows no entry.
-          history('S-9', [['ready-for-release', 2]]),
+          history('S-9', [['proved', 2]]),
           { ...finished('T-1', 2, 'slice'), kind: 'task' },
         ],
       }),
     );
     expect(unplanned(report)?.says).toMatch(
-      /^Unplanned work: of the 1 slice and 0 defects that reached «ready-for-release» in the period, none was unplanned\./,
+      /^Unplanned work: of the 1 slice and 0 defects that reached «proved» in the period, none was unplanned\./,
     );
   });
 
@@ -432,7 +457,7 @@ describe('part 2, in progress', () => {
       }),
     );
     expect(unplanned(report)?.says).toMatch(
-      /^Unplanned work: of the 4 slices and 2 defects that reached «ready-for-release» in the period, the 2 defects were unplanned \(33% of the 6\)\./,
+      /^Unplanned work: of the 4 slices and 2 defects that reached «proved» in the period, the 2 defects were unplanned \(33% of the 6\)\./,
     );
   });
 
@@ -444,7 +469,7 @@ describe('part 2, in progress', () => {
       'Unplanned work: n/a: this tracker reads no defects, so unplanned work cannot be told from planned.',
     );
     expect(unplanned(buildReport(input({ history: [history('S-1', [['in-build', 2]])] })))?.says).toBe(
-      'Unplanned work: n/a: nothing reached «ready-for-release» in the period, so there is no share to give.',
+      'Unplanned work: n/a: nothing reached «proved» in the period, so there is no share to give.',
     );
   });
 
@@ -854,7 +879,7 @@ describe('the review pass', () => {
     const line = report.inProgress.lines.find((one) => one.rule === 'ageing-ready');
     expect(line?.ref?.key).toBe('CLAIM-2');
     expect(line?.says).toBe(
-      '«ready» for 9 days: longer than 85 in a hundred finished stays there (1 day). Blocked for 2 of them.',
+      '«planning» for 9 days: longer than 85 in a hundred finished stays there (1 day). Blocked for 2 of them.',
     );
   });
 

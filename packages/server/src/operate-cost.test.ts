@@ -27,7 +27,7 @@ export function operateOver(
       slices: Array.from({ length: count }, (_, n) => ({
         key: `CLAIM-${n + 1}`,
         title: `Slice ${n + 1}`,
-        stage: options.stage ?? ('ready-for-release' as const),
+        stage: options.stage ?? ('proved' as const),
         featureKey: null,
         owningTeam: 'claims',
         intent: '',
@@ -96,7 +96,7 @@ function releaseOf(slices: number, specify: boolean) {
           key: `CLAIM-${n + 1}`,
           title: `Slice ${n + 1}`,
           kind: 'slice' as const,
-          stage: 'ready-for-release' as const,
+          stage: 'proved' as const,
           parentKey: null,
           url: null,
         })),

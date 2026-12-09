@@ -149,7 +149,7 @@ test('an example is proved only against a stand-in when every environment it sta
   expect(provedOnlyAgainstStandIn(grid, map)).toEqual(['E2']);
   expect(provedOnlyAgainstStandIn(grid, null)).toEqual([]);
   expect(standInOnlyAdvice(['E2'])).toBe(
-    'Proved only against a stand-in: E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+    'Evidence only against a stand-in: E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
   );
   expect(standInOnlyAdvice([])).toBeNull();
 });

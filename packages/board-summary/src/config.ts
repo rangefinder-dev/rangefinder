@@ -2,9 +2,10 @@ import { DEFAULT_ACTIVE_SLICES_LIMIT, DEFAULT_SLICE_NAME_FORM, isSliceNameForm }
 import { z } from 'zod';
 
 /**
- * The columns a team works in, in board order. Work before ready (backlog, proposed, being shaped,
- * committed) has not started, and "ready for release" and beyond are done for the team, so none
- * of them is a column here.
+ * The columns a team works in, in board order. Work before specifying (backlog, proposed, being
+ * shaped, committed) has not started, and proved and beyond are done for the team, so none of them
+ * is a column here. `ready` is the Planning column under the name it had: the limit set for it is
+ * Planning's, and a task or a defect at Ready is counted in it.
  */
 /** The book's number of features in Selected at once: a suggestion, in use until `board.selectedLimit` is set. */
 export const SUGGESTED_SELECTED_LIMIT = 2;
@@ -17,8 +18,8 @@ export type BoardColumn = z.infer<typeof BoardColumnSchema>;
 const limit = z.number().int().min(1).max(1000).nullable().optional();
 
 /**
- * The limits the book suggests, in use for a column the team gave none: Ready 6, In build 4,
- * In testing 3. It suggests that a team sets one for In review and gives no number for it, so In
+ * The limits the book suggests, in use for a column the team gave none: Planning (Ready) 6, In
+ * build 4, In testing 3. It suggests that a team sets one for In review and gives no number for it, so In
  * review and Handover have no limit until one is set. A limit only advises.
  */
 export const SUGGESTED_LIMITS: Readonly<Record<BoardColumn, number | null>> = {

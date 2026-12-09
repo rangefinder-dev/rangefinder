@@ -114,7 +114,7 @@ In the Proof section of a slice's page, anyone signed in can record, for one exa
 
 ### Proved
 
-A slice is **proved in an environment** when every one of its examples stands as passed (or overridden) there, **with the flag on**, against the example as it is worded now, with no newer failure, no disagreement and no unconfirmed wording. A pass whose flag state nobody recorded does not count, and the page says which examples those are. Nothing is proved by default.
+A slice is **evidence complete in an environment** when every one of its examples stands as passed (or overridden) there, **with the flag on**, against the example as it is worded now, with no newer failure, no disagreement and no unconfirmed wording. A pass whose flag state nobody recorded does not count, and the page says which examples those are. Nothing is proved by default.
 
 With an all-or-nothing flag there is one more condition: a recorded **pass of the system with the flag off** in the same environment, from a declared whole suite or from a person. That is the only proof that shipping it dark breaks nothing.
 

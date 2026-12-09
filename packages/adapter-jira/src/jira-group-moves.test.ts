@@ -79,7 +79,7 @@ const idTo = (status: string): string => open.find((t) => t.to === status)?.id ?
 const story = (
   key: string,
   summary: string,
-  status = 'Ready for Dev',
+  status = 'Planning',
   extra: Record<string, unknown> = {},
 ): JiraIssue => ({
   key,
@@ -194,9 +194,9 @@ describe('which stories move', () => {
     expect(asked.code).toBe('confirm_group');
     expect(asked.wrote).toBe(false);
     expect(brief(asked.members)).toEqual([
-      ['CLAIM-12', 'android', 'ready', 'in-build', 'will_move', null],
-      ['CLAIM-13', 'ios', 'ready', 'in-build', 'will_move', null],
-      ['CLAIM-14', 'web', 'ready', 'in-build', 'will_move', null],
+      ['CLAIM-12', 'android', 'planning', 'in-build', 'will_move', null],
+      ['CLAIM-13', 'ios', 'planning', 'in-build', 'will_move', null],
+      ['CLAIM-14', 'web', 'planning', 'in-build', 'will_move', null],
     ]);
     expect(asked.plan).toMatch(/^[a-f0-9]{64}$/);
     expect(writes()).toEqual([]);
@@ -477,16 +477,16 @@ describe('the cap', () => {
 describe('no ticket is changed unless every one can make the move', () => {
   test('a story with no such transition refuses them all, each listed with its reason', async () => {
     const transitions = open.map((t) =>
-      t.to === 'In Dev' ? { ...t, onlyIssues: ['CLAIM-12', 'CLAIM-14'] } : t,
+      ['In Dev', 'Code Review'].includes(t.to) ? { ...t, onlyIssues: ['CLAIM-12', 'CLAIM-14'] } : t,
     );
     const { moves, writes } = make(board(), { transitions });
     const refused = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(refused.code).toBe('group_refused');
     expect(refused.wrote).toBe(false);
     expect(brief(refused.members)).toEqual([
-      ['CLAIM-12', 'android', 'ready', 'in-build', 'will_move', null],
-      ['CLAIM-13', 'ios', 'ready', 'in-build', 'refused', 'no_such_move'],
-      ['CLAIM-14', 'web', 'ready', 'in-build', 'will_move', null],
+      ['CLAIM-12', 'android', 'planning', 'in-build', 'will_move', null],
+      ['CLAIM-13', 'ios', 'planning', 'in-build', 'refused', 'no_such_move'],
+      ['CLAIM-14', 'web', 'planning', 'in-build', 'will_move', null],
     ]);
     expect(refused.members[1]?.url).toBe('https://example.atlassian.net/browse/CLAIM-13');
     expect(writes()).toEqual([]);
@@ -494,7 +494,7 @@ describe('no ticket is changed unless every one can make the move', () => {
 
   test('a confirmation does not get round it', async () => {
     const transitions = open.map((t) =>
-      t.to === 'In Dev' ? { ...t, onlyIssues: ['CLAIM-12', 'CLAIM-14'] } : t,
+      ['In Dev', 'Code Review'].includes(t.to) ? { ...t, onlyIssues: ['CLAIM-12', 'CLAIM-14'] } : t,
     );
     const { moves, writes } = make(board(), { transitions });
     const refused = await refusal(
@@ -566,9 +566,9 @@ describe('no ticket is changed unless every one can make the move', () => {
     const { moves, confirmed, writes } = make(issues);
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(brief(asked.members).map((m) => [m[0], m[2], m[4]])).toEqual([
-      ['CLAIM-12', 'ready', 'will_move'],
+      ['CLAIM-12', 'planning', 'will_move'],
       ['CLAIM-13', 'in-build', 'already'],
-      ['CLAIM-14', 'ready', 'will_move'],
+      ['CLAIM-14', 'planning', 'will_move'],
     ]);
     const done = await confirmed('CLAIM-12', { stage: 'in-build' });
     expect(writes().map((call) => call.path)).toEqual([
@@ -702,11 +702,7 @@ describe('the changes are made one at a time, and a failure stops them', () => {
       '/rest/api/3/issue/CLAIM-12/transitions',
       '/rest/api/3/issue/CLAIM-13/transitions',
     ]);
-    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual([
-      'In Dev',
-      'Ready for Dev',
-      'Ready for Dev',
-    ]);
+    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual(['In Dev', 'Planning', 'Planning']);
     expect(JSON.stringify(partial.members)).not.toContain('secret');
   });
 
@@ -857,7 +853,7 @@ describe('a stage said by a label, for each story', () => {
   test('a label that fails after the status changed stops the move and says what was done to that ticket', async () => {
     const issues = upstream().map((issue) => ({
       ...issue,
-      fields: { ...issue.fields, status: { name: 'Ready for Dev' }, labels: [] },
+      fields: { ...issue.fields, status: { name: 'Planning' }, labels: [] },
     }));
     const { moves, fake, writes } = make(issues, {}, { stageLabels });
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'committed' }, ada));
@@ -925,7 +921,7 @@ describe('a bound on what one person asks of Jira', () => {
     );
     expect([refused.code, refused.wrote]).toEqual(['too_many_requests', false]);
     expect(writes()).toEqual([]);
-    expect(statusOf('CLAIM-12')).toBe('Ready for Dev');
+    expect(statusOf('CLAIM-12')).toBe('Planning');
     expect(budget.left).toBe(8);
   });
 
@@ -951,7 +947,7 @@ describe('a bound on what one person asks of Jira', () => {
 
   test('a slice of one story is counted too, and never cut short between its status and its label', async () => {
     const stageLabels = { committed: 'rf-committed' };
-    const { moves, writes } = make([story('CLAIM-20', 'On its own', 'Ready for Dev')], {}, { stageLabels });
+    const { moves, writes } = make([story('CLAIM-20', 'On its own', 'Planning')], {}, { stageLabels });
     // One page of stories, the story and its transitions: three. Its writes need three more.
     const refused = await refusal(
       moves.moveToStage('CLAIM-20', { stage: 'committed', confirmLabels: true }, ada, budgetOf(3 + 2)),
@@ -982,12 +978,12 @@ describe('a story whose title names no platform', () => {
   test('never uses up the fresh readings that slices of several stories need', async () => {
     const { moves, statusOf } = make();
     for (let i = 0; i < 8; i += 1) {
-      await moves.moveToStage('CLAIM-20', { stage: i % 2 ? 'ready' : 'in-build' }, ada);
+      await moves.moveToStage('CLAIM-20', { stage: i % 2 ? 'planning' : 'in-build' }, ada);
     }
     expect((await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada))).code).toBe(
       'confirm_group',
     );
-    expect(statusOf('CLAIM-20')).toBe('Ready for Dev');
+    expect(statusOf('CLAIM-20')).toBe('Planning');
   });
 
   test('a title that does name one is never taken for one that does not: it is asked about afresh', async () => {
@@ -1117,7 +1113,7 @@ describe('one move of a slice at a time', () => {
       ['failed', 'issue_not_found'],
       ['not_attempted', null],
     ]);
-    expect(h.statusOf('CLAIM-13')).toBe('Ready for Dev');
+    expect(h.statusOf('CLAIM-13')).toBe('Planning');
   });
 });
 
@@ -1138,7 +1134,7 @@ describe('Jira too busy to make a change', () => {
       ['failed', 'jira_busy'],
       ['not_attempted', null],
     ]);
-    expect(h.statusOf('CLAIM-13')).toBe('Ready for Dev');
+    expect(h.statusOf('CLAIM-13')).toBe('Planning');
     // And for one issue on its own: refused, with nothing written.
     const single = make();
     single.fake.failWhen((call) => call.method === 'POST' && call.path.endsWith('/transitions'), 429);
@@ -1160,7 +1156,7 @@ describe('stories are never moved against the direction of the move', () => {
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(asked.code).toBe('confirm_group');
     expect(brief(asked.members).map((m) => [m[0], m[2], m[4], m[5]])).toEqual([
-      ['CLAIM-12', 'ready', 'will_move', null],
+      ['CLAIM-12', 'planning', 'will_move', null],
       ['CLAIM-13', 'in-testing', 'left', null],
       ['CLAIM-14', 'released', 'left', null],
     ]);
@@ -1174,12 +1170,12 @@ describe('stories are never moved against the direction of the move', () => {
 
   test('backward: only the stories ahead of the stage move; one already there is left', async () => {
     const { moves, confirmed, writes } = make(
-      at({ 'CLAIM-12': 'In QA', 'CLAIM-13': 'Ready for Release', 'CLAIM-14': 'In QA' }),
+      at({ 'CLAIM-12': 'In QA', 'CLAIM-13': 'Proved', 'CLAIM-14': 'In QA' }),
     );
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(asked.members.map((m) => [m.from, m.outcome])).toEqual([
       ['in-testing', 'will_move'],
-      ['ready-for-release', 'will_move'],
+      ['proved', 'will_move'],
       ['in-testing', 'will_move'],
     ]);
     await confirmed('CLAIM-12', { stage: 'in-build' });
@@ -1207,7 +1203,7 @@ describe('stories are never moved against the direction of the move', () => {
     const { moves, fake, writes } = make(at({ 'CLAIM-13': 'In QA' }));
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     // The story that was to be left is moved back behind the stage by somebody: it would now move too.
-    (fake.issue('CLAIM-13') as JiraIssue).fields.status = { name: 'Ready for Dev' };
+    (fake.issue('CLAIM-13') as JiraIssue).fields.status = { name: 'Planning' };
     const again = await refusal(
       moves.moveToStage(
         'CLAIM-12',
@@ -1229,7 +1225,9 @@ describe('stories are never moved against the direction of the move', () => {
   });
 
   test('a story that should move and cannot still refuses them all before any write', async () => {
-    const transitions = open.map((t) => (t.to === 'In Dev' ? { ...t, onlyIssues: ['CLAIM-12'] } : t));
+    const transitions = open.map((t) =>
+      ['In Dev', 'Code Review'].includes(t.to) ? { ...t, onlyIssues: ['CLAIM-12'] } : t,
+    );
     const { moves, writes } = make(at({ 'CLAIM-13': 'In QA' }), { transitions });
     const refused = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(refused.code).toBe('group_refused');
@@ -1256,8 +1254,8 @@ describe('each ticket is listed with what it is', () => {
     const { moves } = make(issues);
     const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'in-build' }, ada));
     expect(asked.members.map((m) => [m.key, m.title, m.status])).toEqual([
-      ['CLAIM-12', '[And] Status polling', 'Ready for Dev'],
-      ['CLAIM-14', '[Web] Status polling', 'Ready for Dev'],
+      ['CLAIM-12', '[And] Status polling', 'Planning'],
+      ['CLAIM-14', '[Web] Status polling', 'Planning'],
     ]);
     const long = await refusal(
       moves.moveToStage('CLAIM-13', { stage: 'in-build', confirmMembers: ['CLAIM-99'] }, ada),
@@ -1449,10 +1447,6 @@ describe('held: a move asked for only to know what it would come to', () => {
     expect(held.code).toBe('comment_needed');
     expect(held.wrote).toBe(false);
     expect(writes()).toEqual([]);
-    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual([
-      'Ready for Dev',
-      'Ready for Dev',
-      'Ready for Dev',
-    ]);
+    expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual(['Planning', 'Planning', 'Planning']);
   });
 });

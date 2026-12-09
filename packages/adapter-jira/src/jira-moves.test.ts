@@ -218,6 +218,25 @@ describe('moving to a stage', () => {
     expect(jira.calls.some((call) => call.method === 'PUT')).toBe(false);
   });
 
+  test('with the starting map, where the only ready status is mapped to planning, a task and a defect are still moved to the Planning column (id ready)', async () => {
+    // config/example.jira.yaml: "To Do" and "Ready for Dev" are planning; nothing is mapped to ready.
+    const planningOnly = {
+      statusMap: Object.fromEntries(
+        Object.entries(statusMap)
+          .filter(([, stage]) => stage !== 'planning')
+          .map(([status, stage]) => [status, stage === 'ready' ? 'planning' : stage]),
+      ),
+    };
+    expect(Object.values(planningOnly.statusMap)).not.toContain('ready');
+    const { moves } = make({}, planningOnly);
+    const defect = await moves.moveToStage('CLAIM-71', { stage: 'in-build' }, ada);
+    expect(defect.stage).toBe('in-build');
+    const back = await moves.moveToStage('CLAIM-71', { stage: 'ready' }, ada);
+    expect(back).toMatchObject({ key: 'CLAIM-71', status: 'Ready for Dev' });
+    const task = await moves.moveToStage('CLAIM-14', { stage: 'ready' }, ada);
+    expect(task).toMatchObject({ key: 'CLAIM-14', status: 'Ready for Dev' });
+  });
+
   test('several transitions to that stage are offered as choices, and the one chosen is made', async () => {
     const transitions: FakeTransition[] = [
       { id: '11', name: 'Start', to: 'In Dev' },
@@ -527,7 +546,7 @@ describe("what Jira refuses is said in fixed words, never Jira's", () => {
     const error = await refusal(moves.moveToStage('CLAIM-2', { stage: 'in-build' }, bob));
     expect(error.code).toBe('not_allowed_by_jira');
     expect(error.why).toBe('Jira answered 403');
-    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'Ready for Dev' });
+    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'Planning' });
   });
 
   test('an issue the person cannot see is not found', async () => {
@@ -1022,24 +1041,24 @@ describe('names read as the person are never matched', () => {
       [`ada@example.com:${ADA_TOKEN}`]: {
         accountId: 'acc-ada',
         displayName: 'Ada',
-        speaks: { 'Code Review': 'In Dev', 'In Dev': 'Elsewhere' },
+        speaks: { 'In QA': 'In Dev', 'In Dev': 'Elsewhere' },
       },
     };
     const { moves, jira } = make({
       accounts: confusing,
-      transitions: [{ id: '5', name: 'Go', to: 'Code Review' }],
+      transitions: [{ id: '5', name: 'Go', to: 'In QA' }],
     });
     expect((await refusal(moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada))).code).toBe(
       'no_such_move',
     );
-    expect((await moves.moveToStage('CLAIM-2', { stage: 'in-review' }, ada)).stage).toBe('in-review');
-    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'Code Review' });
+    expect((await moves.moveToStage('CLAIM-2', { stage: 'in-testing' }, ada)).stage).toBe('in-testing');
+    expect(jira.issue('CLAIM-2')?.fields.status).toEqual({ name: 'In QA' });
   });
 
   test("the site's names and ids are read with the configured account, once, and kept for a while", async () => {
     const { moves, jira } = make();
     await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, ada);
-    await moves.moveToStage('CLAIM-2', { stage: 'in-review' }, ada);
+    await moves.moveToStage('CLAIM-2', { stage: 'in-testing' }, ada);
     await moves.setPriority('CLAIM-71', 'High', ada);
     expect(jira.shared.map((call) => call.path).sort()).toEqual([
       '/rest/api/3/priority',
@@ -1075,15 +1094,15 @@ describe('small things the review asked for', () => {
       const issue = jira.issue(key);
       if (issue) issue.fields.status = { name: status };
     };
-    to('CLAIM-14', 'Ready for Release');
-    expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'in-release-testing' }, ada))).code).toBe(
+    to('CLAIM-14', 'Proved');
+    expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'deployed' }, ada))).code).toBe(
       'stage_not_on_board',
     );
     to('CLAIM-14', 'Released');
     expect((await refusal(moves.moveToStage('CLAIM-14', { stage: 'closed' }, ada))).code).toBe(
       'stage_not_on_board',
     );
-    to('CLAIM-71', 'Release Testing');
+    to('CLAIM-71', 'Deployed');
     expect((await refusal(moves.moveToStage('CLAIM-71', { stage: 'released' }, ada))).code).toBe(
       'stage_not_on_board',
     );
@@ -1092,10 +1111,8 @@ describe('small things the review asked for', () => {
       'stage_not_on_board',
     );
     expect(writes()).toEqual([]);
-    to('CLAIM-71', 'Ready for Release');
-    expect((await moves.moveToStage('CLAIM-71', { stage: 'in-release-testing' }, ada)).stage).toBe(
-      'in-release-testing',
-    );
+    to('CLAIM-71', 'Proved');
+    expect((await moves.moveToStage('CLAIM-71', { stage: 'deployed' }, ada)).stage).toBe('deployed');
   });
 
   test("a transition Jira answers 400 to is the workflow's refusal, with the link, and nothing was written", async () => {
@@ -1117,9 +1134,7 @@ describe('held: a move asked for only to know what it would come to', () => {
     expect(held.code).toBe('comment_needed');
     expect(held.wrote).toBe(false);
     expect(writes()).toEqual([]);
-    expect((jira.issue('CLAIM-2')?.fields.status as { name: string } | undefined)?.name).toBe(
-      'Ready for Dev',
-    );
+    expect((jira.issue('CLAIM-2')?.fields.status as { name: string } | undefined)?.name).toBe('Planning');
   });
 
   test('what would be asked first without the hold is still asked first', async () => {

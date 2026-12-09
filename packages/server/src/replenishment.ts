@@ -4,6 +4,7 @@ import {
   brief,
   compareRank,
   countAgainstLimits,
+  limitColumn,
   MAX_REPLENISHMENT_SLICES,
   type Replenishment,
   replenishmentWords,
@@ -59,7 +60,8 @@ export async function buildReplenishment(
       : compareSliceKeys(a.key, b.key),
   );
   const everyReady = flight.slices
-    .filter((slice) => slice.stage === 'ready')
+    // Planning is the column Ready was: a slice there is where a slice in Ready was.
+    .filter((slice) => limitColumn(slice.stage) === 'ready')
     .sort((a, b) => compareSliceKeys(a.key, b.key));
   const line = (slice: Slice, place: number | null) => {
     const feature = featureOf(slice, flight);

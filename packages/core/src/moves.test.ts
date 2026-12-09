@@ -15,12 +15,37 @@ import {
   STAGES,
 } from './index.js';
 
+describe('a slice moved to an old name', () => {
+  it('is allowed to the stage that name reads as, and a task keeps its own', () => {
+    // A client written for the earlier stages posts Ready, In review or Handover for a slice.
+    expect(moveAllowed('in-build', 'ready', 'slice')).toBe(true);
+    expect(moveAllowed('planning', 'in-review', 'slice')).toBe(true);
+    expect(moveAllowed('in-build', 'handover', 'slice')).toBe(true);
+    expect(moveTargets('team', 'in-build', 'slice')).not.toContain('ready');
+    // Already there by the new name: not a move.
+    expect(moveAllowed('planning', 'ready', 'slice')).toBe(false);
+    expect(moveAllowed('in-build', 'in-review', 'slice')).toBe(false);
+    // A task and a defect have the columns they had.
+    expect(moveAllowed('in-build', 'in-review', 'task')).toBe(true);
+    expect(moveAllowed('in-build', 'ready', 'defect')).toBe(true);
+  });
+});
+
 describe('moveAllowed', () => {
   it('lets a card move between columns of the Team board', () => {
-    expect(moveAllowed('ready', 'in-build')).toBe(true);
-    expect(moveAllowed('in-testing', 'in-review')).toBe(true);
-    expect(moveAllowed('committed', 'ready')).toBe(true);
+    expect(moveAllowed('planning', 'in-build')).toBe(true);
+    expect(moveAllowed('in-testing', 'in-build')).toBe(true);
+    expect(moveAllowed('committed', 'specifying')).toBe(true);
+    expect(moveAllowed('specifying', 'planning')).toBe(true);
     expect(moveAllowed('in-build', 'backlog')).toBe(true);
+  });
+
+  it("offers a slice no Ready, In review or Handover column: they are a task's and a defect's", () => {
+    for (const gone of ['ready', 'in-review', 'handover'] as const) {
+      expect(moveTargets('team', 'planning', 'slice')).not.toContain(gone);
+      expect(moveAllowed('in-build', gone, 'task')).toBe(true);
+      expect(moveAllowed('in-build', gone, 'defect')).toBe(true);
+    }
   });
 
   it('lets a card move between the upstream stages before delivery, and between released and closed', () => {
@@ -29,23 +54,23 @@ describe('moveAllowed', () => {
     expect(moveAllowed('being-sliced', 'sliced')).toBe(true);
     expect(moveAllowed('sliced', 'committed')).toBe(true);
     // The Team board's Backlog column holds sliced work too, as it holds every stage before ready.
-    expect(moveAllowed('sliced', 'ready')).toBe(true);
+    expect(moveAllowed('sliced', 'planning')).toBe(true);
     expect(moveAllowed('released', 'closed')).toBe(true);
     expect(moveAllowed('closed', 'released')).toBe(true);
   });
 
   it('lets a card move between the columns of the Release board', () => {
-    expect(moveAllowed('ready-for-release', 'in-release-testing')).toBe(true);
-    expect(moveAllowed('in-release-testing', 'released')).toBe(true);
-    expect(moveAllowed('released', 'ready-for-release')).toBe(true);
+    expect(moveAllowed('proved', 'deployed')).toBe(true);
+    expect(moveAllowed('deployed', 'released')).toBe(true);
+    expect(moveAllowed('released', 'proved')).toBe(true);
   });
 
   it('refuses a move no one board has both columns for', () => {
     expect(moveAllowed('in-build', 'released')).toBe(false);
-    expect(moveAllowed('proposed', 'in-release-testing')).toBe(false);
+    expect(moveAllowed('proposed', 'deployed')).toBe(false);
     expect(moveAllowed('in-build', 'closed')).toBe(false);
     expect(moveAllowed('in-build', 'proposed')).toBe(false);
-    expect(moveAllowed('closed', 'ready')).toBe(false);
+    expect(moveAllowed('closed', 'planning')).toBe(false);
   });
 
   it('refuses a move to where the card already is', () => {
@@ -62,11 +87,18 @@ describe('moveTargets', () => {
   it('lists the Team board columns a card could go to, never its own', () => {
     expect(moveTargets('team', 'in-build')).toEqual([
       'backlog',
+      'specifying',
+      'planning',
+      'in-testing',
+      'proved',
+    ]);
+    expect(moveTargets('team', 'in-build', 'task')).toEqual([
+      'backlog',
       'ready',
       'in-review',
       'handover',
       'in-testing',
-      'ready-for-release',
+      'proved',
     ]);
   });
 
@@ -78,7 +110,7 @@ describe('moveTargets', () => {
   });
 
   it('gives the Release board its three columns', () => {
-    expect(moveTargets('release', 'ready-for-release')).toEqual(['in-release-testing', 'released']);
+    expect(moveTargets('release', 'proved')).toEqual(['deployed', 'released']);
     expect(moveTargets('release', 'in-build')).toEqual([]);
   });
 });
@@ -107,26 +139,26 @@ describe('a move is tied to the kind of issue', () => {
     expect(moveAllowed('in-build', 'in-review', 'task')).toBe(true);
     expect(moveAllowed('backlog', 'ready', 'task')).toBe(true);
     expect(moveAllowed('proposed', 'committed', 'task')).toBe(false);
-    expect(moveAllowed('ready-for-release', 'in-release-testing', 'task')).toBe(false);
+    expect(moveAllowed('proved', 'deployed', 'task')).toBe(false);
     expect(moveAllowed('released', 'closed', 'task')).toBe(false);
     expect(moveTargets('upstream', 'backlog', 'task')).toEqual([]);
-    expect(moveTargets('release', 'ready-for-release', 'task')).toEqual([]);
+    expect(moveTargets('release', 'proved', 'task')).toEqual([]);
   });
 
   it('a defect moves on the Team board, and between the two Release columns that hold defects', () => {
     expect(moveAllowed('ready', 'in-build', 'defect')).toBe(true);
-    expect(moveAllowed('ready-for-release', 'in-release-testing', 'defect')).toBe(true);
-    expect(moveAllowed('in-release-testing', 'ready-for-release', 'defect')).toBe(true);
-    expect(moveAllowed('in-release-testing', 'released', 'defect')).toBe(false);
+    expect(moveAllowed('proved', 'deployed', 'defect')).toBe(true);
+    expect(moveAllowed('deployed', 'proved', 'defect')).toBe(true);
+    expect(moveAllowed('deployed', 'released', 'defect')).toBe(false);
     expect(moveAllowed('proposed', 'committed', 'defect')).toBe(false);
     expect(moveAllowed('released', 'closed', 'defect')).toBe(false);
-    expect(moveTargets('release', 'ready-for-release', 'defect')).toEqual(['in-release-testing']);
+    expect(moveTargets('release', 'proved', 'defect')).toEqual(['deployed']);
     expect(moveTargets('upstream', 'released', 'defect')).toEqual([]);
   });
 
   it('a slice moves as before, and that is what is meant when no kind is said', () => {
     expect(moveAllowed('proposed', 'committed', 'slice')).toBe(true);
-    expect(moveAllowed('in-release-testing', 'released', 'slice')).toBe(true);
+    expect(moveAllowed('deployed', 'released', 'slice')).toBe(true);
     expect(moveAllowed('released', 'closed')).toBe(true);
     expect(moveAllowed('ready', 'in-build', 'epic' as never)).toBe(false);
   });
@@ -196,13 +228,13 @@ describe('which stories of a slice a move is for', () => {
     expect(groupMemberPart('ready', 'ready', 'in-testing')).toBe('will_move');
     expect(groupMemberPart('ready', 'in-build', 'in-testing')).toBe('will_move');
     expect(groupMemberPart('ready', 'in-testing', 'in-testing')).toBe('already');
-    expect(groupMemberPart('ready', 'ready-for-release', 'in-testing')).toBe('left');
+    expect(groupMemberPart('ready', 'proved', 'in-testing')).toBe('left');
     expect(groupMemberPart('ready', 'released', 'in-testing')).toBe('left');
   });
 
   it('backward: only the stories ahead of the stage move; one at it or behind it is left', () => {
     expect(groupMemberPart('in-testing', 'in-testing', 'in-build')).toBe('will_move');
-    expect(groupMemberPart('in-testing', 'ready-for-release', 'in-build')).toBe('will_move');
+    expect(groupMemberPart('in-testing', 'proved', 'in-build')).toBe('will_move');
     expect(groupMemberPart('in-testing', 'in-build', 'in-build')).toBe('already');
     // Cannot be behind the slice, which stands where its least advanced story does; said all the same.
     expect(groupMemberPart('in-testing', 'ready', 'in-build')).toBe('left');

@@ -152,13 +152,13 @@ test('the report of the sample has the five parts, each line traced to a slice, 
   expect(made.delivered.notSwitchedOn).toBeNull();
   expect(made.inProgress.lines.filter((one) => one.rule === 'column')).toHaveLength(5);
   expect(made.inProgress.lines.filter((one) => one.rule === 'in-flight').map((one) => one.ref?.key)).toEqual([
+    'CLAIM-3',
     'CLAIM-4',
     'CLAIM-5',
-    'CLAIM-3',
     'CLAIM-1',
   ]);
   expect(made.inProgress.lines.find((one) => one.rule === 'unplanned')?.says).toMatch(
-    /^Unplanned work: of the \d+ slices? and \d+ defects? that reached ready for release in the period/,
+    /^Unplanned work: of the \d+ slices? and \d+ defects? that reached proved in the period/,
   );
   expect(made.forecast.why).toBeNull();
   expect(made.forecast.lines.length).toBeGreaterThan(3);

@@ -51,7 +51,7 @@ test('with the module on, the check says how proof and release are set up, and t
   expect(section?.status).toBe('ok');
   const said = section?.lines.join('\n') ?? '';
   expect(said).toMatch(/Flags are gradual: off, on for testers, on for a group, on for everyone/);
-  expect(said).toMatch(/proved in production/);
+  expect(said).toMatch(/evidence counts as complete in production/);
   expect(said).toMatch(/Environments: test, pre-production, production/);
   expect(said).toMatch(/"shipped-dark"/);
   expect(said).toMatch(/recorded by a person/);

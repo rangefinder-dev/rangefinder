@@ -17,7 +17,8 @@ import { type BoardResponse, buildBoard } from './board.js';
 import { boardLearn } from './learn-undecided.js';
 
 const label = (stage: string): string => {
-  const words = stage.replace(/-/g, ' ');
+  // The Planning column keeps the id `ready`.
+  const words = (stage === 'ready' ? 'planning' : stage).replace(/-/g, ' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 const clip = (text: string, max: number): string =>

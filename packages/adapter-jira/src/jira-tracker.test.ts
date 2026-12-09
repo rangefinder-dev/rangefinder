@@ -1261,23 +1261,59 @@ describe('config', () => {
   });
 });
 
-describe('the stage in release testing', () => {
-  test('a status may be mapped to it, and a slice and a task there are read like any other', async () => {
-    expect(config().statusMap['Release Testing']).toBe('in-release-testing');
+describe('the stage names of the model before Specifying, Planning and Proved', () => {
+  test('a status map that says ready-for-release or in-release-testing is read as proved: the wait for a deployment is outside the team clock', () => {
+    const mapped = config({
+      statusMap: {
+        'In Dev': 'in-build',
+        'Ready for Release': 'ready-for-release',
+        'Release Testing': 'in-release-testing',
+        Done: 'released',
+      },
+    });
+    expect(mapped.statusMap).toEqual({
+      'In Dev': 'in-build',
+      'Ready for Release': 'proved',
+      'Release Testing': 'proved',
+      Done: 'released',
+    });
+  });
+
+  test('a slice at a status mapped to ready, in-review or handover is read at planning, in build and in testing; a task keeps its own', async () => {
     const extra = [
-      story('CLAIM-950', 'Release Testing'),
-      subtask('CLAIM-951', 'CLAIM-950', 'release testing'),
+      story('CLAIM-960', 'Ready for Dev'),
+      story('CLAIM-961', 'Code Review'),
+      story('CLAIM-962', 'Handover'),
+      subtask('CLAIM-963', 'CLAIM-961', 'Code Review'),
+      subtask('CLAIM-964', 'CLAIM-962', 'Handover'),
+      subtask('CLAIM-965', 'CLAIM-960', 'Ready for Dev'),
     ];
     const { tracker } = make({ extraIssues: extra });
+    const stages = new Map((await tracker.listSlices({})).slices.map((one) => [one.key, one.stage]));
+    expect([stages.get('CLAIM-960'), stages.get('CLAIM-961'), stages.get('CLAIM-962')]).toEqual([
+      'planning',
+      'in-build',
+      'in-testing',
+    ]);
+    const tasks = async (key: string) => (await tracker.listTasks(key)).tasks.map((task) => task.stage);
+    expect(await tasks('CLAIM-961')).toEqual(['in-review']);
+    expect(await tasks('CLAIM-962')).toEqual(['handover']);
+    expect(await tasks('CLAIM-960')).toEqual(['ready']);
+  });
+});
+
+describe('the deployed stage', () => {
+  test('a status may be mapped to it, and a slice and a task there are read like any other', async () => {
+    expect(config().statusMap['Deployed']).toBe('deployed');
+    const extra = [story('CLAIM-950', 'Deployed'), subtask('CLAIM-951', 'CLAIM-950', 'Deployed')];
+    const { tracker } = make({ extraIssues: extra });
     const listed = (await tracker.listSlices({})).slices.find((s) => s.key === 'CLAIM-950');
-    expect(listed?.stage).toBe('in-release-testing');
-    expect((await tracker.listTasks('CLAIM-950')).tasks.map((t) => t.stage)).toEqual(['in-release-testing']);
+    expect(listed?.stage).toBe('deployed');
+    expect((await tracker.listTasks('CLAIM-950')).tasks.map((t) => t.stage)).toEqual(['deployed']);
   });
 
   test('a blocked status may be shown there', () => {
-    expect(config({ blockedStatuses: ['Blocked'], blockedStage: 'in-release-testing' }).blockedStage).toBe(
-      'in-release-testing',
-    );
+    expect(config({ blockedStatuses: ['Blocked'], blockedStage: 'deployed' }).blockedStage).toBe('deployed');
   });
 });
 

@@ -55,7 +55,7 @@ const seed = (): TrackerSeed => ({
       blockers: [{ key: 'OPS-1', title: 'Test data', url: null }],
     }),
     slice('CLAIM-3', 'backlog', { featureKey: null, owningTeam: 'sales' }),
-    slice('CLAIM-4', 'in-release-testing'),
+    slice('CLAIM-4', 'deployed'),
     // Released two days ago: inside the window.
     slice('CLAIM-5', 'released', { updatedAt: '2026-11-21T00:00:00.000Z' }),
     // Released long ago: outside any window the setting allows.
@@ -63,7 +63,7 @@ const seed = (): TrackerSeed => ({
     slice('DONE-1', 'released', { featureKey: 'DONE', updatedAt: '2026-11-20T00:00:00.000Z' }),
   ],
   tasks: [
-    task('T-1', 'CLAIM-2', 'ready-for-release'),
+    task('T-1', 'CLAIM-2', 'proved'),
     task('T-2', 'CLAIM-2', 'in-build'),
     task('T-3', 'CLAIM-5', 'released'),
   ],
@@ -125,7 +125,7 @@ test('lists the slices in flight and those released within the window, by stage 
     ['CLAIM-3', 'backlog'],
     ['CLAIM-2', 'in-build'],
     ['CLAIM-10', 'in-build'],
-    ['CLAIM-4', 'in-release-testing'],
+    ['CLAIM-4', 'deployed'],
     ['CLAIM-5', 'released'],
     ['DONE-1', 'released'],
   ]);

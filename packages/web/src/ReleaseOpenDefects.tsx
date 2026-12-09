@@ -9,7 +9,7 @@ import { TrackerLink } from './TrackerLink';
 
 /**
  * The Release board's "Open release defects" column, and the line a release's page says of its
- * own. A defect raised against a release that is not yet ready for release: listed by priority,
+ * own. A defect raised against a release that is not yet proved: listed by priority,
  * urgent first, and counted. Advice: nothing here prevents anything, and it names nobody.
  */
 

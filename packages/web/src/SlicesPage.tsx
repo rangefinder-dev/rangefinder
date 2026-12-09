@@ -14,10 +14,12 @@ const MAX_FILTER = 200;
 const MAX_COLLAPSED = 500;
 const DAY_MS = 86_400_000;
 /**
- * Work nobody has started: every stage before ready, and ready itself. Only this can be stale: a
+ * Work nobody has started: every stage before specifying, and the stages from specifying to
+ * planning (or Ready, where a tracker still says it), where a team has the slice but has not begun to build it. Only this can be stale: a
  * slice in build or later is in someone's hands.
  */
-const notStarted = (stage: Stage): boolean => isNotStarted(stage) || stage === 'ready';
+const notStarted = (stage: Stage): boolean =>
+  isNotStarted(stage) || stage === 'specifying' || stage === 'planning' || stage === 'ready';
 
 /**
  * How one person looks at the list. Each setting falls back on its own, so one bad value (an older
