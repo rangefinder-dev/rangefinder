@@ -45,7 +45,13 @@ export const upstream = (): UpstreamResponse => ({
   asOf: '2026-11-23T00:00:00.000Z',
   staleAfterDays: 3,
   releasedWithinDays: 14,
-  inDelivery: { count: 7, limit: null, state: 'under' },
+  claimed: {
+    count: 7,
+    teams: [
+      { team: 'claims', count: 5 },
+      { team: 'sales', count: 2 },
+    ],
+  },
   features: [],
   featuresRead: 'read',
   featuresNotShown: { cut: 0, unplaced: 0 },
@@ -111,7 +117,7 @@ export const sixColumns = (): UpstreamResponse => {
 /**
  * The book's board whole: a feature card in Proposed and in Selected, a request, two slices in
  * Sliced (each naming the feature that was sliced, which has no card), committed slices ranked, two
- * teams claiming, and what went out. Claimed is counted team by team against a limit of one or two each.
+ * teams claiming, and what went out. Claimed is counted team by team, with no limit.
  */
 export const wholeBoard = (): UpstreamResponse => {
   const board = rankedUpstream();
@@ -134,14 +140,6 @@ export const wholeBoard = (): UpstreamResponse => {
       featureCard('MONTHLY', 'Pay monthly', 'being-sliced'),
     ],
     selected: { count: 1, limit: 2, suggested: true, state: 'under' },
-    inDelivery: { count: 7, limit: 3, state: 'over' },
-    claimed: {
-      teams: [
-        { team: 'claims', count: 6, limit: 2, state: 'over' },
-        { team: 'sales', count: 1, limit: 1, state: 'at' },
-      ],
-      total: { count: 7, limit: 3, state: 'over', source: 'teams', teamsWithoutLimit: 0 },
-    },
     cards: [
       ...board.cards,
       sliceOne,

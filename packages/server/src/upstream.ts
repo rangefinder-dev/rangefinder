@@ -1,6 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
-  claimedByTeam,
+  claimedCounts,
   heldToNameForm,
   MAX_FEATURE_CARDS,
   MAX_UPSTREAM_CARDS,
@@ -24,8 +24,8 @@ import { titlePlatforms } from './slicing.js';
 
 /**
  * The upstream board, for one team or for all when `team` is null: every slice in flight, from
- * backlog on, and those released or closed within `board.releasedWithinDays`, with the count of
- * slices in delivery against `board.upstreamLimit`. Read-only: it shows what has
+ * backlog on, and those released or closed within `board.releasedWithinDays`, with the slices
+ * claimed counted for each team (no limit: that is on the team boards). Read-only: it shows what has
  * been committed to and moves nothing. As large as the tracker's own limits allow; the tracker
  * bounds both lists and says so in `problems` when it cut one.
  *
@@ -42,7 +42,7 @@ export async function buildUpstream(
 ): Promise<UpstreamResponse> {
   const flight = await readFlightWithReleased({ tracker, config }, team);
   const now = clock.now();
-  const { staleAfterDays, releasedWithinDays, upstreamLimit, claimedLimit, selectedLimit } = config.board;
+  const { staleAfterDays, releasedWithinDays, selectedLimit } = config.board;
 
   // The name form: which slices are named by number (or, with a template of the team's own, do not
   // follow it). Counted from the titles this answer already holds, over every slice read for the team: nothing more is read.
@@ -139,30 +139,13 @@ export async function buildUpstream(
     });
   }
 
-  // Counted over every slice read for the team, before the cut above: the limit is on the work,
-  // not on what one answer can carry. Claimed is team by team against each team's limit, and the
-  // board's total is their sum; the single `board.upstreamLimit` is read where no team has one.
-  const ofClaimed = (list: readonly { stage: Stage; owningTeam?: string | null | undefined }[]) =>
-    list.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null }));
-  // The one limit of the whole board is the whole board's: on a team's page the slices of every
-  // team are read as well (only in this case, in one list) so that its count is the board's.
-  let wholeBoard: ReturnType<typeof ofClaimed> | undefined;
-  if (team !== null && upstreamLimit != null && Object.keys(claimedLimit).length === 0) {
-    try {
-      wholeBoard = ofClaimed((await tracker.listSlices({})).slices);
-    } catch (error) {
-      (options.logError ?? ((e: unknown) => console.error(e)))(error);
-    }
-  }
-  const claimed = claimedByTeam(
-    ofClaimed(flight.slices),
-    { claimedLimit, upstreamLimit: upstreamLimit ?? null },
+  // Counted over every slice read for the team, before the cut above. Counts only: the limit on
+  // Claimed is on each team's own board (`board.claimedLimit`, and the older `board.upstreamLimit`,
+  // are still read from the file and are not counted here).
+  const claimed = claimedCounts(
+    flight.slices.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null })),
     team,
-    wholeBoard,
   );
-  const count = claimed.total.count;
-  const limit = claimed.total.limit;
-  const state = claimed.total.state ?? 'under';
 
   // Slices shaped and not started, said here only where it costs no reading: with the Specify
   // module off they are the slices sitting in Ready, which this answer already holds. With it on,
@@ -182,7 +165,6 @@ export async function buildUpstream(
     featuresRead: read.state,
     featuresNotShown: { cut: placed.cut, unplaced: placed.unplaced },
     selected: selectedState(placed.selected, selectedLimit),
-    inDelivery: { count, limit, state },
     claimed,
     ...(shaped ? { shaped } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),

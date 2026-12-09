@@ -726,17 +726,16 @@ export const UpstreamResponseSchema = z.object({
     })
     .optional(),
   /**
-   * The slices claimed (in build until it is out) for the team asked for, counted before any cut
-   * and whatever the page filters, as the board's total against its limit: the sum of the teams'
-   * limits, or `board.upstreamLimit` where only that is set. The limit is null when none is set,
-   * and the state is then always 'under'. `claimed` has it team by team.
+   * The slices claimed (specifying to proved), team by team, counted before any cut and whatever
+   * the page filters. Counts only: the limit on Claimed is on each team's own board, because a
+   * finished slice waits here until it is deployed, so nothing here is over or under anything.
    */
-  inDelivery: z.object({
+  claimed: z.object({
     count: z.number().int().min(0),
-    limit: z.number().int().min(1).nullable(),
-    state: z.enum(['under', 'at', 'over']),
+    teams: z
+      .array(z.object({ team: z.string().min(1).nullable(), count: z.number().int().min(0) }))
+      .max(1000),
   }),
-  claimed: ClaimedSchema.optional(),
   /**
    * Present only when a team has more slices shaped and not started than `board.shapedLimit`, and
    * only where saying so reads nothing more: with the Specify module off. With it on, a page asks

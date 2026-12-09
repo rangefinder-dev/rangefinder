@@ -391,15 +391,15 @@ function checkConfig(parts: CheckParts): CheckSection {
     const total = config.board.upstreamLimit;
     if (claimedTeams.length > 0) {
       lines.push(
-        `Claimed: each team has its own limit (board.claimedLimit: ${claimedTeams.map(([team, limit]) => `${team} ${limit}`).join(', ')}), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused.${total === null ? '' : ' board.upstreamLimit is not read while teams have limits.'}`,
+        `Claimed: each team has its own limit (board.claimedLimit: ${claimedTeams.map(([team, limit]) => `${team} ${limit}`).join(', ')}), kept for the team boards. The Upstream board counts each team\u2019s claimed slices and no total against any limit, since a finished slice waits in Claimed until it is deployed. Nothing is refused.${total === null ? '' : ' board.upstreamLimit is not read while teams have limits, and counts nothing on the Upstream board.'}`,
       );
     } else if (total !== null) {
       lines.push(
-        `Note: only board.upstreamLimit (${total}) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.`,
+        `Note: board.upstreamLimit (${total}) is set, but the Upstream board counts nothing against a limit on Claimed any more: the book puts the limit on each team\u2019s own board. It is still read, so the file loads. Set board.claimedLimit per team (1 or 2) for the limit that is used.`,
       );
     } else {
       lines.push(
-        'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+        'Note: no limit on Claimed is set. Limits are on the team boards, not on the Upstream board: set board.claimedLimit (1 or 2 for each team) for the slice limit of a team board.',
       );
     }
     const form = config.board.sliceNameForm;

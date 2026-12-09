@@ -156,9 +156,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
   }),
   define({
     key: 'board.upstreamLimit',
-    label: 'Limit on slices claimed, all teams together',
+    label: 'Limit on slices claimed, all teams together (older)',
     description:
-      'The most slices that may be claimed (in build until out) at once on the Upstream board, all teams together; empty means no limit. Read only where no team has a limit of its own: board.claimedLimit, set in the config file, gives each team one or two and the board then adds them up.',
+      'What the limit on Claimed was before it was set for each team. The Upstream board no longer counts anything against a limit on Claimed: the limit is on each team\u2019s own board, set with board.claimedLimit in the config file. This is still read so that a file that sets it loads; empty means none.',
     schema: board.upstreamLimit.unwrap(),
     read: (config) => ({ value: config.board.upstreamLimit }),
     write: (config, upstreamLimit) => ({ ...config, board: { ...config.board, upstreamLimit } }),

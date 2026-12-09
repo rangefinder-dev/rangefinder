@@ -75,7 +75,7 @@ describe('the upstream board: two sections', () => {
       ['Committed', '2 slices'],
     ]);
     expect(heads('Delivery')).toEqual([
-      ['Claimed', '7 of 3 slices, over limit'],
+      ['Claimed', '7 slices'],
       ['Deployed', '1 slice'],
       ['Released, last 14 days', '2 slices'],
       ['Closed, last 14 days', '0 slices'],
@@ -305,25 +305,21 @@ describe('Selected, on a team’s page', () => {
 });
 
 describe('Claimed, team by team', () => {
-  it('gives each team its row, with its limit and what it uses, said in words', async () => {
+  it('gives each team its row and says how many slices it has claimed, with no limit and never a breach', async () => {
     await renderUpstream(wholeBoard());
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
-    expect(within(row('sales')).getByText('1 of 1 slice claimed, at limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
+    expect(within(row('sales')).getByText('2 slices claimed')).toBeVisible();
+    expect(screen.queryByText(/over limit|at limit|something leaves before something new starts/)).toBeNull();
   });
 
-  it('says what a team has claimed with no limit set for it', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 6, limit: null, state: null },
-        { team: 'sales', count: 1, limit: null, state: null },
-      ],
-      total: { count: 7, limit: null, state: null, source: 'none', teamsWithoutLimit: 0 },
-    };
-    board.inDelivery = { count: 7, limit: null, state: 'under' };
-    await renderUpstream(board);
-    expect(within(row('claims')).getByText('6 slices claimed, no limit is set for this team')).toBeVisible();
-    expect(screen.getByText('7 slices claimed. No limit is set.')).toBeVisible();
+  it('says in the Claimed heading that limits are on the team boards, and why a total is no breach', async () => {
+    await renderUpstream(wholeBoard());
+    expect(
+      screen.getByText(
+        'Limits are on each team’s board, not here: a finished slice waits in Claimed until it is deployed.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('7 slices')).toBeVisible();
   });
 
   it('puts only a team’s own slices in its row, and the slices no team owns in the last row', async () => {
@@ -342,85 +338,12 @@ describe('Claimed, team by team', () => {
     expect(within(row('No team')).getByRole('link', { name: /^OPS-9 / })).toBeVisible();
   });
 
-  it('says the board’s total, and that it is the sum of the teams’ limits', async () => {
-    await renderUpstream(wholeBoard());
-    expect(
-      screen.getByText('7 of 3 slices claimed. The 3 is the sum of the teams’ limits (claims 2, sales 1).'),
-    ).toBeVisible();
-  });
-
-  it('where only the single board limit is set, says that it is one limit for the whole board', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 6, limit: null, state: null },
-        { team: 'sales', count: 1, limit: null, state: null },
-      ],
-      total: { count: 7, limit: 9, state: 'under', source: 'upstreamLimit', teamsWithoutLimit: 0 },
-    };
-    board.inDelivery = { count: 7, limit: 9, state: 'under' };
-    await renderUpstream(board);
-    expect(
-      screen.getByText(
-        '7 of 9 slices claimed. The 9 is one limit for the whole board (board.upstreamLimit): no team has a limit of its own.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('on a team’s page under the board’s one limit, says the limit is the whole board’s and shows the board’s count beside the team’s', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [{ team: 'sales', count: 2, limit: null, state: null }],
-      total: {
-        count: 3,
-        limit: 5,
-        state: 'under',
-        source: 'upstreamLimit',
-        teamsWithoutLimit: 0,
-        thisTeam: 2,
-      },
-    };
-    board.inDelivery = { count: 3, limit: 5, state: 'under' };
-    await renderUpstream(board);
-    expect(
-      screen.getByText(
-        '3 of 5 slices claimed across the whole board, 2 of them by this team. The 5 is one limit for the whole board (board.upstreamLimit), not for this team.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('over its limit says so in words, for the board and for the team, and says the rule', async () => {
-    await renderUpstream(wholeBoard());
-    expect(
-      screen.getByText('Claimed is over its limit of 3: something leaves before something new starts.'),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        'The team claims has claimed 6 of its limit of 2: something leaves before something new starts.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('at or under its limit adds no line', async () => {
-    const board = wholeBoard();
-    board.inDelivery = { count: 3, limit: 3, state: 'at' };
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 2, limit: 2, state: 'at' },
-        { team: 'sales', count: 1, limit: 1, state: 'at' },
-      ],
-      total: { count: 3, limit: 3, state: 'at', source: 'teams', teamsWithoutLimit: 0 },
-    };
-    await renderUpstream(board);
-    expect(screen.queryByText(/something leaves before something new starts/)).not.toBeInTheDocument();
-  });
-
   it('the counts are the server’s: a filter and hidden columns do not change them', async () => {
     await renderUpstream(wholeBoard());
     await filterBy('CLAIM-1');
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
   });
 
   it('folds a team’s row away, still saying what it holds, and remembers', async () => {
@@ -429,7 +352,7 @@ describe('Claimed, team by team', () => {
     expect(fold).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(fold);
     expect(fold).toHaveAttribute('aria-expanded', 'false');
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
     expect(screen.queryByRole('link', { name: /^CLAIM-1 / })).not.toBeInTheDocument();
     first.unmount();
     await renderUpstream(wholeBoard());
@@ -550,7 +473,7 @@ describe('the upstream board', () => {
       jsonResponse(200, {
         ...upstream(),
         cards: [],
-        inDelivery: { count: 0, limit: null, state: 'under' },
+        claimed: { count: 0, teams: [] },
         problems: [{ code: 'too_many_slices', message: 'The tracker cut the list.' }],
       }),
     );

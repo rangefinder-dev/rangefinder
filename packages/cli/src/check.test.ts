@@ -140,21 +140,21 @@ test('config points out that the limit on Selected is the book\u2019s suggestion
   expect(set.join(' ')).not.toContain('board.selectedLimit is not set');
 });
 
-test('config says how Claimed is limited: per team, or by the one total of board.upstreamLimit, or not at all', async () => {
+test('config says that limits on Claimed are on the team boards and the Upstream board counts none: per team, by the older board.upstreamLimit, or not set', async () => {
   const none = section(await checkSetup(parts(config())), 'config').lines;
   expect(none).toContain(
-    'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+    'Note: no limit on Claimed is set. Limits are on the team boards, not on the Upstream board: set board.claimedLimit (1 or 2 for each team) for the slice limit of a team board.',
   );
   const fallback = section(await checkSetup(parts(config({ board: { upstreamLimit: 5 } }))), 'config').lines;
   expect(fallback).toContain(
-    'Note: only board.upstreamLimit (5) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.',
+    'Note: board.upstreamLimit (5) is set, but the Upstream board counts nothing against a limit on Claimed any more: the book puts the limit on each team\u2019s own board. It is still read, so the file loads. Set board.claimedLimit per team (1 or 2) for the limit that is used.',
   );
   const perTeam = section(
     await checkSetup(parts(config({ board: { claimedLimit: { claims: 2, sales: 1 }, upstreamLimit: 5 } }))),
     'config',
   ).lines;
   expect(perTeam).toContain(
-    'Claimed: each team has its own limit (board.claimedLimit: claims 2, sales 1), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused. board.upstreamLimit is not read while teams have limits.',
+    'Claimed: each team has its own limit (board.claimedLimit: claims 2, sales 1), kept for the team boards. The Upstream board counts each team\u2019s claimed slices and no total against any limit, since a finished slice waits in Claimed until it is deployed. Nothing is refused. board.upstreamLimit is not read while teams have limits, and counts nothing on the Upstream board.',
   );
 });
 

@@ -55,10 +55,10 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   releasedWithinDays: z.number().int().min(1).max(90).default(14),
   /**
-   * The most slices each team may have claimed (in build until it is out) at once, by team name:
-   * the book's limit on Claimed, one or two a team. The board's own limit is the sum of these. A
-   * team with no entry has no limit. Only ever set in the file. `upstreamLimit` is read where this
-   * is empty, as the board's total.
+   * The most slices each team may have claimed (specifying to proved) at once, by team name: the
+   * book's slice limit, one or two a team, which lives on the team's own board. The Upstream board
+   * does not count it (a finished slice waits in Claimed until it is deployed). A team with no
+   * entry has no limit. Only ever set in the file.
    */
   claimedLimit: z
     .record(z.string().min(1).max(100), z.union([z.literal(1), z.literal(2)]))
@@ -71,10 +71,9 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   selectedLimit: z.number().int().min(1).max(1000).nullable().default(null),
   /**
-   * The board's total limit on Claimed, where `claimedLimit` names no team: what `upstreamLimit`
-   * was, the most slices that may be claimed at once, all teams together. Null, the default, is no
-   * limit. Read as a fallback: set `claimedLimit` per team to replace it. The morning summary does
-   * not use it either.
+   * What the limit on Claimed was before it was set for each team: the most slices that may be
+   * claimed at once, all teams together. Null, the default, is none. Still read so that a file that
+   * sets it loads, and counted nowhere on the Upstream board; set `claimedLimit` per team instead.
    */
   upstreamLimit: z.number().int().min(1).max(1000).nullable().default(null),
   /**

@@ -149,26 +149,35 @@ test('the features in Selected are counted against the limit: the book’s two u
   expect(set.selected).toEqual({ count: 3, limit: 3, suggested: false, state: 'at' });
 });
 
-test('claimed is counted team by team against board.claimedLimit, and the total is their sum', async () => {
+test('claimed is counted team by team with no limit and no state, whatever board.claimedLimit says: limits are on the team boards', async () => {
   const claimed = seed();
   claimed.slices.push(
     slice('S-8', 'in-review', { owningTeam: 'sales' }),
     slice('S-9', 'in-build', { owningTeam: 'sales' }),
   );
-  const board = await setup({ seed: claimed, board: { claimedLimit: { claims: 1, sales: 2 } } }).upstream();
-  expect(board.claimed?.teams).toEqual([
-    { team: 'claims', count: 1, limit: 1, state: 'at' },
-    { team: 'sales', count: 2, limit: 2, state: 'at' },
-  ]);
-  expect(board.claimed?.total).toMatchObject({ count: 3, limit: 3, state: 'at', source: 'teams' });
-  expect(board.inDelivery).toEqual({ count: 3, limit: 3, state: 'at' });
+  const board = await setup({ seed: claimed, board: { claimedLimit: { claims: 1, sales: 1 } } }).upstream();
+  // Two claimed for sales against a limit of one is not a breach here.
+  expect(board.claimed).toEqual({
+    count: 3,
+    teams: [
+      { team: 'claims', count: 1 },
+      { team: 'sales', count: 2 },
+    ],
+  });
+  expect(JSON.stringify(board.claimed)).not.toMatch(/limit|state|over/);
+  expect(board).not.toHaveProperty('inDelivery');
   expect(board.cards.find((card) => card.key === 'S-8')?.team).toBe('sales');
 });
 
-test('board.upstreamLimit alone is still read, as the board’s total', async () => {
-  const board = await setup({ board: { upstreamLimit: 1 } }).upstream();
-  expect(board.inDelivery).toEqual({ count: 1, limit: 1, state: 'at' });
-  expect(board.claimed?.total.source).toBe('upstreamLimit');
+test('board.upstreamLimit is still read, and counts nothing on the board; a team page costs no more reading for it', async () => {
+  const plain = setup();
+  await plain.upstream('?team=sales');
+  const set = setup({ board: { upstreamLimit: 1 } });
+  const board = await set.upstream('?team=sales');
+  expect(JSON.stringify(board.claimed)).not.toMatch(/limit|state/);
+  expect(set.calls.filter((name) => name === 'listSlices')).toHaveLength(
+    plain.calls.filter((name) => name === 'listSlices').length,
+  );
 });
 
 test('the features are read once, however many there are', async () => {
@@ -229,26 +238,4 @@ test('the sample data shows a feature in Proposed and in Selected, the slices of
     'claims',
     'sales',
   ]);
-});
-
-test('on one team’s page where only board.upstreamLimit is set, the total is the whole board’s, with the team’s own count beside it', async () => {
-  const both = seed();
-  both.slices.push(
-    slice('S-8', 'in-review', { owningTeam: 'sales' }),
-    slice('S-9', 'in-build', { owningTeam: 'sales' }),
-  );
-  const board = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream('?team=sales');
-  expect(board.claimed?.teams).toEqual([{ team: 'sales', count: 2, limit: null, state: null }]);
-  expect(board.claimed?.total).toMatchObject({
-    count: 3,
-    limit: 5,
-    source: 'upstreamLimit',
-    thisTeam: 2,
-  });
-  // The heading counts against the limit what the limit is of: the whole board.
-  expect(board.inDelivery).toEqual({ count: 3, limit: 5, state: 'under' });
-  // Every team's page, and the page of every team, give the board the same count.
-  const all = await setup({ seed: both, board: { upstreamLimit: 5 } }).upstream();
-  expect(all.claimed?.total.count).toBe(3);
-  expect(all.claimed?.total.thisTeam).toBeUndefined();
 });
