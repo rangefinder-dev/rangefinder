@@ -257,3 +257,7 @@ With `modules.release` on, under "Proof and release" it says the flag level and 
 Under "Settings and store" it says whether moving work is on, how people connect and how many have. It does not check the workflow's transitions: those are not known until a person tries a move.
 
 None of this has yet been run against a real Jira site: see "Not yet proved" in [jira.md](jira.md).
+
+## What a claim writes
+
+A claim is made as the signed-in person, with their own Jira connection, so Jira must let that person edit the owning team field. The slice owner is written as the person's display name, as text: to the field named by `tracker.sliceOwnerField` if it is a plain text field, otherwise as a comment on the ticket. It is not an account id, and a user-picker field is not supported (the claim would be refused by Jira). A team already set is shown and never written over, and an owner already in the owner field is not written over. The tracker is not asked who set an existing team or when, so the refusal says that. A slice that is already claimed or started is not claimed again.

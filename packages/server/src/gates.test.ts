@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import type { InMemoryTrackerMoves } from '@rangefinder-dev/adapter-memory';
+import { type InMemoryTrackerMoves, storeOf } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type Live, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { MOVE_PHRASES, type Slice } from '@rangefinder-dev/core';
 import {
@@ -93,7 +93,15 @@ function make(
   const stageOf = async (key: string) => (await live.deps().tracker.getSlice(key))?.stage;
   const comments = (key: string) => (first.trackerMoves as InMemoryTrackerMoves).comments(key);
   const log = (key: string) => readSliceGateLog(live.deps(), key);
-  return { app, live, move, get, stageOf, comments, log };
+  const claim = async (key: string, body: unknown): Promise<{ status: number; body: Body }> => {
+    const res = await app.request(`/api/slices/${key}/claim`, {
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  return { app, live, move, claim, get, stageOf, comments, log };
 }
 
 const WHY = 'The customer call is tomorrow: we start now.';
@@ -206,6 +214,23 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
     expect(await stageOf('CLAIM-20')).toBe('specifying');
   });
 
+  test('the limit asked at a claim is the claiming team’s: one team at its limit asks, another at its limit is not asked about the first', async () => {
+    const board = { ...lifted, claimedLimit: { claims: 1, sales: 2 } };
+    const h = make({ board });
+    // Nobody owns CLAIM-20: whoever claims it is the team the claim is for.
+    const seeded = storeOf(h.live.deps().tracker)?.seed.slices.find((held) => held.key === 'CLAIM-20');
+    if (seeded) seeded.owningTeam = null;
+    // claims has slices in flight, so it is at its limit of 1.
+    const claims = await h.claim('CLAIM-20', { team: 'claims', rightSize: 'yes' });
+    expect(claims.status).toBe(409);
+    expect(claims.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
+    expect(claims.body.gates[0].reason).toMatch(REASON('claims', 1));
+    // Claimed for sales, the gate speaks of sales and never of claims (nor reads claims' limit).
+    const sales = await h.claim('CLAIM-20', { team: 'sales', rightSize: 'yes' });
+    expect(sales.body.error).not.toBe('owning_team_taken');
+    for (const gate of sales.body.gates ?? []) expect(gate.reason).not.toMatch(/claims/);
+  });
+
   test('the retired activeSlicesLimit and the one number sliceLimit are read too, and a team’s own entry wins', async () => {
     const retired = make({ board: { ...lifted, activeSlicesLimit: 1 } });
     const asked = await retired.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
@@ -215,6 +240,19 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
     expect(
       (await own.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' })).body.gates[0].reason,
     ).toMatch(REASON('claims', 2));
+  });
+
+  test('a team under its limit is asked nothing, and with the limit lifted (null) nobody is', async () => {
+    // Nobody at all is at 2: a claim for a team with room is not asked.
+    const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2 }, sliceLimit: { sales: 2 } } });
+    const seeded = storeOf(roomy.live.deps().tracker)?.seed.slices.find((held) => held.key === 'CLAIM-20');
+    if (seeded) seeded.owningTeam = null;
+    const one = await roomy.claim('CLAIM-20', { team: 'nobody-here', rightSize: 'yes' });
+    expect(one.body.error).not.toBe('owning_team_taken');
+    for (const gate of one.body.gates ?? []) expect(gate.id).not.toBe('two-active-slices');
+    const off = make({ board: { ...lifted, sliceLimit: null, claimedLimit: {} } });
+    const asked = await off.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
+    expect((asked.body.gates ?? []).map((held: Body) => held.id)).not.toContain('two-active-slices');
   });
 
   test('a move between stages after the claim adds nothing, and is not asked', async () => {

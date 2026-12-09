@@ -2,12 +2,12 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   compareRank,
+  isActiveSlice,
   MAX_REPLENISHMENT_SLICES,
   type Replenishment,
   replenishmentWords,
   resolveSliceLimit,
   type Slice,
-  usesSliceSlot,
 } from '@rangefinder-dev/core';
 import { featureOf } from './board-views.js';
 import type { ReadDefectsOptions } from './defects.js';
@@ -41,7 +41,7 @@ export async function buildReplenishment(
   // The team's slots: the slice limit less the slices from Specifying to In testing. Proved frees one.
   const resolved = resolveSliceLimit(team, config.board);
   const used = flight.slices.filter(
-    (slice) => usesSliceSlot(slice.stage) && (team === null || slice.owningTeam === team),
+    (slice) => isActiveSlice(slice) && (team === null || slice.owningTeam === team),
   ).length;
 
   // A slice another team has claimed has left this team's Committed list: it is counted, not listed.

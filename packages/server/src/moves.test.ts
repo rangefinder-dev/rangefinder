@@ -2909,6 +2909,7 @@ describe('claiming a slice', () => {
     const issue = h.jira.issue('CLAIM-2');
     if (!issue) throw new Error('no CLAIM-2');
     issue.fields[TEAM_FIELD] = null;
+    issue.fields.status = { name: 'Committed' };
     return h;
   };
 
@@ -2947,6 +2948,18 @@ describe('claiming a slice', () => {
       false,
     ]);
     expect(done.body.message).toContain('sales');
+    expect(done.body.message).toContain('The tracker was not asked who set it or when.');
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a slice already started is not claimed again, and nothing is written', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) issue.fields.status = { name: 'In Dev' };
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error]).toEqual([409, 'not_claimable']);
     expect(h.writes()).toEqual([]);
   });
 

@@ -3,6 +3,7 @@ import {
   GROUP_MOVE_CAP,
   groupMemberPart,
   type IssueNow,
+  isNotStarted,
   isReleased,
   type MoveKind,
   moveAllowed,
@@ -79,6 +80,7 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     const ticket = found.kind === 'slice' ? this.#seed.slices.find((held) => held.key === key) : undefined;
     if (to.claim) {
       if (!ticket) throw new MoveRefusedError('not_movable');
+      if (!isNotStarted(ticket.stage)) throw new MoveRefusedError('not_claimable');
       const held = ticket.owningTeam;
       if (held && held.toLowerCase() !== to.claim.team.toLowerCase()) {
         throw new MoveRefusedError('owning_team_taken', { taken: { team: held, by: null, at: null } });

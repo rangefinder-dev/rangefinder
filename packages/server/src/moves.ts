@@ -171,6 +171,7 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   jira_busy: 502,
   changed_meanwhile: 409,
   owning_team_taken: 409,
+  not_claimable: 409,
   comment_needed: 409,
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
@@ -600,7 +601,7 @@ export class Moves {
       sent.data.confirmMembers !== undefined ||
       sent.data.confirmPlan !== undefined ||
       sent.data.transitions !== undefined;
-    const looked = await this.#gates(deps, user, own, stage, saysSlice);
+    const looked = await this.#gates(deps, user, own, stage, saysSlice, claim?.team);
     // Right-sizing at the pull: one question when a slice goes into In build, asked with the
     // gates in the same answer and never apart. "Yes" moves. "No" or "not sure" behaves as the
     // too-big gate does: it asks for the comment, and never prevents. Nothing is estimated.
@@ -717,6 +718,8 @@ export class Moves {
     stage: Stage,
     /** The request itself says the issue is a slice: it carries what only a slice's move does. */
     saysSlice: boolean,
+    /** For a claim: the team that takes the slice. Its limit is the one asked, whoever the slice names. */
+    claimTeam?: string,
   ): Promise<{
     gates: BrokenGate[];
     read: boolean;
@@ -803,7 +806,7 @@ export class Moves {
       const gates = await brokenGates(deps, {
         slice,
         stage,
-        team: slice.owningTeam ?? deps.config.defaultTeam,
+        team: claimTeam ?? slice.owningTeam ?? deps.config.defaultTeam,
         sitting: false,
       });
       // A spike or enabling work going into Ready is not asked the ready conditions: said in its gate log.
@@ -1299,7 +1302,7 @@ export class Moves {
           ...(error.taken
             ? {
                 taken: error.taken,
-                message: `${error.taken.team} has already claimed this slice in Jira, so it was not written over. Nothing was changed.`,
+                message: `${error.taken.team} has already claimed this slice in Jira, so it was not written over. Nothing was changed. The tracker was not asked who set it or when.`,
               }
             : {}),
           changed: error.wrote,

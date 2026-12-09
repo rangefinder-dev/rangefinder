@@ -11,6 +11,7 @@ import {
   cardChangesWords,
   compareRank,
   countAgainstLimits,
+  isActiveSlice,
   isNotStarted,
   isReleased,
   isTeamDone,
@@ -280,7 +281,10 @@ export async function buildBoardColumns(
 
   const active = activeSlices(flight.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
   const slot = resolveSliceLimit(team, config.board);
-  const used = flight.slices.filter((slice) => usesSliceSlot(slice.stage)).length;
+  // The gate's own definition: a slice (never a spike or enabling work) from Specifying to In testing, the team's.
+  const used = flight.slices.filter(
+    (slice) => isActiveSlice(slice) && (team === null || slice.owningTeam === team),
+  ).length;
   return {
     asOf: now.toISOString(),
     countBy,

@@ -1611,6 +1611,20 @@ test('the morning summary passes on what the tracker says about its defects', as
   expect((await walk(createApp(deps, quiet))).problems).toEqual([hidden]);
 });
 
+test('the slice board counts the slice limit as the gate does: a spike or enabling work in build is no slice', async () => {
+  const before = await setup({ board: { countBy: 'slice' } }).columns('?team=claims');
+  const changed = structuredClone(seed());
+  // A spike in build for the same team: it holds no slot, so the count does not move.
+  changed.slices.push(slice('CLAIM-30', 'in-build', { kind: 'spike' }));
+  const after = await setup({ seed: changed, board: { countBy: 'slice' } }).columns('?team=claims');
+  expect(after.sliceLimit?.used).toBe(before.sliceLimit?.used);
+  // And a plain slice does move it.
+  const more = structuredClone(seed());
+  more.slices.push(slice('CLAIM-31', 'in-build'));
+  const counted = await setup({ seed: more, board: { countBy: 'slice' } }).columns('?team=claims');
+  expect(counted.sliceLimit?.used).toBe((before.sliceLimit?.used ?? 0) + 1);
+});
+
 test('the slice board: a card says its changes in plain words, the team’s slice limit is said, and no other team’s slice is listed', async () => {
   const body = await setup({ board: { countBy: 'slice' } }).columns('?team=claims');
   expect(body.countBy).toBe('slice');

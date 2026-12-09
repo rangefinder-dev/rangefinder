@@ -190,6 +190,7 @@ export const MOVE_REFUSALS = [
   'jira_busy',
   'changed_meanwhile',
   'owning_team_taken',
+  'not_claimable',
   'comment_needed',
 ] as const;
 export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
@@ -234,7 +235,9 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
   changed_meanwhile:
     'This ticket was changed in Jira while the move was being made, so it was left as it now is.',
   owning_team_taken:
-    'Another team has already claimed this slice in Jira, and what it set is not written over. Nothing was changed.',
+    'Another team has already claimed this slice in Jira, and what it set is not written over. Nothing was changed. The tracker was not asked who set it or when.',
+  not_claimable:
+    'This slice has already been claimed or started, so it is not claimed again. Nothing was changed.',
   comment_needed: 'This move breaks a gate. Say why in a comment, and the move goes ahead.',
 };
 

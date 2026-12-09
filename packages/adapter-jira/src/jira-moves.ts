@@ -408,6 +408,7 @@ export class JiraMoves implements TrackerMoves {
       const kind = this.#movable(issue, site, url);
       if (to.claim) {
         if (kind !== 'slice') throw new MoveRefusedError('not_movable', { url });
+        this.#claimable(issue, site, url);
         this.#claimCheck(issue, to.claim, url);
       }
       if (kind === 'slice') {
@@ -451,9 +452,16 @@ export class JiraMoves implements TrackerMoves {
       if (to.hold === true) throw new MoveRefusedError('comment_needed', { url });
       // Everything the writes and the reading back need is counted before the first write: the
       // bound on requests can refuse a move, but never leave one half made.
-      person.reserve(writesOf(plan) + 1 + (to.claim ? 3 : 0));
+      person.reserve(writesOf(plan) + 1 + (to.claim ? 4 : 0));
       let claimed: string[] = [];
-      if (to.claim) claimed = await this.#claimWrite(own, issue, to.claim, person);
+      if (to.claim) {
+        // Read again just before the writes: another team may have set the field since the first
+        // reading, and what it set is never written over.
+        const fresh = await this.#issue(own, person, undefined, true);
+        this.#claimable(fresh, site, url);
+        this.#claimCheck(fresh, to.claim, url);
+        claimed = await this.#claimWrite(own, fresh, to.claim, person);
+      }
       let written: string[];
       try {
         written = await this.#apply(own, plan, person);
@@ -507,6 +515,14 @@ export class JiraMoves implements TrackerMoves {
     }
   }
 
+  /** A claim is of a slice not yet started: one already claimed or in flight is not claimed again. */
+  #claimable(issue: Issue, site: Site, url: string | null): void {
+    const status = this.#statusStage(issue, site);
+    if (status === undefined) throw new MoveRefusedError('unmapped_stage', { url });
+    const stage = refineSliceStage(status, labelsOf(issue), this.#config.stageLabels);
+    if (!isNotStarted(stage)) throw new MoveRefusedError('not_claimable', { url });
+  }
+
   /**
    * The claim's writes, as the person: the owning team (unless it is already this team), and the
    * owner, in the owner field or a comment. Rejects before any write when the field does not offer
@@ -549,7 +565,10 @@ export class JiraMoves implements TrackerMoves {
       }
       written.push(`The owning team was set to ${oneLine(claim.team, 200)}.`);
     }
-    if (ownerField) {
+    // An owner already named is not written over.
+    const named = ownerField ? issue.fields[ownerField] : null;
+    const ownerSet = typeof named === 'string' ? named.trim() !== '' : named !== null && named !== undefined;
+    if (ownerField && !ownerSet) {
       fields[ownerField] = oneLine(claim.owner, 200);
       written.push(`The slice owner was set to ${oneLine(claim.owner, 200)}.`);
     }
@@ -560,11 +579,26 @@ export class JiraMoves implements TrackerMoves {
       );
     }
     if (!ownerField) {
-      await this.addComment(
-        own,
-        `Slice owner: ${oneLine(claim.owner, 200)}\nTeam: ${oneLine(claim.team, 200)}`,
-        person,
-      );
+      try {
+        await this.addComment(
+          own,
+          `Slice owner: ${oneLine(claim.owner, 200)}\nTeam: ${oneLine(claim.team, 200)}`,
+          person,
+        );
+      } catch (error) {
+        const known = error instanceof MoveRefusedError || error instanceof PortUnavailableError;
+        // Nothing was written before it: an ordinary failure. After the team was set: part of a claim.
+        if (!known || written.length === 0) throw error;
+        throw new MoveRefusedError('move_partial', {
+          url,
+          why: whyOf(error),
+          wrote: true,
+          partial: {
+            done: written.join(' '),
+            notDone: 'The slice owner was not said in a comment, and the status was not changed.',
+          },
+        });
+      }
       written.push(`The slice owner ${oneLine(claim.owner, 200)} was said in a comment.`);
     }
     return written;
@@ -895,7 +929,10 @@ export class JiraMoves implements TrackerMoves {
         entry.status = this.#statusName(issue, site);
         entry.seen = fingerprint(issue);
         if (this.#movable(issue, site, url) !== 'slice') throw new MoveRefusedError('not_movable', { url });
-        if (to.claim) this.#claimCheck(issue, to.claim, url);
+        if (to.claim) {
+          this.#claimable(issue, site, url);
+          this.#claimCheck(issue, to.claim, url);
+        }
         const statusStage = this.#statusStage(issue, site);
         if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
         entry.from = refineSliceStage(statusStage, labelsOf(issue), this.#config.stageLabels);
@@ -1039,7 +1076,7 @@ export class JiraMoves implements TrackerMoves {
       // anything else that is not what the list was made from stops the move here.
       let sent = false;
       try {
-        const now = await this.#issue(entry.key, person);
+        const now = await this.#issue(entry.key, person, undefined, to.claim !== undefined);
         const statusStage = this.#statusStage(now, site);
         const stage =
           statusStage === undefined
@@ -1054,10 +1091,10 @@ export class JiraMoves implements TrackerMoves {
           continue;
         }
         if (fingerprint(now) !== entry.seen) throw new MoveRefusedError('changed_meanwhile');
+        // The owning team as it is now, not as the list was made: never written over.
+        if (to.claim) this.#claimCheck(now, to.claim, this.#browseUrl(entry.key));
         sent = true;
-        const claimed = to.claim
-          ? await this.#claimWrite(entry.key, read.get(entry.key) ?? lead, to.claim, person)
-          : [];
+        const claimed = to.claim ? await this.#claimWrite(entry.key, now, to.claim, person) : [];
         let written: string[];
         try {
           written = await this.#apply(entry.key, entry.plan, person);
@@ -1402,6 +1439,7 @@ export class JiraMoves implements TrackerMoves {
       ...(this.#platforms ? ['summary'] : []),
       ...(rankField ? [rankField] : []),
       ...(claiming && this.#config.owningTeamField ? [this.#config.owningTeamField] : []),
+      ...(claiming && this.#config.sliceOwnerField ? [this.#config.sliceOwnerField] : []),
     ];
     const path = `/rest/api/3/issue/${encodeURIComponent(own)}?fields=${encodeURIComponent(fields.join(','))}`;
     const issue = parse(IssueSchema, this.#ok(await this.#ask(as, 'GET', path), this.#browseUrl(own)).body);
