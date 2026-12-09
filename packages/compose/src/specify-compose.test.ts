@@ -48,11 +48,22 @@ describe('the config for Specify', () => {
     expect(ok.data?.specify).toEqual({
       limits: { perPersonPerDay: 5, perDay: 200 },
       linksCheckedWithinDays: 90,
+      questionWaitDays: null,
+      authorityAtCommitment: false,
     });
     expect(parse({ specify: {} }).data?.specify).toEqual({
       limits: { perPersonPerDay: 30, perDay: 200 },
       linksCheckedWithinDays: 90,
+      questionWaitDays: null,
+      authorityAtCommitment: false,
     });
+    // R7: both new settings are off unless set, and are checked like the others.
+    expect(parse({ specify: { questionWaitDays: 7 } }).data?.specify?.questionWaitDays).toBe(7);
+    expect(parse({ specify: { questionWaitDays: 0 } }).success).toBe(false);
+    expect(parse({ specify: { authorityAtCommitment: true } }).data?.specify?.authorityAtCommitment).toBe(
+      true,
+    );
+    expect(parse({ specify: { authorityAtCommitment: 'yes' } }).success).toBe(false);
     // B2: the number of days a linked document may go unchecked; null turns the advice off.
     expect(
       parse({ specify: { linksCheckedWithinDays: null } }).data?.specify?.linksCheckedWithinDays,
