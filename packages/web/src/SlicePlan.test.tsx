@@ -242,6 +242,129 @@ describe('the plan on a slice', () => {
     ).toBeVisible();
   });
 
+  it('asks why this person for each reviewer, offers a second reviewer for a high task only, and sends both', async () => {
+    const withMedium = stored({
+      routes: [
+        {
+          taskId: 'T1',
+          risk: 'high',
+          reasons: ['contract'],
+          review: 'named-reviewer',
+          reason: 'A public contract.',
+          mapped: false,
+        },
+        {
+          taskId: 'T2',
+          risk: 'medium',
+          reasons: [],
+          review: 'person-reads',
+          reason: null,
+          mapped: true,
+        },
+      ],
+    });
+    const { posts } = start((url, init) =>
+      url.endsWith('/reviewers')
+        ? jsonResponse(200, { connected: false, note: 'Type a name.', tasks: [] })
+        : init?.method === 'POST'
+          ? jsonResponse(200, stored({ approval: { hash: HASH, by: 'Demo User', current: true } }))
+          : jsonResponse(200, withMedium),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+    const who = await screen.findByRole('group', { name: 'Who reviews each task' });
+    expect(within(who).getByText(/one person who knows that code, with a reason/)).toBeVisible();
+    // A reason for each named person, and a second seat for the high task only.
+    expect(within(who).getByRole('textbox', { name: 'Why this person for T1' })).toBeVisible();
+    expect(within(who).getByRole('textbox', { name: 'Why this person for T2' })).toBeVisible();
+    expect(
+      within(who).getByRole('textbox', { name: 'Second reviewer for T1 (may stay empty)' }),
+    ).toBeVisible();
+    expect(within(who).queryByRole('textbox', { name: /^Second reviewer for T2/ })).not.toBeInTheDocument();
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' }),
+      'Mei Tanaka',
+    );
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Why this person for T1' }),
+      'Wrote the endpoint',
+    );
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Second reviewer for T1 (may stay empty)' }),
+      'Priya Nair',
+    );
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Reviewer for T2 (medium risk)' }),
+      'Ana Lima',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
+    expect(posts()).toEqual([
+      {
+        url: `${BASE}/approve`,
+        body: {
+          hash: HASH,
+          story: null,
+          reviewers: { T1: 'Mei Tanaka', T2: 'Ana Lima' },
+          reviewerWhy: { T1: 'Wrote the endpoint' },
+          secondReviewers: { T1: 'Priya Nair' },
+        },
+      },
+    ]);
+  });
+
+  it('says at once when a name reads as a team or a group, does not send it as a name, and asks why nobody is named', async () => {
+    const { posts } = start((url, init) =>
+      url.endsWith('/reviewers')
+        ? jsonResponse(200, { connected: false, note: 'Type a name.', tasks: [] })
+        : init?.method === 'POST'
+          ? jsonResponse(200, stored({ approval: { hash: HASH, by: 'Demo User', current: true } }))
+          : jsonResponse(200, stored()),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+    const who = await screen.findByRole('group', { name: 'Who reviews each task' });
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' }),
+      'the payments team',
+    );
+    expect(
+      within(who).getByText(
+        'This reads as a team or a group. A reviewer is one person who knows that code. Name one person, or say why nobody is named.',
+      ),
+    ).toBeVisible();
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Why nobody is named for T1' }),
+      'Tom is away.',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
+    expect(posts().at(-1)?.body).toEqual({ hash: HASH, story: null, noReviewer: { T1: 'Tom is away.' } });
+  });
+
+  it('an approved plan shows, in the task table, why the person was named and the second reviewer', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        stored({
+          approval: { hash: HASH, by: 'Demo User', current: true },
+          reviewers: [
+            {
+              taskId: 'T1',
+              tier: 'high',
+              name: 'Tom Okafor (tom-okafor)',
+              why: null,
+              because: 'Wrote the endpoint',
+              second: 'Priya Nair',
+            },
+          ],
+        }),
+      ),
+    );
+    const tasks = await screen.findByRole('table', { name: 'Tasks in the plan' });
+    expect(
+      within(tasks).getByText(
+        'Tom Okafor (tom-okafor). Why: Wrote the endpoint. Second reviewer: Priya Nair',
+      ),
+    ).toBeVisible();
+  });
+
   it('says that the tiers are suggestions, that a person sets them, and that standing guidance is always high', async () => {
     start(() => jsonResponse(200, stored()));
     const note = await screen.findByText(/The tiers here are suggestions/);
@@ -467,6 +590,32 @@ describe('what the approval form sends of reviewers', () => {
         { T2: 'Away.', T9: 'x', T3: 'y' },
       ),
     ).toEqual({ reviewers: { T1: 'Ana Lima' }, noReviewer: { T2: 'Away.' } });
+  });
+
+  it('a reason for naming a person and a second reviewer go only with a name, and a second only for a high task', () => {
+    expect(
+      reviewersToSend(
+        routes,
+        { T1: 'Ana Lima', T2: 'Bo Chen' },
+        {},
+        { T1: ' Knows it ', T2: 'Used it', T3: 'x' },
+        { T1: ' Cy Dao ', T2: 'Not kept' },
+      ),
+    ).toEqual({
+      reviewers: { T1: 'Ana Lima', T2: 'Bo Chen' },
+      reviewerWhy: { T1: 'Knows it', T2: 'Used it' },
+      secondReviewers: { T1: 'Cy Dao' },
+    });
+    // No name: neither a reason for it nor a second reviewer is sent. A group is no name.
+    expect(
+      reviewersToSend(
+        routes,
+        { T1: 'the team', T2: '' },
+        { T1: 'Away.' },
+        { T1: 'why', T2: 'why' },
+        { T1: 'Cy Dao' },
+      ),
+    ).toEqual({ noReviewer: { T1: 'Away.' } });
   });
 
   it('a reason counts only for a task nobody is named for, and what cannot be seen is not sent', () => {

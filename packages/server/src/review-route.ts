@@ -97,6 +97,8 @@ export async function reviewRouteOf(
           tier,
           reviewer: named?.name ?? null,
           noReviewerWhy: named?.why ?? null,
+          because: named?.because ?? null,
+          second: named?.second ?? null,
           actualReviewers,
           tierRead,
         },

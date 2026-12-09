@@ -146,6 +146,28 @@ test('plan tasks --apply asks for a reviewer of a high-tier task, or a line sayi
   );
 });
 
+test('plan tasks --apply keeps a reason for the named person and a second reviewer for a high task, and refuses a group as a name', async () => {
+  const { deps, writer } = demo();
+  await expect(
+    planTasksCommand(deps, 'CLAIM-2', {
+      file: file(plan()),
+      apply: true,
+      reviewers: ['T1=the payments team'],
+    }),
+  ).rejects.toThrow(/No tasks were created: The reviewer named for task T1 reads as a team or a group/);
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')).toBeUndefined();
+  await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    reviewers: ['T1=Ana Lima'],
+    reviewerWhys: ['T1=Wrote the table'],
+    secondReviewers: ['T1=Bo Chen'],
+  });
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
+    '  T1 (high): Ana Lima. Because: Wrote the table. Second: Bo Chen',
+  );
+});
+
 test('--reviewer and --no-reviewer must name a task and say something: anything else is refused before anything is written', async () => {
   const { deps } = demo();
   for (const bad of ['Ana Lima', '=Ana', 'T1=', 'T 1=Ana']) {

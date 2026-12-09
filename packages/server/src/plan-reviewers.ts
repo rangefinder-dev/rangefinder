@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   hasVisibleCharacter,
+  looksLikeGroup,
   MAX_NO_REVIEWER_WHY,
   MAX_REVIEWER_NAME,
   type Plan,
@@ -11,6 +12,7 @@ import {
   tierSaid,
 } from '@rangefinder-dev/core';
 import { MAX_AUTHOR_PATHS, PortUnavailableError } from '@rangefinder-dev/ports';
+import { recordedLogin } from '@rangefinder-dev/review';
 
 /**
  * A named reviewer for each task, decided when the plan is approved: before the work starts,
@@ -23,6 +25,10 @@ import { MAX_AUTHOR_PATHS, PortUnavailableError } from '@rangefinder-dev/ports';
 export interface ReviewersSaid {
   reviewers?: Readonly<Record<string, string>> | undefined;
   noReviewer?: Readonly<Record<string, string>> | undefined;
+  /** Why this person, by task id. Asked for and never required: a name with no reason is kept as it is. */
+  because?: Readonly<Record<string, string>> | undefined;
+  /** A second reviewer for a high task, by task id. A seat that may stay empty. */
+  second?: Readonly<Record<string, string>> | undefined;
 }
 
 /** One medium or high task and who reviews it: a name, or none, with the approver's reason where given. */
@@ -31,12 +37,21 @@ export interface NamedReviewer {
   tier: RiskTier;
   name: string | null;
   why: string | null;
+  /** Why this person was named. Left out when no reason was given. */
+  because?: string;
+  /** The second reviewer of a high task. Left out when none was named. */
+  second?: string;
 }
 
 /** Why the reviewers an approval names cannot be taken as they are. */
 export class ReviewersRefused extends Error {
   constructor(
-    readonly code: 'reviewer_reason_needed' | 'reviewer_for_unknown_task',
+    readonly code:
+      | 'reviewer_reason_needed'
+      | 'reviewer_for_unknown_task'
+      | 'reviewer_is_group'
+      | 'second_reviewer_same'
+      | 'second_reviewer_needs_first',
     readonly reason: string,
     /** The tasks that need a name or a reason. */
     readonly tasks: string[],
@@ -58,9 +73,12 @@ const said = (text: string | undefined, max: number): string | null =>
  */
 export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): NamedReviewer[] {
   const ids = new Set(plan.tasks.map((task) => task.id));
-  const stray = [...Object.keys(approval.reviewers ?? {}), ...Object.keys(approval.noReviewer ?? {})].filter(
-    (id) => !ids.has(id),
-  );
+  const stray = [
+    ...Object.keys(approval.reviewers ?? {}),
+    ...Object.keys(approval.noReviewer ?? {}),
+    ...Object.keys(approval.because ?? {}),
+    ...Object.keys(approval.second ?? {}),
+  ].filter((id) => !ids.has(id));
   if (stray.length > 0) {
     const which = [...new Set(stray)];
     throw new ReviewersRefused(
@@ -75,15 +93,57 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
     );
   }
   const named: NamedReviewer[] = [];
+  const groups: string[] = [];
+  const secondAlone: string[] = [];
+  const secondSame: string[] = [];
   const seen = new Set<string>();
   for (const task of plan.tasks) {
     if (seen.has(task.id)) continue;
     seen.add(task.id);
     const { tier } = taskTier(task);
     if (tier === 'low') continue;
-    const name = said(approval.reviewers?.[task.id], MAX_REVIEWER_NAME);
+    const name = markless(said(approval.reviewers?.[task.id], MAX_REVIEWER_NAME));
     const why = name === null ? said(approval.noReviewer?.[task.id], MAX_NO_REVIEWER_WHY) : null;
-    named.push({ taskId: task.id, tier, name, why });
+    const because = name === null ? null : markless(said(approval.because?.[task.id], MAX_NO_REVIEWER_WHY));
+    // The second seat is for a high task only; for any other it is not kept.
+    const second = tier === 'high' ? markless(said(approval.second?.[task.id], MAX_REVIEWER_NAME)) : null;
+    if (second !== null && name === null) secondAlone.push(task.id);
+    if (second !== null && name !== null && sameWho(name, second)) secondSame.push(task.id);
+    if (name !== null && looksLikeGroup(name)) groups.push(task.id);
+    if (second !== null && looksLikeGroup(second)) groups.push(task.id);
+    named.push({
+      taskId: task.id,
+      tier,
+      name,
+      why,
+      ...(because === null ? {} : { because }),
+      ...(second === null || name === null ? {} : { second }),
+    });
+  }
+  const refuse = (code: ReviewersRefused['code'], tasks: string[], reason: string): never => {
+    throw new ReviewersRefused(code, reason, [...new Set(tasks)].slice(0, 50));
+  };
+  if (groups.length > 0) {
+    const which = [...new Set(groups)].slice(0, 5).map((id) => brief(id, 40));
+    refuse(
+      'reviewer_is_group',
+      groups,
+      `${which.length === 1 ? `The reviewer named for task ${which[0]} reads` : `The reviewers named for tasks ${which.join(', ')} read`} as a team or a group. A reviewer is one person who knows that code, and a group is nobody in particular. Name one person, or say in a line why nobody is named: with either, the plan is approved. Nothing was created.`,
+    );
+  }
+  if (secondAlone.length > 0) {
+    refuse(
+      'second_reviewer_needs_first',
+      secondAlone,
+      `A second reviewer was named for a task that has no first reviewer. Name the first reviewer, or leave the second out. Nothing was created.`,
+    );
+  }
+  if (secondSame.length > 0) {
+    refuse(
+      'second_reviewer_same',
+      secondSame,
+      `The second reviewer of a task is the same person as the first. A second reviewer is a second person: name someone else, or leave the seat empty. Nothing was created.`,
+    );
   }
   const asked = named.filter((one) => one.tier === 'high' && one.name === null && one.why === null);
   if (asked.length > 0) {
@@ -97,6 +157,24 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
     );
   }
   return named;
+}
+
+/**
+ * A reason or a second name is kept in the same line as the name, after these marks. So that a
+ * typed text can never carry a mark of its own, one is taken out of what is typed.
+ */
+const BECAUSE = '. Because: ';
+const SECOND = '. Second: ';
+function markless(text: string | null): string | null {
+  return text === null ? null : text.replace(/\. (Because|Second): /g, ' $1: ');
+}
+/** Whether two spellings are the same person: by the account when both have one, otherwise by the name. */
+function sameWho(a: string, b: string): boolean {
+  const one = recordedLogin(a);
+  const two = recordedLogin(b);
+  if (one !== null && two !== null) return one === two;
+  const plain = (name: string) => name.toLowerCase().replace(/\s+/g, ' ').trim();
+  return plain(a) === plain(b);
 }
 
 const NONE = 'none named';
@@ -117,7 +195,11 @@ export function reviewerNoteLines(named: readonly NamedReviewer[]): string[] {
     ...named.map(
       (one) =>
         `  ${one.taskId} (${one.tier}): ${
-          one.name === null ? (one.why === null ? NONE : `${NONE}. Why: ${one.why}`) : nameWritten(one.name)
+          one.name === null
+            ? one.why === null
+              ? NONE
+              : `${NONE}. Why: ${one.why}`
+            : `${nameWritten(one.name)}${one.because === undefined ? '' : `${BECAUSE}${one.because}`}${one.second === undefined ? '' : `${SECOND}${one.second}`}`
         }`,
     ),
   ];
@@ -131,7 +213,11 @@ export function reviewerLogParts(named: readonly NamedReviewer[]): string[] {
   return named.map(
     (one) =>
       `${one.taskId} (${one.tier}) ${
-        one.name ?? (one.why === null ? NONE : `${NONE}, because: ${brief(one.why, 160)}`)
+        one.name === null
+          ? one.why === null
+            ? NONE
+            : `${NONE}, because: ${brief(one.why, 160)}`
+          : `${one.name}${one.because === undefined ? '' : `, because: ${brief(one.because, 160)}`}${one.second === undefined ? '' : `, second reviewer ${one.second}`}`
       }`,
   );
 }
@@ -150,13 +236,21 @@ export function readReviewers(note: string): NamedReviewer[] {
     const [, taskId = '', tier = 'low', rest = ''] = found;
     const none = rest === NONE || rest.startsWith(`${NONE}. Why: `);
     const why = rest.startsWith(`${NONE}. Why: `) ? rest.slice(`${NONE}. Why: `.length) : '';
+    // What follows the name, after the marks `reviewerNoteLines` wrote: a reason, then a second reviewer.
+    const whole = rest.startsWith(NAMED) ? rest.slice(NAMED.length) : rest;
+    const secondAt = none ? -1 : whole.indexOf(SECOND);
+    const head = secondAt === -1 ? whole : whole.slice(0, secondAt);
+    const second = secondAt === -1 ? '' : whole.slice(secondAt + SECOND.length);
+    const becauseAt = none ? -1 : head.indexOf(BECAUSE);
+    const nameText = becauseAt === -1 ? head : head.slice(0, becauseAt);
+    const because = becauseAt === -1 ? '' : head.slice(becauseAt + BECAUSE.length);
     named.push({
       taskId,
       tier: tier as RiskTier,
-      name: none
-        ? null
-        : (rest.startsWith(NAMED) ? rest.slice(NAMED.length) : rest).slice(0, MAX_REVIEWER_NAME),
+      name: none ? null : nameText.slice(0, MAX_REVIEWER_NAME),
       why: why === '' ? null : why.slice(0, MAX_NO_REVIEWER_WHY),
+      ...(because === '' ? {} : { because: because.slice(0, MAX_NO_REVIEWER_WHY) }),
+      ...(second === '' ? {} : { second: second.slice(0, MAX_REVIEWER_NAME) }),
     });
     if (named.length === 100) break;
   }
@@ -197,6 +291,8 @@ export function ticketLines(
           ? 'not yet named'
           : (reviewer?.name ?? (reviewer?.why ? `${NONE}. Why: ${reviewer.why}` : NONE))
     }`,
+    ...(reviewer?.because === undefined ? [] : [`Why that reviewer: ${brief(reviewer.because, 300)}`]),
+    ...(reviewer?.second === undefined ? [] : [`Second reviewer: ${brief(reviewer.second, 120)}`]),
     task.mergesDark
       ? flag === null
         ? 'Dark: yes. Flag: not said'

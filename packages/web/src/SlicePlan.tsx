@@ -1,5 +1,6 @@
 import {
   hasVisibleCharacter,
+  looksLikeGroup,
   MAX_NO_REVIEWER_WHY,
   MAX_REVIEWER_NAME,
   type PlanCheckResponse,
@@ -74,6 +75,14 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
   return parsed.data;
 }
 
+const REVIEWER_CODES = new Set([
+  'reviewer_reason_needed',
+  'reviewer_for_unknown_task',
+  'reviewer_is_group',
+  'second_reviewer_same',
+  'second_reviewer_needs_first',
+]);
+
 function explain(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong';
   if (error.code === 'bad_plan') {
@@ -113,7 +122,7 @@ function explain(error: unknown): string {
   if (error.code === 'plan_not_for_slice') {
     return `This plan cannot be approved: ${error instanceof PlanError && error.reason ? error.reason : 'it does not match the slice as it is now'}`;
   }
-  if (error.code === 'reviewer_reason_needed' || error.code === 'reviewer_for_unknown_task') {
+  if (REVIEWER_CODES.has(error.code)) {
     return error instanceof PlanError && error.reason
       ? error.reason
       : 'A high-risk task has no named reviewer. Name one, or say in a line why nobody is named: with either, the plan is approved.';
@@ -595,6 +604,8 @@ interface PlacingSaid {
 interface ReviewersSaid {
   reviewers?: Record<string, string>;
   noReviewer?: Record<string, string>;
+  reviewerWhy?: Record<string, string>;
+  secondReviewers?: Record<string, string>;
 }
 
 /** Only what was filled in, each trimmed: an empty box says nothing. */
@@ -615,15 +626,28 @@ export function reviewersToSend(
   routes: ReadonlyArray<{ taskId: string; risk: 'low' | 'medium' | 'high' }>,
   names: Record<string, string>,
   whys: Record<string, string>,
+  becauses: Record<string, string> = {},
+  seconds: Record<string, string> = {},
 ): ReviewersSaid {
   const asked = new Set(routes.filter((route) => route.risk !== 'low').map((route) => route.taskId));
-  const only = (given: Record<string, string>) =>
-    Object.fromEntries(Object.entries(given).filter(([id]) => asked.has(id)));
-  const reviewers = filled(only(names));
-  const noReviewer = filled(
-    Object.fromEntries(Object.entries(only(whys)).filter(([id]) => !hasVisibleCharacter(names[id]))),
+  const high = new Set(routes.filter((route) => route.risk === 'high').map((route) => route.taskId));
+  const only = (given: Record<string, string>, among = asked) =>
+    Object.fromEntries(Object.entries(given).filter(([id]) => among.has(id)));
+  // A name that reads as a group is not sent as a name: the person is told, and says why nobody is named.
+  const isName = (id: string) => hasVisibleCharacter(names[id]) && !looksLikeGroup(names[id] ?? '');
+  const reviewers = filled(Object.fromEntries(Object.entries(only(names)).filter(([id]) => isName(id))));
+  const noReviewer = filled(Object.fromEntries(Object.entries(only(whys)).filter(([id]) => !isName(id))));
+  // A reason for a person and a second reviewer go only with a name; a second only for a high task.
+  const reviewerWhy = filled(Object.fromEntries(Object.entries(only(becauses)).filter(([id]) => isName(id))));
+  const secondReviewers = filled(
+    Object.fromEntries(Object.entries(only(seconds, high)).filter(([id]) => isName(id))),
   );
-  return { ...(reviewers ? { reviewers } : {}), ...(noReviewer ? { noReviewer } : {}) };
+  return {
+    ...(reviewers ? { reviewers } : {}),
+    ...(noReviewer ? { noReviewer } : {}),
+    ...(reviewerWhy ? { reviewerWhy } : {}),
+    ...(secondReviewers ? { secondReviewers } : {}),
+  };
 }
 
 /**
@@ -637,15 +661,23 @@ function ReviewersAsk({
   suggestions,
   names,
   whys,
+  becauses,
+  seconds,
   onName,
   onWhy,
+  onBecause,
+  onSecond,
 }: {
   routes: Stored['routes'];
   suggestions: PlanReviewerSuggestions | 'loading' | 'failed';
   names: Record<string, string>;
   whys: Record<string, string>;
+  becauses: Record<string, string>;
+  seconds: Record<string, string>;
   onName: (taskId: string, name: string) => void;
   onWhy: (taskId: string, why: string) => void;
+  onBecause: (taskId: string, because: string) => void;
+  onSecond: (taskId: string, name: string) => void;
 }) {
   const id = useId();
   const asked = routes.filter((route) => route.risk !== 'low');
@@ -655,11 +687,12 @@ function ReviewersAsk({
     <fieldset>
       <legend>Who reviews each task</legend>
       <p className="muted">
-        Name the person who will review each medium and high risk task, before the work starts. You may type
-        any name. A high risk task left with nobody needs a line saying why. Pick a suggestion, or type the
-        person&apos;s account as &quot;Name (login)&quot; or &quot;@login&quot;, and the review page can check
-        whether they are among a pull request&apos;s reviewers. A bare name cannot be checked: the review page
-        will then only show both. {suggestions === 'loading' && 'Looking for who changed these files lately.'}
+        Name the person who will review each medium and high risk task, before the work starts: one person who
+        knows that code, with a reason, and never a team or a group. You may type any name. A high risk task
+        left with nobody needs a line saying why. Pick a suggestion, or type the person&apos;s account as
+        &quot;Name (login)&quot; or &quot;@login&quot;, and the review page can check whether they are among a
+        pull request&apos;s reviewers. A bare name cannot be checked: the review page will then only show
+        both. {suggestions === 'loading' && 'Looking for who changed these files lately.'}
         {suggestions === 'failed' && 'Who changed these files lately could not be read. Type a name.'}
         {known && !known.connected && known.note}
         {known?.connected &&
@@ -699,18 +732,51 @@ function ReviewersAsk({
               </span>
             )}
             {found?.note && <p className="muted">{found.note}</p>}
-            {route.risk === 'high' && !hasVisibleCharacter(names[route.taskId]) && (
+            {hasVisibleCharacter(names[route.taskId]) && looksLikeGroup(names[route.taskId] ?? '') && (
+              <p className="muted">
+                This reads as a team or a group. A reviewer is one person who knows that code. Name one
+                person, or say why nobody is named.
+              </p>
+            )}
+            {!looksLikeGroup(names[route.taskId] ?? '') && (
               <>
-                <label htmlFor={`${id}-${route.taskId}-why`}>Why nobody is named for {route.taskId}</label>
+                <label htmlFor={`${id}-${route.taskId}-because`}>Why this person for {route.taskId}</label>
                 <input
-                  id={`${id}-${route.taskId}-why`}
+                  id={`${id}-${route.taskId}-because`}
                   type="text"
                   maxLength={MAX_NO_REVIEWER_WHY}
-                  value={whys[route.taskId] ?? ''}
-                  onChange={(event) => onWhy(route.taskId, event.target.value)}
+                  value={becauses[route.taskId] ?? ''}
+                  onChange={(event) => onBecause(route.taskId, event.target.value)}
                 />
               </>
             )}
+            {route.risk === 'high' && !looksLikeGroup(names[route.taskId] ?? '') && (
+              <>
+                <label htmlFor={`${id}-${route.taskId}-second`}>
+                  Second reviewer for {route.taskId} (may stay empty)
+                </label>
+                <input
+                  id={`${id}-${route.taskId}-second`}
+                  type="text"
+                  maxLength={MAX_REVIEWER_NAME}
+                  value={seconds[route.taskId] ?? ''}
+                  onChange={(event) => onSecond(route.taskId, event.target.value)}
+                />
+              </>
+            )}
+            {route.risk === 'high' &&
+              (!hasVisibleCharacter(names[route.taskId]) || looksLikeGroup(names[route.taskId] ?? '')) && (
+                <>
+                  <label htmlFor={`${id}-${route.taskId}-why`}>Why nobody is named for {route.taskId}</label>
+                  <input
+                    id={`${id}-${route.taskId}-why`}
+                    type="text"
+                    maxLength={MAX_NO_REVIEWER_WHY}
+                    value={whys[route.taskId] ?? ''}
+                    onChange={(event) => onWhy(route.taskId, event.target.value)}
+                  />
+                </>
+              )}
           </div>
         );
       })}
@@ -763,6 +829,8 @@ function NameReviewersAgain({
   const [failure, setFailure] = useState<string | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [whys, setWhys] = useState<Record<string, string>>({});
+  const [becauses, setBecauses] = useState<Record<string, string>>({});
+  const [seconds, setSeconds] = useState<Record<string, string>>({});
   const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed'>('loading');
   if (unrecorded(stored).length === 0) return null;
   const begin = () => {
@@ -773,7 +841,7 @@ function NameReviewersAgain({
     setBusy(true);
     setFailure(null);
     try {
-      await onApprove(undefined, reviewersToSend(stored.routes, names, whys));
+      await onApprove(undefined, reviewersToSend(stored.routes, names, whys, becauses, seconds));
     } catch (error) {
       setFailure(explain(error));
     } finally {
@@ -796,8 +864,12 @@ function NameReviewersAgain({
             suggestions={suggestions}
             names={names}
             whys={whys}
+            becauses={becauses}
+            seconds={seconds}
             onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
             onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
+            onBecause={(taskId, because) => setBecauses((held) => ({ ...held, [taskId]: because }))}
+            onSecond={(taskId, name) => setSeconds((held) => ({ ...held, [taskId]: name }))}
           />
           <p>
             Approving again records who reviews each task. No task is created twice, and a ticket that already
@@ -839,6 +911,8 @@ function Approval({
   /** The reviewer typed or picked for each task, and why a task has nobody. Kept while the page is open. */
   const [names, setNames] = useState<Record<string, string>>({});
   const [whys, setWhys] = useState<Record<string, string>>({});
+  const [becauses, setBecauses] = useState<Record<string, string>>({});
+  const [seconds, setSeconds] = useState<Record<string, string>>({});
   const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -900,12 +974,18 @@ function Approval({
     try {
       if (isApproved && said) await onCreate(said);
       else {
-        await onApprove(said, asksReviewers ? reviewersToSend(stored.routes, names, whys) : {});
+        await onApprove(
+          said,
+          asksReviewers ? reviewersToSend(stored.routes, names, whys, becauses, seconds) : {},
+        );
       }
     } catch (error) {
       setFailure(explain(error));
       // Asked for a reviewer or a reason: the step stays open, with what was typed.
-      stay = error instanceof ApiError && error.code === 'reviewer_reason_needed';
+      stay =
+        error instanceof ApiError &&
+        REVIEWER_CODES.has(error.code) &&
+        error.code !== 'reviewer_for_unknown_task';
     } finally {
       setBusy(false);
       if (!stay) setConfirming(false);
@@ -918,8 +998,12 @@ function Approval({
         suggestions={suggestions}
         names={names}
         whys={whys}
+        becauses={becauses}
+        seconds={seconds}
         onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
         onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
+        onBecause={(taskId, because) => setBecauses((held) => ({ ...held, [taskId]: because }))}
+        onSecond={(taskId, name) => setSeconds((held) => ({ ...held, [taskId]: name }))}
       />
     ) : null;
   const cancel = (
@@ -1068,7 +1152,9 @@ function Approval({
 /** Who reviews a task, as the approval kept it. A low-risk task needs nobody. */
 function reviewerText(stored: Stored, taskId: string): string {
   const named = stored.reviewers?.find((one) => one.taskId === taskId);
-  if (named?.name) return named.name;
+  if (named?.name) {
+    return `${named.name}${named.because ? `. Why: ${named.because}` : ''}${named.second ? `. Second reviewer: ${named.second}` : ''}`;
+  }
   if (named) return named.why ? `None named. Why: ${named.why}` : 'None named';
   return stored.routes.find((route) => route.taskId === taskId)?.risk === 'low'
     ? 'None needed'

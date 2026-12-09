@@ -180,3 +180,81 @@ test('many guidance files are named a few at a time, and the rest are counted', 
   const route = routeForReview({ ...task, tier: 'low' }, { guidanceEdited: files });
   expect(route.lines[0]).toContain('and 4 more');
 });
+
+test('high: why this person was named, and the second reviewer, are shown beside the reviewer', () => {
+  const route = routeForReview({
+    ...task,
+    tier: 'high',
+    reviewer: 'Ana Lima (alima)',
+    because: 'Wrote the table this migration changes',
+    second: 'Bo Chen',
+    actualReviewers: ['alima'],
+  });
+  expect(route.lines).toEqual([
+    'CLAIM-11 is a high-risk task: Ana Lima (alima) is the person expected to review it, named when the plan was approved, before the work started.',
+    'Why Ana Lima (alima) was named: Wrote the table this migration changes',
+    'Second reviewer named when the plan was approved: Bo Chen.',
+  ]);
+});
+
+test('high: a named person with no reason, and no second reviewer, are said so, as advice and nothing blocked', () => {
+  const route = routeForReview({
+    ...task,
+    tier: 'high',
+    reviewer: 'Ana Lima (alima)',
+    because: null,
+    second: null,
+    actualReviewers: ['alima'],
+  });
+  expect(route.lines.slice(1)).toEqual([
+    'No reason was recorded with the name when the plan was approved.',
+    'No second reviewer was named for this high-risk task. A second person is a second look; this is advice and nothing is blocked.',
+  ]);
+});
+
+test('high: a second reviewer with a recorded account who is not among the reviewers is pointed out, as advice', () => {
+  const lines = routeForReview({
+    ...task,
+    tier: 'high',
+    reviewer: 'Ana Lima (alima)',
+    because: 'Owns it',
+    second: 'Bo Chen (bchen)',
+    actualReviewers: ['alima'],
+  }).lines;
+  expect(lines).toContain(
+    'Bo Chen (bchen) is not among this pull request’s reviewers. This is advice: nothing is blocked, and Rangefinder asks nobody for a review.',
+  );
+  // A bare name is never said to be missing.
+  const bare = routeForReview({
+    ...task,
+    tier: 'high',
+    reviewer: 'Ana Lima (alima)',
+    because: 'Owns it',
+    second: 'Bo Chen',
+    actualReviewers: ['alima'],
+  }).lines;
+  expect(bare.join(' ')).not.toMatch(/not among/);
+});
+
+test('medium: the reason is shown, and there is no second seat', () => {
+  const lines = routeForReview({
+    ...task,
+    tier: 'medium',
+    reviewer: 'Ana Lima',
+    because: 'Knows the endpoint',
+    second: null,
+  }).lines;
+  expect(lines).toEqual([
+    'CLAIM-11 is a medium-risk task: a person reads the important information below (what changed in contracts and stored data, guards removed, tests, and the findings), not every line of the diff.',
+    'Named to review it when the plan was approved: Ana Lima.',
+    'Why Ana Lima was named: Knows the endpoint',
+  ]);
+});
+
+test('a change raised to high by guidance edits has the second seat too, said once', () => {
+  const lines = routeForReview(
+    { ...task, tier: 'medium', reviewer: 'Ana Lima', because: null, second: null, actualReviewers: [] },
+    { guidanceEdited: ['AGENTS.md'] },
+  ).lines;
+  expect(lines.filter((line) => /^No second reviewer was named/.test(line))).toHaveLength(1);
+});

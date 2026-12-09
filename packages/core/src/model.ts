@@ -30,6 +30,7 @@ export * from './rank.js';
 export * from './release.js';
 export * from './replenishment.js';
 export * from './report.js';
+export * from './reviewer-group.js';
 export * from './roadmap.js';
 export * from './shape.js';
 export * from './slice.js';

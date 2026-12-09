@@ -1097,6 +1097,10 @@ export const CheckedPlanSchema = z.object({
         tier: RiskTierSchema,
         name: z.string().min(1).max(MAX_REVIEWER_NAME).nullable(),
         why: z.string().min(1).max(MAX_NO_REVIEWER_WHY).nullable(),
+        /** Why this person, as the approver said it. Left out when no reason was given. */
+        because: z.string().min(1).max(MAX_NO_REVIEWER_WHY).optional(),
+        /** A high task's second reviewer. Left out when none was named. */
+        second: z.string().min(1).max(MAX_REVIEWER_NAME).optional(),
       }),
     )
     .max(100)

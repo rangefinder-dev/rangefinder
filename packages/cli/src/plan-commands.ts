@@ -199,6 +199,10 @@ export interface PlanTasksOptions {
   reviewers?: readonly string[] | undefined;
   /** `--no-reviewer T1=why`, as given: why a task is left without a named reviewer. */
   noReviewers?: readonly string[] | undefined;
+  /** `--reviewer-why T1=words`, as given: why the person named for a task is the one. */
+  reviewerWhys?: readonly string[] | undefined;
+  /** `--second-reviewer T1=Name`, as given: the second reviewer of a high task. */
+  secondReviewers?: readonly string[] | undefined;
 }
 
 /** `T1=some words` as a task id and the words. The words may hold an `=` of their own. */
@@ -229,7 +233,12 @@ export async function planTasksCommand(
   options: PlanTasksOptions,
 ): Promise<Lines> {
   const { plan, ignored } = await readPlan(options.file);
-  const reviewers = { reviewers: byTask(options.reviewers), noReviewer: byTask(options.noReviewers) };
+  const reviewers = {
+    reviewers: byTask(options.reviewers),
+    noReviewer: byTask(options.noReviewers),
+    because: byTask(options.reviewerWhys),
+    second: byTask(options.secondReviewers),
+  };
   const slice = await sliceOrFail(deps, sliceKey);
   const notes =
     ignored.length > 0 ? [`Note: ignored fields the plan format does not have: ${ignored.join(', ')}`] : [];

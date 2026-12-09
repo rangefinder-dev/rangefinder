@@ -178,18 +178,18 @@ test('names given at approval are kept in the approval note, and shown with the 
   const hash = await keep();
   const approved = await post(`${BASE}/approve`, {
     hash,
-    reviewers: { T1: '  Zebedee Quux (zquux) ', T2: 'Anybody At All' },
+    reviewers: { T1: '  Zebedee Quux (zquux) ', T2: 'Anselm Moss' },
   });
   expect(approved.status).toBe(200);
   expect(await approvalNote()).toContain(
-    ['Reviewers:', '  T1 (high): Zebedee Quux (zquux)', '  T2 (medium): Anybody At All'].join('\n'),
+    ['Reviewers:', '  T1 (high): Zebedee Quux (zquux)', '  T2 (medium): Anselm Moss'].join('\n'),
   );
   expect(await log()).toContain(
-    `Plan ${hash.slice(0, 12)} reviewers: T1 (high) Zebedee Quux (zquux); T2 (medium) Anybody At All`,
+    `Plan ${hash.slice(0, 12)} reviewers: T1 (high) Zebedee Quux (zquux); T2 (medium) Anselm Moss`,
   );
   expect((await page(await get())).plan?.reviewers).toEqual([
     { taskId: 'T1', tier: 'high', name: 'Zebedee Quux (zquux)', why: null },
-    { taskId: 'T2', tier: 'medium', name: 'Anybody At All', why: null },
+    { taskId: 'T2', tier: 'medium', name: 'Anselm Moss', why: null },
   ]);
 });
 

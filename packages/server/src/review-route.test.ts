@@ -85,8 +85,32 @@ test('high: the review page shows the named reviewer as the person expected to r
     cannotTell: false,
     lines: [
       'CLAIM-11 is a high-risk task: Tom Okafor (tom-okafor) is the person expected to review it, named when the plan was approved, before the work started.',
+      'No reason was recorded with the name when the plan was approved.',
+      'No second reviewer was named for this high-risk task. A second person is a second look; this is advice and nothing is blocked.',
     ],
   });
+});
+
+test('high: the reason for naming the person and the second reviewer, as the approval note keeps them, are shown', async () => {
+  const { page, deps } = setup();
+  const note = await deps.tracker.getNote('CLAIM-1', 'plan-approval');
+  const text = (note?.text ?? '').replace(
+    '  T1 (high): Tom Okafor (tom-okafor)',
+    '  T1 (high): Tom Okafor (tom-okafor). Because: He wrote the claims table. Second: Priya Nair (priya-nair)',
+  );
+  expect(text).not.toBe(note?.text);
+  await deps.trackerWriter?.upsertNote('CLAIM-1', {
+    marker: 'plan-approval',
+    part: 'x',
+    actor: { id: 'u', name: 'Ana Lima', email: 'ana@example.test' },
+    text,
+  });
+  const route = (await page(HIGH)).route;
+  expect(route?.lines.slice(1)).toEqual([
+    'Why Tom Okafor (tom-okafor) was named: He wrote the claims table',
+    'Second reviewer named when the plan was approved: Priya Nair (priya-nair).',
+    'Priya Nair (priya-nair) is not among this pull request\u2019s reviewers. This is advice: nothing is blocked, and Rangefinder asks nobody for a review.',
+  ]);
 });
 
 test('high: it points out when the pull request\u2019s reviewers do not include that person, and asks nobody for a review', async () => {
@@ -115,6 +139,7 @@ test('medium: the important information for a person to read, with who was named
   expect(route?.lines).toEqual([
     'CLAIM-12 is a medium-risk task: a person reads the important information below (what changed in contracts and stored data, guards removed, tests, and the findings), not every line of the diff.',
     'Named to review it when the plan was approved: Priya Nair (priya-nair).',
+    'No reason was recorded with the name when the plan was approved.',
   ]);
 });
 

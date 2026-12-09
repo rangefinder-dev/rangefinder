@@ -21,6 +21,16 @@ export interface TaskRoute {
   /** The accounts asked to review the pull request, or having reviewed it. Null when that could not be read. */
   actualReviewers: readonly string[] | null;
   /**
+   * Why this person was named, as the approver said it. Null when no reason was given; left out
+   * (undefined) where it was not read at all, and then nothing is said of it.
+   */
+  because?: string | null | undefined;
+  /**
+   * The second reviewer named for a high task. Null when none was named; left out (undefined)
+   * where it was not read at all, and then nothing is said of it.
+   */
+  second?: string | null | undefined;
+  /**
    * True when nobody set this tier: the plan gave none and it was read from what the task says it
    * touches. It is then shown as a suggestion, and a tier a person sets wins.
    */
@@ -131,8 +141,45 @@ export function routeForReview(task: TaskRoute | null, options: RouteOptions = {
   };
 }
 
-/** `raised`: the tier is high only because the change edits standing guidance, so the task is not called high. */
+/**
+ * `raised`: the tier is high only because the change edits standing guidance, so the task is not
+ * called high. Where a person was named, why them and, at high, the second seat are said too.
+ */
 function routeForTask(task: TaskRoute | null, raised = false): ReviewRoute {
+  const route = routeForTaskBase(task, raised);
+  if (task === null || task.reviewer === null || (route.tier !== 'high' && route.tier !== 'medium')) {
+    return route;
+  }
+  const reviewer = brief(task.reviewer, 120);
+  const extra: string[] = [];
+  if (task.because === null) {
+    extra.push('No reason was recorded with the name when the plan was approved.');
+  } else if (task.because !== undefined) {
+    extra.push(`Why ${reviewer} was named: ${brief(task.because, 300)}`);
+  }
+  if (route.tier === 'high') {
+    if (task.second === null) {
+      extra.push(
+        'No second reviewer was named for this high-risk task. A second person is a second look; this is advice and nothing is blocked.',
+      );
+    } else if (task.second !== undefined) {
+      const second = brief(task.second, 120);
+      extra.push(`Second reviewer named when the plan was approved: ${second}.`);
+      if (
+        task.actualReviewers !== null &&
+        recordedLogin(second) !== null &&
+        !includesReviewer(second, task.actualReviewers)
+      ) {
+        extra.push(
+          `${second} is not among this pull request\u2019s reviewers. This is advice: nothing is blocked, and Rangefinder asks nobody for a review.`,
+        );
+      }
+    }
+  }
+  return extra.length === 0 ? route : { ...route, lines: [...route.lines, ...extra] };
+}
+
+function routeForTaskBase(task: TaskRoute | null, raised: boolean): ReviewRoute {
   if (task === null) {
     return {
       tier: null,
