@@ -137,6 +137,23 @@ The review uses the risk tier of the task the change belongs to ([plan-check.md]
 - **Where the pull request cannot be tied to a task with a tier,** the review says so ("could not be tied to a task of an approved plan, so its risk tier is not known") and is exactly what it was before tiers. Where the code host cannot say who reviews, that is said and nothing is pointed out. If the tracker is down the review still runs and a note says the tier is not known.
 - The review screen reads this afresh each time it is opened, so a reviewer asked since the review was run is seen. The summary comment says what was so when the review was run.
 
+## What a person must still do before merging
+
+Above the findings, the review screen lists five merge conditions, each saying plainly whether it holds and what it was read from: the build is green, the checks named in `review.blockingChecks` have passed, it has been reviewed as its risk tier asks, every finding has an answer, and nothing is outside the slice's scope. A condition that cannot be read says "not known", never "met". The panel reports; it does not merge, approve or block anything.
+
+- **Every finding is answered.** A finding is answered when a person has accepted it, marked it fixed, commented or dismissed it. A comment or a dismissal needs a reason with at least one visible character. The counts on the slice's page say how many findings are undecided.
+- **Acceptance tests the builder changed are a finding.** An acceptance test is one whose name carries the id of an example. If the change edits, skips or loosens one, the review raises it by rule, with no model call. The hand-off prompt tells the agent these tests are fixed, and the plan check asks whether the plan changes one.
+- **A rule switched off is pointed out.** A new lint, type or analysis suppression (eslint, biome, `@ts-ignore`, `noqa`, `nosec`, `#pragma warning disable` and similar) in a changed file is a finding in the standards lens, one per file, by rule. Documentation files are skipped, and at most 50 are read; a note says how many were not.
+- **How the work was committed.** "Test first" and "tidy-ups apart" are read from the commit titles of the pull request, through the comparison the review already makes (one more read of it per page open). Where that cannot be read, the screen says "not known". It is a reading of titles, never a judgement of the code.
+
+## Who is asked to look, on purpose
+
+- **Tiers are set by people.** The tiers a model gives in a plan are suggestions, and the plan page and the context pack say so. A change to a guidance file (the repo's agent instructions, review rules and similar) is always high, whatever tier the plan gave: the plan check says so, and the review routes it as high. A task with no tier read is reviewed as medium, and the route says "not known".
+- **One named person, with a reason.** At approval the approving person names one reviewer for a task, never a group: a team name, a list or an `@org/team` handle is refused with a way out (name one person, or say why nobody is named). A reason for the choice can be given ("Because"). It is asked for and kept, not required, because a gate asks for a comment and never prevents. The review screen shows the reason, or says none was recorded.
+- **A second reviewer at high.** A high-risk task may also have a second reviewer, who must be a different person. It may stay empty, and the screen then says no second reviewer was named. It is kept only at high.
+- **No map of who knows what.** Suggestions of who might review are as they were, from who changed the files. Rangefinder keeps no list of people and what they know.
+- **A different model at the highest tier.** With `review.disprove.highTierAgent` set, the second check of a high-risk task's findings is made by that agent, so it is not the model that raised them. The screen says so. A person reviews a high-risk change in any case: no model's check stands in for a person. The number of model calls per review is the same either way.
+
 ## Guidance
 
 The repo's `.rangefinder/*.md` files are given to the model as the team's standing rules. They are never read from the change itself, so a pull request cannot rewrite the rules it is judged by: they are read at the merge base of the pull request (where its branch left the base branch), and where the code host cannot say what that is, from the base branch as it stands now.
