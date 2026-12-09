@@ -207,7 +207,7 @@ export function standInOnlyAdvice(exampleIds: readonly string[]): string | null 
   if (exampleIds.length === 0) return null;
   const shown = exampleIds.slice(0, 10).join(', ');
   const more = exampleIds.length > 10 ? ` and ${exampleIds.length - 10} more` : '';
-  return `Proved only against a stand-in: ${shown}${more}. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.`;
+  return `Evidence only against a stand-in: ${shown}${more}. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.`;
 }
 
 /** One environment's data identifier convention, as a context pack carries it. */

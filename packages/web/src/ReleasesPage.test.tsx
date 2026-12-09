@@ -47,7 +47,7 @@ const pack: ReleasePackResponse = {
       key: 'CLAIM-1',
       title: 'Claim for one item',
       group: 'proved',
-      reason: 'Proved in production: 2 of 2 examples with the flag on.',
+      reason: 'Evidence complete in production: 2 of 2 examples with the flag on.',
       darkTasks: ['CLAIM-13'],
       rung: 'group',
     },
@@ -67,7 +67,7 @@ const pack: ReleasePackResponse = {
       title: 'Apply a discount code',
       group: 'attention',
       reason:
-        'Not merged: pull request #19 is still open. Not dark, and not proved in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.',
+        'Not merged: pull request #19 is still open. Not dark, and evidence not complete in production. The example changed after it was proved, so its evidence is void: QUOTE-4-E1.',
       mismatch: 'The flag is recorded as on for everyone, but the stage is not Released.',
       merged: { state: 'open', why: 'pull request #19 is still open' },
     },
@@ -167,7 +167,7 @@ describe('the release page', () => {
       '/slices/CLAIM-1',
     );
     expect(
-      within(group('Proved and ready (1)')).getByText(/Proved in production: 2 of 2 examples/),
+      within(group('Proved and ready (1)')).getByText(/Evidence complete in production: 2 of 2 examples/),
     ).toBeVisible();
     expect(
       within(group('Proved and ready (1)')).getByText(/Dark tasks in this release: CLAIM-13/),
@@ -206,7 +206,7 @@ describe('the release page', () => {
     expect(within(group).getByText('Evidence in production is against a stand-in.')).toBeVisible();
     expect(
       within(group).getByText(
-        'Proved only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
+        'Evidence only against a stand-in: CLAIM-1-E2. No environment that talks to the real system holds a pass for it. Advice only: nothing is held for this.',
       ),
     ).toBeVisible();
     // Nothing is said beside a ticket the server said nothing of.
@@ -282,7 +282,7 @@ describe('the release page', () => {
           title: 'See a claim change status',
           group: 'attention',
           reason:
-            'Not dark, and not proved in production. Of its 3 stories, CLAIM-30 and CLAIM-31 carry this release; CLAIM-32 does not.',
+            'Not dark, and evidence not complete in production. Of its 3 stories, CLAIM-30 and CLAIM-31 carry this release; CLAIM-32 does not.',
           stories: [
             {
               key: 'CLAIM-30',

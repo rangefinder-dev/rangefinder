@@ -525,7 +525,7 @@ test('a step up the ladder that draws advice is pointed out first, and recorded 
   // Nothing is recorded for this flag: the advice says so, and does not call it off.
   expect(said.advice.join(' ')).toMatch(/skips.*no flag step is recorded/);
   expect(said.advice.join(' ')).toMatch(/not been rehearsed/);
-  expect(said.advice.join(' ')).toMatch(/not proved in production/);
+  expect(said.advice.join(' ')).toMatch(/evidence for the slice is not complete in production/);
   expect((await proof('CLAIM-2')).flag.steps).toEqual([]);
 
   const second = await post('/api/slices/CLAIM-2/proof/flag', {

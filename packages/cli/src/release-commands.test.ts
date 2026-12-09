@@ -298,7 +298,7 @@ test('evidence show prints the examples against the environments, the flag, and 
   const lines = await evidenceShowCommand(deps(), 'CLAIM-1', { json: false });
   const out = lines.out.join('\n');
   expect(out).toMatch(/CLAIM-1-E1 \([0-9a-f]{6}\)\s+passed\s+passed\s+passed/);
-  expect(out).toMatch(/Proved in production/);
+  expect(out).toMatch(/Evidence complete in production/);
   expect(out).toMatch(
     /Flag \(gradual, recorded\): on for a group \(Pilot: 200 policy holders in the north-west\)/,
   );
@@ -313,7 +313,7 @@ test("release show prints the three groups, by the release's name or its id", as
     expect(out).toMatch(/Release 2026\.11/);
     expect(out).toMatch(/Proved and ready \(1\)\n {2}CLAIM-1 /);
     expect(out).toMatch(/Dark and safe to ship \(2\)/);
-    expect(out).toMatch(/Needs attention \(1\)\n {2}QUOTE-4 .*\n {4}Not dark, and not proved in production/);
+    expect(out).toMatch(/Needs attention \(1\)\n {2}QUOTE-4 .*\n {4}Not dark, and evidence not complete in production/);
     expect(out).toMatch(/No decision is recorded/);
   }
   await expect(releaseShowCommand(deps(), 'no such release', { json: false })).rejects.toBeInstanceOf(

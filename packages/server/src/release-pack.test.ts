@@ -82,14 +82,14 @@ test('a release at a glance: proved and ready, dark and safe, and the one that i
     feature: 'Make a claim',
     mismatch: null,
   });
-  expect(claim?.reason).toMatch(/Proved in production: 2 of 2 examples/);
+  expect(claim?.reason).toMatch(/Evidence complete in production: 2 of 2 examples/);
   expect(page.items.find((item) => item.key === 'CLAIM-6')).toMatchObject({
     kind: 'task',
     sliceKey: 'CLAIM-3',
     dark: true,
   });
   const attention = page.items.find((item) => item.key === 'QUOTE-4');
-  expect(attention?.reason).toMatch(/Not dark, and not proved in production/);
+  expect(attention?.reason).toMatch(/Not dark, and evidence not complete in production/);
   expect(attention?.reason).toMatch(/changed after it was proved/);
   // Slices whose examples changed after they were proved.
   expect(page.changedAfterProof).toEqual([
@@ -113,7 +113,7 @@ test('the three documents are made from what was read, and the pack has a hash o
   expect(page.documents.changeLog).toMatch(/between v2026\.10 and v2026\.11/);
   // The claims slice is proved, and on for a pilot group only: not yet something every user can do.
   expect(page.documents.releaseNotes).toMatch(
-    /Nothing in this release is proved and switched on for everyone yet/,
+    /Nothing in this release has complete evidence and is switched on for everyone yet/,
   );
   expect(page.documents.releaseNotes).toMatch(
     /## Proved, not yet switched on\n\n.*\n\n- \*\*Claim for one item with a photo of the receipt\*\* \(CLAIM-1\): on for a group \(Pilot: 200 policy holders in the north-west\)/,
@@ -122,7 +122,7 @@ test('the three documents are made from what was read, and the pack has a hash o
   expect(page.documents.releaseNotes).not.toMatch(/QUOTE-3|QUOTE-4|CLAIM-6/);
   expect(page.documents.testSummary).toMatch(/\| CLAIM-1 .* \| 2 of 2 \| 2 of 2 \| 2 of 2 \|/);
   expect(page.documents.testSummary).toMatch(/Priya Nair on \d{4}-\d{2}-\d{2}, flag on: passed/);
-  expect(page.documents.testSummary).toMatch(/QUOTE-4 .*Not dark, and not proved/);
+  expect(page.documents.testSummary).toMatch(/QUOTE-4 .*Not dark, and evidence not complete/);
   // QUOTE-4 was proved by hand against wording it no longer has: listed, and as void.
   expect(page.documents.testSummary).toMatch(
     /- QUOTE-4-E1 in production: VOID: the example has changed since\n {2}- Priya Nair .*void: for wording the example no longer has/,

@@ -493,7 +493,7 @@ function Pack({
       <h1>Release {version.name}</h1>
       <p className="muted">
         {version.released ? 'Released' : 'Not yet released'}
-        {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice counts as proved in {pack.proveIn}.
+        {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice's evidence counts as complete in {pack.proveIn}.
         The flag is {pack.flagLevel}, and "{pack.darkLabel}" is the dark label.
       </p>
       {/* Open defects raised against this release: advice, asked beside the pack. */}

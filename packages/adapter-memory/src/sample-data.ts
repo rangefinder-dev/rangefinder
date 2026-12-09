@@ -583,7 +583,7 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
   const discount = slice('QUOTE-4');
   const discount1 = discount.examples[0];
   if (!discount1) throw new Error('the sample discount slice has lost its example');
-  // Proved in production against the wording it had then; the example has been reworded since.
+  // Evidence complete in production against the wording it had then; the example has been reworded since.
   const earlier = makeExample(discount1.id, discount1.given, discount1.when, 'the price is reduced');
   const discountProof: SliceEvidence = {
     ...emptyEvidence('QUOTE-4'),

@@ -1781,8 +1781,8 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
   const rungs = rungsFor(settings.flagLevel).map((rung) => RUNG_WORDS[rung]);
   const lines = [
     settings.flagLevel === 'none'
-      ? `Slices are released behind no flag (release.flagLevel is none). A slice counts as proved in ${settings.proveIn}, with every example passing; a build reports with --flag n/a.`
-      : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice counts as proved in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
+      ? `Slices are released behind no flag (release.flagLevel is none). A slice's evidence counts as complete in ${settings.proveIn}, with every example passing; a build reports with --flag n/a.`
+      : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice's evidence counts as complete in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
     `Environments: ${settings.environments.join(', ')}.`,
     `A ticket carrying the label "${settings.darkLabel}" is merged and inactive. Rangefinder reads the label; it never adds or removes it.`,
     'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',

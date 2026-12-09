@@ -66,7 +66,7 @@ test('stepping to everyone before the slice is proved where its level says is po
     proved: 'not-proved',
     proveIn: 'pre-production',
   });
-  expect(advice.join(' ')).toMatch(/not proved in pre-production/);
+  expect(advice.join(' ')).toMatch(/evidence for the slice is not complete in pre-production/);
   // What cannot be known is said as that, not as a failure.
   expect(
     flagAdvice({

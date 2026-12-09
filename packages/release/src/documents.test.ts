@@ -91,7 +91,7 @@ const item = (over: Partial<ReleaseItem>): ReleaseItem => ({
   dark: false,
   darkTasks: [],
   group: 'proved',
-  reason: 'Proved in pre-production: 2 of 2 examples with the flag on, and the system with it off.',
+  reason: 'Evidence complete in pre-production: 2 of 2 examples with the flag on, and the system with it off.',
   proved: provedIn([e1, e2], evidence, 'pre-production', 'all-or-nothing'),
   rung: 'everyone',
   audience: null,
@@ -113,7 +113,7 @@ const input = (over: Partial<PackInput> = {}): PackInput => ({
       key: 'CLAIM-2',
       title: hostile,
       group: 'attention',
-      reason: 'Not dark, and not proved in pre-production.',
+      reason: 'Not dark, and evidence not complete in pre-production.',
       proved: null,
       feature: null,
       rung: null,
@@ -251,7 +251,7 @@ test('release notes list only proved slices switched on for everyone; the rest a
   const pilot = buildDocuments(
     input({ items: [item({ rung: 'group', audience: 'Pilot: 200 holders' })] }),
   ).releaseNotes;
-  expect(pilot).toMatch(/Nothing in this release is proved and switched on for everyone yet/);
+  expect(pilot).toMatch(/Nothing in this release has complete evidence and is switched on for everyone yet/);
   expect(pilot).toMatch(
     /## Proved, not yet switched on\n\n.*\n\n- \*\*Claim for one item\*\* \(CLAIM-1\): on for a group \(Pilot: 200 holders\)/,
   );
@@ -288,7 +288,7 @@ test('the test summary lists every result by example, every run it drew on, and 
   expect(testSummary).toMatch(/CLAIM-90.*Total is wrong/);
   expect(testSummary).toMatch(/CLAIM-91.*Slow on old phones/);
   expect(testSummary).toMatch(/3 more/);
-  expect(testSummary).toMatch(/## Needs attention\n\n- CLAIM-2 .*Not dark, and not proved/);
+  expect(testSummary).toMatch(/## Needs attention\n\n- CLAIM-2 .*Not dark, and evidence not complete/);
   const unknown = buildDocuments(
     input({ defects: { fixed: [], open: [], deferred: [], deferredNotListed: 0, known: false } }),
   ).testSummary;
@@ -350,7 +350,7 @@ test('a result for wording the example no longer has, or whose test is not shown
   };
   const summary = buildDocuments(input({ slices: [sliceOf(stale)] })).testSummary;
   expect(summary).toMatch(
-    /- CLAIM-1-E1 in pre-production: not proved: the test is not shown to have changed with the wording\n {2}- run abcdef1.*passed \(2 tests\); the test is not shown to have changed with the wording/,
+    /- CLAIM-1-E1 in pre-production: evidence not complete: the test is not shown to have changed with the wording\n {2}- run abcdef1.*passed \(2 tests\); the test is not shown to have changed with the wording/,
   );
   expect(summary).toMatch(
     /- CLAIM-1-E2 in pre-production: VOID: the example has changed since\n {2}- Ana.*void: for wording the example no longer has \(recorded as passed\)/,

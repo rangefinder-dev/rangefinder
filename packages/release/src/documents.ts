@@ -224,7 +224,7 @@ function releaseNotes(input: PackInput): string {
   const out = proved.filter((item) => input.flagLevel === 'none' || item.rung === 'everyone');
   const waiting = proved.filter((item) => !out.includes(item));
   const intents = new Map(input.slices.map((slice) => [slice.key, slice.intent]));
-  if (out.length === 0) lines.push('Nothing in this release is proved and switched on for everyone yet.', '');
+  if (out.length === 0) lines.push('Nothing in this release has complete evidence and is switched on for everyone yet.', '');
   const features = [...new Set(out.map((item) => item.feature))].sort((a, b) =>
     a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en'),
   );
@@ -260,8 +260,8 @@ const STANDING: Record<ProofState, string> = {
   failed: 'FAILED',
   'failed-since-passed': 'FAILED since it passed',
   disagree: 'a run and a person DISAGREE, and the one that failed has not passed since',
-  unconfirmed: 'not proved: the test is not shown to have changed with the wording',
-  'flag-unknown': 'not proved: it passed, but whether the flag was on was not said',
+  unconfirmed: 'evidence not complete: the test is not shown to have changed with the wording',
+  'flag-unknown': 'evidence not complete: it passed, but whether the flag was on was not said',
   'not-run': 'not run',
   none: 'nothing recorded',
   void: 'VOID: the example has changed since',
@@ -314,11 +314,11 @@ function testSummary(input: PackInput): string {
   const { version, environments, defects } = input;
   const lines = [`# Test summary: ${md(version.name)}`, ''];
   lines.push(
-    `What was verified, and what is known. A slice counts as proved in ${md(input.proveIn)}; the flag level is ${input.flagLevel}. A failure newer than a pass stands until whatever failed passes again.`,
+    `What was verified, and what is known. A slice's evidence counts as complete in ${md(input.proveIn)}; the flag level is ${input.flagLevel}. A failure newer than a pass stands until whatever failed passes again.`,
     '',
     '## Scope verified',
     '',
-    'Examples proved, of the examples each slice has, by environment.',
+    'Examples with evidence, of the examples each slice has, by environment.',
     '',
     `| Slice | ${environments.map((name) => md(name)).join(' | ')} |`,
     `| --- | ${environments.map(() => '---').join(' | ')} |`,
@@ -406,7 +406,7 @@ function testSummary(input: PackInput): string {
   lines.push('', '## Needs attention', '');
   const attention = input.items.filter((item) => item.group === 'attention');
   if (attention.length === 0)
-    lines.push('- Every ticket of this release is proved, or dark and safe to ship.');
+    lines.push('- Every ticket of this release has complete evidence, or is dark and safe to ship.');
   for (const item of attention)
     lines.push(`- ${md(item.key, 100)} ${md(item.title)}: ${md(item.reason, 1200)}`);
   const dark = input.items.filter((item) => item.group === 'dark');

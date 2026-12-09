@@ -84,7 +84,7 @@ describe('the release board', () => {
     [
       [releaseSlice('A-1', 'released'), releaseSlice('A-2', 'released')],
       1,
-      'No slice is proved. 2 slices released in the last day.',
+      'No slice has complete evidence. 2 slices released in the last day.',
     ],
     [
       [releaseSlice('A-1', 'deployed'), releaseSlice('A-2', 'proved')],
@@ -94,7 +94,7 @@ describe('the release board', () => {
     [
       [releaseSlice('A-1', 'deployed'), releaseSlice('A-2', 'deployed')],
       14,
-      'No slice is proved. 2 slices deployed.',
+      'No slice has complete evidence. 2 slices deployed.',
     ],
     [
       [

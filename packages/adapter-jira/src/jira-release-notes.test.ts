@@ -88,7 +88,7 @@ test('evidence, a flag step and a decision kept through Jira read back exactly a
     note: 'A note\nover two lines.',
     rehearsed: true,
     rehearsalNote: 'In pre-production.',
-    advice: ['The slice is not proved in production.'],
+    advice: ['The evidence for the slice is not complete in production.'],
     reason: 'Agreed with the "owner".',
   };
   const recorded = await flags.record?.(SLICE, step, ACTOR, new Date('2026-11-21T10:00:00.000Z'));
