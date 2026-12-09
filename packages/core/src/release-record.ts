@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isRealDay } from './learn.js';
+import { ReleaseForecastShownSchema } from './release-forecast.js';
 import { LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
 
@@ -140,6 +141,8 @@ export const ReleaseRecordShownSchema = ReleaseRecordSchema.omit({ sliceKeys: tr
   slices: z.array(ReleaseSliceLineSchema).max(MAX_RELEASE_RECORD_SLICES),
   /** Of those slices, how many are proved or beyond (team done). */
   proved: z.number().int().min(0),
+  /** The release's forecast against its needed-by point. Absent from a server from before it. */
+  forecast: ReleaseForecastShownSchema.optional(),
 });
 export type ReleaseRecordShown = z.infer<typeof ReleaseRecordShownSchema>;
 

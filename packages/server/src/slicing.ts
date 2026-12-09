@@ -18,6 +18,7 @@ import {
   MAX_FEATURE_SLICES,
   MAX_SLICE_CARDS_READ,
   neededByAgainstForecast,
+  neededByOfSlice,
   type PlatformPrefixes,
   ROUGH_COUNT_VERSION,
   type RoughCountNote,
@@ -48,6 +49,7 @@ import {
 import { recordGate } from './gate-log.js';
 import { type Kept, personName, readKept } from './learn.js';
 import { POSITION_WHY_MARKER, positionWhysFor } from './position-why.js';
+import { releaseNeededByOf } from './release-records.js';
 import type { Reporting } from './reporting.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
@@ -145,7 +147,7 @@ async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Sl
   return slice;
 }
 
-type CardDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'>;
+type CardDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config' | 'releaseRecords'>;
 
 /** A slice's forecast as Reporting gives it: the day half of the trials had it out, and the day 85 in a hundred had. */
 export interface SliceForecast {
@@ -199,7 +201,12 @@ async function page(
   kept?: Kept<SliceCardNote>,
 ): Promise<SliceCardResponse> {
   const held = kept ?? (await readSliceCardNote(deps, slice.key));
-  const neededBy = held.note?.neededBy;
+  // The needed-by point belongs to the release that holds the slice; the card's is used where
+  // there is no release, and the card's earlier one is said as an exception.
+  const releaseDates = await releaseNeededByOf(deps);
+  const release = releaseDates.byKey.get(slice.key) ?? null;
+  const point = neededByOfSlice({ card: held.note?.neededBy ?? null, release });
+  const neededBy = point.effective ? { name: point.effective.name, date: point.effective.date } : undefined;
   // Held against the forecast of the slice's own team, as that team's roadmap holds it. Once a
   // slice is out there is nothing left to be late for.
   const said =
@@ -215,7 +222,12 @@ async function page(
     canWrite: deps.trackerWriter !== null,
     card: held.note ? shown(held.note) : null,
     neededBySaid: said?.words ?? null,
-    notices: held.problem ? [held.problem] : [],
+    neededByRelease: release,
+    neededByException: point.exception,
+    notices: [
+      ...(held.problem ? [held.problem] : []),
+      ...(releaseDates.problem ? [releaseDates.problem] : []),
+    ],
   };
 }
 
@@ -338,7 +350,7 @@ export async function sliceCardNotesOf(
  * Reporting forecasts the slice later than that, it is said.
  */
 export async function sliceCardsFor(
-  deps: Pick<Deps, 'tracker' | 'config' | 'clock'>,
+  deps: Pick<Deps, 'tracker' | 'config' | 'clock' | 'releaseRecords'>,
   keys: readonly string[],
   options: { team: string | null; reporting: Reporting | null },
 ): Promise<SliceCardsResponse> {
@@ -346,7 +358,25 @@ export async function sliceCardsFor(
   const looked = wanted.slice(0, MAX_SLICE_CARDS_READ);
   const once = withCardNotesOnce(deps);
   const [notes, whys] = await Promise.all([sliceCardNotesOf(once, looked), positionWhysFor(once, looked)]);
-  const dated = [...notes].filter(([, note]) => note.neededBy !== undefined).map(([key]) => key);
+  const releaseDates = await releaseNeededByOf(deps);
+  const points = new Map(
+    looked.map((key) => [
+      key,
+      neededByOfSlice({
+        card: notes.get(key)?.neededBy ?? null,
+        release: releaseDates.byKey.get(key) ?? null,
+      }),
+    ]),
+  );
+  const dated = looked.filter((key) => points.get(key)?.effective != null);
+  const neededByRelease: Record<string, { release: string; name: string; date: string }> = {};
+  const neededByException: Record<string, string> = {};
+  for (const key of looked) {
+    const release = releaseDates.byKey.get(key);
+    if (release) neededByRelease[key] = release;
+    const exception = points.get(key)?.exception;
+    if (exception) neededByException[key] = exception;
+  }
   const neededBySaid: Record<string, string> = {};
   const atRisk: string[] = [];
   if (dated.length > 0) {
@@ -366,7 +396,8 @@ export async function sliceCardsFor(
     });
     const forecasts = await ownForecasts(deps, options.reporting, building);
     for (const key of dated) {
-      const neededBy = notes.get(key)?.neededBy;
+      const effective = points.get(key)?.effective;
+      const neededBy = effective ? { name: effective.name, date: effective.date } : undefined;
       const slice = sliceOf.get(key);
       if (!neededBy || (slice && isReleased(slice.stage))) continue;
       // On one team's board the forecast is that team's own, so whose it is need not be said.
@@ -381,6 +412,8 @@ export async function sliceCardsFor(
     cards: Object.fromEntries([...notes].map(([key, note]) => [key, brief(note)])),
     whys: whys.whys,
     neededBySaid,
+    neededByRelease,
+    neededByException,
     atRisk,
     notRead: wanted.length - looked.length,
   };

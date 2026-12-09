@@ -1342,6 +1342,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     jsonBody,
     fromAnotherSite,
     pack: options.releasePack,
+    reporting,
     gateNote: (deps, user, sliceKey, line) => moves.gateNote(deps, user, sliceKey, line),
   });
 

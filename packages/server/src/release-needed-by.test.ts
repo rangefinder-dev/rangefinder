@@ -1,0 +1,124 @@
+import { fileURLToPath } from 'node:url';
+import { SAMPLE_TODAY } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import {
+  ReleaseRecordsResponseSchema,
+  RoadmapResponseSchema,
+  SliceCardResponseSchema,
+  SliceCardsResponseSchema,
+  type User,
+} from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+
+// A slice takes its needed-by point from its release. The sample's release, Claims pilot (REL-1),
+// is needed by 15 December and holds CLAIM-1 and CLAIM-2.
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const JSON_TYPE = { 'content-type': 'application/json' };
+const NOW = new Date(SAMPLE_TODAY);
+
+function setup(release: Record<string, unknown> = {}) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true, reporting: true },
+    release: { flagLevel: 'gradual', ...release },
+  });
+  const deps: Deps = compose(config, {}, { clock: { now: () => NOW } });
+  deps.identity = {
+    identify: async (): Promise<User | null> => ({ id: 'ana', name: 'Ana Lima', email: 'ana@example.test' }),
+  };
+  const app = createApp(deps, { logError: () => undefined, reporting: { keptMs: 0 } });
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body) });
+  const card = async (key: string) =>
+    SliceCardResponseSchema.parse(await (await app.request(`/api/slices/${key}/card`)).json());
+  return { deps, app, post, card };
+}
+
+test('the slice card says where its needed-by comes from: its release', async () => {
+  const { card } = setup();
+  expect(await card('CLAIM-1')).toMatchObject({
+    neededByRelease: { release: 'REL-1', name: 'Claims pilot', date: '2026-12-15' },
+    neededByException: null,
+  });
+});
+
+test('a card needed-by earlier than its release is shown as an exception, advice only; the release date is held against the forecast', async () => {
+  const { post, card } = setup();
+  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2026-12-01' } });
+  const page = await card('CLAIM-2');
+  expect(page.card?.neededBy).toEqual({ name: 'Pilot start', date: '2026-12-01' });
+  expect(page.neededByException).toMatch(
+    /^Earlier than its release: the slice card says needed by 2026-12-01/,
+  );
+  expect(page.neededByRelease?.date).toBe('2026-12-15');
+  // Whatever is said of the date is said of the release's, not the card's.
+  expect(page.neededBySaid ?? '').not.toMatch(/1 Dec/);
+});
+
+test('a card needed-by that is not earlier than its release is no exception', async () => {
+  const { post, card } = setup();
+  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2027-02-01' } });
+  expect((await card('CLAIM-2')).neededByException).toBeNull();
+});
+
+test('a slice in no release keeps the card it always had, and says nothing of a release', async () => {
+  const { post, card } = setup();
+  await post('/api/slices/CLAIM-5/card', { neededBy: { name: 'Audit', date: '2027-02-01' } });
+  expect(await card('CLAIM-5')).toMatchObject({ neededByRelease: null, neededByException: null });
+});
+
+test('on a site where a fix version still means a release, nothing is taken from release issues', async () => {
+  const { post, card } = setup({ deploymentMeaning: 'release' });
+  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2026-12-01' } });
+  expect(await card('CLAIM-2')).toMatchObject({ neededByRelease: null, neededByException: null });
+});
+
+test('the roadmap shows a slice with its release needed-by though its card has none, and the boards say where it stands against it', async () => {
+  const { app } = setup();
+  const roadmap = RoadmapResponseSchema.parse(await (await app.request('/api/roadmap')).json());
+  const slice = [...roadmap.now.slices, ...roadmap.next.slices].find((one) => one.key === 'CLAIM-1');
+  expect(slice?.neededBy).toEqual({ name: 'Claims pilot', date: '2026-12-15', source: 'release' });
+  expect(roadmap.now.releases?.[0]).toMatchObject({
+    key: 'REL-1',
+    name: 'Claims pilot',
+    neededBy: '2026-12-15',
+  });
+  const cards = SliceCardsResponseSchema.parse(
+    await (await app.request('/api/slice-cards?keys=CLAIM-1,CLAIM-2')).json(),
+  );
+  expect(cards.neededByRelease?.['CLAIM-1']).toEqual({
+    release: 'REL-1',
+    name: 'Claims pilot',
+    date: '2026-12-15',
+  });
+});
+
+test('the release page carries its forecast, from the pooled rate of the teams that own its slices', async () => {
+  const { app } = setup();
+  const page = ReleaseRecordsResponseSchema.parse(await (await app.request('/api/release-records')).json());
+  const pilot = page.releases.find((one) => one.key === 'REL-1');
+  expect(pilot?.forecast?.remaining).toBe(1);
+  expect(pilot?.forecast?.whose).toEqual(['claims']);
+  expect(pilot?.forecast?.words).toMatch(
+    /^(Forecast from the pooled weekly proved rate of the claims team|No forecast: )/,
+  );
+});
+
+test('without Reporting the release page says the forecast comes from it, and shows no date', async () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true },
+    release: { flagLevel: 'gradual' },
+  });
+  const deps = compose(config, {}, { clock: { now: () => NOW } });
+  const app = createApp(deps, { logError: () => undefined });
+  const page = ReleaseRecordsResponseSchema.parse(await (await app.request('/api/release-records')).json());
+  expect(page.releases[0]?.forecast?.words).toBe(
+    'No forecast: it comes from Reporting, which is switched off here.',
+  );
+  expect(page.releases[0]?.forecast?.range).toBeNull();
+});

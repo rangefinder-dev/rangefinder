@@ -43,6 +43,7 @@ import {
   releaseOpenDefects,
 } from './release-pack.js';
 import { buildReleaseRecords } from './release-records.js';
+import type { Reporting } from './reporting.js';
 import { readFlightWithReleased } from './slices.js';
 
 /** The app's own: see ./app.ts. */
@@ -67,6 +68,8 @@ export interface ReleaseRouteOptions {
   gateNote?: ((deps: Deps, user: User, sliceKey: string, line: string) => Promise<boolean>) | undefined;
   /** How a release's pack is held between requests. */
   pack?: PackOptions | undefined;
+  /** Reporting's own readings, where `modules.reporting` is on: a release's forecast is made from its rates. */
+  reporting?: Reporting | null | undefined;
 }
 
 /**
@@ -214,7 +217,7 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   app.get(
     '/api/release-records',
     answering<ReleaseRecordsResponse>(async (c) => {
-      const page = await buildReleaseRecords(c.get('deps'));
+      const page = await buildReleaseRecords(c.get('deps'), options.reporting ?? null);
       if (page === null) throw new ReleaseRequestError('release_not_found', 404);
       return page;
     }),
@@ -222,7 +225,7 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
   app.get(
     '/api/release-records/:key',
     answering<ReleaseRecordsResponse>(async (c) => {
-      const page = await buildReleaseRecords(c.get('deps'));
+      const page = await buildReleaseRecords(c.get('deps'), options.reporting ?? null);
       const one = page?.releases.find((release) => release.key === key(c).toUpperCase());
       if (page === null || !one) throw new ReleaseRequestError('release_not_found', 404);
       // One release's page: the same reading, with only that release in it, and what is said of it.
