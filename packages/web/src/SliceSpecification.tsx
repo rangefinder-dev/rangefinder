@@ -2,7 +2,9 @@ import {
   changesWords,
   type DraftedRef,
   decisionLacksReason,
+  decisionWeight,
   GATHER_BOUNDS,
+  IRREVERSIBLE_KINDS,
   type ReadyCondition,
   type SpecExample,
   type Specification,
@@ -89,7 +91,11 @@ const SAY_WHY =
   'Say why: the rule, the risk, the cost or the number the decision serves. A decision recorded without a reason is shown as having none.';
 const CHANGED = 'The specification has changed since you opened it. Read it again before you change it.';
 
+/** A refusal made on this page before anything is sent: what it says is what the person is shown. */
+class FormRefused extends Error {}
+
 function explain(error: unknown): string {
+  if (error instanceof FormRefused) return error.message;
   if (!(error instanceof ApiError)) return 'Something went wrong';
   if (error.code === 'specification_changed') return CHANGED;
   if (error.code === 'grouping_changed') {
@@ -267,6 +273,12 @@ interface Field {
   long?: boolean;
   required?: boolean;
   initial?: string;
+  /** A choice from a short list, shown in place of a text box. */
+  options?: { value: string; label: string }[];
+  /** Shown only while another field holds a given value. A hidden field is never sent. */
+  showWhen?: { field: string; equals: string };
+  /** Words under the field, from what the form holds now. */
+  after?: (values: Record<string, string>) => ReactNode;
 }
 
 /** Yes or No, with neither chosen until the person chooses. */
@@ -295,6 +307,50 @@ function YesNo({
 }
 
 const CHANGES_BUILD = 'Would its answer change what gets built?';
+
+const undoOf = (value: string): 'not-asked' | 'yes' | 'no' =>
+  value === 'yes' || value === 'no' ? value : 'not-asked';
+
+/**
+ * The optional question asked when a decision is recorded (the book's chapter 8): could a flag or
+ * the next slice undo it? On No the four kinds that cannot be undone are shown, and the technical
+ * lead's name is asked for. It is advice: nothing is refused for the answer, and it goes on the
+ * why line, so a decision keeps the shape it always had.
+ */
+const undoFields: Field[] = [
+  {
+    name: 'undo',
+    label: 'Can a flag or the next slice undo this? (optional)',
+    initial: 'not-asked',
+    options: [
+      { value: 'not-asked', label: 'Not asked' },
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ],
+    after: (values) =>
+      values.undo === 'no' ? (
+        <>
+          <p className="muted">
+            Decisions that a flag or the next slice cannot take back are of these kinds:
+          </p>
+          <ul className="muted">
+            {IRREVERSIBLE_KINDS.map((kind) => (
+              <li key={kind}>{kind}</li>
+            ))}
+          </ul>
+        </>
+      ) : null,
+  },
+  {
+    name: 'lead',
+    label: 'Technical lead’s name',
+    showWhen: { field: 'undo', equals: 'no' },
+    after: (values) => {
+      const said = decisionWeight({ why: '', undo: 'no', lead: values.lead ?? '' });
+      return said.ok && said.advice.length > 0 ? <p className="muted">{said.advice.join(' ')}</p> : null;
+    },
+  },
+];
 
 /**
  * A small form: labelled fields, one button that acts and one that cancels. Nothing is done as a
@@ -335,10 +391,13 @@ function SmallForm({
     setValues(next);
     onType?.(next);
   };
+  const shown = (field: Field) => !field.showWhen || values[field.showWhen.field] === field.showWhen.equals;
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const missing = fields.find((field) => field.required && oneLine(values[field.name] ?? '') === '');
+    const missing = fields.find(
+      (field) => shown(field) && field.required && oneLine(values[field.name] ?? '') === '',
+    );
     if (missing) {
       setFailure(`${missing.label} is needed.`);
       return;
@@ -351,7 +410,9 @@ function SmallForm({
     setFailure(null);
     try {
       await onSubmit(
-        Object.fromEntries(fields.map((field) => [field.name, oneLine(values[field.name] ?? '')])),
+        Object.fromEntries(
+          fields.map((field) => [field.name, shown(field) ? oneLine(values[field.name] ?? '') : '']),
+        ),
         chosen === true,
       );
     } catch (error) {
@@ -362,10 +423,22 @@ function SmallForm({
   return (
     <form className="decision spec-form" onSubmit={send}>
       {lead}
-      {fields.map((field) => (
+      {fields.filter(shown).map((field) => (
         <div key={field.name}>
           <label htmlFor={`${id}-${field.name}`}>{field.label}</label>
-          {field.long ? (
+          {field.options ? (
+            <select
+              id={`${id}-${field.name}`}
+              value={values[field.name] ?? ''}
+              onChange={(event) => type(field.name, event.target.value)}
+            >
+              {field.options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : field.long ? (
             <textarea
               id={`${id}-${field.name}`}
               rows={2}
@@ -381,6 +454,7 @@ function SmallForm({
               onChange={(event) => type(field.name, event.target.value)}
             />
           )}
+          {field.after?.(values)}
         </div>
       ))}
       {choice && <YesNo legend={choice.legend} name={`${id}-choice`} value={chosen} onChoose={setChosen} />}
@@ -1399,6 +1473,7 @@ function SpecificationSection({
                   long: true,
                   initial: open.form === 'decision' ? (open.offer?.item.why ?? '') : '',
                 },
+                ...undoFields,
               ]}
               submit={
                 open.form === 'decision' && open.offer
@@ -1406,14 +1481,21 @@ function SpecificationSection({
                   : 'Record the decision'
               }
               onCancel={closeForm}
-              onSubmit={async ({ what = '', why = '' }) => {
-                if (open.form === 'answer') await act({ type: 'answer-question', id: open.id, what, why });
+              onSubmit={async ({ what = '', why = '', undo = '', lead = '' }) => {
+                const weighed = decisionWeight({
+                  why,
+                  undo: undoOf(undo),
+                  lead,
+                });
+                if (!weighed.ok) throw new FormRefused(weighed.reason);
+                if (open.form === 'answer')
+                  await act({ type: 'answer-question', id: open.id, what, why: weighed.why });
                 else {
                   const offer = open.offer;
                   await act({
                     type: 'add-decision',
                     what,
-                    why,
+                    why: weighed.why,
                     ...(offer ? draftedOf(offer) : {}),
                     ...(open.replaces ? { replaces: open.replaces.id } : {}),
                   });

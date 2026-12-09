@@ -4,6 +4,7 @@ export * from './claimed.js';
 export * from './contract.js';
 export * from './copy-prompts.js';
 export * from './decision-records.js';
+export * from './decision-weight.js';
 export * from './defect.js';
 export * from './defect-count.js';
 export * from './deployment-board.js';

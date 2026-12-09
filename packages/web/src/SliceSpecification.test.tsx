@@ -334,6 +334,69 @@ describe('one act at a time', () => {
     });
   });
 
+  it('asks, optionally, whether a flag or the next slice can undo a decision; on No it names the four kinds and asks for the technical lead, and the answer goes on the why line', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    // Nothing is chosen for the person, and nothing about it is shown until they say No.
+    const asked = screen.getByLabelText('Can a flag or the next slice undo this? (optional)');
+    expect(asked).toHaveValue('not-asked');
+    expect(screen.queryByLabelText('Technical lead’s name')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Keep claims for seven years');
+    await userEvent.type(screen.getByLabelText('Why'), 'Audit rule');
+    await userEvent.selectOptions(asked, 'no');
+    for (const kind of [
+      'stored data',
+      'a contract or interface other teams depend on',
+      'an external integration that cannot be unsent',
+      'a regulatory commitment',
+    ]) {
+      expect(screen.getByText(kind)).toBeInTheDocument();
+    }
+    await userEvent.type(screen.getByLabelText('Technical lead’s name'), 'Priya Nair');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Keep claims for seven years',
+      why: 'Audit rule. A flag or the next slice cannot undo this. Technical lead consulted: Priya Nair.',
+    });
+  });
+
+  it('a decision recorded without answering that question is sent exactly as before', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Cap at 500');
+    await userEvent.type(screen.getByLabelText('Why'), 'Pilot risk');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Cap at 500',
+      why: 'Pilot risk',
+    });
+  });
+
+  it('No without a lead named is advised, and still recorded', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Send the letter');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Can a flag or the next slice undo this? (optional)'),
+      'no',
+    );
+    expect(screen.getByText(/gives it a day and the technical lead/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Send the letter',
+      why: 'A flag or the next slice cannot undo this. Technical lead not named.',
+    });
+  });
+
   const twoDecisions = () =>
     spec({
       decisions: [
