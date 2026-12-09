@@ -329,3 +329,42 @@ test('report for a team no ticket names says so, with the teams there are', asyn
   expect(text).toContain('there is a team "claims"');
   expect(text).not.toMatch(/Nothing was released|Nothing is being worked on|None found/);
 });
+
+test('the check says the day the history is set to begin from, and reads the history from there', async () => {
+  const config = RangefinderConfigSchema.parse({
+    ...loadConfig(REPORTING),
+    reporting: { weeks: 12, historyFrom: '2026-10-26' },
+  });
+  const said =
+    (await checkSetup(parts(config))).sections.find((one) => one.name === 'reporting')?.lines.join('\n') ??
+    '';
+  expect(said).toMatch(
+    /reporting\.historyFrom is 2026-10-26: the history before it is ignored, and the weeks begin on the first Monday on or after it\./,
+  );
+  const plain =
+    (await checkSetup(parts(loadConfig(REPORTING)))).sections
+      .find((one) => one.name === 'reporting')
+      ?.lines.join('\n') ?? '';
+  expect(plain).not.toMatch(/historyFrom/);
+});
+
+test('flow says whose rate the forecast is, says "small sample" where it is one, and states the day history begins from', async () => {
+  const t = io();
+  expect(await run(['flow', '--json'], t.value)).toBe(0);
+  const data = FlowResponseSchema.parse(JSON.parse(t.out.join('\n')));
+  const few = {
+    ...data,
+    historyFrom: '2026-10-26',
+    forecast: data.forecast === null ? null : { ...data.forecast, released: 4, smallSample: true },
+  };
+  const text = formatFlow(few).join('\n');
+  expect(text).toMatch(/History before 2026-10-26 is ignored \(reporting\.historyFrom/);
+  expect(text).toMatch(/Small sample: only 4 slices were released in these \d+ weeks/);
+  expect(text).toMatch(/Whose rate: every team's weeks added together\./);
+  expect(formatFlow({ ...few, team: 'claims' }).join('\n')).toMatch(
+    /Whose rate: the claims team's own weeks\./,
+  );
+  expect(
+    formatFlow({ ...data, forecast: data.forecast && { ...data.forecast, smallSample: false } }).join('\n'),
+  ).not.toMatch(/Small sample/);
+});

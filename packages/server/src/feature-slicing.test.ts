@@ -375,3 +375,21 @@ test('a rough count below the slices that exist is pointed out on the roadmap an
     'roughly 1 slice, which is fewer than the 2 slices that exist, so it is sized from 2; 2 slices still to do)',
   );
 });
+
+test('a team’s rough count in weeks says "small sample" when the rate rests on few slices, and not otherwise', async () => {
+  const { post, roadmap, later, app } = setup({ reporting: true, realClock: true });
+  const { bare } = await later();
+  await post(`/api/features/${bare}/rough-count`, { low: 4, high: 7 });
+  const said: Record<string, boolean> = {};
+  for (const team of ['claims', 'sales']) {
+    const flow = (await (await app.request(`/api/reporting/flow?team=${team}`)).json()) as {
+      forecast: { released: number } | null;
+    };
+    const drawn = await roadmap(`?team=${team}`);
+    const small = drawn.later.notes.some((note) => /^Small sample: /.test(note));
+    said[team] = small;
+    expect(small).toBe((flow.forecast?.released ?? 0) < 10);
+  }
+  // Both ways are tried: one team is a small sample and one is not.
+  expect(Object.values(said).sort()).toEqual([false, true]);
+});

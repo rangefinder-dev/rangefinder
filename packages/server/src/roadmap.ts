@@ -16,8 +16,10 @@ import {
   type RoadmapResponse,
   type RoadmapSlice,
   roadmapBands,
+  roadmapSmallSample,
   roughSizing,
   roughWeeks,
+  SMALL_SAMPLE_SLICES,
   type TrackerProblem,
   workKind,
 } from '@rangefinder-dev/core';
@@ -240,6 +242,10 @@ export async function buildRoadmap(
         };
       });
       if (weeksSaid) laterNotes.push(ROADMAP_WEEKS_NOTE);
+      const released = (weekly ?? []).reduce((sum, n) => sum + n, 0);
+      if (weeksSaid && released < SMALL_SAMPLE_SLICES) {
+        laterNotes.push(roadmapSmallSample(released, weekly?.length ?? 0));
+      }
       if (whyNot !== null) laterNotes.push(`No weeks beside a rough count: ${whyNot}`.slice(0, 400));
     }
   } catch (error) {

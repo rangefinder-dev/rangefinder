@@ -5,6 +5,7 @@ import {
   columnSays,
   type Distribution,
   type FlowResponse,
+  historyFromSays,
   REPORT_BANNER,
   reportMarkdown,
   reportPeriod,
@@ -93,7 +94,12 @@ const spread = (stat: Distribution): string =>
 
 /** The measures in words. Every figure says what it rests on, or says n/a and why. */
 export function formatFlow(data: FlowResponse): string[] {
-  const out = [REPORT_BANNER, `Read at ${data.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`, ''];
+  const out = [
+    REPORT_BANNER,
+    `Read at ${data.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`,
+    ...(data.historyFrom ? [historyFromSays(data.historyFrom)] : []),
+    '',
+  ];
   const { flow } = data;
   if (flow === null) out.push('The flow measures are n/a: there is no history to work them out from.', '');
   else {
@@ -161,6 +167,12 @@ export function formatFlow(data: FlowResponse): string[] {
   else {
     out.push(
       `Forecast: from the slices released in each of the last ${forecast.weeksOfHistory} whole weeks (${forecast.released} in all), by ${forecast.trials} seeded trials. Each date is the end of a week.`,
+      `Whose rate: ${data.team === null ? "every team's weeks added together" : `the ${data.team} team's own weeks`}.`,
+      ...(forecast.smallSample === true
+        ? [
+            `Small sample: only ${forecast.released} ${forecast.released === 1 ? 'slice was' : 'slices were'} released in these ${forecast.weeksOfHistory} weeks, which is too few to read a narrow range from: read the range as wide, and do not plan to its first date.`,
+          ]
+        : []),
     );
     data.queue.forEach((slice, index) => {
       const item = forecast.items[index];

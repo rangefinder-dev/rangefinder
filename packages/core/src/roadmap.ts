@@ -221,6 +221,13 @@ export const ROADMAP_WEEKS_PER_TEAM =
 export const ROADMAP_WEEKS_NOTE =
   'The weeks beside a rough count are weeks of work at the rate this team’s slices have gone out lately. They are not dates, and not a promise: the low end is when half of the forecast trials had released the low count of the slices still to do, the high end when 85 in a hundred had released the high count, if the team did nothing else.';
 
+/**
+ * Said under Later beside weeks, when the team's rate rests on few slices: how few, and to read the
+ * weeks as wider than they look. `released` is the slices released in the weeks the rate is made from.
+ */
+export const roadmapSmallSample = (released: number, weeks: number): string =>
+  `Small sample: only ${released} ${released === 1 ? 'slice was' : 'slices were'} released in the ${weeks} whole weeks this team’s rate is made from, which is too few to read a narrow range from: read the weeks as wider than they look.`;
+
 /** The three bands' plain headings, in the order they are read. */
 export const ROADMAP_HEADINGS: Record<RoadmapBandName, string> = { now: 'Now', next: 'Next', later: 'Later' };
 export const ROADMAP_EMPTY = {

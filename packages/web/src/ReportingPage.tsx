@@ -3,6 +3,7 @@ import {
   type Distribution,
   deliveredEmpty,
   type FlowResponse,
+  historyFromSays,
   isOverdue,
   isOwnLine,
   linePlain,
@@ -203,6 +204,7 @@ function Flow({ data }: { data: FlowResponse }) {
   return (
     <>
       <p className="muted">{readAt(data.generatedAt)}.</p>
+      {data.historyFrom && <p className="notice">{historyFromSays(data.historyFrom)}</p>}
       <Notes notes={data.missing} warning />
       {flow !== null && (
         <>
@@ -514,6 +516,17 @@ function Flow({ data }: { data: FlowResponse }) {
             dates. Each date is the end of a week. The week now under way is not counted, so a date may be up
             to a week late.
           </p>
+          <p className="muted">
+            Whose rate:{' '}
+            {data.team === null ? "every team's weeks added together" : `the ${data.team} team's own weeks`}.
+          </p>
+          {forecast.smallSample === true && (
+            <p className="notice notice-warning">
+              Small sample: only {forecast.released} {forecast.released === 1 ? 'slice was' : 'slices were'}{' '}
+              released in these {forecast.weeksOfHistory} weeks, which is too few to read a narrow range from:
+              read the range as wide, and do not plan to its first date.
+            </p>
+          )}
           <TableRegion label="Forecast">
             <table aria-label="Forecast">
               <thead>
@@ -842,6 +855,7 @@ function ReportBody({ report }: { report: Report }) {
         rule from what the tracker holds, and links to where it came from; nothing here is written by a model.
       </p>
       {report.period.note !== null && <p className="notice notice-warning">{report.period.note}</p>}
+      {report.historyFrom && <p className="notice">{historyFromSays(report.historyFrom)}</p>}
       <Notes notes={report.missing} warning />
 
       <section className="report-part">

@@ -15,7 +15,7 @@ import {
   flagState,
   flowMeasures,
   forecast,
-  historySince,
+  historyWindow,
   isReleased,
   MAX_HISTORY_ITEMS,
   type ReleaseDecision,
@@ -114,6 +114,8 @@ interface Base {
   now: Date;
   /** The start of the window the history was read for. */
   since: Date;
+  /** The day a person set for the history to begin (`reporting.historyFrom`), or null. */
+  historyFrom: string | null;
   /** Set when nothing is known for the team: why. Nothing else was then read, or nothing of it is used. */
   unknown: string | null;
   history: StageHistory[] | null;
@@ -255,6 +257,7 @@ export class Reporting {
     const response: FlowResponse = {
       team: team === null ? null : team.slice(0, 200),
       generatedAt: base.now.toISOString(),
+      ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
       flow: base.flow,
       columns: base.columns,
       countBy: deps.config.board.countBy,
@@ -344,13 +347,17 @@ export class Reporting {
       const { tracker, config, clock } = deps;
       const now = clock.now();
       const weeks = config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS;
-      const since = historySince(now, weeks);
+      // A day a person set after a change to a team: the window begins there, never earlier than the weeks allow.
+      const historyFrom = config.reporting?.historyFrom ?? null;
+      const window = historyWindow(now, weeks, historyFrom);
+      const since = window.since;
       const who = team === null ? {} : { owningTeam: team };
       const missing: string[] = [];
       const caveats: string[] = [];
       const nothing = (unknown: string | null): Base => ({
         now,
         since,
+        historyFrom,
         unknown,
         history: null,
         defectsRead: false,
@@ -389,7 +396,12 @@ export class Reporting {
 
       let history: StageHistory[] | null = null;
       let defectsRead = tracker.readsDefects ? tracker.readsDefects() : Boolean(tracker.listDefects);
-      if (!tracker.stageHistory) missing.push(NO_HISTORY);
+      if (window.wholeWeeks === 0) {
+        // Nothing to measure yet: the tracker is not asked for a history it would not be used for.
+        missing.push(
+          `reporting.historyFrom is ${historyFrom}, in the week now under way: no whole week has passed since, so the flow measures, the forecast and what was delivered are not known yet.`,
+        );
+      } else if (!tracker.stageHistory) missing.push(NO_HISTORY);
       else {
         const read = await this.#reading(missing, HISTORY_MISSING, async () => {
           const list = await tracker.stageHistory?.(who, { since });
@@ -426,6 +438,7 @@ export class Reporting {
             limits: config.board.limits,
             countBy: config.board.countBy,
             defectsRead,
+            notBefore: window.from ?? undefined,
           });
         } catch (error) {
           this.#logError(error);
@@ -515,6 +528,7 @@ export class Reporting {
       return {
         now,
         since,
+        historyFrom,
         unknown: null,
         history,
         defectsRead,
@@ -583,7 +597,7 @@ export class Reporting {
     let periodNote: string | null = null;
     if (wanted.since.getTime() < base.since.getTime()) {
       period = { since: base.since, until: wanted.until };
-      periodNote = `The period asked for began on ${day(wanted.since)}. The history is read from ${day(base.since)} (reporting.weeks is ${config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS}), so this report covers the time from then.`;
+      periodNote = `The period asked for began on ${day(wanted.since)}. The history is read from ${day(base.since)} (reporting.weeks is ${config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS}${base.historyFrom === null ? '' : `, and reporting.historyFrom is ${base.historyFrom}`}), so this report covers the time from then.`;
     }
     const slices = base.slices ?? [];
     const byKey = new Map(slices.map((slice) => [slice.key, slice]));
@@ -851,6 +865,7 @@ export class Reporting {
         ].slice(0, 20);
       }
     }
+    if (base.historyFrom !== null) report.historyFrom = base.historyFrom;
     return { report: this.#checked(ReportSchema, report, 'the report') };
   }
 }
