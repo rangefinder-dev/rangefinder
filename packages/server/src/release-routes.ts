@@ -1,6 +1,7 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   type ErrorResponse,
+  ExploratoryRequestSchema,
   FlagNameActSchema,
   isTeamDone,
   type ReleaseOpenDefects,
@@ -20,6 +21,7 @@ import {
   ReleaseRequestError,
   readSliceProof,
   readTesterAnswersFor,
+  recordExploratory,
   recordFlagStep,
   recordPersonProof,
   recordSliceFlagName,
@@ -162,6 +164,13 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     '/api/slices/:key/proof/tester',
     writing(TesterAnswerRequestSchema, (c, request) =>
       recordTesterAnswer(c.get('deps'), key(c), request, c.get('user')),
+    ),
+  );
+  // The tester's exploratory time: a person's line on how long they explored by hand. Advice only.
+  app.post(
+    '/api/slices/:key/proof/exploratory',
+    writing(ExploratoryRequestSchema, (c, request) =>
+      recordExploratory(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
   app.get('/api/proof/tester', async (c) => {

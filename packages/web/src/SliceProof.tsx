@@ -1,5 +1,7 @@
 import {
   type Evidence,
+  evidenceKinds,
+  evidenceKindsSaid,
   type FlagGateAnswer,
   type FlagStep,
   facesCustomers,
@@ -18,6 +20,7 @@ import { TableRegion, useLoad } from './load';
 import { useModules } from './modules';
 import { OfferReleased } from './OfferReleased';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
+import { ExploratoryTime } from './SliceProofExploratory';
 import { TesterQuestions } from './SliceProofTester';
 import './release-proof.css';
 
@@ -808,6 +811,13 @@ function Proof({
               </tbody>
             </table>
           </TableRegion>
+          <ul className="plain-list" aria-label="What the evidence rests on">
+            {evidenceKindsSaid(evidenceKinds(proof.grid, proved.environment), proved.environment).map(
+              (line) => (
+                <li key={line}>{line}</li>
+              ),
+            )}
+          </ul>
           {standInOnlyAdvice(proof.standInOnly ?? []) !== null && (
             <p className="notice">{standInOnlyAdvice(proof.standInOnly ?? [])}</p>
           )}
@@ -863,6 +873,13 @@ function Proof({
       <TesterQuestions
         sliceKey={sliceKey}
         tester={proof.tester ?? { automatedBuild: null, leftByHand: null }}
+        canWrite={canRecord}
+        onDone={(next) => onDone({ ...proof, ...next })}
+      />
+      {/* How long the tester explored by hand: a person's own word, recorded in their name. Advice. */}
+      <ExploratoryTime
+        sliceKey={sliceKey}
+        exploratory={proof.exploratory}
         canWrite={canRecord}
         onDone={(next) => onDone({ ...proof, ...next })}
       />
