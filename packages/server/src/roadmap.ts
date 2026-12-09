@@ -225,11 +225,36 @@ export async function buildRoadmap(
     logError(error);
   }
 
+  // How far each feature has got, said on its rows in Now and Next: from every team's slices
+  // already read (no more reads), and the tracker's own count where it gives one. Where it cannot
+  // say how many slices a feature has, only the released ones read within the window are counted,
+  // and the row says so.
+  const releasedBy = new Map<string, number>();
+  for (const one of onRoadmap(everyTeam?.slices ?? flight.slices)) {
+    if (one.featureKey !== null && isReleased(one.stage)) {
+      releasedBy.set(one.featureKey, (releasedBy.get(one.featureKey) ?? 0) + 1);
+    }
+  }
+  const listedBy = new Map((listed ?? []).map((one) => [one.feature.key, one]));
+  const progressOf = (slice: RoadmapSlice): RoadmapSlice['ofFeature'] => {
+    if (slice.feature === null) return undefined;
+    const held = listedBy.get(slice.feature.key);
+    const counted = releasedBy.get(slice.feature.key) ?? 0;
+    if (held && held.released !== undefined) {
+      return {
+        released: Math.min(Math.max(counted, held.released), held.slices),
+        total: Math.max(held.slices, 1),
+      };
+    }
+    return { released: counted, total: null, withinDays: config.board.releasedWithinDays };
+  };
   const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
     const why = whys.get(slice.key);
     const point = neededBy.get(slice.key);
+    const progress = progressOf(slice);
     return {
       ...slice,
+      ...(progress ? { ofFeature: progress } : {}),
       ...(point ? { neededBy: { name: brief(point.name, 200), date: point.date } } : {}),
       ...(why === undefined ? {} : { why: brief(why, MAX_ROADMAP_WHY) }),
     };
