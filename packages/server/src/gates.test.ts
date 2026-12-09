@@ -12,7 +12,7 @@ import { readGateAnswers } from '@rangefinder-dev/release';
 import { describe, expect, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog, readSliceGateLog } from './gate-log.js';
-import { brokenGates, GATES, type GateReading } from './gates.js';
+import { brokenGates, GATES, type GateReading, gatesGuarding } from './gates.js';
 import { Moves } from './moves.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -347,6 +347,62 @@ describe('one in, one out on Committed', () => {
     const { move } = make({ board: open });
     const asked = await move('CLAIM-15', { toStage: 'committed' });
     expect((asked.body.gates ?? []).map((held: Body) => held.id)).not.toContain('committed-one-in-one-out');
+  });
+});
+
+describe('the gates after the stage model changed', () => {
+  test('every gate keeps its id', () => {
+    expect(GATES.map((gate) => gate.id).sort()).toEqual(
+      [
+        'column-limit',
+        'committed-one-in-one-out',
+        'expectation-before-on',
+        'handoff-unready',
+        'health-signals-before-release',
+        'incident-leaves-something',
+        'learn-decision',
+        'ready-conditions',
+        'too-big',
+        'two-active-slices',
+      ].sort(),
+    );
+  });
+
+  test('the ready conditions are asked on the move into Planning, and into the name it had, Ready', () => {
+    const config = RangefinderConfigSchema.parse({
+      modules: { plan: false, review: false, boardSummary: true, specify: true },
+      tracker: { kind: 'memory' },
+      identity: local,
+    });
+    const ids = (stage: Parameters<typeof gatesGuarding>[1]) =>
+      gatesGuarding(config, stage)
+        .map((gate) => gate.id)
+        .filter((id) => id === 'ready-conditions');
+    expect(ids('planning')).toEqual(['ready-conditions']);
+    expect(ids('ready')).toEqual(['ready-conditions']);
+    for (const stage of ['committed', 'specifying', 'in-build', 'in-testing', 'proved'] as const) {
+      expect(ids(stage)).toEqual([]);
+    }
+  });
+
+  test('a move to the old name, Ready, is a move to Planning and is asked the same gate', async () => {
+    const { move, stageOf } = make({ modules: { specify: true }, board: { limits: { ready: null } } });
+    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['ready-conditions']);
+    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('planning');
+  });
+
+  test('the limit set for Ready is the limit of Planning: a move into it at the limit asks, by the same gate', async () => {
+    const { move, stageOf } = make({ board: { countBy: 'slice', limits: { ready: 1, 'in-build': null } } });
+    const asked = await move('CLAIM-20', { toStage: 'planning' });
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
+    expect(asked.body.gates[0].reason).toMatch(
+      /^Planning already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\.$/,
+    );
+    expect(await stageOf('CLAIM-20')).toBe('committed');
   });
 });
 
