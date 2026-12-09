@@ -53,7 +53,16 @@ export const RoadmapSliceSchema = z.strictObject({
   /** Only in Now, on a slice with no forecast in a band where others have one: why, in one line. */
   undated: z.string().min(1).max(200).optional(),
   /** A point outside the program that fixes a date: the needed-by point of the slice's card, where a person wrote one. */
-  neededBy: z.strictObject({ name: z.string().min(1).max(200), date: Day }).optional(),
+  neededBy: z
+    .strictObject({
+      name: z.string().min(1).max(200),
+      date: Day,
+      /** `release`: the release that holds the slice says it. `card`: the slice's own card. Absent: an earlier server. */
+      source: z.enum(['release', 'card']).optional(),
+    })
+    .optional(),
+  /** Set when the slice's card is needed earlier than its release: advice only. */
+  neededByException: z.string().min(1).max(600).optional(),
   /**
    * Where the slice stands against its needed-by point, in plain words: "late: ..." where it is
    * needed before its likely date, "at risk: ..." between likely and safely, that the date has
@@ -79,6 +88,26 @@ export const RoadmapSliceSchema = z.strictObject({
   why: z.string().min(1).max(MAX_ROADMAP_WHY).optional(),
 });
 export type RoadmapSlice = z.infer<typeof RoadmapSliceSchema>;
+
+/** A release as the roadmap's Now band shows it. */
+export const RoadmapReleaseSchema = z.strictObject({
+  key: Key,
+  name: z.string().min(1).max(255),
+  url: LinkUrlSchema.nullable(),
+  neededBy: Day.nullable(),
+  /** How many of its slices are proved, and how many it holds. */
+  proved: z.number().int().min(0),
+  total: z.number().int().min(0),
+  /** How many of its slices were not among those read, so are in neither count. Left out when none. */
+  notCounted: z.number().int().min(1).optional(),
+  /** The forecast in one sentence, whose rate it is made from named in it. */
+  forecast: z.string().min(1).max(600),
+  /** Where it stands against its needed-by point, in the existing words. Absent when nothing is to be pointed out. */
+  against: z.string().min(1).max(400).optional(),
+  /** For the sponsor, when the release is late, at risk or past its date. */
+  question: z.string().min(1).max(400).optional(),
+});
+export type RoadmapRelease = z.infer<typeof RoadmapReleaseSchema>;
 
 export const RoadmapFeatureSchema = z.strictObject({
   key: Key,
@@ -122,6 +151,13 @@ export const RoadmapResponseSchema = z.strictObject({
     slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS),
     /** Why some or all of the slices carry no dates, in one line. Null when every one has them. */
     datesNote: z.string().max(400).nullable(),
+    /**
+     * The releases that hold slices in this band, each with where it stands against its
+     * needed-by point: from the pooled weekly proved rate of the teams that own its slices.
+     * Absent where no release issues are read. A release is a name and counts here, never the
+     * titles of another team's slices.
+     */
+    releases: z.array(RoadmapReleaseSchema).max(100).optional(),
   }),
   next: z.strictObject({ slices: z.array(RoadmapSliceSchema).max(MAX_ROADMAP_ITEMS) }),
   later: z.strictObject({

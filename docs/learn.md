@@ -120,6 +120,8 @@ The flag is removed once the decision is made. When a Learn decision is recorded
 - **Copy only** for a slice shown from several stories: Rangefinder cannot say which story the task belongs under, so nothing is created there.
 - **Never automatic.** Recording a decision raises nothing.
 
+**The release flag has a prompt of its own.** Once the release flag is recorded and every slice of a release has a Learn decision, the release's page prompts for a separate removal task ([release.md](release.md), "Removing the flags"). Both tasks say to close only after the review has been held, and the slice's says that a release flag holding the slice is removed by that other task. The Learn decision is still the slice's: `learn-decision` is asked on the move to Closed.
+
 The ladder has no rung for "removed", so the prompt stays for as long as a step is recorded; once the task is raised the page says which task it is.
 
 **A prompt to copy for whoever takes the task.** Beside the task's text is "Copy a prompt for this: removing the flag": a prompt for the person's own agent, filled with the slice and the flag's one name. It asks the agent to list every place the flag is read and every test that sets it before changing anything, to remove the check and the old path one repository at a time, to leave behaviour with the flag on unchanged, and to list stored data the old path used as a separate task for a person. Copying it sends nothing and calls no model ([documentation.md](documentation.md), "Prompts to copy").

@@ -373,6 +373,23 @@ export const FlowMeasuresSchema = z.strictObject({
       planningToTeamDone: DistributionSchema,
     }),
   ),
+  /**
+   * The slice's own measures, per team and never per person: days from committed to proved, days
+   * from proved to released, and how many slices stand between (proved or deployed, not released).
+   * Left out of a report kept before them.
+   */
+  sliceMeasures: z
+    .strictObject({
+      committedToProved: DistributionSchema,
+      provedToReleased: DistributionSchema,
+      stockBetween: z.strictObject({
+        /** At the end of each week; null for a week before the history reaches. */
+        weeks: z.array(z.number().int().min(0).nullable()).max(MAX_HISTORY_WEEKS),
+        /** Now: slices proved, or deployed, and not yet released. */
+        now: z.number().int().min(0),
+      }),
+    })
+    .optional(),
   wip: z.strictObject({
     columns: z
       .array(
@@ -684,6 +701,18 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     },
   );
 
+  const committedToProved = span(['committed'], 'committed', 'proved', [
+    'slice reaching proved',
+    'slices reaching proved',
+  ]);
+  const provedToReleased = span(['proved'], 'proved', 'released', ['slice released', 'slices released']);
+  /** Slices proved, or deployed, and not yet released, as they stood at a moment. */
+  const stockAt = (at: number): number =>
+    slices.filter((item) => {
+      const step = stageAt(item, at);
+      return step !== null && step !== undefined && (step.stage === 'proved' || step.stage === 'deployed');
+    }).length;
+
   // --- work in progress at the end of each week ---
   const atStage = (at: number): Map<Stage, Read[]> => {
     const held = new Map<Stage, Read[]>();
@@ -930,6 +959,14 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       ...(otherWork.length > 0 ? { otherWorkTeamDone: entries(otherWork, 'proved') } : {}),
     },
     cycleTime: { committedToReleased: committed.all, planningToTeamDone: team.all },
+    sliceMeasures: {
+      committedToProved: committedToProved.all,
+      provedToReleased: provedToReleased.all,
+      stockBetween: {
+        weeks: starts.map((start, index) => (reached[index] ? stockAt(start + WEEK_MS - 1) : null)),
+        now: stockAt(until),
+      },
+    },
     wip: { columns },
     ageing: {
       items: aged.slice(0, MAX_AGEING_ITEMS),

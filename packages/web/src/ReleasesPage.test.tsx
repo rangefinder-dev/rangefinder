@@ -157,6 +157,33 @@ describe('the release page', () => {
     expect(document.querySelector('i')).toBeNull();
   });
 
+  it('where a fix version is a deployment, release notes are shown for each release, named for the release', async () => {
+    const hash = 'cd'.repeat(32);
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        bySubject: {
+          deployment: { id: 'rel-2026-11', name: '2026.11', changeLogHash: hash, testSummaryHash: hash },
+          releases: [
+            {
+              key: 'REL-1',
+              name: 'Claims pilot',
+              out: false,
+              slices: ['CLAIM-1'],
+              releaseNotes: '# Release notes: Claims pilot\n',
+              hash,
+            },
+          ],
+          inNoRelease: ['QUOTE-3'],
+        },
+      }),
+    );
+    show();
+    expect(await screen.findByRole('heading', { name: 'Release notes of each release' })).toBeVisible();
+    expect(screen.getByText('Release notes: Claims pilot')).toBeVisible();
+    expect(screen.getByText(/No release holds: QUOTE-3/)).toBeVisible();
+  });
+
   it('shows the three groups at a glance, each ticket with its reason', async () => {
     answering(() => jsonResponse(200, pack));
     show();

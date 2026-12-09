@@ -46,6 +46,25 @@ describe('the slice card, on the slice’s page', () => {
     expect(screen.getByRole('button', { name: 'Write the slice card' })).toBeVisible();
   });
 
+  it('says a slice is held to the date of its release, and points out a card date earlier than it', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        pageOf({
+          card: kept({ neededBy: { name: 'Pilot start', date: '2026-12-01' } }),
+          neededByRelease: { release: 'REL-1', name: 'Claims pilot', date: '2026-12-15' },
+          neededByException:
+            'Earlier than its release: the date on the card is 1 Dec; the release is 15 Dec.',
+        }),
+      ),
+    );
+    await heading();
+    expect(
+      screen.getByText(/Held to the date of its release, Claims pilot: needed by 15 Dec 2026/),
+    ).toBeVisible();
+    expect(screen.getByText(/^Earlier than its release/)).toBeVisible();
+  });
+
   it('shows the tier with its why, the needed-by point, the size, what was deferred and who wrote it', async () => {
     start(() =>
       jsonResponse(

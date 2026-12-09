@@ -107,7 +107,8 @@ export class InMemoryTrackerWriter implements TrackerWriter {
     const { seed } = this.#store;
     const item =
       (seed.incidents ?? []).some((one) => one.key === key) ||
-      (seed.toil ?? []).some((one) => one.key === key);
+      (seed.toil ?? []).some((one) => one.key === key) ||
+      (seed.releaseRecords ?? []).some((one) => one.key === key);
     if (!item) return null;
     this.#store.writes += 1;
     const written = this.#store.writes;

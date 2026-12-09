@@ -2,11 +2,13 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   isReleased,
+  isTeamDone,
   MAX_FEATURE_NOTES_READ,
   MAX_ROADMAP_ITEMS,
   MAX_ROADMAP_WHY,
   MAX_SLICE_CARDS_READ,
   neededByAgainstForecast,
+  neededByOfSlice,
   ROADMAP_NEEDED_BY_NOTE,
   ROADMAP_WEEKS_NOTE,
   ROADMAP_WEEKS_PER_TEAM,
@@ -21,12 +23,15 @@ import {
 } from '@rangefinder-dev/core';
 import type { FeatureList } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
+import { forecastReleases, releaseNeededByOf } from './release-records.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
 import { readFlightWithReleased, uniqueProblems } from './slices.js';
 import { roughCountsOf, sliceCardNotesOf, weeklyReleased, withCardNotesOnce } from './slicing.js';
 
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
-  Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments'>;
+  Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments' | 'releaseRecords'>;
+
+const MAX_RELEASE_LINES = 100;
 
 export interface RoadmapOptions {
   /** Reporting's own readings, where `modules.reporting` is on: the forecast is its, never a second one. */
@@ -123,12 +128,28 @@ export async function buildRoadmap(
   // the same listing of the ticket as the why: `once` reads each ticket once for both.
   const once = withCardNotesOnce({ tracker });
   const inBands = [...delivering, ...waiting].map((slice) => slice.key);
-  let neededBy = new Map<string, { name: string; date: string }>();
+  // A slice's needed-by point belongs to the release that holds it, where one does; the card's
+  // is used otherwise, and a card's earlier one is said as an exception.
+  const releaseDates = await releaseNeededByOf(deps);
+  if (releaseDates.problem !== null) {
+    problems.push({ code: 'notes_not_read', message: releaseDates.problem });
+  }
+  const neededBy = new Map<string, { name: string; date: string; source: 'release' | 'card' }>();
+  const exceptions = new Map<string, string>();
+  const cardOf = new Map<string, { name: string; date: string }>();
   try {
     const cards = await sliceCardNotesOf(once, inBands.slice(0, MAX_SLICE_CARDS_READ));
-    neededBy = new Map([...cards].flatMap(([key, card]) => (card.neededBy ? [[key, card.neededBy]] : [])));
+    for (const [key, card] of cards) if (card.neededBy) cardOf.set(key, card.neededBy);
   } catch (error) {
     logError(error);
+  }
+  for (const key of inBands) {
+    const point = neededByOfSlice({
+      card: cardOf.get(key) ?? null,
+      release: releaseDates.byKey.get(key) ?? null,
+    });
+    if (point.effective) neededBy.set(key, point.effective);
+    if (point.exception) exceptions.set(key, point.exception);
   }
   if (inBands.length > MAX_SLICE_CARDS_READ) {
     const more = inBands.length - MAX_SLICE_CARDS_READ;
@@ -265,7 +286,18 @@ export async function buildRoadmap(
     return {
       ...slice,
       ...(progress ? { ofFeature: progress } : {}),
-      ...(point ? { neededBy: { name: brief(point.name, 200), date: point.date } } : {}),
+      ...(point
+        ? {
+            neededBy: {
+              name: brief(point.name, 200),
+              date: point.date,
+              ...(point.source === 'release' ? { source: 'release' as const } : {}),
+            },
+          }
+        : {}),
+      ...(exceptions.has(slice.key)
+        ? { neededByException: brief(exceptions.get(slice.key) ?? '', 600) }
+        : {}),
       ...(why === undefined ? {} : { why: brief(why, MAX_ROADMAP_WHY) }),
     };
   };
@@ -336,7 +368,58 @@ export async function buildRoadmap(
     );
     return said === null ? slice : { ...slice, neededBySaid: brief(said.words, 400) };
   };
-  const dated = { ...ranged, slices: ranged.slices.map((slice) => against(slice, true)) };
+  // The releases that hold a slice being built, each with its forecast: one line apiece, so the
+  // sponsor sees the date that matters, which is the release's. Advice only.
+  const building = new Set(delivering.map((slice) => slice.key));
+  // Every team's slices where they were read: a release can hold slices of teams other than this one.
+  const sliceByKey = new Map((everyTeam?.slices ?? flight.slices).map((slice) => [slice.key, slice]));
+  const holding = releaseDates.records.filter((record) => record.sliceKeys.some((key) => building.has(key)));
+  const forecasts =
+    holding.length === 0
+      ? new Map()
+      : await forecastReleases(
+          deps,
+          options.reporting,
+          holding.map((record) => ({
+            record,
+            slices: record.sliceKeys.flatMap((key) => {
+              const slice = sliceByKey.get(key);
+              return slice ? [slice] : [];
+            }),
+          })),
+        );
+  const releases = holding.slice(0, MAX_RELEASE_LINES).map((record) => {
+    const forecast = forecasts.get(record.key);
+    const held = record.sliceKeys.flatMap((key) => {
+      const slice = sliceByKey.get(key);
+      return slice ? [slice] : [];
+    });
+    return {
+      key: record.key,
+      name: brief(record.name, 255),
+      url: record.url,
+      neededBy: record.neededBy,
+      proved: held.filter((slice) => isTeamDone(slice.stage)).length,
+      total: held.length,
+      ...(held.length < new Set(record.sliceKeys).size
+        ? { notCounted: new Set(record.sliceKeys).size - held.length }
+        : {}),
+      forecast: brief(forecast?.words ?? 'No forecast.', 600),
+      ...(forecast?.against ? { against: brief(forecast.against.words, 400) } : {}),
+      ...(forecast?.question ? { question: brief(forecast.question, 400) } : {}),
+    };
+  });
+  if (holding.length > MAX_RELEASE_LINES) {
+    problems.push({
+      code: 'too_many_slices',
+      message: `${holding.length - MAX_RELEASE_LINES} more releases hold slices being built and are not listed here.`,
+    });
+  }
+  const dated = {
+    ...ranged,
+    slices: ranged.slices.map((slice) => against(slice, true)),
+    ...(releases.length > 0 ? { releases } : {}),
+  };
   const next = waiting.map(withWhy).map((slice) => against(slice, false));
   const shown = [...dated.slices, ...next];
   return {

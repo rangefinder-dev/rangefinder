@@ -207,6 +207,8 @@ test('the flag-removal task, ready to copy: the flag by name, the decision, and 
     'Review question: did we see what we expected, at the review on 2026-12-10?',
     '- Expected: More claims are sent with a photo. Seen: met. 34% in two weeks.',
     'The decision is made, so the flag has done its work: remove it from the code and from the flag service.',
+    'Where a release flag holds this slice, that flag is removed by a task of its own; this task is for the flag of the slice.',
+    'Close this task only after the review has been held, not when the code is merged.',
   ]);
   // No flag name kept, no expectation, and a stop that says what happens to the flag.
   const bare = flagRemovalTask({

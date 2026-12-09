@@ -4,6 +4,8 @@ import {
   FlagRecordSchema,
   type FlagStep,
   MAX_FLAG_STEPS,
+  RELEASE_FLAG_NOTE_MARKER,
+  ReleaseFlagRecordSchema,
   RUNG_WORDS,
   type User,
 } from '@rangefinder-dev/core';
@@ -28,6 +30,8 @@ import {
 
 /** The one note on a slice that holds the record of its flag. */
 export const FLAG_MARKER = FLAG_NOTE_MARKER;
+/** The one note on a release's own issue that holds the record of its flag: a kind of its own. */
+export const RELEASE_FLAG_MARKER = RELEASE_FLAG_NOTE_MARKER;
 const SOURCE = 'recorded';
 
 type Held =
@@ -44,10 +48,18 @@ type Held =
  */
 export class RecordedFlags implements Flags {
   readonly #tracker: NoteReader;
+  readonly #marker: string;
+  readonly #release: boolean;
   readonly record?: NonNullable<Flags['record']>;
 
-  constructor(tracker: NoteReader, writer: TrackerWriter | null) {
+  /**
+   * `kind` `release`: the record is the release flag, kept on a release's own issue under a
+   * marker of its own; `tracker` and `writer` are then those of items (see `releaseFlagsOver`).
+   */
+  constructor(tracker: NoteReader, writer: TrackerWriter | null, kind: 'slice' | 'release' = 'slice') {
     this.#tracker = tracker;
+    this.#release = kind === 'release';
+    this.#marker = this.#release ? RELEASE_FLAG_MARKER : FLAG_MARKER;
     if (writer) this.record = (sliceKey, step, actor, at) => this.#record(writer, sliceKey, step, actor, at);
   }
 
@@ -84,13 +96,23 @@ export class RecordedFlags implements Flags {
    * another story's note is newer. Past what one record holds, the oldest go, and are counted.
    */
   async #held(reader: NoteReader, sliceKey: string): Promise<Held> {
-    const note = await reader.getNote(sliceKey, FLAG_MARKER);
+    const note = await reader.getNote(sliceKey, this.#marker);
     const every = everyNote(note);
     if (every.length === 0) return { state: 'none' };
     const records: FlagRecord[] = [];
     const damaged: DamagedNote[] = [];
     for (const one of every) {
-      const read = FlagRecordSchema.safeParse(readStructuredNote(one.text));
+      const parsed = this.#release
+        ? ReleaseFlagRecordSchema.safeParse(readStructuredNote(one.text))
+        : FlagRecordSchema.safeParse(readStructuredNote(one.text));
+      const read = parsed.success
+        ? {
+            success: true as const,
+            data: (this.#release
+              ? { ...parsed.data, sliceKey: (parsed.data as { releaseKey: string }).releaseKey }
+              : parsed.data) as FlagRecord,
+          }
+        : { success: false as const };
       if (!read.success) {
         // One of several, on a story: the others are still read, and this one is named. Alone, it is the kind.
         if (one.on !== undefined && one.id !== undefined) {
@@ -135,9 +157,11 @@ export class RecordedFlags implements Flags {
     const last = record.steps.at(-1);
     return structuredNoteText(
       last
-        ? `Flag for ${record.sliceKey}: recorded as ${RUNG_WORDS[last.rung]} by ${last.by} on ${last.at.slice(0, 10)}.`
-        : `Flag for ${record.sliceKey}.`,
-      record,
+        ? `${this.#release ? 'Release flag' : 'Flag'} for ${record.sliceKey}: recorded as ${RUNG_WORDS[last.rung]} by ${last.by} on ${last.at.slice(0, 10)}.`
+        : `${this.#release ? 'Release flag' : 'Flag'} for ${record.sliceKey}.`,
+      this.#release
+        ? { version: 1, releaseKey: record.sliceKey, steps: record.steps, dropped: record.dropped }
+        : record,
     );
   }
 
@@ -186,20 +210,20 @@ export class RecordedFlags implements Flags {
     let before: number | null = null;
     const spare: string[] = [];
     let triedBeside = false;
-    const kept = await oneAtATime(`${sliceKey}\u0001${FLAG_MARKER}`, () =>
+    const kept = await oneAtATime(`${sliceKey}\u0001${this.#marker}`, () =>
       keepVerified<FlagRecord>({
         read: async () => {
           this.#tracker.forgetNotes?.();
           const held = await this.#held(this.#tracker, sliceKey);
           if (held.state === 'unreadable' && held.ofAnother !== undefined) {
-            throw new NoteOfAnotherError(FLAG_MARKER, held.on, held.ofAnother);
+            throw new NoteOfAnotherError(this.#marker, held.on, held.ofAnother);
           }
           spare.length = 0;
           // Every record unreadable, each a note that can be left alone: this slice's goes beside them.
           const besides = held.state === 'unreadable' ? (held.damaged ?? []) : [];
           // Written beside them once and still not readable: refused in plain words, not tried again.
           if (held.state === 'unreadable' && (besides.length === 0 || triedBeside)) {
-            throw new NoteUnreadableError(FLAG_MARKER, held.on);
+            throw new NoteUnreadableError(this.#marker, held.on);
           }
           if (held.state === 'unreadable') triedBeside = true;
           const record = held.state === 'read' ? held.record : null;
@@ -215,7 +239,7 @@ export class RecordedFlags implements Flags {
           const { text } = this.#with(held, sliceKey, added);
           // A union: every step every story's record held is in it.
           return (
-            (await writer.upsertNote(sliceKey, { marker: FLAG_MARKER, text, actor, union: true, spare })) !==
+            (await writer.upsertNote(sliceKey, { marker: this.#marker, text, actor, union: true, spare })) !==
             null
           );
         },
@@ -225,4 +249,35 @@ export class RecordedFlags implements Flags {
     if (kept === null) return null;
     return { source: SOURCE, steps: kept.steps, ...(kept.dropped > 0 ? { dropped: kept.dropped } : {}) };
   }
+}
+
+/**
+ * Reads and writes of a tracker's ITEM notes (a release's own issue) in the shape the recorded
+ * flags want. The release flag is kept on the release's issue, never on a slice's ticket.
+ */
+export function releaseFlagsOver(
+  tracker: { getItemNote?: (key: string, marker: string) => Promise<ReadNoteLike | null> | undefined },
+  writer: Pick<TrackerWriter, 'upsertItemNote'> | null,
+): RecordedFlags | null {
+  const get = tracker.getItemNote;
+  if (!get) return null;
+  const reader: NoteReader = {
+    getNote: async (key, marker) => {
+      const found = await get.call(tracker, key, marker);
+      return found ? { text: found.text, by: found.by ?? null } : null;
+    },
+  };
+  const upsert = writer?.upsertItemNote;
+  const items = upsert
+    ? ({
+        upsertNote: (key: string, input: { marker: string; text: string; actor: User }) =>
+          upsert.call(writer, key, { marker: input.marker, text: input.text, actor: input.actor }),
+      } as unknown as TrackerWriter)
+    : null;
+  return new RecordedFlags(reader, items, 'release');
+}
+
+interface ReadNoteLike {
+  text: string;
+  by?: string | null | undefined;
 }

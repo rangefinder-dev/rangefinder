@@ -93,7 +93,7 @@ export class InMemoryTracker implements Tracker {
         return found ? structuredClone(found) : null;
       };
     }
-    if (this.#seed.incidents || this.#seed.toil) {
+    if (this.#seed.incidents || this.#seed.toil || this.#seed.releaseRecords) {
       this.getItemNote = async (key, marker) => {
         const wanted = NoteMarkerSchema.parse(marker);
         this.#maybeFail();
@@ -119,7 +119,9 @@ export class InMemoryTracker implements Tracker {
   #isItem(key: string): boolean {
     return (
       (this.#seed.incidents ?? []).some((one) => one.key === key) ||
-      (this.#seed.toil ?? []).some((one) => one.key === key)
+      (this.#seed.toil ?? []).some((one) => one.key === key) ||
+      // A release is an issue of its own: notes about it (its flag, its decision) are kept on it.
+      (this.#seed.releaseRecords ?? []).some((one) => one.key === key)
     );
   }
 

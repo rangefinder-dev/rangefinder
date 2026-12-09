@@ -152,7 +152,16 @@ export class JiraReleases implements Releases {
     const jql = `project = ${jqlString(this.#config.projectKey)} AND fixVersion = ${versionId} ORDER BY key ASC`;
     const issues = await this.#search(
       jql,
-      ['summary', 'status', 'issuetype', 'parent', 'labels', 'priority'],
+      [
+        'summary',
+        'status',
+        'issuetype',
+        'parent',
+        'labels',
+        'priority',
+        // Where a deployment is recorded beside the fix version, where the file says so.
+        ...(this.#config.deployment?.field ? [this.#config.deployment.field] : []),
+      ],
       MAX_RELEASE_TICKETS + 1,
     );
     const tickets = issues
@@ -228,6 +237,30 @@ export class JiraReleases implements Releases {
     return { versions, more: true };
   }
 
+  /** The deployment a ticket names beside its fix version: a text field's value, or a label with the configured prefix. Null where neither is there. */
+  #deploymentOf(fields: z.infer<typeof IssueSchema>['fields']): string | null {
+    const how = this.#config.deployment;
+    if (!how) return null;
+    if (how.field !== undefined) {
+      const value = (fields as Record<string, unknown>)[how.field];
+      const named = typeof value === 'string' ? value : text(record(value)?.value ?? record(value)?.name);
+      if (named.trim() !== '') return line(named, 255);
+    }
+    if (how.labelPrefix !== undefined && Array.isArray(fields.labels)) {
+      const prefix = how.labelPrefix.toLowerCase();
+      for (const label of fields.labels) {
+        if (
+          typeof label === 'string' &&
+          label.toLowerCase().startsWith(prefix) &&
+          label.length > prefix.length
+        ) {
+          return line(label.slice(prefix.length), 255);
+        }
+      }
+    }
+    return null;
+  }
+
   #ticket(issue: z.infer<typeof IssueSchema>): ReleaseTicket {
     const { issueTypes, defects } = this.#config;
     const type = text(record(issue.fields.issuetype)?.name);
@@ -248,9 +281,11 @@ export class JiraReleases implements Releases {
         : mapped;
     const priority = line(text(record(issue.fields.priority)?.name), MAX_PRIORITY_NAME);
     const parent = text(record(issue.fields.parent)?.key).toUpperCase();
+    const deployment = this.#deploymentOf(issue.fields);
     return {
       key: issue.key,
       kind,
+      ...(deployment === null ? {} : { deployment }),
       title: line(text(issue.fields.summary), MAX_RELEASE_TITLE),
       stage: stage ?? null,
       url: this.#browseUrl(issue.key),

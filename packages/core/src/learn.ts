@@ -336,6 +336,8 @@ export function flagRemovalTask(input: {
     ...decision.seen.map(seenSaid),
     ...(decision.flag ? [`What happens to the flag, as the decision says: ${decision.flag}`] : []),
     'The decision is made, so the flag has done its work: remove it from the code and from the flag service.',
+    'Where a release flag holds this slice, that flag is removed by a task of its own; this task is for the flag of the slice.',
+    'Close this task only after the review has been held, not when the code is merged.',
   ];
   return { title, text: lines.join('\n') };
 }

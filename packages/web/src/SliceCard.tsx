@@ -167,6 +167,13 @@ export function SliceCard({
               Needed by {roadmapDay(kept.neededBy.date)}: {kept.neededBy.name}
             </p>
           )}
+          {data.neededByRelease && (
+            <p>
+              Held to the date of its release, {data.neededByRelease.name}: needed by{' '}
+              {roadmapDay(data.neededByRelease.date)}.
+            </p>
+          )}
+          {data.neededByException && <p className="notice">{data.neededByException}</p>}
           {data.neededBySaid && <p className="notice">{asLine(data.neededBySaid)}.</p>}
           {kept.size && <p>{kept.size === 'too-big' ? TOO_BIG : `${SIZE_WORDS[kept.size]}.`}</p>}
           {kept.deferred && kept.deferred.length > 0 && (

@@ -98,8 +98,10 @@ function SliceItem({ slice, drawnAt, keys }: { slice: RoadmapSlice; drawnAt: str
       {slice.neededBy && (
         <span className="roadmap-needed">
           Needed by {roadmapDay(slice.neededBy.date)}: {slice.neededBy.name}
+          {slice.neededBy.source === 'release' ? ' (its release)' : ''}
         </span>
       )}
+      {slice.neededByException && <span className="roadmap-needed">{slice.neededByException}</span>}
       {slice.neededBySaid && <span className="roadmap-needed">{asLine(slice.neededBySaid)}</span>}
       {slice.why && <span className="roadmap-why">Why here: {slice.why}</span>}
     </li>
@@ -196,6 +198,21 @@ function Drawn({ roadmap }: { roadmap: RoadmapResponse }) {
       <Problems problems={roadmap.problems} />
 
       <Band name="now" roadmap={roadmap} empty={roadmap.now.slices.length === 0}>
+        {roadmap.now.releases && roadmap.now.releases.length > 0 && (
+          <ul aria-label="Releases being built" className="roadmap-releases">
+            {roadmap.now.releases.map((release) => (
+              <li key={release.key}>
+                <strong>{release.name}</strong>
+                {release.neededBy ? `, needed by ${roadmapDay(release.neededBy)}` : ''}: {release.proved} of{' '}
+                {release.total} slices proved.{' '}
+                {release.notCounted ? `${release.notCounted} more not counted (not read). ` : ''}
+                {release.forecast}
+                {release.against ? ` ${asLine(release.against)}.` : ''}
+                {release.question ? ` ${release.question}` : ''}
+              </li>
+            ))}
+          </ul>
+        )}
         <SliceLists slices={roadmap.now.slices} drawnAt={roadmap.drawnAt} keys={keys} />
       </Band>
       <Band name="next" roadmap={roadmap} empty={roadmap.next.slices.length === 0}>

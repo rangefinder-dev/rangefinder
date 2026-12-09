@@ -110,6 +110,13 @@ export function formatFlow(data: FlowResponse): string[] {
       '',
       `The team's cycle time, planning to proved: ${spread(flow.cycleTime.planningToTeamDone)}`,
       `The slice's cycle time, committed to released: ${spread(flow.cycleTime.committedToReleased)}`,
+      ...(flow.sliceMeasures
+        ? [
+            `The slice's cycle time, committed to proved: ${spread(flow.sliceMeasures.committedToProved)}`,
+            `The slice's cycle time, proved to released: ${spread(flow.sliceMeasures.provedToReleased)}`,
+            `Slices proved or deployed and not yet released: ${flow.sliceMeasures.stockBetween.now}`,
+          ]
+        : []),
       '',
     );
   }

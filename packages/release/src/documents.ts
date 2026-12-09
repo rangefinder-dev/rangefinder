@@ -218,14 +218,37 @@ function switchedOn(item: ReleaseItem): string {
  * proved AND its flag is recorded as on for everyone (or there is no flag at all). A slice that
  * is proved and not yet on for everyone is listed apart, saying where its flag stands.
  */
-function releaseNotes(input: PackInput): string {
-  const lines = [`# Release notes: ${md(input.version.name)}`, '', 'What users can now do.', ''];
-  const proved = input.items.filter((item) => item.kind === 'slice' && item.group === 'proved');
-  const out = proved.filter((item) => input.flagLevel === 'none' || item.rung === 'everyone');
+function releaseNotes(
+  input: PackInput,
+  /** For a release of its own: its name, and whether customers can see it (its flag). Otherwise the fix version, by each slice's flag. */
+  release?: { name: string; out: boolean; keys: ReadonlySet<string> },
+): string {
+  const lines = [
+    `# Release notes: ${md(release?.name ?? input.version.name)}`,
+    '',
+    'What users can now do.',
+    '',
+  ];
+  const proved = input.items.filter(
+    (item) =>
+      item.kind === 'slice' &&
+      item.group === 'proved' &&
+      (release === undefined || release.keys.has(item.key)),
+  );
+  const out = proved.filter((item) =>
+    release
+      ? release.out || input.flagLevel === 'none'
+      : input.flagLevel === 'none' || item.rung === 'everyone',
+  );
   const waiting = proved.filter((item) => !out.includes(item));
   const intents = new Map(input.slices.map((slice) => [slice.key, slice.intent]));
   if (out.length === 0)
-    lines.push('Nothing in this release has complete evidence and is switched on for everyone yet.', '');
+    lines.push(
+      release
+        ? 'Nothing in this release has complete evidence and is switched on for customers yet.'
+        : 'Nothing in this release has complete evidence and is switched on for everyone yet.',
+      '',
+    );
   const features = [...new Set(out.map((item) => item.feature))].sort((a, b) =>
     a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en'),
   );
@@ -426,6 +449,37 @@ function testSummary(input: PackInput): string {
     for (const note of input.notes) lines.push(`- ${md(note, 600)}`);
   }
   return clip(lines);
+}
+
+/**
+ * The release notes of ONE release (an issue of its own, held behind one flag): what its slices
+ * let users do. They are out when the release's flag is on for customers, whatever each slice's
+ * own flag says. The slices not in the release are not in them.
+ */
+export function releaseNotesFor(
+  input: PackInput,
+  release: { name: string; out: boolean },
+  sliceKeys: readonly string[],
+): string {
+  return releaseNotes(input, { ...release, keys: new Set(sliceKeys) });
+}
+
+export type DocumentKind = 'change-log' | 'test-summary' | 'release-notes';
+
+/**
+ * Identifies one document by its OWN subject: a deployment's change log and test summary, a
+ * release's notes. It covers the subject's id and name, the tickets it is of (any order) and the
+ * full text. A change to another subject's document changes nothing here.
+ */
+export function documentHash(
+  subject: { kind: 'deployment' | 'release'; id: string; name: string },
+  document: DocumentKind,
+  keys: readonly string[],
+  text: string,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify([subject.kind, subject.id, subject.name, document, [...keys].sort(), text]))
+    .digest('hex');
 }
 
 export function buildDocuments(input: PackInput): ReleaseDocuments {
