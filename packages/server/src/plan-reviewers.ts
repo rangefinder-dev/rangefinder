@@ -29,6 +29,8 @@ export interface ReviewersSaid {
   because?: Readonly<Record<string, string>> | undefined;
   /** A second reviewer for a high task, by task id. A seat that may stay empty. */
   second?: Readonly<Record<string, string>> | undefined;
+  /** Tasks whose named reviewers the approving person says are each one person, whatever the words read as. */
+  onePerson?: readonly string[] | undefined;
 }
 
 /** One medium or high task and who reviews it: a name, or none, with the approver's reason where given. */
@@ -109,8 +111,9 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
     const second = tier === 'high' ? markless(said(approval.second?.[task.id], MAX_REVIEWER_NAME)) : null;
     if (second !== null && name === null) secondAlone.push(task.id);
     if (second !== null && name !== null && sameWho(name, second)) secondSame.push(task.id);
-    if (name !== null && looksLikeGroup(name)) groups.push(task.id);
-    if (second !== null && looksLikeGroup(second)) groups.push(task.id);
+    const one = approval.onePerson?.includes(task.id) === true;
+    if (!one && name !== null && looksLikeGroup(name)) groups.push(task.id);
+    if (!one && second !== null && looksLikeGroup(second)) groups.push(task.id);
     named.push({
       taskId: task.id,
       tier,
@@ -128,7 +131,7 @@ export function settleReviewers(plan: Plan, approval: ReviewersSaid = {}): Named
     refuse(
       'reviewer_is_group',
       groups,
-      `${which.length === 1 ? `The reviewer named for task ${which[0]} reads` : `The reviewers named for tasks ${which.join(', ')} read`} as a team or a group. A reviewer is one person who knows that code, and a group is nobody in particular. Name one person, or say in a line why nobody is named: with either, the plan is approved. Nothing was created.`,
+      `${which.length === 1 ? `The reviewer named for task ${which[0]} reads` : `The reviewers named for tasks ${which.join(', ')} read`} as a team or a group. A reviewer is one person who knows that code, and a group is nobody in particular. Name one person, say that the name is one person (a surname can read as a group), or say in a line why nobody is named: with any, the plan is approved. Nothing was created.`,
     );
   }
   if (secondAlone.length > 0) {

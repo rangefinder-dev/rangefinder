@@ -140,6 +140,21 @@ test('a name that reads as a group is refused: a reviewer is one person, and not
   expect(named.status).toBe(200);
 });
 
+test('a person whose name reads as a group can be said to be one person, for that task only', async () => {
+  const { post, keep } = setup();
+  const hash = await keep();
+  const body = {
+    hash,
+    reviewers: { T1: 'Zebedee Quux (zquux)', T2: 'Will Board' },
+  };
+  expect((await post(`${BASE}/approve`, body)).status).toBe(409);
+  // Said for T1 only: T2's name still reads as a group and is still refused.
+  const other = await post(`${BASE}/approve`, { ...body, reviewerOnePerson: ['T1'] });
+  expect([other.status, (await other.json()).tasks]).toEqual([409, ['T2']]);
+  const ok = await post(`${BASE}/approve`, { ...body, reviewerOnePerson: ['T1', 'T2'] });
+  expect(ok.status).toBe(200);
+});
+
 test('a group is not a second reviewer either, and a second reviewer is not the first', async () => {
   const { post, keep } = setup();
   const hash = await keep();

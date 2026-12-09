@@ -164,7 +164,23 @@ test('plan tasks --apply keeps a reason for the named person and a second review
     secondReviewers: ['T1=Bo Chen'],
   });
   expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
-    '  T1 (high): Ana Lima. Because: Wrote the table. Second: Bo Chen',
+    '  T1 (high): Ana Lima\n',
+  );
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
+    'Why these reviewers:\n  T1: Wrote the table\nSecond reviewers:\n  T1: Bo Chen',
+  );
+});
+
+test('plan tasks --apply with --one-person keeps a name that reads as a group, for that task', async () => {
+  const { deps, writer } = demo();
+  await planTasksCommand(deps, 'CLAIM-2', {
+    file: file(plan()),
+    apply: true,
+    reviewers: ['T1=Will Board'],
+    onePerson: ['T1'],
+  });
+  expect(writer.notes('CLAIM-2').find((n) => n.marker === 'plan-approval')?.text).toContain(
+    '  T1 (high): Will Board',
   );
 });
 

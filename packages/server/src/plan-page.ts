@@ -137,6 +137,8 @@ export const PlanApproveSchema = z.strictObject({
   reviewerWhy: z.record(REF, z.string().max(MAX_NO_REVIEWER_WHY)).optional(),
   /** A second reviewer for a high task, by task id: a seat that may stay empty. */
   secondReviewers: z.record(REF, z.string().max(MAX_REVIEWER_NAME)).optional(),
+  /** Tasks whose names the person says are one person each, though the words read as a group (a surname such as Board). */
+  reviewerOnePerson: z.array(REF).max(200).optional(),
 });
 export type Placing = Record<string, string | null>;
 /** Where each task goes and what the person chose, as an approval or a creating of tasks says it. */

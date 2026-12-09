@@ -203,6 +203,8 @@ export interface PlanTasksOptions {
   reviewerWhys?: readonly string[] | undefined;
   /** `--second-reviewer T1=Name`, as given: the second reviewer of a high task. */
   secondReviewers?: readonly string[] | undefined;
+  /** `--one-person T1`, as given: the named reviewer of a task is one person, whatever the name reads as. */
+  onePerson?: readonly string[] | undefined;
 }
 
 /** `T1=some words` as a task id and the words. The words may hold an `=` of their own. */
@@ -238,6 +240,7 @@ export async function planTasksCommand(
     noReviewer: byTask(options.noReviewers),
     because: byTask(options.reviewerWhys),
     second: byTask(options.secondReviewers),
+    onePerson: [...(options.onePerson ?? [])],
   };
   const slice = await sliceOrFail(deps, sliceKey);
   const notes =

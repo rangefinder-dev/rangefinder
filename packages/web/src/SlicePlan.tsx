@@ -606,6 +606,7 @@ interface ReviewersSaid {
   noReviewer?: Record<string, string>;
   reviewerWhy?: Record<string, string>;
   secondReviewers?: Record<string, string>;
+  reviewerOnePerson?: string[];
 }
 
 /** Only what was filled in, each trimmed: an empty box says nothing. */
@@ -628,13 +629,19 @@ export function reviewersToSend(
   whys: Record<string, string>,
   becauses: Record<string, string> = {},
   seconds: Record<string, string> = {},
+  ones: Record<string, boolean> = {},
 ): ReviewersSaid {
   const asked = new Set(routes.filter((route) => route.risk !== 'low').map((route) => route.taskId));
   const high = new Set(routes.filter((route) => route.risk === 'high').map((route) => route.taskId));
   const only = (given: Record<string, string>, among = asked) =>
     Object.fromEntries(Object.entries(given).filter(([id]) => among.has(id)));
   // A name that reads as a group is not sent as a name: the person is told, and says why nobody is named.
-  const isName = (id: string) => hasVisibleCharacter(names[id]) && !looksLikeGroup(names[id] ?? '');
+  // Unless the person says it is one person: a surname can read as a group.
+  const isName = (id: string) =>
+    hasVisibleCharacter(names[id]) && (ones[id] === true || !looksLikeGroup(names[id] ?? ''));
+  const onePerson = [...asked].filter(
+    (id) => ones[id] === true && isName(id) && looksLikeGroup(names[id] ?? ''),
+  );
   const reviewers = filled(Object.fromEntries(Object.entries(only(names)).filter(([id]) => isName(id))));
   const noReviewer = filled(Object.fromEntries(Object.entries(only(whys)).filter(([id]) => !isName(id))));
   // A reason for a person and a second reviewer go only with a name; a second only for a high task.
@@ -647,6 +654,7 @@ export function reviewersToSend(
     ...(noReviewer ? { noReviewer } : {}),
     ...(reviewerWhy ? { reviewerWhy } : {}),
     ...(secondReviewers ? { secondReviewers } : {}),
+    ...(onePerson.length > 0 ? { reviewerOnePerson: onePerson } : {}),
   };
 }
 
@@ -663,10 +671,12 @@ function ReviewersAsk({
   whys,
   becauses,
   seconds,
+  ones,
   onName,
   onWhy,
   onBecause,
   onSecond,
+  onOne,
 }: {
   routes: Stored['routes'];
   suggestions: PlanReviewerSuggestions | 'loading' | 'failed';
@@ -674,10 +684,12 @@ function ReviewersAsk({
   whys: Record<string, string>;
   becauses: Record<string, string>;
   seconds: Record<string, string>;
+  ones: Record<string, boolean>;
   onName: (taskId: string, name: string) => void;
   onWhy: (taskId: string, why: string) => void;
   onBecause: (taskId: string, because: string) => void;
   onSecond: (taskId: string, name: string) => void;
+  onOne: (taskId: string, one: boolean) => void;
 }) {
   const id = useId();
   const asked = routes.filter((route) => route.risk !== 'low');
@@ -734,11 +746,23 @@ function ReviewersAsk({
             {found?.note && <p className="muted">{found.note}</p>}
             {hasVisibleCharacter(names[route.taskId]) && looksLikeGroup(names[route.taskId] ?? '') && (
               <p className="muted">
-                This reads as a team or a group. A reviewer is one person who knows that code. Name one
-                person, or say why nobody is named.
+                This reads as a team or a group. A reviewer is one person who knows that code.{' '}
+                {ones[route.taskId] === true
+                  ? 'You have said it is one person, so it is sent as the reviewer.'
+                  : 'It is not sent as the reviewer unless you say it is one person.'}{' '}
+                <label htmlFor={`${id}-${route.taskId}-one`}>
+                  <input
+                    id={`${id}-${route.taskId}-one`}
+                    type="checkbox"
+                    checked={ones[route.taskId] === true}
+                    onChange={(event) => onOne(route.taskId, event.target.checked)}
+                  />{' '}
+                  This is one person ({route.taskId})
+                </label>{' '}
+                Or say why nobody is named.
               </p>
             )}
-            {!looksLikeGroup(names[route.taskId] ?? '') && (
+            {!(looksLikeGroup(names[route.taskId] ?? '') && ones[route.taskId] !== true) && (
               <>
                 <label htmlFor={`${id}-${route.taskId}-because`}>Why this person for {route.taskId}</label>
                 <input
@@ -750,22 +774,24 @@ function ReviewersAsk({
                 />
               </>
             )}
-            {route.risk === 'high' && !looksLikeGroup(names[route.taskId] ?? '') && (
-              <>
-                <label htmlFor={`${id}-${route.taskId}-second`}>
-                  Second reviewer for {route.taskId} (may stay empty)
-                </label>
-                <input
-                  id={`${id}-${route.taskId}-second`}
-                  type="text"
-                  maxLength={MAX_REVIEWER_NAME}
-                  value={seconds[route.taskId] ?? ''}
-                  onChange={(event) => onSecond(route.taskId, event.target.value)}
-                />
-              </>
-            )}
             {route.risk === 'high' &&
-              (!hasVisibleCharacter(names[route.taskId]) || looksLikeGroup(names[route.taskId] ?? '')) && (
+              !(looksLikeGroup(names[route.taskId] ?? '') && ones[route.taskId] !== true) && (
+                <>
+                  <label htmlFor={`${id}-${route.taskId}-second`}>
+                    Second reviewer for {route.taskId} (may stay empty)
+                  </label>
+                  <input
+                    id={`${id}-${route.taskId}-second`}
+                    type="text"
+                    maxLength={MAX_REVIEWER_NAME}
+                    value={seconds[route.taskId] ?? ''}
+                    onChange={(event) => onSecond(route.taskId, event.target.value)}
+                  />
+                </>
+              )}
+            {route.risk === 'high' &&
+              (!hasVisibleCharacter(names[route.taskId]) ||
+                (looksLikeGroup(names[route.taskId] ?? '') && ones[route.taskId] !== true)) && (
                 <>
                   <label htmlFor={`${id}-${route.taskId}-why`}>Why nobody is named for {route.taskId}</label>
                   <input
@@ -831,6 +857,7 @@ function NameReviewersAgain({
   const [whys, setWhys] = useState<Record<string, string>>({});
   const [becauses, setBecauses] = useState<Record<string, string>>({});
   const [seconds, setSeconds] = useState<Record<string, string>>({});
+  const [ones, setOnes] = useState<Record<string, boolean>>({});
   const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed'>('loading');
   if (unrecorded(stored).length === 0) return null;
   const begin = () => {
@@ -841,7 +868,7 @@ function NameReviewersAgain({
     setBusy(true);
     setFailure(null);
     try {
-      await onApprove(undefined, reviewersToSend(stored.routes, names, whys, becauses, seconds));
+      await onApprove(undefined, reviewersToSend(stored.routes, names, whys, becauses, seconds, ones));
     } catch (error) {
       setFailure(explain(error));
     } finally {
@@ -866,6 +893,8 @@ function NameReviewersAgain({
             whys={whys}
             becauses={becauses}
             seconds={seconds}
+            ones={ones}
+            onOne={(taskId, one) => setOnes((held) => ({ ...held, [taskId]: one }))}
             onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
             onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
             onBecause={(taskId, because) => setBecauses((held) => ({ ...held, [taskId]: because }))}
@@ -913,6 +942,7 @@ function Approval({
   const [whys, setWhys] = useState<Record<string, string>>({});
   const [becauses, setBecauses] = useState<Record<string, string>>({});
   const [seconds, setSeconds] = useState<Record<string, string>>({});
+  const [ones, setOnes] = useState<Record<string, boolean>>({});
   const [suggestions, setSuggestions] = useState<PlanReviewerSuggestions | 'loading' | 'failed' | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -976,7 +1006,7 @@ function Approval({
       else {
         await onApprove(
           said,
-          asksReviewers ? reviewersToSend(stored.routes, names, whys, becauses, seconds) : {},
+          asksReviewers ? reviewersToSend(stored.routes, names, whys, becauses, seconds, ones) : {},
         );
       }
     } catch (error) {
@@ -1000,6 +1030,8 @@ function Approval({
         whys={whys}
         becauses={becauses}
         seconds={seconds}
+        ones={ones}
+        onOne={(taskId, one) => setOnes((held) => ({ ...held, [taskId]: one }))}
         onName={(taskId, name) => setNames((held) => ({ ...held, [taskId]: name }))}
         onWhy={(taskId, why) => setWhys((held) => ({ ...held, [taskId]: why }))}
         onBecause={(taskId, because) => setBecauses((held) => ({ ...held, [taskId]: because }))}

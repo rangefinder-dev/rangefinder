@@ -325,10 +325,10 @@ describe('the plan on a slice', () => {
       within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' }),
       'the payments team',
     );
+    expect(within(who).getByText(/This reads as a team or a group\. A reviewer is one person/)).toBeVisible();
+    // It is said, in words, that the name is not sent: nothing a person typed is dropped without a word.
     expect(
-      within(who).getByText(
-        'This reads as a team or a group. A reviewer is one person who knows that code. Name one person, or say why nobody is named.',
-      ),
+      within(who).getByText(/It is not sent as the reviewer unless you say it is one person/),
     ).toBeVisible();
     await userEvent.type(
       within(who).getByRole('textbox', { name: 'Why nobody is named for T1' }),
@@ -336,6 +336,31 @@ describe('the plan on a slice', () => {
     );
     await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
     expect(posts().at(-1)?.body).toEqual({ hash: HASH, story: null, noReviewer: { T1: 'Tom is away.' } });
+  });
+
+  it('a person whose name reads as a group can be said to be one person: then it is sent, with that said', async () => {
+    const { posts } = start((url, init) =>
+      url.endsWith('/reviewers')
+        ? jsonResponse(200, { connected: false, note: 'Type a name.', tasks: [] })
+        : init?.method === 'POST'
+          ? jsonResponse(200, stored({ approval: { hash: HASH, by: 'Demo User', current: true } }))
+          : jsonResponse(200, stored()),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve this plan' }));
+    const who = await screen.findByRole('group', { name: 'Who reviews each task' });
+    await userEvent.type(
+      within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' }),
+      'Will Board',
+    );
+    await userEvent.click(within(who).getByRole('checkbox', { name: /This is one person \(T1\)/ }));
+    expect(within(who).getByText(/so it is sent as the reviewer/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, approve and create the tasks' }));
+    expect(posts().at(-1)?.body).toEqual({
+      hash: HASH,
+      story: null,
+      reviewers: { T1: 'Will Board' },
+      reviewerOnePerson: ['T1'],
+    });
   });
 
   it('an approved plan shows, in the task table, why the person was named and the second reviewer', async () => {
@@ -616,6 +641,18 @@ describe('what the approval form sends of reviewers', () => {
         { T1: 'Cy Dao' },
       ),
     ).toEqual({ noReviewer: { T1: 'Away.' } });
+  });
+
+  it('a name that reads as a group is sent as a name only where it is said to be one person', () => {
+    expect(reviewersToSend(routes, { T1: 'Will Board' }, {}, {}, {}, { T1: true })).toEqual({
+      reviewers: { T1: 'Will Board' },
+      reviewerOnePerson: ['T1'],
+    });
+    expect(reviewersToSend(routes, { T1: 'Will Board' }, {}, {}, {}, { T1: false })).toEqual({});
+    // Said of a task whose name reads as one person: nothing to say.
+    expect(reviewersToSend(routes, { T1: 'Ana Lima' }, {}, {}, {}, { T1: true })).toEqual({
+      reviewers: { T1: 'Ana Lima' },
+    });
   });
 
   it('a reason counts only for a task nobody is named for, and what cannot be seen is not sent', () => {
