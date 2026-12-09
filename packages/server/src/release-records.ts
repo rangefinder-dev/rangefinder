@@ -23,6 +23,8 @@ export interface ReleasesReading {
   notes: string[];
   slices: Map<string, Slice>;
   read: ReturnType<typeof readReleases>;
+  /** Where the search leaves some releases out by design, in a sentence. */
+  omitted?: string;
   /** Whether the config says which issue type a release is. */
   typeSet: boolean;
 }
@@ -40,7 +42,7 @@ export async function readReleasesOnce(
 ): Promise<ReleasesReading | null> {
   if (!deps.releaseRecords) return null;
   const [list, slices] = await Promise.all([
-    deps.releaseRecords.list(),
+    listReleasesOnce(deps),
     deps.tracker.listSlices({ released: { withinDays: deps.config.board.releasedWithinDays } }),
   ]);
   const notes = list.notes.map((note) => brief(note, 600));
@@ -50,6 +52,7 @@ export async function readReleasesOnce(
     slices: new Map(slices.slices.map((slice) => [slice.key, slice])),
     read: readReleases(list.releases),
     typeSet: !list.notes.some((note) => note.startsWith(NO_TYPE_NOTE)),
+    ...(list.omitted ? { omitted: brief(list.omitted, 600) } : {}),
   };
 }
 
@@ -90,6 +93,35 @@ export interface ReleaseNeededBy {
   problem: string | null;
 }
 
+type Listed = Awaited<ReturnType<NonNullable<Deps['releaseRecords']>['list']>>;
+
+/**
+ * The release issues are searched once for a few seconds, however many views of them a request
+ * makes (a slice card, the roadmap, the proof page, a pack: each asked for its own search before).
+ * Dropped the moment anything is recorded through Rangefinder, and when a reading fails.
+ */
+const LIST_HELD_MS = 3000;
+const listed = new WeakMap<object, { at: number; list: Promise<Listed> }>();
+
+export function listReleasesOnce(deps: Pick<Deps, 'releaseRecords'>): Promise<Listed> {
+  const port = deps.releaseRecords;
+  if (!port) return Promise.reject(new Error('releases are not read here'));
+  const held = listed.get(port);
+  const now = Date.now();
+  if (held && now - held.at < LIST_HELD_MS) return held.list;
+  const list = port.list();
+  listed.set(port, { at: now, list });
+  list.catch(() => {
+    if (listed.get(port)?.list === list) listed.delete(port);
+  });
+  return list;
+}
+
+/** Forgets the held search: after a write, so the next view reads what was written. */
+export function forgetReleaseList(deps: Partial<Pick<Deps, 'releaseRecords'>>): void {
+  if (deps.releaseRecords) listed.delete(deps.releaseRecords);
+}
+
 const NO_RELEASE_DATES: ReleaseNeededBy = { byKey: new Map(), records: [], held: new Map(), problem: null };
 
 /**
@@ -104,7 +136,7 @@ export async function releaseNeededByOf(
     return NO_RELEASE_DATES;
   }
   try {
-    const list = await deps.releaseRecords.list();
+    const list = await listReleasesOnce(deps);
     const read = readReleases(list.releases);
     return { byKey: read.neededBy, records: list.releases, held: read.holding, problem: null };
   } catch (error) {
@@ -271,6 +303,11 @@ export async function buildReleaseRecords(
     typeSet: reading.typeSet,
     releases,
     said: reading.read.said.map((line) => brief(line, 600)),
-    notes: [...reading.notes, ...(unread.size > 0 ? [unreadNote(unread.size)] : [])].slice(0, 20),
+    notes: [
+      ...reading.notes,
+      ...(unread.size > 0 ? [unreadNote(unread.size)] : []),
+      // The search leaves out releases done and not changed for 90 days: said, though not counted (counting costs a request).
+      ...(reading.omitted ? [reading.omitted] : []),
+    ].slice(0, 20),
   };
 }

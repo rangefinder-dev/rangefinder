@@ -9,6 +9,7 @@ import {
   MAX_BROKEN_GATES,
   MAX_DECISION_REASON,
   MAX_GATE_COMMENT,
+  MAX_RELEASE_GATE_ANSWERS,
   MAX_RELEASE_RECORD_DECISIONS,
   RELEASE_FLAG_REMOVAL_REF,
   RELEASE_RECORD_DECISION_MARKER,
@@ -32,7 +33,7 @@ import {
   StructuredNoteTooLongError,
   structuredNoteText,
 } from '@rangefinder-dev/ports';
-import { readDecisions } from '@rangefinder-dev/release';
+import { RELEASE_DECISION_MARKER, readDecisions } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { readGateLog, recordGate } from './gate-log.js';
@@ -40,12 +41,18 @@ import { type HealthSaid, healthSignalsState, releaseHealthGate } from './health
 import { learnNotesOnce, readDecisionNote } from './learn.js';
 import { ReleaseRequestError } from './proof.js';
 import { readFlagView } from './release-flags.js';
+import { keepReleaseGateAnswer, readReleaseGateAnswers } from './release-gate-answers.js';
 import { readReleasesOnce } from './release-records.js';
+import { inBatches } from './slices.js';
 
 // The decision to release, by the owner, is on the RELEASE (the issue that holds its slices
 // behind one flag), not on the fix version. It is kept on the release's own issue in a note of
 // its own kind; a later decision keeps the earlier one, marked replaced. Decisions made on fix
 // versions before still read: they are shown as made on the deployment.
+
+/** The slices whose fix-version decisions are looked for, and how many of them are shown. */
+const MAX_OLD_DECISION_READS = 30;
+const MAX_OLD_DECISIONS_SHOWN = 50;
 
 export const ReleaseRecordDecisionRequestSchema = z.strictObject({
   decision: z.enum(['release', 'do-not-release']),
@@ -75,14 +82,15 @@ export function releaseShownHash(
     .digest('hex');
 }
 
-type Held = { decisions: ReleaseRecordDecision[]; unreadable: boolean };
+type Held = { decisions: ReleaseRecordDecision[]; unreadable: boolean; dropped: number };
 
 async function readHeld(deps: Pick<Deps, 'tracker'>, key: string): Promise<Held> {
   const note = await deps.tracker.getItemNote?.(key, RELEASE_RECORD_DECISION_MARKER);
-  if (!note) return { decisions: [], unreadable: false };
+  if (!note) return { decisions: [], unreadable: false, dropped: 0 };
   const parsed = ReleaseRecordDecisionsNoteSchema.safeParse(readStructuredNote(note.text));
-  if (!parsed.success || parsed.data.releaseKey !== key) return { decisions: [], unreadable: true };
-  return { decisions: marked(parsed.data.decisions), unreadable: false };
+  if (!parsed.success || parsed.data.releaseKey !== key)
+    return { decisions: [], unreadable: true, dropped: 0 };
+  return { decisions: marked(parsed.data.decisions), unreadable: false, dropped: parsed.data.dropped ?? 0 };
 }
 
 /** Each person's earlier decision for the release is marked replaced; another person's is not. Oldest first. */
@@ -134,12 +142,28 @@ export async function readReleaseDecisions(
   const state = view.releaseState(record.key);
   const shownHash = releaseShownHash(record, slices, state?.rung ?? null);
   const notes: string[] = [];
-  let held: Held = { decisions: [], unreadable: false };
+  let held: Held = { decisions: [], unreadable: false, dropped: 0 };
+  let answers: Awaited<ReturnType<typeof readReleaseGateAnswers>> = {
+    answers: [],
+    dropped: 0,
+    unreadable: false,
+  };
   try {
     held = await readHeld(deps, record.key);
+    answers = await readReleaseGateAnswers(deps, record.key);
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
     notes.push('The decisions on this release could not be read just now.');
+  }
+  if (held.dropped > 0) {
+    notes.push(
+      `${held.dropped} older decision${held.dropped === 1 ? ' is' : 's are'} no longer kept on this release, to keep its note within bounds. The gate comments given with them are kept whole apart.`,
+    );
+  }
+  if (answers.dropped > 0) {
+    notes.push(
+      `${answers.dropped} older gate comment${answers.dropped === 1 ? ' is' : 's are'} no longer kept.`,
+    );
   }
   if (held.unreadable) {
     notes.push(
@@ -149,9 +173,18 @@ export async function readReleaseDecisions(
   const newest = held.decisions.at(-1);
   // Made on the fix versions that carried its slices, before the release was its own issue.
   const old = new Map<string, ReleaseDecisionPage['madeOnDeployment'][number]>();
-  for (const slice of slices.slice(0, 100)) {
-    try {
-      for (const one of (await readDecisions(deps.tracker, slice.key)).decisions) {
+  const looked = slices.slice(0, MAX_OLD_DECISION_READS);
+  if (slices.length > looked.length) {
+    notes.push(
+      `Decisions made on the deployment were looked for on ${looked.length} of the ${slices.length} slices only.`,
+    );
+  }
+  // One reading of the comments of each slice, shared, and a few at a time.
+  const reader = notesOnce(deps.tracker, [RELEASE_DECISION_MARKER]);
+  try {
+    const each = await inBatches(looked, 5, (slice) => readDecisions(reader, slice.key));
+    for (const read of each) {
+      for (const one of read.decisions) {
         old.set(`${one.versionId}|${one.at}|${one.email}`, {
           deployment: one.release,
           decision: one.decision,
@@ -160,11 +193,16 @@ export async function readReleaseDecisions(
           at: one.at,
         });
       }
-    } catch (error) {
-      if (!(error instanceof PortUnavailableError)) throw error;
-      notes.push('Decisions made on the deployment could not all be read.');
-      break;
     }
+  } catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    notes.push('Decisions made on the deployment could not all be read.');
+  }
+  const oldShown = [...old.values()].sort((a, b) => (a.at < b.at ? 1 : -1));
+  if (oldShown.length > MAX_OLD_DECISIONS_SHOWN) {
+    notes.push(
+      `${oldShown.length - MAX_OLD_DECISIONS_SHOWN} older decisions made on the deployment are not shown.`,
+    );
   }
   const whyNot =
     !deps.trackerWriter || !deps.tracker.getItemNote
@@ -185,11 +223,14 @@ export async function readReleaseDecisions(
       .map((one) => ({ ...one, current: one === newest && one.shownHash === shownHash }))
       .reverse()
       .slice(0, MAX_RELEASE_RECORD_DECISIONS * 2),
-    madeOnDeployment: [...old.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 50),
+    madeOnDeployment: oldShown.slice(0, MAX_OLD_DECISIONS_SHOWN),
     canDecide: whyNot === null,
     whyNot,
     flagRemoval: await flagRemovalOf(deps, record, slices, state?.rung ?? null, unread),
-    notes: notes.map((line) => brief(line, 600)),
+    decisionsLetGo: held.dropped,
+    gateAnswers: [...answers.answers].reverse().slice(0, MAX_RELEASE_GATE_ANSWERS),
+    gateAnswersLetGo: answers.dropped,
+    notes: notes.slice(0, 10).map((line) => brief(line, 600)),
   };
 }
 
@@ -252,25 +293,54 @@ export async function recordReleaseRecordDecision(
         }
       : {}),
   };
+  // Every word of the gate comment, kept whole in a note of its own kind first: the decision note
+  // may let older decisions go, and a gate-log line is cut to fit; this copy is never cut.
+  let answersLetGo = 0;
+  if (health && decision.gateComment) {
+    answersLetGo = await keepReleaseGateAnswer(
+      deps,
+      record.key,
+      {
+        act: { kind: 'decision', decision: request.decision, at },
+        gates: [health.gate.id],
+        slices: health.lacking.map((slice) => slice.key).slice(0, 100),
+        comment: decision.gateComment.comment,
+        by: decision.by.slice(0, 80),
+        email: actor.email,
+        at,
+      },
+      actor,
+    );
+  }
+  let decisionsLetGo = 0;
   const words = `Release decision for ${decision.release}: ${decision.decision === 'release' ? 'release' : 'do not release'}, by ${decision.by} on ${at.slice(0, 10)}.`;
   const kept = await oneAtATime(`${record.key}\u0001${RELEASE_RECORD_DECISION_MARKER}`, () =>
-    keepVerified<ReleaseRecordDecision[]>({
+    keepVerified<Held>({
       read: async () => {
         deps.tracker.forgetNotes?.();
         const held = await readHeld(deps, record.key);
         if (held.unreadable) throw new NoteUnreadableError(RELEASE_RECORD_DECISION_MARKER, record.key);
-        return held.decisions;
+        return held;
       },
       write: async (held) => {
-        let decisions = marked([...(held ?? []), decision]);
+        let decisions = marked([...(held?.decisions ?? []), decision]);
+        let dropped = held?.dropped ?? 0;
+        decisionsLetGo = 0;
         for (;;) {
           while (decisions.length > MAX_RELEASE_RECORD_DECISIONS) {
-            // The oldest replaced one goes first, then the oldest: counted nowhere else, said by the page.
+            // The oldest replaced one goes first, then the oldest. Counted in the note, said on the page and in the gate log.
             const at = decisions.findIndex((one) => one.replaced === true);
             decisions = decisions.filter((_, place) => place !== (at === -1 ? 0 : at));
+            dropped += 1;
+            decisionsLetGo += 1;
           }
           try {
-            const text = structuredNoteText(words, { version: 1, releaseKey: record.key, decisions });
+            const text = structuredNoteText(words, {
+              version: 1,
+              releaseKey: record.key,
+              decisions,
+              ...(dropped > 0 ? { dropped } : {}),
+            });
             return (
               (await writer.upsertItemNote?.(record.key, {
                 marker: RELEASE_RECORD_DECISION_MARKER,
@@ -281,11 +351,13 @@ export async function recordReleaseRecordDecision(
           } catch (error) {
             if (!(error instanceof StructuredNoteTooLongError) || decisions.length <= 1) throw error;
             decisions = decisions.slice(1);
+            dropped += 1;
+            decisionsLetGo += 1;
           }
         }
       },
       holds: (back) =>
-        (back ?? []).some(
+        (back?.decisions ?? []).some(
           (one) => one.email.toLowerCase() === decision.email.toLowerCase() && one.at >= decision.at,
         ),
     }),
@@ -298,6 +370,22 @@ export async function recordReleaseRecordDecision(
   if (kept === null) throw new ReleaseRequestError('release_not_found', 404);
   // One line in the gate log of each slice, in the person's name: what the log has always held.
   for (const slice of slices.slice(0, 100)) {
+    if (decisionsLetGo > 0) {
+      await recordGate(
+        deps,
+        slice.key,
+        `Release decisions no longer kept on release ${record.key}, to make room: the ${decisionsLetGo} oldest`,
+        actor,
+      );
+    }
+    if (answersLetGo > 0) {
+      await recordGate(
+        deps,
+        slice.key,
+        `Gate comments no longer kept on release ${record.key}, to make room: the ${answersLetGo} oldest`,
+        actor,
+      );
+    }
     await recordGate(
       deps,
       slice.key,
@@ -309,7 +397,7 @@ export async function recordReleaseRecordDecision(
       await recordGate(
         deps,
         slice.key,
-        `Gate comment [${health.gate.id}] on the release decision for ${brief(decision.release.replace(/:/g, ' '), 60)}: ${brief(broke.reason, 300)} Comment: see the decision on the release ${record.key}, which holds it in full.`,
+        `Gate comment [${health.gate.id}] on the release decision for ${brief(decision.release.replace(/:/g, ' '), 60)}: ${brief(broke.reason, 300)} Comment: see the gate answer on the release ${record.key}, which holds it in full.`,
         actor,
       );
     }
@@ -333,7 +421,16 @@ async function flagRemovalOf(
   rung: Parameters<typeof releaseFlagRemovalTask>[0]['rung'] | null,
   unread: number,
 ): Promise<ReleaseFlagRemoval | null> {
-  if (rung === null || unread > 0 || slices.length === 0 || slices.length > 30) return null;
+  if (rung === null || unread > 0 || slices.length === 0) return null;
+  if (slices.length > 30) {
+    return {
+      title: `Remove the release flag of ${brief(record.name, 200)}`,
+      text: `This release holds ${slices.length} slices. Whether each has a Learn decision is looked at for 30 at most, so no removal task is prompted here: raise it in the tracker once every slice has one, and close it only after the review has been held.`,
+      canCreate: false,
+      whyNot: 'More than 30 slices: not looked at, so not prompted.',
+      task: null,
+    };
+  }
   try {
     const notes = { tracker: learnNotesOnce(deps.tracker) };
     for (const slice of slices) {

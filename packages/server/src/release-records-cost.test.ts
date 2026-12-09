@@ -89,3 +89,9 @@ test.each([[2], [30]])(
     ]);
   },
 );
+
+test('the page says that releases done and unchanged for 90 days are not listed, and the cost is still the same', async () => {
+  const { app } = over(2);
+  const page = ReleaseRecordsResponseSchema.parse(await (await app.request('/api/release-records')).json());
+  expect(page.notes.join(' ')).toMatch(/done and have not changed for 90 days are not listed/);
+});

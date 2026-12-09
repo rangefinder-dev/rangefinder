@@ -204,7 +204,9 @@ function Drawn({ roadmap }: { roadmap: RoadmapResponse }) {
               <li key={release.key}>
                 <strong>{release.name}</strong>
                 {release.neededBy ? `, needed by ${roadmapDay(release.neededBy)}` : ''}: {release.proved} of{' '}
-                {release.total} slices proved. {release.forecast}
+                {release.total} slices proved.{' '}
+                {release.notCounted ? `${release.notCounted} more not counted (not read). ` : ''}
+                {release.forecast}
                 {release.against ? ` ${asLine(release.against)}.` : ''}
                 {release.question ? ` ${release.question}` : ''}
               </li>

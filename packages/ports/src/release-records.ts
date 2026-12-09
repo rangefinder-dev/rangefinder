@@ -8,6 +8,8 @@ export interface ReleaseRecordList {
    * were found than are listed. Never guessed around.
    */
   notes: string[];
+  /** Where the search leaves some out by design (a window of time), said in a sentence. Not a count: counting costs a request. */
+  omitted?: string;
 }
 
 /**

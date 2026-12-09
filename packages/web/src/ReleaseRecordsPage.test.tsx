@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it } from 'vitest';
 import { forgetEverything } from './cache';
@@ -81,13 +81,23 @@ const decision = {
   notes: [],
 };
 
-function show(path: string) {
+const removal = {
+  title: 'Remove the release flag of Claims pilot',
+  text: 'Remove the release flag of Claims pilot\nClose this task only after the review has been held, not when the code is merged.',
+  canCreate: true,
+  whyNot: null,
+  task: null,
+};
+
+function show(path: string, withDecision: Record<string, unknown> = decision) {
   mockFetch().mockImplementation(async (url) =>
-    String(url).endsWith('/flag')
-      ? jsonResponse(200, flag)
-      : String(url).endsWith('/decision')
-        ? jsonResponse(200, decision)
-        : jsonResponse(200, page),
+    String(url).endsWith('/flag-removal')
+      ? jsonResponse(200, { ...withDecision, flagRemoval: { ...removal, task: 'CLAIM-99' } })
+      : String(url).endsWith('/flag')
+        ? jsonResponse(200, flag)
+        : String(url).endsWith('/decision')
+          ? jsonResponse(200, withDecision)
+          : jsonResponse(200, page),
   );
   return render(
     <ModulesContext.Provider
@@ -128,5 +138,24 @@ describe('the release page', () => {
       'Release 2026.11, by Ana Lima on 2026-11-28: The deployment was sound.',
     );
     expect(screen.getByRole('button', { name: 'Decide to release' })).toBeVisible();
+  });
+});
+
+describe('removing the release flag', () => {
+  it('offers a button, and after a click names the task raised', async () => {
+    show('/release-records/REL-1', { ...decision, flagRemoval: removal });
+    expect(await screen.findByText('Remove the release flag')).toBeVisible();
+    expect(screen.getByText(/Close this task only after the review has been held/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Raise the removal task' }));
+    expect(await screen.findByText('Raised as CLAIM-99.')).toBeVisible();
+  });
+
+  it('says why where the task cannot be raised here, and offers no button', async () => {
+    show('/release-records/REL-1', {
+      ...decision,
+      flagRemoval: { ...removal, canCreate: false, whyNot: 'Writing to the tracker is switched off here.' },
+    });
+    expect(await screen.findByText('Writing to the tracker is switched off here.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Raise the removal task' })).toBeNull();
   });
 });

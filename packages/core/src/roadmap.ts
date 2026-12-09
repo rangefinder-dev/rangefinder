@@ -98,6 +98,8 @@ export const RoadmapReleaseSchema = z.strictObject({
   /** How many of its slices are proved, and how many it holds. */
   proved: z.number().int().min(0),
   total: z.number().int().min(0),
+  /** How many of its slices were not among those read, so are in neither count. Left out when none. */
+  notCounted: z.number().int().min(1).optional(),
   /** The forecast in one sentence, whose rate it is made from named in it. */
   forecast: z.string().min(1).max(600),
   /** Where it stands against its needed-by point, in the existing words. Absent when nothing is to be pointed out. */

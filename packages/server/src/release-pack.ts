@@ -89,7 +89,7 @@ import {
 } from './health-signals.js';
 import { evidenceNotes, ReleaseRequestError, releaseMarkers, releaseNotesOnce } from './proof.js';
 import { type FlagView, readFlagView, rungHeldAgainst, stageAgainstFlag } from './release-flags.js';
-import { releaseNeededByOf } from './release-records.js';
+import { forgetReleaseList, releaseNeededByOf } from './release-records.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
@@ -990,7 +990,10 @@ async function documentsBySubject(
 const kept = new WeakMap<object, Map<string, { at: number; pack: Promise<Pack> }>>();
 
 /** Drops every pack held: something was recorded, and what is held may now be out of date. */
-export function forgetReleasePacks(deps: Pick<Deps, 'tracker'>): void {
+export function forgetReleasePacks(
+  deps: Pick<Deps, 'tracker'> & Partial<Pick<Deps, 'releaseRecords'>>,
+): void {
+  forgetReleaseList(deps);
   kept.delete(deps.tracker);
 }
 

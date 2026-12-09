@@ -31,6 +31,8 @@ import { roughCountsOf, sliceCardNotesOf, weeklyReleased, withCardNotesOnce } fr
 type RoadmapDeps = Pick<Deps, 'tracker' | 'config' | 'clock'> &
   Pick<Partial<Deps>, 'releases' | 'flags' | 'deployments' | 'releaseRecords'>;
 
+const MAX_RELEASE_LINES = 100;
+
 export interface RoadmapOptions {
   /** Reporting's own readings, where `modules.reporting` is on: the forecast is its, never a second one. */
   reporting: Reporting | null;
@@ -369,7 +371,8 @@ export async function buildRoadmap(
   // The releases that hold a slice being built, each with its forecast: one line apiece, so the
   // sponsor sees the date that matters, which is the release's. Advice only.
   const building = new Set(delivering.map((slice) => slice.key));
-  const sliceByKey = new Map(flight.slices.map((slice) => [slice.key, slice]));
+  // Every team's slices where they were read: a release can hold slices of teams other than this one.
+  const sliceByKey = new Map((everyTeam?.slices ?? flight.slices).map((slice) => [slice.key, slice]));
   const holding = releaseDates.records.filter((record) => record.sliceKeys.some((key) => building.has(key)));
   const forecasts =
     holding.length === 0
@@ -385,7 +388,7 @@ export async function buildRoadmap(
             }),
           })),
         );
-  const releases = holding.slice(0, 100).map((record) => {
+  const releases = holding.slice(0, MAX_RELEASE_LINES).map((record) => {
     const forecast = forecasts.get(record.key);
     const held = record.sliceKeys.flatMap((key) => {
       const slice = sliceByKey.get(key);
@@ -397,12 +400,21 @@ export async function buildRoadmap(
       url: record.url,
       neededBy: record.neededBy,
       proved: held.filter((slice) => isTeamDone(slice.stage)).length,
-      total: record.sliceKeys.length,
+      total: held.length,
+      ...(held.length < new Set(record.sliceKeys).size
+        ? { notCounted: new Set(record.sliceKeys).size - held.length }
+        : {}),
       forecast: brief(forecast?.words ?? 'No forecast.', 600),
       ...(forecast?.against ? { against: brief(forecast.against.words, 400) } : {}),
       ...(forecast?.question ? { question: brief(forecast.question, 400) } : {}),
     };
   });
+  if (holding.length > MAX_RELEASE_LINES) {
+    problems.push({
+      code: 'too_many_slices',
+      message: `${holding.length - MAX_RELEASE_LINES} more releases hold slices being built and are not listed here.`,
+    });
+  }
   const dated = {
     ...ranged,
     slices: ranged.slices.map((slice) => against(slice, true)),

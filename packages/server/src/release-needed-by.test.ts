@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { SAMPLE_TODAY } from '@rangefinder-dev/adapter-memory';
+import { SAMPLE_TODAY, storeOf } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
   ReleaseRecordsResponseSchema,
@@ -121,4 +121,17 @@ test('without Reporting the release page says the forecast comes from it, and sh
     'No forecast: it comes from Reporting, which is switched off here.',
   );
   expect(page.releases[0]?.forecast?.range).toBeNull();
+});
+
+test('the roadmap line of a release holding slices of two teams counts the slices of every team, and says how many it did not read', async () => {
+  const { app, deps } = setup();
+  const seed = storeOf(deps.tracker)?.seed;
+  const held = seed?.releaseRecords?.find((one) => one.key === 'REL-1');
+  if (!held) throw new Error('the sample has REL-1');
+  // QUOTE-3 is a slice of the sales team; NOPE-9 is linked and not among the slices read.
+  held.sliceKeys = ['CLAIM-1', 'CLAIM-2', 'QUOTE-3', 'NOPE-9'];
+  const roadmap = RoadmapResponseSchema.parse(await (await app.request('/api/roadmap?team=claims')).json());
+  const line = roadmap.now.releases?.find((one) => one.key === 'REL-1');
+  expect(line?.total).toBe(3);
+  expect(line?.notCounted).toBe(1);
 });

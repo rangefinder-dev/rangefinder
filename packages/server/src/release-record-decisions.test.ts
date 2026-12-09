@@ -191,3 +191,68 @@ test('the release flag has its own removal task, prompted only once the flag is 
     expect(sliceLearn.flagRemoval.text).toMatch(/only after the review/);
   }
 });
+
+// What is let go is said, and no gate comment is lost with it.
+test('older decisions let go past the note’s bounds are counted on the page and in the gate log, and the gate comment given with the first stays whole apart', async () => {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true, specify: true },
+    release: { flagLevel: 'gradual' },
+  });
+  let tick = new Date(SAMPLE_TODAY).getTime();
+  const deps: Deps = compose(
+    config,
+    {},
+    {
+      clock: {
+        now: () => {
+          tick += 60_000;
+          return new Date(tick);
+        },
+      },
+    },
+  );
+  deps.identity = {
+    identify: async (): Promise<User | null> => ({ id: 'ana', name: 'Ana Lima', email: 'ana@example.test' }),
+  };
+  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const send = (path: string, body: unknown) =>
+    app.request(path, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body) });
+  const read = async () =>
+    ReleaseDecisionPageSchema.parse(await (await app.request('/api/release-records/REL-1/decision')).json());
+  const whole = `Health signals follow in the next deployment. ${'x'.repeat(900)}`;
+  const first = await send('/api/release-records/REL-1/decision', {
+    decision: 'release',
+    reason: 'Ready.',
+    shownHash: (await read()).shownHash,
+  });
+  const gates = ((await first.json()) as { gates?: Array<{ id: string }> }).gates ?? [];
+  expect(gates.length).toBeGreaterThan(0);
+  expect(
+    (
+      await send('/api/release-records/REL-1/decision', {
+        decision: 'release',
+        reason: 'Ready.',
+        shownHash: (await read()).shownHash,
+        comment: whole,
+        gates: gates.map((gate) => gate.id),
+      })
+    ).status,
+  ).toBe(200);
+  for (let n = 0; n < 21; n += 1) {
+    const res = await send('/api/release-records/REL-1/decision', {
+      decision: 'do-not-release',
+      reason: `Not yet, round ${n}.`,
+      shownHash: (await read()).shownHash,
+    });
+    expect(res.status).toBe(200);
+  }
+  const page = await read();
+  expect(page.decisionsLetGo).toBeGreaterThan(0);
+  expect(page.notes.join(' ')).toMatch(/no longer kept on this release/);
+  // The decision that carried the comment may be gone; the comment is whole apart from it.
+  expect(page.gateAnswers[0]?.comment).toBe(whole);
+  const log = await readGateLog(deps, 'CLAIM-1');
+  expect(log.some((line) => /Release decisions no longer kept on release REL-1/.test(line.what))).toBe(true);
+});

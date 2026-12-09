@@ -1,9 +1,15 @@
 import { fileURLToPath } from 'node:url';
-import { SAMPLE_TODAY } from '@rangefinder-dev/adapter-memory';
+import { SAMPLE_TODAY, storeOf } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { ReleaseFlagResponseSchema, SliceProofResponseSchema, type User } from '@rangefinder-dev/core';
+import {
+  ReleaseDecisionPageSchema,
+  ReleaseFlagResponseSchema,
+  SliceProofResponseSchema,
+  type User,
+} from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
+import { readGateLog } from './gate-log.js';
 
 // Two flag levels. A slice's own flag goes on at Proved and says its code is safe to have on; the
 // RELEASE flag is the one switch, and a slice held by a release is Released when any rung
@@ -116,4 +122,71 @@ test('a release flag step needs a signed-in person and the tracker writes on; no
   const { app } = setup();
   const res = await app.request('/api/release-records/NOPE-1/flag');
   expect(res.status).toBe(404);
+});
+
+// The whole gate comment of a release flag step is kept, and each slice that broke the gate has a line.
+test('a gate comment on a release flag step is kept whole in a note of its own even with a reason given, and each slice that broke the gate has a line in its log', async () => {
+  const { post, step, deps, app } = setup();
+  const whole = `Expectations are being written this week. ${'y'.repeat(900)}`;
+  const res = await post('/api/release-records/REL-1/flag', step('group', { comment: whole }));
+  expect(res.status).toBe(200);
+  const decided = ReleaseDecisionPageSchema.parse(
+    await (await app.request('/api/release-records/REL-1/decision')).json(),
+  );
+  expect(decided.gateAnswers[0]?.comment).toBe(whole);
+  expect(decided.gateAnswers[0]?.act).toMatchObject({ kind: 'flag-step', rung: 'group' });
+  const lines = await readGateLog(deps, 'CLAIM-1');
+  expect(lines.some((line) => line.what.includes('[expectation-before-on]'))).toBe(true);
+});
+
+test('a release with a slice that cannot be read is refused a step, in words, and the page says how many', async () => {
+  const { post, step, deps, app } = setup();
+  const held = storeOf(deps.tracker)?.seed.releaseRecords?.find((one) => one.key === 'REL-1');
+  if (!held) throw new Error('the sample has REL-1');
+  held.sliceKeys = [...held.sliceKeys, 'NOPE-9'];
+  const res = await post('/api/release-records/REL-1/flag', step('testers'));
+  expect(res.status).toBe(409);
+  expect(((await res.json()) as { error: string }).error).toBe('release_not_whole');
+  const page = ReleaseFlagResponseSchema.parse(
+    await (await app.request('/api/release-records/REL-1/flag')).json(),
+  );
+  expect(page.notes.join(' ')).toMatch(/1 slice of this release could not be read/);
+});
+
+// The default reading of the C2 test of flag-name.test.ts: the move is offered, and never made.
+test('default reading: with the release flag on for everyone the move to Released is offered for each slice of the release, and nothing is moved', async () => {
+  const { post, proof, step, deps } = setup();
+  const before = {
+    one: (await deps.tracker.getSlice('CLAIM-1'))?.stage,
+    two: (await deps.tracker.getSlice('CLAIM-2'))?.stage,
+  };
+  expect(before.one).not.toBe('released');
+  const done = await post('/api/release-records/REL-1/flag', step('everyone'));
+  expect(done.status).toBe(200);
+  expect((await proof('CLAIM-1')).offerReleased).toBe(true);
+  expect((await proof('CLAIM-2')).offerReleased).toBe(true);
+  expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe(before.one);
+  expect((await deps.tracker.getSlice('CLAIM-2'))?.stage).toBe(before.two);
+});
+
+// The default reading of the advice test of proof.test.ts, for a slice in no release.
+test('default reading: a step up the ladder of a slice in no release draws the advice first, and goes ahead with a reason', async () => {
+  const { post, proof } = setup();
+  const body = {
+    rung: 'everyone',
+    audience: null,
+    note: 'Switching on.',
+    rehearsed: false,
+    rehearsalNote: '',
+    reason: null,
+    comment: 'The expectation is in the plan.',
+    gates: ['expectation-before-on'],
+  };
+  const first = await post('/api/slices/CLAIM-5/proof/flag', body);
+  expect(first.status).toBe(409);
+  expect(((await first.json()) as { error: string }).error).toBe('flag_advice');
+  expect((await proof('CLAIM-5')).flag.steps).toEqual([]);
+  const second = await post('/api/slices/CLAIM-5/proof/flag', { ...body, reason: 'The date was set.' });
+  expect(second.status).toBe(200);
+  expect((await proof('CLAIM-5')).flag.steps.at(-1)?.rung).toBe('everyone');
 });

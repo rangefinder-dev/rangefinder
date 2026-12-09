@@ -250,6 +250,19 @@ function ReleaseDecision({ releaseKey }: { releaseKey: string }) {
           </ul>
         </>
       )}
+      {page.gateAnswers.length > 0 && (
+        <>
+          <h4>Gate comments, kept whole</h4>
+          <ul aria-label="Gate comments on this release">
+            {page.gateAnswers.map((one) => (
+              <li key={`${one.at}-${one.email}`}>
+                {one.by} on {one.at.slice(0, 10)}, for{' '}
+                {one.act.kind === 'flag-step' ? `the step to ${one.act.rung}` : 'the decision'}: {one.comment}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {page.flagRemoval && (
         <div className="release-flag-removal">
           <h4>Remove the release flag</h4>

@@ -6,11 +6,13 @@ import {
   type FlagStep,
   facesCustomers,
   flagAdvice,
+  flagGateCommentLine,
   flagState,
   isTeamDone,
   MAX_FLAG_ADVICE,
   MAX_FLAG_NOTE,
   type ReleaseFlagResponse,
+  RUNG_WORDS,
   releaseIsOut,
   rungsFor,
   type Slice,
@@ -18,8 +20,10 @@ import {
 } from '@rangefinder-dev/core';
 import { FlagRecordFullError, NoteUnreadableError, PortUnavailableError } from '@rangefinder-dev/ports';
 import type { z } from 'zod';
+import { recordGate } from './gate-log.js';
 import { expectationGateBroken } from './gates.js';
 import { type FlagStepRequestSchema, ReleaseRequestError } from './proof.js';
+import { keepReleaseGateAnswer } from './release-gate-answers.js';
 import { readReleasesOnce } from './release-records.js';
 
 // The release flag: the one switch. A person records each step on the release's own issue, in
@@ -32,15 +36,22 @@ const MAX_SLICES_CHECKED = 100;
 async function releaseSlices(
   deps: Pick<Deps, 'releaseRecords' | 'tracker' | 'config' | 'clock'>,
   key: string,
-): Promise<{ name: string; slices: Slice[] }> {
+): Promise<{ name: string; slices: Slice[]; unread: number; beyond: number }> {
   const reading = await readReleasesOnce(deps);
   const record = reading?.records.find((one) => one.key === key.toUpperCase());
   if (!reading || !record) throw new ReleaseRequestError('release_not_found', 404);
-  const slices = record.sliceKeys.slice(0, MAX_SLICES_CHECKED).flatMap((sliceKey) => {
+  const keys = [...new Set(record.sliceKeys)];
+  const checked = keys.slice(0, MAX_SLICES_CHECKED);
+  const slices = checked.flatMap((sliceKey) => {
     const slice = reading.slices.get(sliceKey);
     return slice ? [slice] : [];
   });
-  return { name: record.name, slices };
+  return {
+    name: record.name,
+    slices,
+    unread: checked.length - slices.length,
+    beyond: keys.length - checked.length,
+  };
 }
 
 function ready(deps: Deps) {
@@ -57,7 +68,7 @@ function ready(deps: Deps) {
 /** A release's flag: where it stands, how it got there, and how many of its slices are proved. */
 export async function readReleaseFlag(deps: Deps, key: string): Promise<ReleaseFlagResponse> {
   const flags = ready(deps);
-  const { name, slices } = await releaseSlices(deps, key);
+  const { name, slices, unread, beyond } = await releaseSlices(deps, key);
   const settings = releaseSettings(deps.config);
   const reading = await flags.read(key.toUpperCase());
   const notes: string[] = [];
@@ -69,6 +80,16 @@ export async function readReleaseFlag(deps: Deps, key: string): Promise<ReleaseF
   if (settings.flagLevel === 'none') {
     notes.push(
       'Releases here are behind no flag (release.flagLevel is none), so there is no step to record.',
+    );
+  }
+  if (unread > 0) {
+    notes.push(
+      `${unread} slice${unread === 1 ? '' : 's'} of this release could not be read, so ${unread === 1 ? 'it is' : 'they are'} not counted below, and no step can be recorded until the release is whole.`,
+    );
+  }
+  if (beyond > 0) {
+    notes.push(
+      `${beyond} slice${beyond === 1 ? '' : 's'} beyond the first ${MAX_SLICES_CHECKED} are not checked.`,
     );
   }
   const state = flagState(reading.steps);
@@ -95,7 +116,14 @@ export async function recordReleaseFlagStep(
 ): Promise<ReleaseFlagResponse> {
   const flags = ready(deps);
   if (!flags.record || !deps.trackerWriter) throw new ReleaseRequestError('writes_off', 409);
-  const { slices } = await releaseSlices(deps, key);
+  const { slices, unread, beyond } = await releaseSlices(deps, key);
+  if (unread > 0) {
+    throw new ReleaseRequestError(
+      'release_not_whole',
+      409,
+      `${unread} of the release's slices could not be read, so a step is not recorded on what is not seen.`,
+    );
+  }
   const releaseKey = key.toUpperCase();
   const settings = releaseSettings(deps.config);
   if (!rungsFor(settings.flagLevel).includes(request.rung)) {
@@ -132,6 +160,11 @@ export async function recordReleaseFlagStep(
     proved: 'proved',
     proveIn: settings.proveIn,
   });
+  if (beyond > 0) {
+    advice.push(
+      `${beyond} slice${beyond === 1 ? '' : 's'} of this release beyond the first ${MAX_SLICES_CHECKED} ${beyond === 1 ? 'is' : 'are'} not checked.`,
+    );
+  }
   if (customers && unproved.length > 0) {
     advice.push(
       `${unproved.length} of the ${slices.length} slices of this release ${unproved.length === 1 ? 'is' : 'are'} not yet proved: ${unproved
@@ -143,8 +176,8 @@ export async function recordReleaseFlagStep(
   // On for customers with a slice that has no expectation: a gate, asked as a move's is. It asks
   // for a comment and never prevents. The comment is kept in the step's own record.
   let gate: Awaited<ReturnType<typeof expectationGateBroken>> = null;
+  const broken: string[] = [];
   if (customers) {
-    const broken: string[] = [];
     for (const slice of slices) {
       const one = await expectationGateBroken(deps, slice);
       if (one !== null) {
@@ -171,6 +204,26 @@ export async function recordReleaseFlagStep(
   const comment = gate ? (request.comment ?? '').trim() : '';
   const pointedOut = (gate ? [...advice, gate.reason] : advice).slice(0, MAX_FLAG_ADVICE);
   const why = request.reason ?? (gate ? comment.slice(0, MAX_FLAG_NOTE) : null);
+  const at = deps.clock.now();
+  // Every word of the gate comment, whole, in a note of its own kind on the release, whether or
+  // not a reason was also given. Kept first: the step's record and the gate log's lines may be cut.
+  let letGo = 0;
+  if (gate && comment !== '') {
+    letGo = await keepReleaseGateAnswer(
+      deps,
+      releaseKey,
+      {
+        act: { kind: 'flag-step', rung: request.rung, at: at.toISOString() },
+        gates: [gate.id],
+        slices: broken.slice(0, 100),
+        comment,
+        by: brief(actor.name, 80) || 'a signed-in person',
+        email: actor.email,
+        at: at.toISOString(),
+      },
+      actor,
+    );
+  }
   try {
     const recorded = await flags.record(
       releaseKey,
@@ -184,7 +237,7 @@ export async function recordReleaseFlagStep(
         reason: pointedOut.length > 0 ? why : null,
       },
       actor,
-      deps.clock.now(),
+      at,
     );
     if (!recorded) throw new ReleaseRequestError('release_not_found', 404);
   } catch (error) {
@@ -193,6 +246,23 @@ export async function recordReleaseFlagStep(
     if (error instanceof NoteUnreadableError) throw new ReleaseRequestError('note_unreadable', 409);
     if (error instanceof PortUnavailableError) throw new ReleaseRequestError('not_kept', 502);
     throw error;
+  }
+  // One line in the gate log of each slice that broke the gate, as a slice's own step leaves one.
+  if (gate) {
+    const line = flagGateCommentLine({ gate, rung: RUNG_WORDS[request.rung], comment });
+    for (const slice of slices.filter((one) => broken.includes(one.key))) {
+      await recordGate(deps, slice.key, line, actor);
+    }
+  }
+  if (letGo > 0) {
+    for (const slice of slices) {
+      await recordGate(
+        deps,
+        slice.key,
+        `Gate comments no longer kept on release ${releaseKey}, to make room: the ${letGo} oldest`,
+        actor,
+      );
+    }
   }
   return readReleaseFlag(deps, releaseKey);
 }

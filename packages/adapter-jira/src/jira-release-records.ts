@@ -133,7 +133,12 @@ export class JiraReleaseRecords implements ReleaseRecords {
         'No link type is set (tracker.releases.linkType), so the slices of a release cannot be read: every release shows none.',
       );
     }
-    return { releases, notes };
+    return {
+      releases,
+      notes,
+      omitted:
+        'Releases that are done and have not changed for 90 days are not listed here. How many is not asked.',
+    };
   }
 
   async get(key: string): Promise<ReleaseRecord | null> {

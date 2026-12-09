@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { RUNG_WORDS, type RungSchema } from './flags.js';
+import { RUNG_WORDS, RungSchema } from './flags.js';
+import { GateIdSchema, MAX_BROKEN_GATES, MAX_GATE_COMMENT } from './gates.js';
 import { isRealDay } from './learn.js';
 import { MAX_DECISION_REASON as MAX_DECISION_WORDS } from './release.js';
 import { ReleaseForecastShownSchema } from './release-forecast.js';
@@ -208,6 +209,44 @@ export const ReleaseRecordDecisionsNoteSchema = z.strictObject({
   version: z.literal(1),
   releaseKey: z.string().min(1).max(100),
   decisions: z.array(ReleaseRecordDecisionSchema).max(MAX_RELEASE_RECORD_DECISIONS * 2),
+  /** How many older decisions have been let go to keep the note within its bounds. Left out when none. */
+  dropped: z.number().int().min(1).max(1_000_000).optional(),
+});
+
+/** The note on a release's own issue that holds the whole comment of every gate answered on it. */
+export const RELEASE_GATE_ANSWER_MARKER = 'release-gate-answer';
+export const MAX_RELEASE_GATE_ANSWERS = 30;
+
+/**
+ * A gate comment given on a release (a step of its flag, or the decision to release), kept whole
+ * in a note of its own kind, so that a decision let go of, or a gate-log line cut to fit, never
+ * loses a word of it.
+ */
+export const ReleaseGateAnswerSchema = z.strictObject({
+  act: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('flag-step'), rung: RungSchema, at: z.iso.datetime() }),
+    z.strictObject({
+      kind: z.literal('decision'),
+      decision: z.enum(['release', 'do-not-release']),
+      at: z.iso.datetime(),
+    }),
+  ]),
+  gates: z.array(GateIdSchema).min(1).max(MAX_BROKEN_GATES),
+  /** The slices it was about: those that broke the gate. */
+  slices: z.array(z.string().min(1).max(100)).min(1).max(100),
+  comment: z.string().min(1).max(MAX_GATE_COMMENT),
+  by: z.string().min(1).max(80),
+  email: z.email().max(254),
+  at: z.iso.datetime(),
+});
+export type ReleaseGateAnswer = z.infer<typeof ReleaseGateAnswerSchema>;
+
+export const ReleaseGateAnswersNoteSchema = z.strictObject({
+  version: z.literal(1),
+  releaseKey: z.string().min(1).max(100),
+  /** Oldest first. */
+  answers: z.array(ReleaseGateAnswerSchema).max(MAX_RELEASE_GATE_ANSWERS * 2),
+  dropped: z.number().int().min(1).max(1_000_000).optional(),
 });
 
 /** A decision made on a fix version before releases were issues: shown as made on the deployment. */
@@ -270,6 +309,12 @@ export const ReleaseDecisionPageSchema = z.strictObject({
   whyNot: z.string().max(600).nullable(),
   /** Prompted once the release flag is recorded and every slice has a Learn decision. Never automatic. */
   flagRemoval: ReleaseFlagRemovalSchema.nullable().default(null),
+  /** How many older decisions are no longer kept on the release, to stay within the note's bounds. */
+  decisionsLetGo: z.number().int().min(0).default(0),
+  /** Gate comments given on this release, whole, newest first. */
+  gateAnswers: z.array(ReleaseGateAnswerSchema).max(MAX_RELEASE_GATE_ANSWERS).default([]),
+  /** How many older gate comments are no longer kept. */
+  gateAnswersLetGo: z.number().int().min(0).default(0),
   notes: z.array(z.string().max(600)).max(10),
 });
 export type ReleaseDecisionPage = z.infer<typeof ReleaseDecisionPageSchema>;

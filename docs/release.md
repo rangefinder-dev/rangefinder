@@ -208,8 +208,10 @@ A **deployment** is a technical event: a bundle of code reaching production, usu
 
 - **A deployment is a fix version** of the configured project. Where a site records more than one deployment in a fix version, `tracker.deployment` (a text field, or a label with a prefix) names which one each ticket is in: see [jira-setup.md](jira-setup.md), "Releases and deployments".
 - **A release is an issue of its own**, of the type in `tracker.releases.issueType`, with the slices it holds linked to it (`tracker.releases.linkType`). Its state stays in Jira: Rangefinder reads it and never moves it. It has a name, an outcome, an owner and a needed-by date. It is at `/release-records`.
-- **`release.deploymentMeaning`** says which reading a site uses. `deployment` (the default) is the one above. `release` keeps the earlier reading for a site whose fix versions mean a release users see: the decision, the documents and the flag are then on the fix version and on each slice, exactly as before, and nothing below changes anything for it.
+- **`release.deploymentMeaning`** says which reading a site uses. `deployment` (the default) is the one above. `release` keeps the earlier reading for a site whose fix versions mean a release users see: the decision, the documents and the flag are then on the fix version and on each slice, exactly as before, and the release issues at `/release-records` still read, but nothing there takes over from the fix version: the flag, decision and documents stay where they were.
 - **`release.deploymentMarker`** is the word the deployment board puts on a task that is merged and not proved. Left out, it is `release.darkLabel`.
+
+**Upgrading.** The default is `deployment`, so on upgrade DORA reads deployments from released fix versions (deployment frequency gets a source: see [reporting.md](reporting.md)) and the release's flag, decision and documents are the release issue's. A site that treats fix versions as releases users see should set `release.deploymentMeaning: release` before upgrading.
 
 ### Needed-by belongs to the release
 
@@ -225,11 +227,11 @@ With `deploymentMeaning: deployment` a release's page shows the release notes of
 
 ### The decision moves to the release
 
-The decision to release is recorded on the release's own issue, in a note of kind `release-record-decision`, with the same rules as before: only a listed owner, only for what they were shown (the hash covers the release, its slices with their stages and the release flag's rung), never edited, and a replaced decision is marked. The gate `health-signals-before-release` is asked there. Decisions made on a fix version before still show, as made on the deployment. `learn-decision` stays on the slice: it is asked on the move to Closed.
+The decision to release is recorded on the release's own issue, in a note of kind `release-record-decision`, with the same rules as before: only a listed owner, only for what they were shown (the hash covers the release, its slices with their stages and the release flag's rung), never edited, and a replaced decision is marked. The gate `health-signals-before-release` is asked there. A gate comment, on the decision or on a step of the release flag, is kept whole in a note of its own kind on the release (`release-gate-answer`), and each slice that broke the gate has a gate-log line. Decisions and comments let go past the note's bounds are counted on the page and in each slice's gate log, never silently; the decision page reads the older fix-version decisions of at most 30 slices and says so. A release with a slice that cannot be read is refused a flag step or decision (`release_not_whole`). Decisions made on a fix version before still show, as made on the deployment. `learn-decision` stays on the slice: it is asked on the move to Closed.
 
 ### Removing the flags
 
-When the release flag is recorded and every slice of the release has a Learn decision, the release's page prompts for a removal task of its own, apart from each slice's. The slice's task and the release's task both say to close only after the review has been held. Raising it is a person's act, once however often asked (`POST /api/release-records/:key/flag-removal`).
+When the release flag is recorded and every slice of the release has a Learn decision, the release's page prompts for a removal task of its own, apart from each slice's. The slice's task and the release's task both say to close only after the review has been held. Where a release holds more than 30 slices the prompt says it is not looked at. Raising it is a person's act, once however often asked (`POST /api/release-records/:key/flag-removal`).
 
 ### The deployment board
 
