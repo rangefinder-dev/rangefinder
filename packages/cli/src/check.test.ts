@@ -2068,6 +2068,36 @@ test('a Jira with nothing that says sliced is told that a sliced slice reads as 
   expect(await linesFor({ statusMap: { ...base, Sel: 'selected' } })).toContain(SAID);
 });
 
+test('a Jira with nothing that says specifying, planning or proved is told what reads in its place, and what it costs; one that has them is not', async () => {
+  const linesFor = async (tracker: Record<string, unknown>) =>
+    section(
+      await checkSetup(
+        parts(config({ tracker: { ...jira, ...tracker } }), {
+          tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+        }),
+      ),
+      'tracker',
+    ).lines.join('\n');
+  const base = { Backlog: 'backlog', 'In Dev': 'in-build', 'In QA': 'in-testing', Done: 'released' };
+  const bare = await linesFor({ statusMap: base });
+  expect(bare).toContain(
+    'Specifying has no Jira status here, so a slice that is being specified reads as the stage before it that has a status or a label, and the Specifying column of the Team board stays empty: docs/jira-setup.md.',
+  );
+  expect(bare).toContain(
+    'Planning has no Jira status here (nor Ready, which reads as Planning), so a slice that is being planned reads as the stage before it that has a status, the Planning column of the Team board and its limit stay empty, and the cycle time starts when work in build starts instead: docs/jira-setup.md.',
+  );
+  expect(bare).toContain(
+    'Proved has no Jira status here (nor Ready for Release, which reads as Proved), so a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted: docs/jira-setup.md.',
+  );
+  // Each is there when a status says it, under the new id or the old one.
+  const said = await linesFor({
+    statusMap: { ...base, Spec: 'specifying', Plan: 'ready', Shipped: 'ready-for-release' },
+  });
+  expect(said).not.toMatch(/Specifying has no Jira status here/);
+  expect(said).not.toMatch(/Planning has no Jira status here/);
+  expect(said).not.toMatch(/Proved has no Jira status here/);
+});
+
 test('the sample tracker says nothing of Jira statuses', async () => {
   const lines = section(await checkSetup(parts(config({ tracker: { kind: 'memory' } }))), 'tracker').lines;
   expect(lines.join('\n')).not.toMatch(/Jira status mapped/);

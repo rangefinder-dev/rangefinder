@@ -32,16 +32,23 @@ tracker:
     # Selected: selected
     # Sliced: sliced
     # Committed: committed
-    To Do: ready
-    Ready for Dev: ready
+    # Specifying and Planning are new to most workflows (docs/jira-setup.md, "Statuses"). Both are
+    # optional: a slice with no status for them reads as the stage before it. "To Do" and "Ready for
+    # Dev" are the old Ready, which is now Planning.
+    # Specifying: specifying
+    To Do: planning
+    Ready for Dev: planning
     In Dev: in-build
+    # In review and Handover are for tasks and defects. A slice at either reads as In build (review)
+    # or In testing (handover).
     Code Review: in-review
     Handover: handover
     In QA: in-testing
-    Ready for Release: ready-for-release
-    # Handed to the release owner and being tested for release. Remove it if your workflow has no
+    # Proved: the team's done. Put this status in Jira's Done category. Cycle time stops here.
+    Ready for Release: proved
+    # Every part in production, dark, with the release owner. Remove it if your workflow has no
     # such status: list only statuses your site has.
-    Release Testing: in-release-testing
+    Release Testing: deployed
     Released: released
     Done: released
     # Released, and since reviewed against what was expected. Optional, as above.
@@ -49,7 +56,7 @@ tracker:
   # No status for an upstream stage, and the workflow cannot be changed? A label can say it
   # (docs/jira.md, "Stages said by a label"). A label only refines the status: it moves a story
   # that has not started forward among backlog, proposed, selected, sliced and committed, and marks a
-  # released story closed. It never moves work at ready or beyond, and never moves it backwards.
+  # released story closed. It never moves work at specifying or beyond, and never moves it backwards.
   # stageLabels:
   #   proposed: rf-proposed
   #   selected: rf-selecting
