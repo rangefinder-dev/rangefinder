@@ -78,6 +78,7 @@ import type {
 import { noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
+import { FixVersionDeployments } from './fix-version-deployments.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
@@ -160,6 +161,7 @@ export function compose(
     releaseRecords,
     flags,
     releaseFlags,
+    deployments,
   } = makeTracker(config, env, today);
   return {
     config,
@@ -168,7 +170,9 @@ export function compose(
     trackerMoves,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true ? { releases, releaseRecords, flags, releaseFlags } : {}),
+    ...(config.modules.release === true
+      ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
+      : {}),
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
@@ -201,10 +205,19 @@ export function makeTracker(
   releaseRecords: ReleaseRecords | null;
   flags: Flags | null;
   releaseFlags: Flags | null;
+  /** The released fix versions as deployments, for the DORA measures: only where a fix version means a deployment. */
+  deployments: Deployments | null;
 } {
   const made = makeTrackerAlone(config, env, today);
   if (config.modules.release !== true) {
-    return { ...made, releases: null, releaseRecords: null, flags: null, releaseFlags: null };
+    return {
+      ...made,
+      releases: null,
+      releaseRecords: null,
+      flags: null,
+      releaseFlags: null,
+      deployments: null,
+    };
   }
   // The one adapter there is: a person's record on the slice, kept through the same tracker and
   // its writer. A flag service would be another case here, and nothing else would change.
@@ -212,6 +225,10 @@ export function makeTracker(
     ...made,
     flags: new RecordedFlags(made.tracker, made.trackerWriter),
     releaseFlags: made.releaseRecords ? releaseFlagsOver(made.tracker, made.trackerWriter) : null,
+    deployments:
+      made.releases && releaseSettings(config).deploymentMeaning === 'deployment'
+        ? new FixVersionDeployments(made.releases)
+        : null,
   };
 }
 

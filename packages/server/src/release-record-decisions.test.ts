@@ -99,7 +99,9 @@ test('the decision is a note of its own kind on the release’s own issue, with 
   const note = await deps.tracker.getItemNote?.('REL-1', 'release-record-decision');
   expect(note?.text).toContain('Release decision for Claims pilot');
   const log = await readGateLog(deps, 'CLAIM-1');
-  expect(log.some((entry) => /Release Claims pilot: decided to release \(release REL-1\)/.test(entry.what))).toBe(true);
+  expect(
+    log.some((entry) => /Release Claims pilot: decided to release \(release REL-1\)/.test(entry.what)),
+  ).toBe(true);
 });
 
 test('a decision made on a fix version before still reads, shown as made on the deployment', async () => {
@@ -116,7 +118,11 @@ test('a decision made on a fix version before still reads, shown as made on the 
   await decide('release', (await page()).shownHash);
   const shown = await page();
   expect(shown.madeOnDeployment).toEqual([
-    expect.objectContaining({ deployment: '2026.11', decision: 'release', reason: 'The 2026.11 deployment was sound.' }),
+    expect.objectContaining({
+      deployment: '2026.11',
+      decision: 'release',
+      reason: 'The 2026.11 deployment was sound.',
+    }),
   ]);
   // The decision on the release is its own, and is not the deployment's.
   expect(shown.decisions).toHaveLength(1);

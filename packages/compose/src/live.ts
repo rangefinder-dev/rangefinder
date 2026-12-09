@@ -161,6 +161,7 @@ export function composeLive(
     releaseRecords: base.releaseRecords ?? null,
     flags: base.flags ?? null,
     releaseFlags: base.releaseFlags ?? null,
+    deployments: base.deployments ?? null,
   };
   let problem: string | null = null;
   let askAgainAt = 0;

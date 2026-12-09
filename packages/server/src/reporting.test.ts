@@ -699,3 +699,22 @@ test('what weakens the figures travels with them: in the measures, and in parts 
   expect(made.forecast.notes).toContain(caveat);
   expect(made.missing).not.toContain(caveat);
 });
+
+test('with fix versions as deployments, the DORA measures stop saying there is no source, and say plainly what a deployment is here', async () => {
+  const { flow } = setup({ modules: { release: true } });
+  const body = await flow();
+  expect(body.dora).toHaveLength(5);
+  expect(body.dora.some((one) => /No source of deployments is set up/.test(one.why ?? ''))).toBe(false);
+  // At least the count of deployments is measured: the released fix versions in the window.
+  expect(body.dora.some((one) => one.value !== null)).toBe(true);
+  expect(body.notes.join(' ')).toMatch(/A deployment here is a fix version the tracker marks released/);
+});
+
+test('where a fix version still means a release, there is still no source of deployments', async () => {
+  const { flow } = setup({
+    modules: { release: true },
+    config: { release: { flagLevel: 'gradual', deploymentMeaning: 'release' } },
+  });
+  const body = await flow();
+  expect(body.dora.every((one) => one.value === null && /^n\/a: needs /.test(one.why ?? ''))).toBe(true);
+});

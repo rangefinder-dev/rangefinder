@@ -11,6 +11,7 @@ export {
 export * from './admins.js';
 export * from './compose.js';
 export * from './config.js';
+export * from './fix-version-deployments.js';
 export * from './live.js';
 export * from './local-identity.js';
 export * from './moves.js';
