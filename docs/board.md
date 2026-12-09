@@ -374,3 +374,8 @@ Or run `rangefinder board --send` from a scheduler you already have (cron, a sch
 The Slack and Teams message shapes are written from their published formats and have not been posted to a real channel. Send one to a test channel first.
 
 The defect rows have been tried against the sample data and a stand-in for Jira only. What is assumed about Jira's defects is listed under "Not yet proved" in [jira.md](jira.md).
+
+
+## The slice board (`board.countBy: slice`)
+
+Columns: Committed (one list in rank order, the same on every team; a slice leaves it once claimed), Specifying, Planning, In build, In testing, Proved. A card is a slice or a defect; a defect sits in the column of its status (To do is Specifying, In build and In review are In build, Ready to deploy and later are Proved). A slice card says how many of its changes are merged, waiting for review and being built, read from its tasks; no reviewer is named, because the board reads no pull request. The limits suggested for Planning and In testing are unchanged in this version (6 and 3). The page for one team lists no other team's slice titles; it says how many another team has claimed.
