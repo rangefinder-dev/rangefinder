@@ -28,6 +28,7 @@ export * from './plan.js';
 export * from './platform-title.js';
 export * from './position-why.js';
 export * from './proof.js';
+export * from './question-age.js';
 export * from './rank.js';
 export * from './release.js';
 export * from './release-flag.js';

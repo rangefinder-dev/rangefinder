@@ -11,6 +11,7 @@ import {
   isTeamDone,
   type NotReadySlice,
   notReadyWords,
+  openQuestionAges,
   readyConditions,
   type Slice,
   type Specification,
@@ -218,6 +219,8 @@ export class Specifying {
     // Ready means shaped and specified: the two conditions that come from the shape are read
     // from the slice's shape note, beside the specification and never as part of it.
     const shape = await shapeForReady(deps, slice.key);
+    const readAt = deps.clock.now().toISOString();
+    const waitDays = deps.config.specify?.questionWaitDays ?? null;
     const designLinked = shape !== null && shape !== 'unreadable' && shape.design !== undefined;
     return {
       canWrite: deps.trackerWriter !== null,
@@ -227,6 +230,9 @@ export class Specifying {
       descriptionExamples: spec ? 0 : slice.examples.length,
       conditions: readyConditions(spec, shape),
       gather: this.#availability(deps, user),
+      questionAges: spec ? openQuestionAges(spec.openQuestions, readAt, waitDays) : [],
+      questionWaitDays: waitDays,
+      readAt,
       accessibilityOffer: designLinked,
       advice: accessibilityAdvice({ designLinked, examples: spec?.examples ?? slice.examples }),
       // A spike or enabling work is not held to the conditions above, and its page says so.

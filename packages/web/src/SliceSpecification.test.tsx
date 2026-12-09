@@ -397,6 +397,48 @@ describe('one act at a time', () => {
     });
   });
 
+  describe('how long a question has waited', () => {
+    it('shows the days since each open question was raised, and as of when', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({
+            questionAges: [{ id: 'Q1', days: 9, overLimit: false }],
+            readAt: '2026-12-10T09:00:00.000Z',
+          }),
+        ),
+      );
+      await section();
+      const item = within(screen.getByRole('list', { name: 'Open questions' })).getAllByRole('listitem')[0];
+      expect(item).toHaveTextContent('raised 9 days ago');
+      expect(item).not.toHaveTextContent('longer than');
+      expect(screen.getByText(/Ages as of 2026-12-10 09:00 UTC/)).toBeInTheDocument();
+    });
+
+    it('points out one past the limit the team set, and says whose limit it is', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({
+            questionWaitDays: 7,
+            questionAges: [{ id: 'Q1', days: 9, overLimit: true }],
+            readAt: '2026-12-10T09:00:00.000Z',
+          }),
+        ),
+      );
+      await section();
+      expect(screen.getByRole('list', { name: 'Open questions' })).toHaveTextContent(
+        'raised 9 days ago, longer than the 7 days this team set for a question to wait',
+      );
+    });
+
+    it('shows no age where the page has none to give (a page read before ages existed)', async () => {
+      start(() => jsonResponse(200, pageOf()));
+      await section();
+      expect(screen.getByRole('list', { name: 'Open questions' })).not.toHaveTextContent('raised');
+    });
+  });
+
   describe('accessibility examples', () => {
     const offerBody = {
       gather: 'b'.repeat(32),

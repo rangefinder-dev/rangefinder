@@ -411,6 +411,17 @@ export const SpecifyConfigSchema = z.strictObject({
    * read for it. Only in the file.
    */
   linksCheckedWithinDays: z.number().int().min(1).max(3650).nullable().default(DEFAULT_LINK_CHECK_DAYS),
+  /**
+   * How many days an open question may wait before the page points it out (the book's chapter 18:
+   * a proxy owner who must ask someone not in the room). Advice only. `null`, the default, is off:
+   * the age of each question is still shown. Only in the file.
+   */
+  questionWaitDays: z.number().int().min(1).max(3650).nullable().default(null),
+  /**
+   * Whether a committed slice with no authority note (what its owner settles alone, what goes up,
+   * and who the real decider is) is pointed out. Advice only, and off unless this is true.
+   */
+  authorityAtCommitment: z.boolean().default(false),
 });
 export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
 /** The limits in use when the config says nothing of them. */

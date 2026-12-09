@@ -5,6 +5,7 @@ import {
   decisionWeight,
   GATHER_BOUNDS,
   IRREVERSIBLE_KINDS,
+  questionAgeWords,
   type ReadyCondition,
   type SpecExample,
   type Specification,
@@ -920,6 +921,10 @@ function SpecificationSection({
     }
   };
 
+  const ageOf = (id: string): string | null => {
+    const age = data?.questionAges.find((one) => one.id === id);
+    return age ? questionAgeWords(age, data?.questionWaitDays ?? null) : null;
+  };
   const openQuestions = spec?.openQuestions.filter((question) => question.state === 'open') ?? [];
   const met = data?.conditions.filter((condition) => condition.met).length ?? 0;
   /** The one act on a line's reason: say why where there is none, change it where there is one. */
@@ -1206,6 +1211,9 @@ function SpecificationSection({
           {openQuestions.length > 0 && (
             <>
               <h3>Open questions</h3>
+              {data.readAt && data.questionAges.length > 0 && (
+                <p className="muted">Ages as of {data.readAt.slice(0, 16).replace('T', ' ')} UTC.</p>
+              )}
               <ul aria-label="Open questions" className="spec-list">
                 {openQuestions.map((question) => (
                   <li key={question.id}>
@@ -1216,6 +1224,7 @@ function SpecificationSection({
                       {question.changesBuild ? 'would' : 'would not'} change what gets built.
                       {question.drafted &&
                         ` Raised by ${question.drafted.draftedBy}; accepted by ${question.by}.`}
+                      {ageOf(question.id) && ` (${ageOf(question.id)}).`}
                     </span>{' '}
                     <button
                       type="button"

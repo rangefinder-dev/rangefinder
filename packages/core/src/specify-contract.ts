@@ -209,6 +209,15 @@ export const SpecifyPageResponseSchema = z.object({
   accessibilityOffer: z.boolean().default(false),
   /** Things worth a second look that no ready condition asks for. Advice only. */
   advice: z.array(z.string().max(700)).max(10).default([]),
+  /** How long each open question has waited, in whole days, as of `readAt`. */
+  questionAges: z
+    .array(z.strictObject({ id: z.string().max(20), days: z.number().int().min(0), overLimit: z.boolean() }))
+    .max(40)
+    .default([]),
+  /** `specify.questionWaitDays`: the days after which a question is pointed out. Null is off. */
+  questionWaitDays: z.number().int().min(1).nullable().default(null),
+  /** When the ages were worked out. They are as fresh as this. */
+  readAt: z.iso.datetime().nullable().default(null),
 });
 export type SpecifyPageResponse = z.infer<typeof SpecifyPageResponseSchema>;
 
