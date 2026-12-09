@@ -147,6 +147,9 @@ Options:
   --apply            With "plan tasks": create the tasks
   --reviewer T=NAME  With "plan tasks --apply": the reviewer you name for a medium or high task
   --no-reviewer T=WHY  With "plan tasks --apply": why a task is left without a named reviewer
+  --reviewer-why T=WHY  With "plan tasks --apply": why the person named for a task is the one
+  --second-reviewer T=NAME  With "plan tasks --apply": a second reviewer for a high task
+  --one-person T     With "plan tasks --apply": the name given for task T is one person, though it reads as a group
   --no-model         With "plan check" and "review": run the rules only
   --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository.
                      With "report": the FILE to write the report to instead of printing it
@@ -251,6 +254,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
             apply: values.apply,
             reviewers: values.reviewer,
             noReviewers: values['no-reviewer'],
+            reviewerWhys: values['reviewer-why'],
+            secondReviewers: values['second-reviewer'],
+            onePerson: values['one-person'],
           }),
         );
       }
@@ -666,6 +672,9 @@ function parse(argv: string[]) {
       apply: { type: 'boolean', default: false },
       reviewer: { type: 'string', multiple: true },
       'no-reviewer': { type: 'string', multiple: true },
+      'reviewer-why': { type: 'string', multiple: true },
+      'second-reviewer': { type: 'string', multiple: true },
+      'one-person': { type: 'string', multiple: true },
       slice: { type: 'string' },
       paste: { type: 'boolean', default: false },
       discard: { type: 'boolean', default: false },

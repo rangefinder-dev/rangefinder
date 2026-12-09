@@ -1,6 +1,8 @@
 import {
   type ChangedFile,
   type ChangedFileList,
+  type CheckList,
+  type CheckResult,
   type Comment,
   type CommitComparison,
   commentableLines,
@@ -17,6 +19,7 @@ import {
   isTicketKey,
   MAX_AUTHOR_COMMITS,
   MAX_AUTHOR_PATHS,
+  MAX_CHECKS,
   MAX_COMMIT_TITLE,
   MAX_COMPARED_COMMITS,
   MAX_MAIN_LINE_COMMITS,
@@ -107,14 +110,25 @@ const GhBranchCommits = z
   )
   .max(100);
 const GhCheckRuns = z.object({
+  total_count: z.number().int().min(0).nullish(),
   check_runs: z
-    .array(z.object({ status: z.string().nullish(), conclusion: z.string().nullish() }))
+    .array(
+      z.object({
+        name: z.string().nullish(),
+        status: z.string().nullish(),
+        conclusion: z.string().nullish(),
+      }),
+    )
     .max(1000)
     .default([]),
 });
 const GhCombinedStatus = z.object({
   state: z.string().nullish(),
   total_count: z.number().int().min(0).nullish(),
+  statuses: z
+    .array(z.object({ context: z.string().nullish(), state: z.string().nullish() }))
+    .max(1000)
+    .default([]),
 });
 
 const GhCompare = z.object({
@@ -655,6 +669,48 @@ export class GitHubSourceControl implements SourceControl {
       ...(reviews ? parse(GhReviews, reviews.value).map((review) => review.user ?? {}) : []),
     ].flatMap((account) => (account.login ? [oneLine(account.login, 100)] : []));
     return [...new Set(names)].slice(0, MAX_REVIEWERS);
+  }
+
+  /**
+   * How each check of one commit went, by name: its check runs, then its statuses. Two reads and
+   * nothing written. At most MAX_CHECKS are listed; `truncated` says there were more.
+   */
+  async listChecks(repo: string, sha: string): Promise<CheckList | null> {
+    const allowed = this.#repo(repo);
+    if (!allowed || !/^[0-9a-f]{40,64}$/.test(sha)) return null;
+    const runs = await this.#json('GET', `/repos/${allowed}/commits/${sha}/check-runs?per_page=100`);
+    if (!runs) return null;
+    const status = await this.#json('GET', `/repos/${allowed}/commits/${sha}/status`);
+    const found = parse(GhCheckRuns, runs.value);
+    const combined = status ? parse(GhCombinedStatus, status.value) : null;
+    const failed = (conclusion: string | null | undefined): boolean =>
+      conclusion !== null &&
+      conclusion !== undefined &&
+      !['success', 'neutral', 'skipped'].includes(conclusion);
+    const checks: CheckResult[] = [
+      ...found.check_runs.map((run, at) => ({
+        name: oneLine(run.name ?? `check ${at + 1}`, 100),
+        state:
+          run.status !== 'completed'
+            ? ('pending' as const)
+            : failed(run.conclusion)
+              ? ('failed' as const)
+              : ('passed' as const),
+      })),
+      ...(combined?.statuses ?? []).map((one, at) => ({
+        name: oneLine(one.context ?? `status ${at + 1}`, 100),
+        state:
+          one.state === 'success'
+            ? ('passed' as const)
+            : one.state === 'failure' || one.state === 'error'
+              ? ('failed' as const)
+              : ('pending' as const),
+      })),
+    ];
+    return {
+      checks: checks.slice(0, MAX_CHECKS),
+      truncated: checks.length > MAX_CHECKS || (found.total_count ?? 0) > found.check_runs.length,
+    };
   }
 
   /** The repo in its configured spelling, or null when it is malformed or not on the allow-list. */

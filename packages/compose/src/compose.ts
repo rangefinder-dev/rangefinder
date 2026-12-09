@@ -108,6 +108,11 @@ export interface Deps {
    * but cannot be built (its key is not set) is an UnconfiguredAgent, which never answers.
    */
   agent: AgentRuntime | null;
+  /**
+   * A different model for the second check of a high-tier change (`review.disprove.highTierAgent`).
+   * Left out unless the config names one. Like `agent`, one that cannot be built never answers.
+   */
+  disproveAgentAtHigh?: AgentRuntime | null;
   /** Null when no source control is configured: views that need it say so and show nothing. */
   sourceControl: SourceControl | null;
   /** Null when nowhere is configured to post to. */
@@ -174,6 +179,16 @@ export function compose(
       ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
       : {}),
     agent: makeAgent(config, env),
+    // Only where the config names one: a different model for the second check of a high-tier change.
+    ...(config.review.disprove.highTierAgent
+      ? {
+          disproveAgentAtHigh: makeAgent(
+            { ...config, agent: config.review.disprove.highTierAgent },
+            env,
+            'review.disprove.highTierAgent',
+          ),
+        }
+      : {}),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
@@ -764,7 +779,7 @@ function makeDocuments(config: RangefinderConfig, env: Env): Documents | null {
   });
 }
 
-function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {
+function makeAgent(config: RangefinderConfig, env: Env, setting = 'agent'): AgentRuntime | null {
   const agent = config.agent;
   switch (agent.kind) {
     case 'none':
@@ -779,7 +794,7 @@ function makeAgent(config: RangefinderConfig, env: Env): AgentRuntime | null {
         // the variable and never the key.
         if (error instanceof ApiAgentConfigError) {
           return new UnconfiguredAgent(
-            `the environment variable ${error.variable} (agent.apiKeyEnv) ${error.problem}`,
+            `the environment variable ${error.variable} (${setting}.apiKeyEnv) ${error.problem}`,
           );
         }
         throw error;

@@ -263,7 +263,7 @@ test('a review run and each decision on it are logged on the slice the review wa
   const said = 'insurer/claims-service#42: finding "A claim can be saved and never queued"';
   for (const [decision, note] of [
     ['must-fix', ''],
-    ['comment', ''],
+    ['comment', 'Kept for later.'],
     ['dismissed', 'The queue retries.'],
     [null, ''],
   ] as const) {

@@ -547,6 +547,10 @@ function Board({
       {summary.blocked.length > 0 && (
         <section>
           <Heading level={level}>Blocked</Heading>
+          <p className="muted">
+            A blocked slice keeps its slot. It is freed only by a decision: someone unblocks it or drops it.
+            Rangefinder moves nothing.
+          </p>
           <ul className="plain-list">
             {summary.blocked.map((slice) => (
               <li key={slice.key}>

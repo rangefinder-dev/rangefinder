@@ -189,7 +189,7 @@ test('the earlier list is capped at 20, dropping the oldest', async () => {
   let first = recordOf(await resultWith(many));
   for (const [i, f] of first.findings.entries()) {
     const at = new Date(Date.UTC(2026, 10, 1 + i)).toISOString();
-    first = decide(first, f.fingerprint, { ...by('Sam Okoro', 'comment'), at });
+    first = decide(first, f.fingerprint, { ...by('Sam Okoro', 'comment', 'Noted'), at });
   }
   const second = recordOf(await resultWith([]), first);
   expect(second.earlier).toHaveLength(20);
@@ -279,9 +279,11 @@ test('decisions are listed most severe first, with who made them, then the count
   expect(section).toContain('1 finding still to decide. 1 must fix before merge.');
 
   record = decide(record, fp(record, 'L1'), by('Sam Okoro', 'comment', 'Worth a follow-up'));
-  record = decide(record, fp(record, 'H1'), by('Priya Shah', 'comment'));
+  record = decide(record, fp(record, 'H1'), by('Priya Shah', 'comment', 'Will follow up'));
   const later = visible(attachRecord(renderSummaryComment(result), record, 64_000));
-  expect(later).toContain('- **Comment:** `H1` submit throws for every signed-out caller (Priya Shah)');
+  expect(later).toContain(
+    '- **Comment:** `H1` submit throws for every signed-out caller. Note: Will follow up (Priya Shah)',
+  );
   expect(later).toContain('- **Comment:** `L1` no test for the refusal. Note: Worth a follow-up (Sam Okoro)');
   expect(later).toContain('0 findings still to decide.');
   expect(later).not.toContain('must fix before merge');
@@ -628,4 +630,29 @@ test('attachRecord refuses a summary that could be mistaken for a record, and a 
   expect(() => attachRecord(`${summary}\n${DECISIONS_DELIMITER}`, record, 64_000)).toThrow(RecordError);
   expect(() => attachRecord(`${summary}\n${line}`, record, 64_000)).toThrow(RecordError);
   expect(() => attachRecord(summary, { ...record, version: 2 } as never, 64_000)).toThrow(RecordError);
+});
+
+test('a declined finding, kept as a comment or dismissed, needs a reason with a visible character; a must fix and an undo need none', async () => {
+  const record = recordOf(await resultWith(THREE));
+  const key = fp(record, 'H1');
+  for (const kind of ['comment', 'dismissed'] as const) {
+    for (const blank of ['', '   ', '\u200b\u200b', '\u2060\u00ad', '\n\t']) {
+      expect(() => decide(record, key, by('Sam Okoro', kind, blank))).toThrow(RecordError);
+    }
+    const kept = decide(record, key, by('Sam Okoro', kind, 'The queue retries it'));
+    expect(kept.decisions[key]).toMatchObject({ decision: kind, note: 'The queue retries it' });
+  }
+  expect(decide(record, key, by('Sam Okoro', 'must-fix')).decisions[key]?.decision).toBe('must-fix');
+  const decided = decide(record, key, by('Sam Okoro', 'must-fix'));
+  expect(decide(decided, key, null).decisions).toEqual({});
+});
+
+test('records already on pull requests, with a comment decision and no reason, still read', async () => {
+  const record = recordOf(await resultWith(THREE));
+  const key = fp(record, 'H1');
+  const old = {
+    ...record,
+    decisions: { [key]: { decision: 'comment', note: '', by: 'Sam Okoro', at: '2026-11-20T09:00:00.000Z' } },
+  };
+  expect(ReviewRecordSchema.safeParse(old).success).toBe(true);
 });

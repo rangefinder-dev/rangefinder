@@ -978,7 +978,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         request.data.placing === undefined
           ? undefined
           : { placing: request.data.placing, byHand: request.data.byHand, again: request.data.again },
-        { reviewers: request.data.reviewers, noReviewer: request.data.noReviewer },
+        {
+          reviewers: request.data.reviewers,
+          noReviewer: request.data.noReviewer,
+          because: request.data.reviewerWhy,
+          second: request.data.secondReviewers,
+          onePerson: request.data.reviewerOnePerson,
+        },
       ),
     );
   });

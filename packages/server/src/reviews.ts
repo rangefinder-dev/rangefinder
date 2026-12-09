@@ -1,12 +1,17 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, type User } from '@rangefinder-dev/core';
+import { brief, hasVisibleCharacter, isGuidanceFile, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
   AlreadyThereSchema,
   attachRecord,
+  type CommitPractice,
+  commitPractice,
   DisprovedFindingSchema,
   decide,
   MAX_DECISION_NOTE_CHARS,
+  MERGE_CONDITION_IDS,
+  type MergeCondition,
+  mergeConditions,
   RecordError,
   RecordedFindingSchema,
   type ReviewDecision,
@@ -16,6 +21,7 @@ import {
   recordOf,
   renderSummaryComment,
   splitRecordedComment,
+  withDifferentModel,
 } from '@rangefinder-dev/review';
 import { z } from 'zod';
 import { recordReviewGate } from './gate-log.js';
@@ -55,6 +61,34 @@ export const ReviewPageResponseSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * The book's five conditions for merging, each answered yes, no or not known, with its evidence.
+   * Advice only: nothing here merges, approves or blocks. Read afresh each time the page is read.
+   */
+  mergeConditions: z
+    .array(
+      z.object({
+        id: z.enum(MERGE_CONDITION_IDS),
+        label: z.string().max(200),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string().max(1000),
+      }),
+    )
+    .default([]),
+  /**
+   * Whether the tests came before the code and tidy-ups were in commits of their own, read from the
+   * commit titles where the code host gives them, and not known where it does not. Advice only.
+   */
+  commitPractice: z
+    .array(
+      z.object({
+        id: z.enum(['test-first', 'tidy-apart']),
+        label: z.string().max(200),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string().max(1000),
+      }),
+    )
+    .default([]),
   /** Null when no review has been left on the pull request. */
   review: z
     .object({
@@ -172,6 +206,8 @@ function pageOf(
   pullRequest: PullRequest,
   record: ReviewRecord | null,
   routed: { route: ReviewRoute | null; notice: string | null } = { route: null, notice: null },
+  conditions: MergeCondition[] = [],
+  practice: CommitPractice[] = [],
 ): ReviewPageResponse {
   return {
     pullRequest: {
@@ -185,6 +221,8 @@ function pageOf(
     canRunModel: deps.agent !== null,
     notices: routed.notice === null ? [] : [routed.notice],
     route: routed.route,
+    mergeConditions: conditions,
+    commitPractice: practice,
     review: record && {
       upToDate: record.headSha === pullRequest.headSha,
       sliceKey: record.sliceKey,
@@ -207,6 +245,53 @@ function pageOf(
   };
 }
 
+/** The standing guidance files the reviewed change edits, as the record kept them. */
+const guidanceOf = (record: ReviewRecord | null): string[] =>
+  (record?.rulesEdited ?? []).filter((file) => isGuidanceFile(file));
+
+/**
+ * The five merge conditions for what is on the pull request now. The checks are read once, for the
+ * head commit; a code host that cannot say, or cannot be reached, leaves them not known. Reads
+ * only, and no word of the failure is repeated: an error could carry a credential.
+ */
+async function conditionsOf(
+  deps: Deps,
+  pullRequest: PullRequest,
+  record: ReviewRecord | null,
+  route: ReviewRoute | null,
+): Promise<MergeCondition[]> {
+  let checks: Awaited<ReturnType<NonNullable<Deps['sourceControl']>['listChecks'] & {}>> = null;
+  try {
+    checks = (await deps.sourceControl?.listChecks?.(pullRequest.repo, pullRequest.headSha)) ?? null;
+  } catch {
+    checks = null;
+  }
+  return mergeConditions({
+    record,
+    upToDate: record !== null && record.headSha === pullRequest.headSha,
+    route,
+    checks,
+    blockingChecks: deps.config.review.blockingChecks ?? [],
+  });
+}
+
+/**
+ * The commits of the pull request, as titles, for what they say of test-first and tidy-ups: one
+ * read, of at most the commits one comparison lists. Where the code host cannot say, or cannot be
+ * reached, it is not known. No word of a failure is repeated: an error could carry a credential.
+ */
+async function practiceOf(deps: Deps, pullRequest: PullRequest): Promise<CommitPractice[]> {
+  let comparison: Awaited<ReturnType<NonNullable<NonNullable<Deps['sourceControl']>['compareRefs']>>> = null;
+  try {
+    comparison =
+      (await deps.sourceControl?.compareRefs?.(pullRequest.repo, pullRequest.baseRef, pullRequest.headSha)) ??
+      null;
+  } catch {
+    comparison = null;
+  }
+  return commitPractice(comparison);
+}
+
 async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Promise<PullRequest> {
   const pullRequest = await sourceControlOf(deps).getPullRequest(repo, number);
   if (!pullRequest) throw new ReviewRequestError('pull_request_not_found', 404);
@@ -217,7 +302,16 @@ async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Pr
 export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<ReviewPageResponse> {
   const pullRequest = await pullRequestOrFail(deps, target);
   const stored = await storedReview(deps, target);
-  return pageOf(deps, pullRequest, stored?.record ?? null, await reviewRouteOf(deps, pullRequest));
+  const record = stored?.record ?? null;
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceOf(record));
+  return pageOf(
+    deps,
+    pullRequest,
+    record,
+    routed,
+    await conditionsOf(deps, pullRequest, record, routed.route),
+    await practiceOf(deps, pullRequest),
+  );
 }
 
 /**
@@ -314,8 +408,14 @@ export async function runReviewPage(
   const said = await publishRun(deps, run, actor);
   const page = await readReviewPage(deps, target);
   // Only what a person needs to know: what was kept or could not be, not the count of comments left.
+  const pass = run.result.disprovePass;
+  const route =
+    page.route && pass?.differentModel === true && pass.calls > 0
+      ? withDifferentModel(page.route)
+      : page.route;
   return {
     ...page,
+    route,
     // What the run said, once: the reading of the page may say the same of the tracker again.
     notices: [...new Set([...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))])],
   };
@@ -343,7 +443,10 @@ export async function decideOnFinding(
     throw new ReviewRequestError('finding_not_found', 404);
   }
   const note = request.note.trim();
-  if (request.decision === 'dismissed' && note === '') throw new ReviewRequestError('reason_needed', 400);
+  // A fix needs no reason; a decline does, with a character a person can see (the rule every reason goes by).
+  if (request.decision !== null && request.decision !== 'must-fix' && !hasVisibleCharacter(note)) {
+    throw new ReviewRequestError('reason_needed', 400);
+  }
   const decision: ReviewDecision | null =
     request.decision === null
       ? null
@@ -371,5 +474,13 @@ export async function decideOnFinding(
     `${target.repo}#${target.number}: finding "${brief((title ?? '').replace(/"/g, "'"), 80)}" ${DECIDED[request.decision ?? 'undone']}`,
     actor,
   );
-  return pageOf(deps, pullRequest, record, await reviewRouteOf(deps, pullRequest));
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceOf(record));
+  return pageOf(
+    deps,
+    pullRequest,
+    record,
+    routed,
+    await conditionsOf(deps, pullRequest, record, routed.route),
+    await practiceOf(deps, pullRequest),
+  );
 }

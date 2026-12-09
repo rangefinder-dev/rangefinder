@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
+import { ExploratoryRecordSchema } from './exploratory.js';
 import { SliceFlagNameSchema } from './flag-name.js';
 import {
   type FlagLevel,
@@ -583,6 +584,11 @@ export const SliceProofResponseSchema = z.object({
    * Left out by a server from before the questions: the page then reads both as not said.
    */
   tester: TesterAnswersSchema.optional(),
+  /**
+   * The tester's exploratory time, as a person recorded it. Left out until somebody does: "not
+   * said". It advises the people deciding on a release. Nothing is gated on it.
+   */
+  exploratory: ExploratoryRecordSchema.optional(),
   /**
    * Only where the config file holds an environment map: for each environment here, whether it
    * talks to a stand-in or the real system by the map, or is not known (not on the map).

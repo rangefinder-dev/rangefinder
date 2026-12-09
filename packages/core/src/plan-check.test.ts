@@ -30,7 +30,7 @@ const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => 
         id: 'T1',
         title: 'Endpoint',
         repo: 'insurer/claims-service',
-        changes: 'c',
+        changes: 'c, with a contract test',
         examples: [e1.id],
         mergesDark: true,
         touches: [],
@@ -49,13 +49,22 @@ const plan = (change: (p: Record<string, unknown>) => void = () => {}): Plan => 
         riskReason: 'A form.',
       },
     ],
+    // Across two repos: the interface is agreed first, and a task has a contract test against it.
+    interfaces: [{ name: 'Claim status', between: ['T1', 'T2'], description: 'd' }],
     flag: { name: 'claims.submit', description: 'd' },
   };
   change(raw);
   return PlanSchema.parse(raw);
 };
 const codes = (p: Plan, s: Slice = slice) => checkPlanRules(s, p).findings.map((f) => f.code);
-type RawTask = { id: string; examples: string[]; touches: string[]; mergesDark: boolean; repo: string };
+type RawTask = {
+  id: string;
+  examples: string[];
+  touches: string[];
+  mergesDark: boolean;
+  repo: string;
+  changes: string;
+};
 const tasks = (p: Record<string, unknown>) => p.tasks as RawTask[];
 const taskAt = (p: Record<string, unknown>, index: number): RawTask => {
   const found = tasks(p)[index];
@@ -395,4 +404,156 @@ test('the number of findings is bounded however large the plan', () => {
   );
   expect(result.findings.length).toBeLessThanOrEqual(201);
   expect(result.findings.at(-1)?.code).toBe('too_many_findings');
+});
+
+// --- does the plan change an acceptance test? ---
+
+test('a task that says it will change, loosen or skip an existing or acceptance test is pointed out, as advice', () => {
+  for (const words of [
+    'Update the existing tests so they pass.',
+    'We will change the acceptance tests to match the new field.',
+    'Loosen the failing test.',
+    'Skip the flaky acceptance test for now.',
+    'Delete the old tests for the form.',
+    'Rewrite the existing end-to-end tests.',
+  ]) {
+    const result = checkPlanRules(
+      slice,
+      plan((p) => {
+        taskAt(p, 0).changes = words;
+      }),
+    );
+    const found = result.findings.filter((f) => f.code === 'changes_acceptance_test');
+    expect(found, words).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: 'medium', taskId: 'T1' });
+    expect(found[0]?.message).toContain('Task T1');
+    expect(found[0]?.message).toMatch(/acceptance tests are fixed/i);
+    expect(found[0]?.message).toMatch(/say if it is not so/i);
+    expect(found[0]?.message).toMatch(/you decide/i);
+  }
+});
+
+test('a task whose files include a test named for an example of the slice is pointed out', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (taskAt(p, 0) as unknown as { files: string[] }).files = [
+        'src/claims/submit.ts',
+        'test/claim-1-e1.test.ts',
+      ];
+    }),
+  );
+  const found = result.findings.find((f) => f.code === 'changes_acceptance_test');
+  expect(found?.message).toContain('test/claim-1-e1.test.ts');
+  expect(found?.message).toContain('CLAIM-1-E1');
+});
+
+test('a plan that adds new tests, or whose test files name no example, says nothing of acceptance tests', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 0).changes = 'Add tests for the new endpoint, and a new test for the limit.';
+      (taskAt(p, 0) as unknown as { files: string[] }).files = ['test/submit.test.ts'];
+    }),
+  );
+  expect(result.findings.map((f) => f.code)).not.toContain('changes_acceptance_test');
+});
+
+// --- tiers are set by people; standing guidance is always high ---
+
+test('a task that changes standing guidance is always high tier, however small, and one below high is pointed out', () => {
+  for (const [risk, flagged] of [
+    ['low', true],
+    ['medium', true],
+    ['high', false],
+  ] as const) {
+    const result = checkPlanRules(
+      slice,
+      plan((p) => {
+        const first = taskAt(p, 0) as unknown as { risk: string; files: string[] };
+        first.risk = risk;
+        first.files = ['src/claims/submit.ts', '.rangefinder/standards.md'];
+      }),
+    );
+    const found = result.findings.filter((f) => f.code === 'guidance_not_high');
+    expect(found.length > 0, risk).toBe(flagged);
+    if (flagged) {
+      expect(found[0]).toMatchObject({ severity: 'medium', taskId: 'T1' });
+      expect(found[0]?.message).toContain('.rangefinder/standards.md');
+      expect(found[0]?.message).toMatch(/always high/i);
+      expect(found[0]?.message).toMatch(/a person sets the tier/i);
+      expect(found[0]?.message).toMatch(/advice: you decide/i);
+    }
+  }
+});
+
+test('a plan that touches no standing guidance says nothing of it', () => {
+  expect(codes(plan())).not.toContain('guidance_not_high');
+});
+
+const withInterface = (p: Record<string, unknown>, between = ['T1', 'T2']) => {
+  p.interfaces = [{ name: 'Claim status', between, description: 'GET /claims/{id}/status returns {state}.' }];
+};
+
+const without = (p: Record<string, unknown>) => {
+  delete p.interfaces;
+};
+
+test('a plan across repos with no agreed interface is asked for one, as advice', () => {
+  const found = checkPlanRules(slice, plan(without)).findings.find((f) => f.code === 'no_agreed_interface');
+  expect(found).toMatchObject({ severity: 'medium' });
+  expect(found?.message).toContain('insurer/claims-service');
+  expect(found?.message).toContain('insurer/ios-app');
+  expect(found?.message).toMatch(/agree the interface first/i);
+  expect(found?.message).toMatch(/advice: you decide/i);
+});
+
+test('an interface between tasks of one repo does not stand for the repos having agreed one', () => {
+  const found = codes(
+    plan((p) => {
+      tasks(p).push({ ...tasks(p)[0], id: 'T3' } as RawTask);
+      withInterface(p, ['T1', 'T3']);
+    }),
+  );
+  expect(found).toContain('no_agreed_interface');
+});
+
+test('a plan whose tasks are in one repo is not asked for an interface or contract tests', () => {
+  const one = codes(
+    plan((p) => {
+      taskAt(p, 1).repo = 'insurer/claims-service';
+    }),
+  );
+  expect(one).not.toContain('no_agreed_interface');
+  expect(one).not.toContain('no_contract_test');
+});
+
+test('with an interface across repos, a plan that says nothing of contract tests is asked for them, as advice', () => {
+  const found = checkPlanRules(
+    slice,
+    plan((p) => {
+      withInterface(p);
+      taskAt(p, 0).changes = 'c';
+    }),
+  ).findings;
+  expect(found.map((f) => f.code)).not.toContain('no_agreed_interface');
+  const asked = found.find((f) => f.code === 'no_contract_test');
+  expect(asked).toMatchObject({ severity: 'medium' });
+  expect(asked?.message).toContain('Claim status');
+  expect(asked?.message).toMatch(/contract test/i);
+  expect(asked?.message).toMatch(/advice: you decide/i);
+});
+
+test('a task that names a contract test, in its title, changes or verify, answers it', () => {
+  for (const where of ['title', 'changes', 'verify'] as const) {
+    const found = codes(
+      plan((p) => {
+        withInterface(p);
+        (taskAt(p, 0) as unknown as Record<string, unknown>).changes = 'c';
+        (taskAt(p, 0) as unknown as Record<string, unknown>)[where] =
+          'A contract test for the status response.';
+      }),
+    );
+    expect(found, where).not.toContain('no_contract_test');
+  }
 });

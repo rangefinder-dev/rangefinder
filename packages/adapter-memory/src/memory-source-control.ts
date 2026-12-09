@@ -1,6 +1,8 @@
 import {
   type ChangedFile,
   type ChangedFileList,
+  type CheckList,
+  type CheckResult,
   type Comment,
   type CommitComparison,
   commentableLines,
@@ -14,6 +16,7 @@ import {
   isRepo,
   isSafePath,
   isSameInlineComment,
+  MAX_CHECKS,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
   type MainLineBuild,
@@ -49,6 +52,8 @@ export interface SeedChangedFile extends ChangedFile {
 export interface SeedPullRequest extends PullRequest {
   /** Who was asked to review, and who has: accounts. Left out, nobody. */
   reviewers?: { requested: string[]; reviewed: string[] };
+  /** How each check of the head commit went, by name. Left out, no check results are known. */
+  checks?: CheckResult[];
   files: SeedChangedFile[];
   issueComments: SeedComment[];
   reviewComments: SeedComment[];
@@ -73,6 +78,8 @@ export interface SeedRepo {
       at: string;
       build: 'green' | 'red' | 'pending' | 'none';
       by?: 'check' | 'status';
+      /** Named checks, as a code host lists them. Left out, there is one check or status, named by `by`. */
+      named?: Array<{ name: string; build: 'green' | 'red' | 'pending' }>;
     }>;
   };
   /** What comparing two refs answers, for the pairs a test or the demo names. Any other pair is not found. */
@@ -305,6 +312,16 @@ export class InMemorySourceControl implements SourceControl {
       0,
       MAX_REVIEWERS,
     );
+  }
+
+  async listChecks(repo: string, sha: string): Promise<CheckList | null> {
+    this.#maybeFail();
+    const pr = this.#repo(repo)?.pullRequests.find((one) => one.headSha === sha);
+    if (!pr) return null;
+    return {
+      checks: (pr.checks ?? []).slice(0, MAX_CHECKS),
+      truncated: (pr.checks?.length ?? 0) > MAX_CHECKS,
+    };
   }
 
   async listReviewComments(repo: string, number: number): Promise<Comment[] | null> {

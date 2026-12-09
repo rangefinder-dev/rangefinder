@@ -49,6 +49,7 @@ test('no stored review is "none", with nothing counted', () => {
     modelPass: null,
     findings: 0,
     mustFix: 0,
+    undecided: 0,
     undecidedHigh: 0,
     dismissed: 0,
   });
@@ -77,7 +78,9 @@ test('a review of the head commit is current; findings and decisions are counted
     modelPass: 'ran',
     findings: 5,
     mustFix: 2,
-    // Only the high finding nobody has decided on: a medium or low one left open is not counted.
+    // Every finding nobody has answered, at every risk level: the high one (3), the low one (5).
+    undecided: 2,
+    // Of those, the high ones, shown beside them.
     undecidedHigh: 1,
     dismissed: 1,
   });
@@ -96,6 +99,7 @@ const standing = (parts: Partial<SlicePullRequestReview>): SlicePullRequestRevie
   modelPass: 'ran',
   findings: 0,
   mustFix: 0,
+  undecided: 0,
   undecidedHigh: 0,
   dismissed: 0,
   ...parts,
@@ -104,7 +108,7 @@ const standing = (parts: Partial<SlicePullRequestReview>): SlicePullRequestRevie
 test('totals count every pull request, and add up only the reviews that could be read', () => {
   expect(
     reviewTotals([
-      standing({ findings: 3, mustFix: 1, undecidedHigh: 1 }),
+      standing({ findings: 3, mustFix: 1, undecided: 2, undecidedHigh: 1 }),
       standing({ state: 'out-of-date', findings: 2, mustFix: 1 }),
       standing({ state: 'none', modelPass: null }),
       null,
@@ -116,6 +120,7 @@ test('totals count every pull request, and add up only the reviews that could be
     rulesOnly: 0,
     findings: 5,
     mustFix: 2,
+    undecided: 2,
     undecidedHigh: 1,
   });
   expect(reviewTotals([])).toEqual({
@@ -125,6 +130,7 @@ test('totals count every pull request, and add up only the reviews that could be
     rulesOnly: 0,
     findings: 0,
     mustFix: 0,
+    undecided: 0,
     undecidedHigh: 0,
   });
 });
@@ -209,6 +215,7 @@ test('each pull request says where its review stands, and the slice has a total'
     modelPass: 'ran',
     findings: 1,
     mustFix: 0,
+    undecided: 1,
     undecidedHigh: 1,
     dismissed: 0,
   });
@@ -220,6 +227,7 @@ test('each pull request says where its review stands, and the slice has a total'
     rulesOnly: 0,
     findings: 1,
     mustFix: 0,
+    undecided: 1,
     undecidedHigh: 1,
   });
 });
@@ -231,7 +239,12 @@ test('a decision and a later push both show in the roll-up', async () => {
   };
   const fingerprint = ran.review.findings[0]?.fingerprint;
   expect((await post(`${REVIEW}/decisions`, { fingerprint, decision: 'must-fix' })).status).toBe(200);
-  expect(of(await list(), 42)?.review).toMatchObject({ state: 'current', mustFix: 1, undecidedHigh: 0 });
+  expect(of(await list(), 42)?.review).toMatchObject({
+    state: 'current',
+    mustFix: 1,
+    undecided: 0,
+    undecidedHigh: 0,
+  });
 
   sourceControl.pushCommit('insurer/claims-service', 42);
   const moved = await list();

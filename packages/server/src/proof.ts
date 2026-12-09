@@ -5,6 +5,7 @@ import {
   commentCounts,
   type Evidence,
   EvidenceFullError,
+  type ExploratoryRequest,
   exampleStanding,
   FLAG_NOTE_MARKER,
   type FlagGateAnswer,
@@ -66,6 +67,12 @@ import { z } from 'zod';
 import { FLAG_NAME_MARKERS, FlagNameError, readFlagName, recordFlagName } from './flag-name.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import { expectationGateBroken } from './gates.js';
+import {
+  EXPLORATORY_MARKER,
+  ExploratoryNoteError,
+  readExploratoryNote,
+  writeExploratory,
+} from './proof-exploratory.js';
 import {
   MAX_TESTER_KEYS,
   readTesterAnswers,
@@ -217,6 +224,8 @@ export function releaseMarkers(environments: readonly string[]): string[] {
     GATE_ANSWER_MARKER,
     // The flag's one name is read from the plan, its approval and the small note of the name.
     ...FLAG_NAME_MARKERS,
+    // The tester's exploratory time: read from the same listing of the ticket's notes.
+    EXPLORATORY_MARKER,
   ];
 }
 
@@ -260,17 +269,19 @@ export function evidenceNotes(read: {
 async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
   const settings = releaseSettings(deps.config);
   const notesReader = releaseNotesOnce(deps);
-  const [read, flag, taskList, asked, named] = await Promise.all([
+  const [read, flag, taskList, asked, named, explored] = await Promise.all([
     readEvidence(notesReader, slice.key, settings.environments, deps.clock.now()),
     deps.flags ? deps.flags.read(slice.key, notesReader) : UNKNOWN_FLAG,
     deps.tracker.listTasks(slice.key),
     readTesterAnswers(deps.tracker, slice.key),
     // The flag's one name: from the same reading of the ticket's notes.
     readFlagName(notesReader, slice),
+    readExploratoryNote(notesReader, slice.key),
   ]);
   const { evidence } = read;
   const notes = evidenceNotes(read);
   if (named.problem) notes.push(named.problem);
+  if (explored.problem) notes.push(explored.problem);
   if (flag.unreadable === true) {
     const where = flag.unreadableOn ? `on ${brief(flag.unreadableOn, 60)}` : 'on the ticket';
     notes.push(
@@ -421,6 +432,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     },
     notes: [...notes, ...(asked.unreadable ? [TESTER_UNREADABLE] : [])].slice(0, 20),
     tester: asked.tester,
+    ...(explored.record ? { exploratory: explored.record } : {}),
   };
 }
 
@@ -468,6 +480,26 @@ export async function recordTesterAnswer(
     `The tester's question "${asks}" ${request.answer === 'not-said' ? 'taken back to not said' : `answered: ${request.answer}`}`,
     actor,
   );
+  return pageOf(deps, slice);
+}
+
+/**
+ * One person's explicit act: this is the time spent exploring the slice by hand. Kept on the
+ * slice's ticket as a note of its own kind. It advises: nothing here reads it to decide anything.
+ */
+export async function recordExploratory(
+  deps: Deps,
+  sliceKey: string,
+  request: ExploratoryRequest,
+  actor: User,
+): Promise<SliceProofResponse> {
+  const slice = await sliceOrFail(deps, sliceKey);
+  try {
+    await writeExploratory(deps, slice.key, request, actor);
+  } catch (error) {
+    if (!(error instanceof ExploratoryNoteError)) throw error;
+    throw new ReleaseRequestError(error.code, error.status, error.reason);
+  }
   return pageOf(deps, slice);
 }
 

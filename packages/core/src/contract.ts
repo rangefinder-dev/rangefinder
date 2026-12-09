@@ -205,7 +205,9 @@ export const SlicePullRequestReviewSchema = z.object({
   findings: z.number().int().min(0),
   /** Findings a person has marked "must fix". */
   mustFix: z.number().int().min(0),
-  /** High-risk findings nobody has decided on yet. */
+  /** Findings nobody has answered yet, at every risk level. */
+  undecided: z.number().int().min(0),
+  /** Of those, the high-risk ones. */
   undecidedHigh: z.number().int().min(0),
   dismissed: z.number().int().min(0),
 });
@@ -223,6 +225,9 @@ export const SliceReviewTotalsSchema = z.object({
   rulesOnly: z.number().int().min(0).default(0),
   findings: z.number().int().min(0),
   mustFix: z.number().int().min(0),
+  /** Findings nobody has answered yet, at every risk level. */
+  undecided: z.number().int().min(0),
+  /** Of those, the high-risk ones. */
   undecidedHigh: z.number().int().min(0),
 });
 export type SliceReviewTotals = z.infer<typeof SliceReviewTotalsSchema>;
@@ -1103,6 +1108,10 @@ export const CheckedPlanSchema = z.object({
         tier: RiskTierSchema,
         name: z.string().min(1).max(MAX_REVIEWER_NAME).nullable(),
         why: z.string().min(1).max(MAX_NO_REVIEWER_WHY).nullable(),
+        /** Why this person, as the approver said it. Left out when no reason was given. */
+        because: z.string().min(1).max(MAX_NO_REVIEWER_WHY).optional(),
+        /** A high task's second reviewer. Left out when none was named. */
+        second: z.string().min(1).max(MAX_REVIEWER_NAME).optional(),
       }),
     )
     .max(100)

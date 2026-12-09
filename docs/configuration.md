@@ -456,10 +456,12 @@ Hand to agent: see [handoff.md](handoff.md). Only in the file, off unless `enabl
 
 The review's own settings: see [review.md](review.md). Only the model part has any. Only set in this file.
 
-| Setting                   | Meaning                                                                                                                                                                                             |
-| :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `review.disprove.enabled` | The second check: one more model call for each finding, asked to prove it wrong. Default `true`. It runs only where an `agent` is configured. `false` gives the review as it was before that check. |
-| `review.disprove.cap`     | The most findings checked in one review, one call each: 0 to 50, default 10. Findings beyond it are kept and marked "not checked".                                                                  |
+| Setting                         | Meaning                                                                                                                                                                                                                                                                                |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review.disprove.enabled`       | The second check: one more model call for each finding, asked to prove it wrong. Default `true`. It runs only where an `agent` is configured. `false` gives the review as it was before that check.                                                                                    |
+| `review.disprove.cap`           | The most findings checked in one review, one call each: 0 to 50, default 10. Findings beyond it are kept and marked "not checked".                                                                                                                                                     |
+| `review.blockingChecks`         | Names of checks on the pull request (up to 50) that the "merge conditions" panel looks for and reports as passed, failed, pending or missing. Default none: the panel then says no checks are named. It only reports; nothing is blocked. Needs a source control that can list checks. |
+| `review.disprove.highTierAgent` | An `agent` block (`command` or `api`, as in [agents.md](agents.md)) used for the second check of a high-risk task's findings, so that a different model checks them. Default none: the usual agent is used. Only set in this file.                                                     |
 
 ## `audit`
 
