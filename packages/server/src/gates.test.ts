@@ -1222,7 +1222,8 @@ describe('a deployment that sets no limits at all', () => {
       {
         id: 'column-limit',
         name: 'Column limit',
-        reason: 'In testing already holds 3 of 2 slices. That is the suggested limit. An urgent defect may go past it, one at a time.',
+        reason:
+          'In testing already holds 3 of 2 slices. That is the suggested limit. An urgent defect may go past it, one at a time.',
       },
     ]);
     const done = await move('CLAIM-2', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });

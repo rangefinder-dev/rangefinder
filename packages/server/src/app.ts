@@ -692,7 +692,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (freshAsks.allow(c.get('user').id, c.get('deps').clock.now().getTime()) === true) builds.forget();
   };
 
-  // The replenishment view: Committed in rank order beside Ready and its free places. Read-only.
+  // The replenishment view: Committed in rank order beside the team's free slice slots. Read-only.
   app.get('/api/replenishment', async (c) => {
     if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     return c.json<Replenishment>(

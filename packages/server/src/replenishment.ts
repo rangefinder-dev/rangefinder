@@ -1,18 +1,16 @@
-import { SUGGESTED_LIMITS } from '@rangefinder-dev/board-summary';
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   brief,
   compareRank,
-  countAgainstLimits,
-  limitColumn,
   MAX_REPLENISHMENT_SLICES,
   type Replenishment,
   replenishmentWords,
+  resolveSliceLimit,
   type Slice,
-  type Stage,
+  usesSliceSlot,
 } from '@rangefinder-dev/core';
 import { featureOf } from './board-views.js';
-import { type ReadDefectsOptions, readBoardDefects } from './defects.js';
+import type { ReadDefectsOptions } from './defects.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { compareSliceKeys, readFlight, uniqueProblems } from './slices.js';
 
@@ -38,33 +36,34 @@ export async function buildReplenishment(
   } = {},
 ): Promise<Replenishment> {
   const { tracker, config, clock } = deps;
-  const [flight, read] = await Promise.all([
-    readFlight({ tracker }, team),
-    readBoardDefects(tracker, team, options),
-  ]);
-  const { limits, countBy, suggestedLimits } = config.board;
-  const countAt = countAgainstLimits({
-    countBy,
-    tasks: flight.tasks,
-    slices: flight.slices,
-    defects: { byStage: read.byStage, team, teamsKnown: read.teamsKnown },
-  });
-  const limit = (limits as Partial<Record<Stage, number | null>>).ready ?? null;
-  const count = countAt('ready').count;
+  // Slots are slices, so no defect is read here: they hold none.
+  const flight = await readFlight({ tracker }, team);
+  // The team's slots: the slice limit less the slices from Specifying to In testing. Proved frees one.
+  const resolved = resolveSliceLimit(team, config.board);
+  const used = flight.slices.filter(
+    (slice) => usesSliceSlot(slice.stage) && (team === null || slice.owningTeam === team),
+  ).length;
 
-  const everyCommitted = flight.slices.filter((slice) => slice.stage === 'committed');
+  // A slice another team has claimed has left this team's Committed list: it is counted, not listed.
+  const everyCommitted = flight.slices.filter(
+    (slice) =>
+      slice.stage === 'committed' && (team === null || !slice.owningTeam || slice.owningTeam === team),
+  );
+  const claimedByOthers = flight.slices.filter(
+    (slice) => slice.stage === 'committed' && team !== null && slice.owningTeam && slice.owningTeam !== team,
+  ).length;
   const ranked = everyCommitted.every((slice) => (slice.rank ?? null) !== null);
   const committed = [...everyCommitted].sort((a, b) =>
     ranked
       ? compareRank(a.rank ?? null, b.rank ?? null) || compareSliceKeys(a.key, b.key)
       : compareSliceKeys(a.key, b.key),
   );
-  const everyReady = flight.slices
-    // Planning is the column Ready was: a slice there is where a slice in Ready was.
-    .filter((slice) => limitColumn(slice.stage) === 'ready')
-    .sort((a, b) => compareSliceKeys(a.key, b.key));
+  // The first slice this team could claim: only where the order is known and one team is shown.
+  const firstClaimable = ranked && team !== null ? committed[0]?.key : undefined;
+  const states = new Map<string, { shaping: 'ready' | 'not-ready' | 'no-specification'; why?: string }>();
   const line = (slice: Slice, place: number | null) => {
     const feature = featureOf(slice, flight);
+    const state = states.get(slice.key);
     return {
       key: slice.key,
       title: brief(slice.title, 300),
@@ -72,6 +71,10 @@ export async function buildReplenishment(
       feature: feature ? { key: feature.key, title: brief(feature.title, 300) } : null,
       place,
       ...(slice.kind ? { kind: slice.kind } : {}),
+      ...(slice.key === firstClaimable ? { claimable: true as const } : {}),
+      ...(state
+        ? { shaping: state.shaping, ...(state.why ? { notReadyWhy: brief(state.why, 700) } : {}) }
+        : {}),
     };
   };
   const notes: string[] = uniqueProblems(flight.problems)
@@ -82,13 +85,21 @@ export async function buildReplenishment(
       'Committed is listed in key order, which is not an order of priority: some committed slices have no rank.',
     );
   }
+  if (team === null && everyCommitted.length > 0) {
+    notes.push(
+      'Every team is shown, so no slice is marked as the first one a team could claim. Choose a team.',
+    );
+  }
   // Notes are read only when the person asked, and only where Specify is on at all.
   const shapedRead = options.shaped === true && config.modules.specify === true;
   // The existing advice: a team with more slices shaped and not started than the limit.
   let over: Replenishment['shapedAhead'];
   let shapedNotLookedAt = 0;
   try {
-    const all = await shapedAhead(deps, flight.slices, { specify: shapedRead });
+    const all = await shapedAhead(deps, flight.slices, {
+      specify: shapedRead,
+      onRead: (slice, state) => states.set(slice.key, state),
+    });
     over = shapedOver(all);
     // The cut is said also when no team is over: `shapedOver` then says nothing at all.
     shapedNotLookedAt = all.notLookedAt;
@@ -102,20 +113,13 @@ export async function buildReplenishment(
         .slice(0, MAX_REPLENISHMENT_SLICES)
         .map((slice, at) => line(slice, ranked ? at + 1 : null)),
       notListed: Math.max(0, committed.length - MAX_REPLENISHMENT_SLICES),
+      claimedByOthers,
     },
-    ready: {
-      count,
-      limit,
-      // Checked against the number too, as the Team board does: only the book's own is its suggestion.
-      ...((suggestedLimits as readonly Stage[]).includes('ready') &&
-      limit !== null &&
-      limit === (SUGGESTED_LIMITS as Partial<Record<Stage, number | null>>).ready
-        ? { limitSuggested: true as const }
-        : {}),
-      free: limit === null ? null : Math.max(0, limit - count),
-      countBy,
-      slices: everyReady.slice(0, MAX_REPLENISHMENT_SLICES).map((slice) => line(slice, null)),
-      notListed: Math.max(0, everyReady.length - MAX_REPLENISHMENT_SLICES),
+    slots: {
+      limit: resolved.limit,
+      used,
+      free: resolved.limit === null ? null : Math.max(0, resolved.limit - used),
+      ...(resolved.suggested && resolved.limit !== null ? { limitSuggested: true as const } : {}),
     },
   };
   return {

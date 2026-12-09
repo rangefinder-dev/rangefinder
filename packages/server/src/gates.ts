@@ -25,8 +25,8 @@ import {
   specHealthSignals,
   stageIndex,
   stageSaid,
-  urgentExceptionWords,
   type Task,
+  urgentExceptionWords,
   usesSliceSlot,
   workKind,
 } from '@rangefinder-dev/core';
