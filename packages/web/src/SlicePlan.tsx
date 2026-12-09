@@ -1104,6 +1104,11 @@ function StoredPlan({ stored }: { stored: Stored }) {
       )}
 
       <h3>Tasks</h3>
+      <p className="muted">
+        The tiers here are suggestions. A person sets the tier, and a tier a person sets wins: change the plan
+        and keep it again to change one. A change to standing guidance is always high. The tiers a team works
+        to are written down in its standing guidance, which its engineering lead owns.
+      </p>
       {/* How many high-tier tasks there are, and whether each has a named reviewer. */}
       {highTierRollup(stored) !== null && <p>{highTierRollup(stored)}</p>}
       <TableRegion label="Tasks in the plan">

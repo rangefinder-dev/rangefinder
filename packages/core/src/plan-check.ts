@@ -1,4 +1,5 @@
 import { namesExampleId } from './example-tag.js';
+import { isGuidanceFile } from './guidance-files.js';
 import {
   type Plan,
   type PlanFinding,
@@ -266,6 +267,19 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
       message:
         'Every task in this plan is low risk, so no person is asked to read any of it: the automated review, with a person sampling. Is that right for the whole slice?',
     });
+  }
+
+  // Standing guidance is always high. A tier is set by a person, and a plan only suggests one.
+  for (const t of plan.tasks) {
+    const guidance = (t.files ?? []).find((file) => isGuidanceFile(file));
+    if (guidance !== undefined && taskTier(t).tier !== 'high') {
+      add({
+        code: 'guidance_not_high',
+        severity: 'medium',
+        message: `${task(t)} changes standing guidance (${brief(guidance, 120)}), and a change to standing guidance is always high tier, however small: it changes the rules every later change is judged by. The plan says ${taskTier(t).tier}. A person sets the tier when the plan is approved, and this tier is a suggestion. This is advice: you decide.`,
+        taskId: t.id,
+      });
+    }
   }
 
   // Acceptance tests are fixed. A plan that says it will change one is the plan to stop.

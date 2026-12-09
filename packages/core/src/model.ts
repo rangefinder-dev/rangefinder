@@ -14,6 +14,7 @@ export * from './flags.js';
 export * from './flow.js';
 export * from './gate-answer.js';
 export * from './gates.js';
+export * from './guidance-files.js';
 export * from './handoff.js';
 export * from './incident.js';
 export * from './learn.js';

@@ -136,3 +136,47 @@ test('text from a ticket or an approval note is one bounded line here', () => {
   });
   expect(route.lines.every((line) => !line.includes('\n') && line.length <= 600)).toBe(true);
 });
+
+// --- tiers are set by people; the agent only suggests; standing guidance is always high ---
+
+test('a change that edits standing guidance is read as high tier, whatever its task says, and says why', () => {
+  const route = routeForReview({ ...task, tier: 'low' }, { guidanceEdited: ['AGENTS.md'] });
+  expect(route.tier).toBe('high');
+  expect(route.lines[0]).toBe(
+    'This change edits standing guidance (AGENTS.md), so it is read as high tier whatever its task says: a change to standing guidance is always high, however small. A person sets the tier; this one is raised and never lowered.',
+  );
+  // It still names the task, and what the task was set to is not lost.
+  expect(route.taskKey).toBe('CLAIM-11');
+  expect(route.lines.join(' ')).toMatch(/CLAIM-11 was set to low risk/);
+});
+
+test('guidance edited on a task that is already high changes nothing about its tier, and the reviewer line stays', () => {
+  const route = routeForReview(
+    { ...task, tier: 'high', reviewer: 'Sam Reyes (sreyes)', actualReviewers: ['sreyes'] },
+    { guidanceEdited: ['.rangefinder/standards.md', 'CLAUDE.md'] },
+  );
+  expect(route.tier).toBe('high');
+  expect(route.lines[0]).toContain('.rangefinder/standards.md, CLAUDE.md');
+  expect(route.lines.join(' ')).toContain('Sam Reyes (sreyes) is the person expected to review it');
+});
+
+test('guidance edited on a pull request tied to no task is high too, and the tier of no task is not made up', () => {
+  const route = routeForReview(null, { guidanceEdited: ['AGENTS.md'] });
+  expect(route).toMatchObject({ tier: 'high', taskKey: null, reviewer: null });
+  expect(route.lines.join(' ')).toMatch(/no task|could not be tied to a task/);
+  expect(route.lines.join(' ')).toMatch(/no reviewer is recorded/);
+});
+
+test('a tier that nobody set, read from what the task touches, is shown as a suggestion, and a person’s tier wins', () => {
+  const route = routeForReview({ ...task, tier: 'high', tierRead: true });
+  expect(route.lines.join(' ')).toMatch(
+    /The tier is a suggestion: the plan gave none, and it was read from what the task says it touches\. A person sets the tier, and a tier a person sets wins\./,
+  );
+  expect(routeForReview({ ...task, tier: 'high' }).lines.join(' ')).not.toMatch(/suggestion/);
+});
+
+test('many guidance files are named a few at a time, and the rest are counted', () => {
+  const files = Array.from({ length: 9 }, (_, i) => `a/AGENTS${i}.md`);
+  const route = routeForReview({ ...task, tier: 'low' }, { guidanceEdited: files });
+  expect(route.lines[0]).toContain('and 4 more');
+});

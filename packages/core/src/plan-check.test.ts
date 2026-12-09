@@ -449,3 +449,35 @@ test('a plan that adds new tests, or whose test files name no example, says noth
   );
   expect(result.findings.map((f) => f.code)).not.toContain('changes_acceptance_test');
 });
+
+// --- tiers are set by people; standing guidance is always high ---
+
+test('a task that changes standing guidance is always high tier, however small, and one below high is pointed out', () => {
+  for (const [risk, flagged] of [
+    ['low', true],
+    ['medium', true],
+    ['high', false],
+  ] as const) {
+    const result = checkPlanRules(
+      slice,
+      plan((p) => {
+        const first = taskAt(p, 0) as unknown as { risk: string; files: string[] };
+        first.risk = risk;
+        first.files = ['src/claims/submit.ts', '.rangefinder/standards.md'];
+      }),
+    );
+    const found = result.findings.filter((f) => f.code === 'guidance_not_high');
+    expect(found.length > 0, risk).toBe(flagged);
+    if (flagged) {
+      expect(found[0]).toMatchObject({ severity: 'medium', taskId: 'T1' });
+      expect(found[0]?.message).toContain('.rangefinder/standards.md');
+      expect(found[0]?.message).toMatch(/always high/i);
+      expect(found[0]?.message).toMatch(/a person sets the tier/i);
+      expect(found[0]?.message).toMatch(/advice: you decide/i);
+    }
+  }
+});
+
+test('a plan that touches no standing guidance says nothing of it', () => {
+  expect(codes(plan())).not.toContain('guidance_not_high');
+});

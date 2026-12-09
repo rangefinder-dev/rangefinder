@@ -1,5 +1,5 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, hasVisibleCharacter, type User } from '@rangefinder-dev/core';
+import { brief, hasVisibleCharacter, isGuidanceFile, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
   AlreadyThereSchema,
@@ -226,6 +226,10 @@ function pageOf(
   };
 }
 
+/** The standing guidance files the reviewed change edits, as the record kept them. */
+const guidanceOf = (record: ReviewRecord | null): string[] =>
+  (record?.rulesEdited ?? []).filter((file) => isGuidanceFile(file));
+
 /**
  * The five merge conditions for what is on the pull request now. The checks are read once, for the
  * head commit; a code host that cannot say, or cannot be reached, leaves them not known. Reads
@@ -262,8 +266,8 @@ async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Pr
 export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<ReviewPageResponse> {
   const pullRequest = await pullRequestOrFail(deps, target);
   const stored = await storedReview(deps, target);
-  const routed = await reviewRouteOf(deps, pullRequest);
   const record = stored?.record ?? null;
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceOf(record));
   return pageOf(
     deps,
     pullRequest,

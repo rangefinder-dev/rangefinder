@@ -242,6 +242,14 @@ describe('the plan on a slice', () => {
     ).toBeVisible();
   });
 
+  it('says that the tiers are suggestions, that a person sets them, and that standing guidance is always high', async () => {
+    start(() => jsonResponse(200, stored()));
+    const note = await screen.findByText(/The tiers here are suggestions/);
+    expect(note).toHaveTextContent(
+      'The tiers here are suggestions. A person sets the tier, and a tier a person sets wins: change the plan and keep it again to change one. A change to standing guidance is always high. The tiers a team works to are written down in its standing guidance, which its engineering lead owns.',
+    );
+  });
+
   it('says before approval how many high-tier tasks the plan has, and that reviewers are named at approval', async () => {
     start(() => jsonResponse(200, stored()));
     expect(

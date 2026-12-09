@@ -164,6 +164,7 @@ test('with no whys the pack is byte for byte what it was before whys existed', a
   const BEFORE = 'f1d40efda7e3aa0a2b775c909a0705df092e4ba0d1d1ea1746739a0fe343f0f8';
   const TIER_LINES = [
     '- Each task has a risk tier, ',
+    '- The tiers you give are suggestions: ',
     '- A task that changes stored data, touches authentication, ',
     '- Each task says whether it changes stored data ',
     '- Each task lists the files or directories it expects to change, ',
@@ -207,6 +208,13 @@ test('with no whys the pack is byte for byte what it was before whys existed', a
   // A specification none of whose lines says why adds nothing either, out-of-scope lines included.
   expect(packOf({ examples: {}, outOfScope: [{ text: 'Refunds' }] })).toBe(packOf());
   expect(packOf(null)).toBe(packOf());
+});
+
+test('the pack says the tiers are suggestions, that a person sets them, and that guidance changes are always high', () => {
+  const pack = packOf();
+  expect(pack).toContain(
+    '- The tiers you give are suggestions: a person sets the tier from the written guidance the engineering lead owns, and a tier a person sets wins. A change to standing guidance (the instruction files agents read, the rules a team works to) is always high, whatever you suggest.',
+  );
 });
 
 test('a why is carried beside its example and its out-of-scope line, marked as the reason and not a requirement', () => {

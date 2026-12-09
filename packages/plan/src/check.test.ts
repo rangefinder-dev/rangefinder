@@ -274,6 +274,9 @@ test('the model may raise a plan that changes an acceptance test, and is asked t
     /changes_acceptance_test: does the plan change, skip or loosen any acceptance test/,
   );
   expect(prompts[0]).toMatch(/It should not/);
+  expect(prompts[0]).toMatch(
+    /a person sets the real one, but a change to standing guidance .* is always high/,
+  );
   expect(report.findings.some((f) => f.code === 'changes_acceptance_test' && f.source === 'model')).toBe(
     true,
   );

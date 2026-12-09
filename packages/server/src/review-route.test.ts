@@ -20,6 +20,8 @@ function setup(
     plan?: boolean;
     reviewers?: { requested: string[]; reviewed: string[] } | null;
     noReviewers?: boolean;
+    /** A standing guidance file added to this pull request of insurer/ios-app (the low task's). */
+    guidanceOnIos?: string;
   } = {},
 ) {
   const base = loadConfig(DEMO);
@@ -34,6 +36,18 @@ function setup(
   if (pr && options.reviewers !== undefined) {
     if (options.reviewers === null) delete pr.reviewers;
     else pr.reviewers = options.reviewers;
+  }
+  if (options.guidanceOnIos) {
+    const ios = seed.repos
+      .find((repo) => repo.repo === 'insurer/ios-app')
+      ?.pullRequests.find((one) => one.number === 17);
+    ios?.files.push({
+      path: options.guidanceOnIos,
+      status: 'modified',
+      additions: 1,
+      deletions: 0,
+      patch: '@@ -1,1 +1,2 @@\n # Standards\n+Use tabs.',
+    });
   }
   const sourceControl = new InMemorySourceControl(seed);
   if (options.noReviewers) (sourceControl as { listReviewers?: unknown }).listReviewers = undefined;
@@ -266,4 +280,36 @@ test('a reviewer typed as a bare name is never said to be missing, on the page o
   const summary = renderSummaryComment(run.result);
   expect(summary).toContain('Rangefinder cannot tell whether that is the same person');
   expect(summary).not.toMatch(/is not among/);
+});
+
+test('a change that edits standing guidance is high tier whatever its task says, on a run and on every reading after it', async () => {
+  const { app, page } = setup({ guidanceOnIos: 'AGENTS.md' });
+  const url = '/api/reviews/insurer/ios-app/17';
+  const run = ReviewPageResponseSchema.parse(
+    await (
+      await app.request(`${url}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: false }),
+      })
+    ).json(),
+  );
+  expect(run.route?.tier).toBe('high');
+  expect(run.route?.lines[0]).toMatch(/^This change edits standing guidance \(AGENTS\.md\)/);
+  expect(run.route?.lines.join(' ')).toContain('CLAIM-13 was set to low risk.');
+  // Read again later, from the review kept on the pull request: the same.
+  const later = await page(url);
+  expect(later.route?.tier).toBe('high');
+  expect(later.route?.lines[0]).toMatch(/^This change edits standing guidance \(AGENTS\.md\)/);
+});
+
+test('a change that edits no guidance keeps the tier its task was set to', async () => {
+  const { app, page } = setup();
+  const url = '/api/reviews/insurer/ios-app/17';
+  await app.request(`${url}/run`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: false }),
+  });
+  expect((await page(url)).route?.tier).toBe('low');
 });

@@ -5,6 +5,8 @@
  * them: that is worth a reviewer's eye whatever the edit is.
  */
 
+import { isGuidanceFile } from '@rangefinder-dev/core';
+
 export type RulesKind = 'guidance' | 'lint or config';
 
 export interface RulesEdited {
@@ -14,13 +16,6 @@ export interface RulesEdited {
 
 export const MAX_RULES_EDITED = 20;
 
-const GUIDANCE = [
-  /^\.rangefinder\/[^/]+\.md$/i,
-  /(^|\/)(AGENTS|CLAUDE|GEMINI|CONTRIBUTING)\.md$/,
-  /(^|\/)\.cursorrules$/,
-  /(^|\/)\.cursor\/rules\//,
-  /^\.github\/copilot-instructions\.md$/,
-];
 const LINT_OR_CONFIG = [
   /(^|\/)biome\.jsonc?$/,
   /(^|\/)\.eslintrc(\.[a-z]+)?$/,
@@ -40,7 +35,8 @@ const LINT_OR_CONFIG = [
 ];
 
 export function rulesKindOf(path: string): RulesKind | null {
-  if (GUIDANCE.some((re) => re.test(path))) return 'guidance';
+  // The one list of what is standing guidance lives in core, so every place that asks agrees.
+  if (isGuidanceFile(path)) return 'guidance';
   if (LINT_OR_CONFIG.some((re) => re.test(path))) return 'lint or config';
   return null;
 }

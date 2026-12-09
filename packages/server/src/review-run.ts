@@ -249,7 +249,10 @@ export async function runReview(
     }
   }
   // What the review asks of people, by the tier of the task the change names.
-  const routed = await reviewRouteOf(deps, pullRequest);
+  const guidanceEdited = rulesEditedBy(parseDiff(diff.text).files)
+    .filter((r) => r.kind === 'guidance')
+    .map((r) => r.file);
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceEdited);
   if (routed.notice !== null) notes.push(routed.notice);
   const result = await reviewDiff({
     diff: diff.text,
