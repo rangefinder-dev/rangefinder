@@ -377,6 +377,27 @@ export interface SourceControl {
    * most MAX_REVIEWERS. It only reads: this port has no way to ask anybody for a review.
    */
   listReviewers?(repo: string, number: number): Promise<string[] | null>;
+  /**
+   * How each check of one commit went, by name: the code host's check runs and statuses, at most
+   * MAX_CHECKS of them. Reads only. Null when the repo or the commit is not there. A code host
+   * without this cannot say, and a caller then says that it is not known.
+   */
+  listChecks?(repo: string, sha: string): Promise<CheckList | null>;
+}
+
+/** The most checks read for one commit. Past it, `truncated` is set and a caller says so. */
+export const MAX_CHECKS = 100;
+
+/** One check of a commit: its name and how it went. `pending`: not finished, or no result yet. */
+export interface CheckResult {
+  name: string;
+  state: 'passed' | 'failed' | 'pending';
+}
+
+export interface CheckList {
+  checks: CheckResult[];
+  /** True when the commit has more checks than were read. */
+  truncated: boolean;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { hasVisibleCharacter } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { z } from 'zod';
@@ -63,10 +64,32 @@ const ReviewPageSchema = z.object({
       reviewerMissing: z.boolean(),
       /** The reviewer was typed as a bare name: it is said that it cannot be told, never that they are missing. */
       cannotTell: z.boolean().default(false),
-      lines: z.array(z.string()).max(6),
+      lines: z.array(z.string()).max(12),
     })
     .nullable()
     .default(null),
+  /** The five merge conditions, each yes, no or not known, with its evidence. Advice only. */
+  mergeConditions: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string(),
+      }),
+    )
+    .default([]),
+  /** Whether the tests came first and tidy-ups were apart, from the commit titles. Advice only. */
+  commitPractice: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string(),
+      }),
+    )
+    .default([]),
   review: z
     .object({
       /** False when the pull request has had commits since the review was left. */
@@ -187,7 +210,8 @@ function FindingCard({
   finding: Finding;
   onDecide: (decision: Decision | null, note: string) => Promise<void>;
 }) {
-  const [dismissing, setDismissing] = useState(false);
+  // The decline being written: a finding is answered with a fix, or declined with a reason.
+  const [declining, setDeclining] = useState<'comment' | 'dismissed' | null>(null);
   const [reason, setReason] = useState('');
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -200,7 +224,7 @@ function FindingCard({
     setFailure(null);
     try {
       await onDecide(decision, note);
-      setDismissing(false);
+      setDeclining(null);
       setReason('');
     } catch (error) {
       setFailure(error instanceof ApiError ? errorMessage(error) : 'Something went wrong');
@@ -271,19 +295,22 @@ function FindingCard({
             Undo decision
           </button>
         </p>
-      ) : dismissing ? (
+      ) : declining ? (
         <form
           className="decision"
           onSubmit={(event) => {
             event.preventDefault();
-            if (reason.trim() === '') {
+            // The rule every reason goes by: something a person can see.
+            if (!hasVisibleCharacter(reason)) {
               setMissing(true);
               return;
             }
-            void decide('dismissed', reason.trim());
+            void decide(declining, reason.trim());
           }}
         >
-          <label htmlFor={reasonId}>Why this does not need fixing</label>
+          <label htmlFor={reasonId}>
+            {declining === 'dismissed' ? 'Why this does not need fixing' : 'Why this is kept as a comment'}
+          </label>
           <textarea
             id={reasonId}
             value={reason}
@@ -295,11 +322,25 @@ function FindingCard({
               setMissing(false);
             }}
           />
-          {missing && <p className="field-error">Say why: a finding is never dismissed without a reason.</p>}
+          {missing && (
+            <p className="field-error">
+              {declining === 'dismissed'
+                ? 'Say why: a finding is never dismissed without a reason.'
+                : 'Say why: a finding is never kept as a comment without a reason.'}
+            </p>
+          )}
           <button type="submit" className="button" disabled={busy}>
-            Dismiss with this reason
+            {declining === 'dismissed' ? 'Dismiss with this reason' : 'Keep as a comment with this reason'}
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(false)}>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => {
+              setDeclining(null);
+              setMissing(false);
+            }}
+          >
             Cancel
           </button>
         </form>
@@ -308,10 +349,10 @@ function FindingCard({
           <button type="button" className="button" disabled={busy} onClick={() => decide('must-fix')}>
             Must fix
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => decide('comment')}>
+          <button type="button" className="button" disabled={busy} onClick={() => setDeclining('comment')}>
             Keep as a comment
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(true)}>
+          <button type="button" className="button" disabled={busy} onClick={() => setDeclining('dismissed')}>
             Dismiss
           </button>
         </p>
@@ -322,6 +363,63 @@ function FindingCard({
         </p>
       )}
     </article>
+  );
+}
+
+const ANSWER_WORD = { yes: 'Yes', no: 'No', 'not known': 'Not known' } as const;
+
+/**
+ * The book's five conditions for merging, as what is known: yes, no, or not known, each with the
+ * evidence. Advice only: it is a list to read, with nothing to press, and Rangefinder never merges,
+ * approves or blocks. "Not known" is said as such, and is never shown as a failure.
+ */
+function MergeConditions({ conditions }: { conditions: ReviewPageData['mergeConditions'] }) {
+  if (conditions.length === 0) return null;
+  return (
+    <section aria-label="Merge conditions">
+      <h2>Merge conditions</h2>
+      <p className="muted">
+        What is known of the book&apos;s five conditions for merging. This is advice: Rangefinder never
+        merges, approves or blocks, and the people on the pull request decide. Where a condition cannot be
+        known it says so.
+      </p>
+      <ul className="merge-conditions">
+        {conditions.map((condition) => (
+          <li key={condition.id}>
+            <strong>{condition.label}:</strong>{' '}
+            <span className={`merge-answer merge-answer-${condition.answer.replace(' ', '-')}`}>
+              {ANSWER_WORD[condition.answer]}
+            </span>
+            . <LinkedText text={condition.evidence} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** What the commits say of test-first and of tidy-ups, as advice. Absent when the server said nothing. */
+function CommitPractice({ practice }: { practice: ReviewPageData['commitPractice'] }) {
+  if (practice.length === 0) return null;
+  return (
+    <section aria-label="How the work was committed">
+      <h2>How the work was committed</h2>
+      <p className="muted">
+        Read from the commit titles of this pull request, which is all the code host gives. This is advice:
+        nothing here blocks anything.
+      </p>
+      <ul className="merge-conditions">
+        {practice.map((one) => (
+          <li key={one.id}>
+            <strong>{one.label}:</strong>{' '}
+            <span className={`merge-answer merge-answer-${one.answer.replace(' ', '-')}`}>
+              {ANSWER_WORD[one.answer]}
+            </span>
+            . <LinkedText text={one.evidence} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -337,13 +435,21 @@ function AndMore({ count }: { count: number | undefined }) {
 
 function Counts({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) return <p className="headline">Nothing to decide.</p>;
-  const open = findings.filter((f) => f.decision === null).length;
+  const undecided = findings.filter((f) => f.decision === null);
   const mustFix = findings.filter((f) => f.decision?.decision === 'must-fix').length;
+  // Every risk level counts: a low finding nobody has answered is still not answered.
+  const byRisk = RISK_ORDER.flatMap((risk) => {
+    const n = undecided.filter((f) => f.risk === risk).length;
+    return n > 0 ? [`${n} ${RISK_LABEL[risk].toLowerCase()}`] : [];
+  });
   return (
-    <p className="headline" aria-live="polite">
-      {plural(open, 'finding', 'findings')} to decide
-      {mustFix > 0 ? `, ${mustFix} must fix before merge` : ''}
-    </p>
+    <>
+      <p className="headline" aria-live="polite">
+        {plural(undecided.length, 'finding', 'findings')} to decide
+        {mustFix > 0 ? `, ${mustFix} must fix before merge` : ''}
+      </p>
+      {byRisk.length > 0 && <p className="muted">Undecided: {byRisk.join(', ')}.</p>}
+    </>
   );
 }
 
@@ -445,6 +551,9 @@ export function ReviewPage() {
           ))}
         </section>
       )}
+
+      <MergeConditions conditions={data.mergeConditions} />
+      <CommitPractice practice={data.commitPractice} />
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

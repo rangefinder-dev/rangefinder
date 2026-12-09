@@ -42,11 +42,19 @@ async function taskOf(deps: Pick<Deps, 'tracker'>, pullRequest: PullRequest): Pr
 export async function reviewRouteOf(
   deps: Pick<Deps, 'tracker' | 'sourceControl' | 'config'>,
   pullRequest: PullRequest,
+  /** The standing guidance files the change edits: any of them makes it high tier. */
+  guidanceEdited: readonly string[] = [],
 ): Promise<{ route: ReviewRoute | null; notice: string | null }> {
-  if (deps.config.tracker.kind === 'none') return { route: null, notice: null };
+  // Standing guidance needs no tracker to be high: it is read from the diff alone.
+  if (deps.config.tracker.kind === 'none') {
+    return {
+      route: guidanceEdited.length > 0 ? routeForReview(null, { guidanceEdited }) : null,
+      notice: null,
+    };
+  }
   try {
     const task = await taskOf(deps, pullRequest);
-    if (!task) return { route: routeForReview(null), notice: null };
+    if (!task) return { route: routeForReview(null, { guidanceEdited }), notice: null };
     // The approval that created the task says which of the plan's tasks it is, and who reviews it.
     const line = new RegExp(
       `^ {2}${task.key.replace(/[^A-Za-z0-9_-]/g, '')} \\(([A-Za-z0-9._-]{1,40})\\)`,
@@ -58,17 +66,23 @@ export async function reviewRouteOf(
     const named =
       approval && ref ? readReviewers(approval.text).find((one) => one.taskId === ref) : undefined;
     let tier: RiskTier | undefined = task.risk ?? named?.tier;
+    // Nobody set this tier: the plan gave none, so it was read from what the task touches.
+    let tierRead = false;
     if (tier === undefined && approval && ref) {
       // An approval from before tiers were kept on tasks: the plan it approved, if it is still the plan kept.
       const stored = await storedPlan(deps, { key: task.sliceKey });
       const hash = approval.text.match(/^Plan ([0-9a-f]{64}) approved\b/)?.[1];
       const planned =
         stored && planHash(stored.plan) === hash ? stored.plan.tasks.find((t) => t.id === ref) : undefined;
-      if (planned) tier = taskTier(planned).tier;
+      if (planned) {
+        const read = taskTier(planned);
+        tier = read.tier;
+        tierRead = read.mapped;
+      }
     }
-    if (tier === undefined) return { route: routeForReview(null), notice: null };
+    if (tier === undefined) return { route: routeForReview(null, { guidanceEdited }), notice: null };
     let actualReviewers: string[] | null = null;
-    if (tier === 'high' && named?.name) {
+    if ((tier === 'high' || guidanceEdited.length > 0) && named?.name) {
       try {
         actualReviewers =
           (await deps.sourceControl?.listReviewers?.(pullRequest.repo, pullRequest.number)) ?? null;
@@ -77,13 +91,19 @@ export async function reviewRouteOf(
       }
     }
     return {
-      route: routeForReview({
-        taskKey: task.key,
-        tier,
-        reviewer: named?.name ?? null,
-        noReviewerWhy: named?.why ?? null,
-        actualReviewers,
-      }),
+      route: routeForReview(
+        {
+          taskKey: task.key,
+          tier,
+          reviewer: named?.name ?? null,
+          noReviewerWhy: named?.why ?? null,
+          because: named?.because ?? null,
+          second: named?.second ?? null,
+          actualReviewers,
+          tierRead,
+        },
+        { guidanceEdited },
+      ),
       notice: null,
     };
   } catch (error) {

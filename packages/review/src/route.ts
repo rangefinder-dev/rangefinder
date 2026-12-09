@@ -20,6 +20,36 @@ export interface TaskRoute {
   noReviewerWhy: string | null;
   /** The accounts asked to review the pull request, or having reviewed it. Null when that could not be read. */
   actualReviewers: readonly string[] | null;
+  /**
+   * Why this person was named, as the approver said it. Null when no reason was given; left out
+   * (undefined) where it was not read at all, and then nothing is said of it.
+   */
+  because?: string | null | undefined;
+  /**
+   * The second reviewer named for a high task. Null when none was named; left out (undefined)
+   * where it was not read at all, and then nothing is said of it.
+   */
+  second?: string | null | undefined;
+  /**
+   * True when a different model than the one that raised the findings makes the second check of a
+   * high-tier change (`review.disprove.highTierAgent` is set). Said at high tier only, with a note
+   * that a person reviews it in any case.
+   */
+  differentModel?: boolean | undefined;
+  /**
+   * True when nobody set this tier: the plan gave none and it was read from what the task says it
+   * touches. It is then shown as a suggestion, and a tier a person sets wins.
+   */
+  tierRead?: boolean | undefined;
+}
+
+/** What else is known of the change, from the diff itself rather than from its task. */
+export interface RouteOptions {
+  /**
+   * The standing guidance files the change edits. Any of them makes the change high tier, however
+   * small and whatever its task says: it changes the rules every later change is judged by.
+   */
+  guidanceEdited?: readonly string[] | undefined;
 }
 
 export interface ReviewRoute {
@@ -66,8 +96,113 @@ export function includesReviewer(named: string, accounts: readonly string[]): bo
   return login !== null && accounts.some((account) => account.trim().toLowerCase() === login);
 }
 
-/** What the review says of who should look, for a pull request tied to this task (or to none). */
-export function routeForReview(task: TaskRoute | null): ReviewRoute {
+const MAX_GUIDANCE_NAMED = 5;
+
+/**
+ * What the review says of who should look, for a pull request tied to this task (or to none).
+ * A change that edits standing guidance is high whatever its task says: the tier is raised, never
+ * lowered, and the tier a person set on the task is said beside it. A tier nobody set (read from
+ * what the task touches) is shown as a suggestion.
+ */
+export function routeForReview(task: TaskRoute | null, options: RouteOptions = {}): ReviewRoute {
+  const guidance = options.guidanceEdited ?? [];
+  if (guidance.length === 0) {
+    const route = routeForTask(task);
+    return task?.tierRead
+      ? {
+          ...route,
+          lines: [
+            ...route.lines,
+            'The tier is a suggestion: the plan gave none, and it was read from what the task says it touches. A person sets the tier, and a tier a person sets wins.',
+          ],
+        }
+      : route;
+  }
+  const named = guidance.slice(0, MAX_GUIDANCE_NAMED).map((file) => brief(file, 80));
+  const more =
+    guidance.length > MAX_GUIDANCE_NAMED ? ` and ${guidance.length - MAX_GUIDANCE_NAMED} more` : '';
+  const said = `This change edits standing guidance (${named.join(', ')}${more}), so it is read as high tier whatever its task says: a change to standing guidance is always high, however small. A person sets the tier; this one is raised and never lowered.`;
+  if (task === null) {
+    return {
+      tier: 'high',
+      taskKey: null,
+      reviewer: null,
+      reviewerMissing: false,
+      cannotTell: false,
+      lines: [
+        said,
+        'This pull request could not be tied to a task of an approved plan, so no reviewer is recorded: a high-risk change needs a named person who knows that code, and none is named here.',
+      ],
+    };
+  }
+  if (task.tier === 'high') {
+    const route = routeForTask(task);
+    return { ...route, lines: [said, ...route.lines] };
+  }
+  // Raised from what a person set: the reviewer part is the high one, said without calling the task high.
+  const raised = routeForTask({ ...task, tier: 'high' }, true);
+  return {
+    ...raised,
+    lines: [said, `${brief(task.taskKey, 60)} was set to ${task.tier} risk.`, ...raised.lines],
+  };
+}
+
+/**
+ * `raised`: the tier is high only because the change edits standing guidance, so the task is not
+ * called high. Where a person was named, why them and, at high, the second seat are said too.
+ */
+/** What the route says when a different model made the second check of this run's findings. */
+export const DIFFERENT_MODEL_LINE =
+  'The second check of its findings is made by a different model than the one that raised them. A person reviews a high-risk change in any case: no model\u2019s check stands in for a person.';
+
+/** The route with that line added, for a high one: said only of a run whose second check was so made. */
+export function withDifferentModel(route: ReviewRoute): ReviewRoute {
+  if (route.tier !== 'high' || route.lines.includes(DIFFERENT_MODEL_LINE)) return route;
+  return { ...route, lines: [...route.lines, DIFFERENT_MODEL_LINE] };
+}
+
+function routeForTask(task: TaskRoute | null, raised = false): ReviewRoute {
+  const route = routeForTaskBase(task, raised);
+  if (task === null || (route.tier !== 'high' && route.tier !== 'medium')) return route;
+  const model =
+    route.tier === 'high' && task.differentModel === true
+      ? [
+          'The second check of its findings is made by a different model than the one that raised them. A person reviews a high-risk change in any case: no model\u2019s check stands in for a person.',
+        ]
+      : [];
+  if (task.reviewer === null)
+    return model.length === 0 ? route : { ...route, lines: [...route.lines, ...model] };
+  const reviewer = brief(task.reviewer, 120);
+  const extra: string[] = [];
+  if (task.because === null) {
+    extra.push('No reason was recorded with the name when the plan was approved.');
+  } else if (task.because !== undefined) {
+    extra.push(`Why ${reviewer} was named: ${brief(task.because, 300)}`);
+  }
+  if (route.tier === 'high') {
+    if (task.second === null) {
+      extra.push(
+        'No second reviewer was named for this high-risk task. A second person is a second look; this is advice and nothing is blocked.',
+      );
+    } else if (task.second !== undefined) {
+      const second = brief(task.second, 120);
+      extra.push(`Second reviewer named when the plan was approved: ${second}.`);
+      if (
+        task.actualReviewers !== null &&
+        recordedLogin(second) !== null &&
+        !includesReviewer(second, task.actualReviewers)
+      ) {
+        extra.push(
+          `${second} is not among this pull request\u2019s reviewers. This is advice: nothing is blocked, and Rangefinder asks nobody for a review.`,
+        );
+      }
+    }
+  }
+  const more = [...extra, ...model];
+  return more.length === 0 ? route : { ...route, lines: [...route.lines, ...more] };
+}
+
+function routeForTaskBase(task: TaskRoute | null, raised: boolean): ReviewRoute {
   if (task === null) {
     return {
       tier: null,
@@ -103,17 +238,24 @@ export function routeForReview(task: TaskRoute | null): ReviewRoute {
   }
   if (reviewer === null) {
     const why = task.noReviewerWhy === null ? null : brief(task.noReviewerWhy, 300);
+    const lead = raised ? `As a high-risk change, ${key} has` : `${key} is a high-risk task, and has`;
     return {
       ...base,
       lines: [
         why === null
-          ? `${key} is a high-risk task, and no reviewer is recorded for it: a named person who knows that code is expected to review it.`
-          : `${key} is a high-risk task, and no reviewer was named when the plan was approved. The approver\u2019s reason: ${why}`,
+          ? raised
+            ? `${lead} no reviewer recorded: a named person who knows that code is expected to review it.`
+            : `${key} is a high-risk task, and no reviewer is recorded for it: a named person who knows that code is expected to review it.`
+          : raised
+            ? `${lead} no reviewer named when the plan was approved. The approver\u2019s reason: ${why}`
+            : `${key} is a high-risk task, and no reviewer was named when the plan was approved. The approver\u2019s reason: ${why}`,
       ],
     };
   }
   const lines = [
-    `${key} is a high-risk task: ${reviewer} is the person expected to review it, named when the plan was approved, before the work started.`,
+    raised
+      ? `${reviewer} is the person expected to review it, named when the plan was approved, before the work started.`
+      : `${key} is a high-risk task: ${reviewer} is the person expected to review it, named when the plan was approved, before the work started.`,
   ];
   if (task.actualReviewers === null) {
     lines.push(

@@ -172,6 +172,10 @@ Not built: the native APIs of Amazon Bedrock and Google Vertex AI, which need ea
 - **First diagnosis** asks the agent for hypotheses on top of a pack built with no model. It is given only the pack, shown as advice from a model, and stores nothing. What each preset does there is in [diagnosis.md](diagnosis.md), and `rangefinder check` prints it.
 - **Hand to agent** starts the agent in a git worktree of your own checkout to edit files, on your own machine, in `run` mode. Only a preset with an edit command can: `claude-code` is given Read, Grep, Glob, Edit and Write and no shell; `antigravity` is refused; a written-out command needs its own `editCommand`. What each restricts, and what it does not, is in [handoff.md](handoff.md).
 
+## Where a different model is used
+
+At the highest tier, the second check of a review ("try to prove it wrong") can be made by a different agent than the one that raised the findings: set `review.disprove.highTierAgent` ([configuration.md](configuration.md)). It takes the same `command` or `api` block as `agent`. It adds no calls: the same checks go to the other agent. A person reviews a high-risk change in any case.
+
 ## Reading repos: the explore capability
 
 Drafting a plan ([plan-check.md](plan-check.md)) needs more than answering a prompt: the agent has to read checked-out repos. That is a separate, optional capability, and it is read-only by contract: an agent with no command meant to read and do nothing else does not have it, and drafting then says so instead of falling back to something weaker. The contract is somebody's word, not a proof. For the preset it is this project's, as far as the table and [plan-check.md](plan-check.md) say and no further; for a command written out it is the word of whoever wrote the config.

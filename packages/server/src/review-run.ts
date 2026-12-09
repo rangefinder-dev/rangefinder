@@ -249,7 +249,10 @@ export async function runReview(
     }
   }
   // What the review asks of people, by the tier of the task the change names.
-  const routed = await reviewRouteOf(deps, pullRequest);
+  const guidanceEdited = rulesEditedBy(parseDiff(diff.text).files)
+    .filter((r) => r.kind === 'guidance')
+    .map((r) => r.file);
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceEdited);
   if (routed.notice !== null) notes.push(routed.notice);
   const result = await reviewDiff({
     diff: diff.text,
@@ -264,7 +267,13 @@ export async function runReview(
     specification,
     sliceTie,
     guidanceAt,
-    disprove: deps.config.review.disprove,
+    // At the highest tier, where the config names another model, it makes the second check.
+    disprove: {
+      ...deps.config.review.disprove,
+      ...(routed.route?.tier === 'high' && options.useModel && deps.disproveAgentAtHigh
+        ? { agent: deps.disproveAgentAtHigh }
+        : {}),
+    },
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {
       try {

@@ -221,6 +221,92 @@ describe('the review screen', () => {
     });
   });
 
+  it('will not keep a finding as a comment without a reason, and a reason with nothing to see is no reason', async () => {
+    const kept = page(
+      {},
+      {
+        findings: [
+          low,
+          finding({
+            decision: {
+              decision: 'comment',
+              note: 'A follow-up slice has it.',
+              by: 'Demo User',
+              at: '2026-11-23T00:00:00.000Z',
+            },
+          }),
+        ],
+      },
+    );
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST' ? jsonResponse(200, kept) : jsonResponse(200, page()),
+    );
+    const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
+      'article',
+    ) as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep as a comment' }));
+    // Nothing is sent by the press: the reason is asked for first.
+    expect(posts()).toEqual([]);
+    const reason = within(card).getByRole('textbox', { name: 'Why this is kept as a comment' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep as a comment with this reason' }));
+    expect(
+      within(card).getByText('Say why: a finding is never kept as a comment without a reason.'),
+    ).toBeVisible();
+    await userEvent.type(reason, '\u200b\u200b');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep as a comment with this reason' }));
+    expect(
+      within(card).getByText('Say why: a finding is never kept as a comment without a reason.'),
+    ).toBeVisible();
+    expect(posts()).toEqual([]);
+    await userEvent.clear(reason);
+    await userEvent.type(reason, 'A follow-up slice has it.');
+    await userEvent.click(within(card).getByRole('button', { name: 'Keep as a comment with this reason' }));
+    expect(await screen.findByText(/Comment kept, by Demo User: A follow-up slice has it\./)).toBeVisible();
+    expect(posts()[0]?.body).toEqual({
+      fingerprint: 'aaaaaaaaaaaaaaaa',
+      decision: 'comment',
+      note: 'A follow-up slice has it.',
+    });
+  });
+
+  it('refuses a dismissal whose reason has nothing that can be seen', async () => {
+    const { posts } = start(() => jsonResponse(200, page()));
+    const card = (await screen.findByRole('heading', { level: 3, name: /never queued/ })).closest(
+      'article',
+    ) as HTMLElement;
+    await userEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
+    await userEvent.type(
+      within(card).getByRole('textbox', { name: 'Why this does not need fixing' }),
+      '\u200b',
+    );
+    await userEvent.click(within(card).getByRole('button', { name: 'Dismiss with this reason' }));
+    expect(within(card).getByText('Say why: a finding is never dismissed without a reason.')).toBeVisible();
+    expect(posts()).toEqual([]);
+  });
+
+  it('counts what is undecided at every risk level, and says how many are high, medium and low', async () => {
+    const medium = finding({
+      fingerprint: 'cccccccccccccccc',
+      id: 'M1',
+      risk: 'medium',
+      title: 'A medium one',
+    });
+    start(() => jsonResponse(200, page({}, { findings: [finding(), medium, low] })));
+    expect(await screen.findByText('3 findings to decide')).toBeVisible();
+    expect(screen.getByText('Undecided: 1 high, 1 medium, 1 low.')).toBeVisible();
+  });
+
+  it('counts a declined finding as answered, and still lists it', async () => {
+    const declined = finding({
+      decision: { decision: 'comment', note: 'Later.', by: 'Demo User', at: '2026-11-23T00:00:00.000Z' },
+    });
+    start(() => jsonResponse(200, page({}, { findings: [declined, low] })));
+    expect(await screen.findByText('1 finding to decide')).toBeVisible();
+    expect(screen.getByText('Undecided: 1 low.')).toBeVisible();
+    expect(screen.getByText(/Comment kept, by Demo User: Later\./)).toBeVisible();
+    expect(screen.getByRole('heading', { level: 3, name: /never queued/ })).toBeVisible();
+  });
+
   it('lets a decision be taken back', async () => {
     const decided = page(
       {},

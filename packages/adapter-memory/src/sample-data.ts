@@ -805,6 +805,13 @@ function addSamplePlan(seed: TrackerSeed): void {
         verify: 'The form tests, and a tester on a device.',
       }),
     ],
+    interfaces: [
+      {
+        name: 'Submit claim endpoint',
+        between: ['T2', 'T3', 'T4'],
+        description: 'POST /claims takes the claim and a photo reference and returns the claim id.',
+      },
+    ],
     flag: { name: 'claims.submit', description: 'Hides the claim form until the slice is released.' },
   });
   const hash = planHash(plan);

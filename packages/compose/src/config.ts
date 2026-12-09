@@ -46,8 +46,23 @@ export const ReviewConfigSchema = z.strictObject({
       enabled: z.boolean().default(true),
       /** The most findings checked in one review, one call each. Those beyond it are marked "not checked". */
       cap: z.number().int().min(0).max(50).default(10),
+      /**
+       * A different model to make the second check of a high-tier change, so that the checker is not
+       * the one that raised the findings. A command or an API like \`agent\`. Left out, the one agent
+       * makes both. It adds no call and takes none away: the checks are the same checks. A person
+       * reviews a high-tier change in any case, whatever any model says.
+       */
+      highTierAgent: z
+        .discriminatedUnion('kind', [CommandAgentConfigSchema, ApiAgentConfigSchema])
+        .optional(),
     })
     .prefault({}),
+  /**
+   * The names of the checks the team has agreed block a merge (secrets, a serious known
+   * vulnerability, a confident defect). The review page says whether each passed. Everything else
+   * a code host reports is advice. Names are compared as whole names, whatever their case.
+   */
+  blockingChecks: z.array(z.string().min(1).max(100)).max(50).default([]),
 });
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */

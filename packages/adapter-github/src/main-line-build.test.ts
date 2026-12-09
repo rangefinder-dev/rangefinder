@@ -93,3 +93,37 @@ test('not known: the latest commit has no check run and no status, or they have 
   expect(await sourceControl.mainLineBuild?.(REPO, 'a..b')).toBeNull();
   expect(github.calls.length).toBe(before);
 });
+
+// How each check of one commit went, by name: what a merge condition about checks reads.
+
+test('listChecks names each check and how it went, and reads two things only', async () => {
+  const { sourceControl, github } = make([
+    {
+      ...commit(5, 'green'),
+      named: [
+        { name: 'build', build: 'green' },
+        { name: 'lint', build: 'red' },
+        { name: 'e2e', build: 'pending' },
+      ],
+    },
+  ]);
+  expect(await sourceControl.listChecks?.(REPO, sha(5))).toEqual({
+    checks: [
+      { name: 'build', state: 'passed' },
+      { name: 'lint', state: 'failed' },
+      { name: 'e2e', state: 'pending' },
+    ],
+    truncated: false,
+  });
+  expect(github.calls.map((call) => call.path)).toEqual([
+    `/repos/${REPO}/commits/${sha(5)}/check-runs?per_page=100`,
+    `/repos/${REPO}/commits/${sha(5)}/status`,
+  ]);
+});
+
+test('listChecks says nothing for a commit that is not there or is not a commit id', async () => {
+  const { sourceControl } = make([commit(5, 'green')]);
+  expect(await sourceControl.listChecks?.(REPO, sha(9))).toBeNull();
+  expect(await sourceControl.listChecks?.(REPO, 'main')).toBeNull();
+  expect(await sourceControl.listChecks?.('someone/else', sha(5))).toBeNull();
+});

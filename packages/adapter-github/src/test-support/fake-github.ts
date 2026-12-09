@@ -319,6 +319,20 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       if (!found) return notFound();
       const byCheck = (found.by ?? 'check') === 'check' && found.build !== 'none';
       const byStatus = found.by === 'status' && found.build !== 'none';
+      if (found.named) {
+        // Named checks, as a code host lists them: check runs, and (for `status`) none.
+        if (m[2] === 'check-runs') {
+          return json(200, {
+            total_count: found.named.length,
+            check_runs: found.named.map((one) => ({
+              name: one.name,
+              status: one.build === 'pending' ? 'in_progress' : 'completed',
+              conclusion: one.build === 'pending' ? null : one.build === 'green' ? 'success' : 'failure',
+            })),
+          });
+        }
+        return json(200, { state: 'pending', total_count: 0, statuses: [] });
+      }
       if (m[2] === 'check-runs') {
         return json(200, {
           total_count: byCheck ? 1 : 0,

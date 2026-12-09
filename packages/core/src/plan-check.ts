@@ -1,3 +1,5 @@
+import { namesExampleId } from './example-tag.js';
+import { isGuidanceFile } from './guidance-files.js';
 import {
   type Plan,
   type PlanFinding,
@@ -8,6 +10,9 @@ import {
 } from './plan.js';
 import type { Slice } from './slice.js';
 import { hasVisibleCharacter } from './visible.js';
+
+/** A task that names a contract test: in its title, what it changes or how it is verified. */
+const CONTRACT_TEST = /\bcontract[ -]tests?\b/i;
 
 export interface PlanRulesResult {
   findings: PlanFinding[];
@@ -187,6 +192,34 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
     }
   }
 
+  // Tasks in more than one repo proceed apart, so the interface between them is agreed first, and
+  // each side has a contract test against it. Both are asked for, as advice.
+  const repoOf = new Map(plan.tasks.map((t) => [t.id, t.repo]));
+  const repos = [...new Set(plan.tasks.map((t) => t.repo))];
+  if (repos.length > 1) {
+    const across = plan.interfaces.filter(
+      (contract) => new Set(contract.between.flatMap((id) => repoOf.get(id) ?? [])).size > 1,
+    );
+    if (across.length === 0) {
+      add({
+        code: 'no_agreed_interface',
+        severity: 'medium',
+        message: `The tasks are in ${repos.length} repos (${repos
+          .slice(0, 4)
+          .map((repo) => brief(repo, 60))
+          .join(
+            ', ',
+          )}${repos.length > 4 ? ' and others' : ''}) and no interface between them is agreed. Agree the interface first, under "interfaces", naming the tasks on each side, so the repos can proceed apart. This is advice: you decide.`,
+      });
+    } else if (!plan.tasks.some((t) => CONTRACT_TEST.test(`${t.title} ${t.changes} ${t.verify ?? ''}`))) {
+      add({
+        code: 'no_contract_test',
+        severity: 'medium',
+        message: `The interface "${brief(across[0]?.name ?? '', 80)}" is agreed between repos, but no task writes or runs a contract test against it. A contract test on each side is what lets the repos proceed apart and still fit together: say which task has one. This is advice: you decide.`,
+      });
+    }
+  }
+
   // Dark until released.
   if (plan.flag === null) {
     add({
@@ -267,6 +300,35 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
     });
   }
 
+  // Standing guidance is always high. A tier is set by a person, and a plan only suggests one.
+  for (const t of plan.tasks) {
+    const guidance = (t.files ?? []).find((file) => isGuidanceFile(file));
+    if (guidance !== undefined && taskTier(t).tier !== 'high') {
+      add({
+        code: 'guidance_not_high',
+        severity: 'medium',
+        message: `${task(t)} changes standing guidance (${brief(guidance, 120)}), and a change to standing guidance is always high tier, however small: it changes the rules every later change is judged by. The plan says ${taskTier(t).tier}. A person sets the tier when the plan is approved, and this tier is a suggestion. This is advice: you decide.`,
+        taskId: t.id,
+      });
+    }
+  }
+
+  // Acceptance tests are fixed. A plan that says it will change one is the plan to stop.
+  for (const t of plan.tasks) {
+    const why = changesAcceptanceTest(
+      t,
+      slice.examples.map((e) => e.id),
+    );
+    if (why !== undefined) {
+      add({
+        code: 'changes_acceptance_test',
+        severity: 'medium',
+        message: `${task(t)} looks like it changes an acceptance test, ${why}. The acceptance tests are fixed: the builder may not change, skip or loosen them. If one has to change, a person changes it first, with its example. Say if it is not so. This is advice: you decide.`,
+        taskId: t.id,
+      });
+    }
+  }
+
   for (const question of plan.openQuestions) {
     add({
       code: 'open_question',
@@ -296,6 +358,34 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
   const routed = new Set<string>();
   const routes = plan.tasks.filter((t) => !routed.has(t.id) && routed.add(t.id)).map(routeFor);
   return { findings: ordered, routes };
+}
+
+/**
+ * Words that say a task will alter a test that already exists: a verb that changes it, then
+ * (within a few words) an "existing", "current", "failing", "old" or "acceptance" test. A plain
+ * "add tests" is not one: new tests are what a plan should have.
+ */
+const CHANGES_A_TEST =
+  /\b(?:chang(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|edit(?:s|ed|ing)?|rewrit(?:e|es|ing)|rewrote|adjust(?:s|ed|ing)?|loosen(?:s|ed|ing)?|relax(?:es|ed|ing)?|weaken(?:s|ed|ing)?|skip(?:s|ped|ping)?|disabl(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|drop(?:s|ped|ping)?|fix(?:es|ed|ing)?)\b(?:\s+[\w'-]+){0,3}?\s+(?:existing|current|failing|broken|old|acceptance|end-to-end|e2e)(?:\s+[\w'-]+){0,2}?\s+tests?\b/i;
+
+/**
+ * Whether a task looks like it changes an acceptance test, and why it looks so: it says it
+ * changes an existing test, or it names a file whose path carries one of the slice's example ids
+ * (a test written for an example). What it looks like, not a fact: the finding says why, and asks
+ * to be told if it is not so.
+ */
+function changesAcceptanceTest(t: Plan['tasks'][number], exampleIds: readonly string[]): string | undefined {
+  const words = CHANGES_A_TEST.exec(`${t.title}\n${t.changes}`)?.[0];
+  if (words !== undefined) return `because it says "${brief(words, 80)}"`;
+  for (const file of t.files ?? []) {
+    const path = slashed(file);
+    if (DOCUMENTATION.test(path) || !/(?:^|[/._-])(?:tests?|spec|specs|e2e)(?:[/._-]|$)/i.test(path))
+      continue;
+    const named = exampleIds.find((id) => namesExampleId(path.toLowerCase(), id.toLowerCase()));
+    if (named !== undefined)
+      return `because it names the test file ${brief(path, 120)}, which carries the id of example ${brief(named, 60)}`;
+  }
+  return undefined;
 }
 
 /** Review by tier: what the tier asks of people, with the plan's reason and whether the tier was read, not stated. */

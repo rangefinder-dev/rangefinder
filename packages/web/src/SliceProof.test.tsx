@@ -296,6 +296,46 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText(/CLAIM-1-E9/)).toBeVisible();
   });
 
+  it('says which examples have test evidence and which have only a person’s check, for the environment it is about', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        proved: { ...proof.proved, environment: 'pre-production' },
+      }),
+    );
+    show();
+    await screen.findByRole('region', { name: 'Examples against environments' });
+    const lines = screen.getByRole('list', { name: 'What the evidence rests on' });
+    expect(
+      within(lines)
+        .getAllByRole('listitem')
+        .map((line) => line.textContent),
+    ).toEqual([
+      'Test evidence in pre-production: 1 example (CLAIM-1-E1).',
+      'No passing evidence yet in pre-production: 1 example (CLAIM-1-E2).',
+    ]);
+  });
+
+  it('shows the exploratory time the tester recorded, beside the tester’s questions', async () => {
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        exploratory: { minutes: 45, line: 'The late claim.', by: 'Ana Lima', at: '2026-11-27T09:00:00.000Z' },
+      }),
+    );
+    show();
+    expect(await screen.findByText(/Exploratory time: 45 minutes\. The late claim\./)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Record exploratory time' })).toBeVisible();
+  });
+
+  it('a pass by a person alone is said to be only a person’s check', async () => {
+    mockFetch(jsonResponse(200, proof));
+    show();
+    const lines = await screen.findByRole('list', { name: 'What the evidence rests on' });
+    expect(lines).toHaveTextContent('Only a person\u2019s check in production: 1 example (CLAIM-1-E1).');
+    expect(lines).not.toHaveTextContent('Test evidence');
+  });
+
   it('with an environment map, every evidence line says stand-in, real or not known, the column says it too, and an example proved only against a stand-in is pointed out', async () => {
     mockFetch(
       jsonResponse(200, {
