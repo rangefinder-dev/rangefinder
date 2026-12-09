@@ -15,7 +15,10 @@ export function reviewLabel(review: SlicePullRequestReview): string {
   if (review.findings === 0) return rules ? `${rules}no findings` : 'No findings';
   const parts = [
     review.mustFix > 0 ? `${review.mustFix} must fix` : null,
-    review.undecidedHigh > 0 ? `${review.undecidedHigh} high undecided` : null,
+    // Every risk level: a low finding nobody has answered is still not answered.
+    review.undecided > 0
+      ? `${review.undecided} undecided${review.undecidedHigh > 0 ? ` (${review.undecidedHigh} high)` : ''}`
+      : null,
   ].filter((part) => part !== null);
   const findings = count(review.findings, 'finding', 'findings');
   return rules + (parts.length === 0 ? findings : `${findings}: ${parts.join(', ')}`);
@@ -30,8 +33,8 @@ export function reviewTotalsLine(totals: SliceReviewTotals): string {
   ].filter((part) => part !== null);
   const open = [
     totals.mustFix > 0 ? `${totals.mustFix} must fix` : null,
-    totals.undecidedHigh > 0
-      ? `${count(totals.undecidedHigh, 'high finding', 'high findings')} undecided`
+    totals.undecided > 0
+      ? `${count(totals.undecided, 'finding', 'findings')} undecided${totals.undecidedHigh > 0 ? ` (${totals.undecidedHigh} high)` : ''}`
       : null,
   ].filter((part) => part !== null);
   const first = `${count(totals.pullRequests, 'pull request', 'pull requests')}: ${reviewed.join(', ')}.`;

@@ -212,7 +212,7 @@ test('the summary and the record carry which slice was used and why', async () =
 test('the twenty-first decision on a finding that has gone is not dropped unsaid: the record and the comment say how many are not shown', async () => {
   const decided = (n: number) => ({
     decision: 'comment' as const,
-    note: '',
+    note: 'Kept for later.',
     by: 'Ana Lima',
     at: new Date(Date.UTC(2026, 10, 1, 0, n)).toISOString(),
   });

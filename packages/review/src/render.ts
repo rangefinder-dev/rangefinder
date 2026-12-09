@@ -475,7 +475,7 @@ export function renderSummaryComment(result: ReviewResult): string {
     );
     if (findings.some((f) => f.check)) {
       lines.push(
-        '**The second check of each finding** (a separate pass, starting fresh, asked to prove it wrong)',
+        `**The second check of each finding** (a separate pass, starting fresh, asked to prove it wrong${result.disprovePass?.differentModel ? ', made by a different model than the one that raised them' : ''})`,
         '',
         ...findings.map((f) => `- \`${f.id}\` ${checkLine(f)}`),
         '',

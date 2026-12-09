@@ -127,6 +127,7 @@ describe('where each review stands', () => {
     modelPass: 'ran',
     findings: 0,
     mustFix: 0,
+    undecided: 0,
     undecidedHigh: 0,
     dismissed: 0,
     ...parts,
@@ -161,10 +162,10 @@ describe('where each review stands', () => {
         [
           pr(41, review({ state: 'none', modelPass: null })),
           pr(42, review({ state: 'out-of-date', findings: 4, mustFix: 1 })),
-          pr(43, review({ findings: 3, mustFix: 2, undecidedHigh: 1, dismissed: 1 })),
+          pr(43, review({ findings: 3, mustFix: 2, undecided: 1, undecidedHigh: 1 })),
           pr(44, review({})),
           pr(45, review({ findings: 1 })),
-          pr(46, review({ findings: 2, undecidedHigh: 2 })),
+          pr(46, review({ findings: 2, undecided: 2, undecidedHigh: 2 })),
           pr(47, null),
         ],
         null,
@@ -173,11 +174,11 @@ describe('where each review stands', () => {
     expect(await linkFor(41)).toHaveTextContent(/^Not reviewed$/);
     expect(await linkFor(41)).toHaveAttribute('href', '/reviews/insurer/claims-service/41');
     expect(await linkFor(42)).toHaveTextContent(/^Reviewed, out of date$/);
-    expect(await linkFor(43)).toHaveTextContent(/^3 findings: 2 must fix, 1 high undecided$/);
+    expect(await linkFor(43)).toHaveTextContent(/^3 findings: 2 must fix, 1 undecided \(1 high\)$/);
     expect(await linkFor(43)).toHaveAttribute('href', '/reviews/insurer/claims-service/43');
     expect(await linkFor(44)).toHaveTextContent(/^No findings$/);
     expect(await linkFor(45)).toHaveTextContent(/^1 finding$/);
-    expect(await linkFor(46)).toHaveTextContent(/^2 findings: 2 high undecided$/);
+    expect(await linkFor(46)).toHaveTextContent(/^2 findings: 2 undecided \(2 high\)$/);
     // A review that could not be read: the way to the screen is still there, with nothing claimed.
     expect(screen.getByRole('link', { name: 'Review insurer/claims-service #47' })).toHaveTextContent(
       /^Review$/,
@@ -192,12 +193,13 @@ describe('where each review stands', () => {
         outOfDate: 1,
         findings: 6,
         mustFix: 2,
+        undecided: 4,
         undecidedHigh: 1,
       }),
     );
     expect(
       await screen.findByText(
-        '3 pull requests: 2 reviewed, 1 out of date. 2 must fix, 1 high finding undecided.',
+        '3 pull requests: 2 reviewed, 1 out of date. 2 must fix, 4 findings undecided (1 high).',
       ),
     ).toBeVisible();
   });
@@ -210,24 +212,44 @@ describe('where each review stands', () => {
         outOfDate: 0,
         findings: 0,
         mustFix: 0,
+        undecided: 0,
         undecidedHigh: 0,
       }),
     );
     expect(await screen.findByText('1 pull request: none reviewed.')).toBeVisible();
   });
 
-  it('counts high findings in the plural', async () => {
+  it('counts undecided findings at every risk level, in the plural and the singular', async () => {
     show(
-      answer([pr(41, review({ findings: 2, undecidedHigh: 2 }))], {
+      answer([pr(41, review({ findings: 2, undecided: 2, undecidedHigh: 0 }))], {
         pullRequests: 1,
         reviewed: 1,
         outOfDate: 0,
         findings: 2,
         mustFix: 0,
-        undecidedHigh: 2,
+        undecided: 2,
+        undecidedHigh: 0,
       }),
     );
-    expect(await screen.findByText('1 pull request: 1 reviewed. 2 high findings undecided.')).toBeVisible();
+    // Not only the high ones: two low findings nobody has answered are counted.
+    expect(await screen.findByText('1 pull request: 1 reviewed. 2 findings undecided.')).toBeVisible();
+  });
+
+  it('counts one undecided finding in the singular', async () => {
+    show(
+      answer([pr(41, review({ findings: 1, undecided: 1, undecidedHigh: 1 }))], {
+        pullRequests: 1,
+        reviewed: 1,
+        outOfDate: 0,
+        findings: 1,
+        mustFix: 0,
+        undecided: 1,
+        undecidedHigh: 1,
+      }),
+    );
+    expect(
+      await screen.findByText('1 pull request: 1 reviewed. 1 finding undecided (1 high).'),
+    ).toBeVisible();
   });
 
   it('says nothing of reviews when the module is off', async () => {
@@ -238,6 +260,7 @@ describe('where each review stands', () => {
         outOfDate: 0,
         findings: 3,
         mustFix: 0,
+        undecided: 0,
         undecidedHigh: 0,
       }),
       false,

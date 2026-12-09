@@ -1,4 +1,5 @@
 export * from './classify.js';
+export * from './commit-practice.js';
 export * from './diff.js';
 export * from './disprove.js';
 export { FENCE_RULE } from './fence.js';
@@ -18,6 +19,7 @@ export {
   rankFindings,
 } from './findings.js';
 export * from './lenses/index.js';
+export * from './merge-conditions.js';
 export {
   buildReviewPrompt,
   formatLineNumberedDiff,
@@ -48,5 +50,6 @@ export * from './risk.js';
 export * from './route.js';
 export * from './rules-edited.js';
 export * from './select.js';
+export * from './suppressions-added.js';
 export * from './test-matrix.js';
 export * from './tests-changed.js';

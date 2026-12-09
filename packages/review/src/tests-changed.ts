@@ -48,6 +48,13 @@ export interface TestChange {
   line: number | null;
   /** "Looks like ... because ...: say if it is not so." Quotes the diff: untrusted text. */
   text: string;
+  /**
+   * The names of the test this change is in, as far as the diff shows them: its own title and the
+   * title of the block it sits in. Used to tell whether it names an example of the slice. Never
+   * stored (the record keeps the four fields above) and never shown. Left out where the diff does
+   * not show the test's name: nothing is guessed.
+   */
+  testName?: string;
 }
 
 export const MAX_TEST_CHANGES = 50;
@@ -173,6 +180,73 @@ const titleOf = (line: string, next?: string): string | null => {
   return def?.[1] ?? def?.[2] ?? null;
 };
 
+/** How many lines above a change are read for the name of its test, and how long a line may be to be read. */
+const MAX_NAME_LOOKBACK = 40;
+const MAX_NAME_LINE_CHARS = 500;
+/** The most characters of test names kept on one change. */
+const MAX_TEST_NAME_CHARS = 2_000;
+const SUITE_BASES = new Set([
+  'describe',
+  'context',
+  'suite',
+  'xdescribe',
+  'xcontext',
+  'fdescribe',
+  'fcontext',
+]);
+
+/**
+ * The name of the test that a line of a hunk is in, and of the block around it, as far as the
+ * hunk shows them: the nearest test title at or above the line (`own` stands for the line's
+ * own title, where it is a removed line), and the nearest block title above it that is
+ * indented less than that test. A block that has closed before the line is not one it is in, so
+ * it is never named for it, and a line that is not inside the nearest test's block is in none.
+ * Nothing is guessed from outside the hunk.
+ */
+function nameNear(lines: readonly DiffLine[], index: number, own?: string): string | undefined {
+  const here = lines[index];
+  const hereIndent = here ? indentOf(here.content) : 0;
+  let test: { title: string; indent: number } | undefined =
+    own === undefined ? undefined : { title: own, indent: hereIndent };
+  let suite: string | undefined;
+  // Only the lines just above are read, so that the work stays linear in the size of the diff.
+  const floor = Math.max(0, index - MAX_NAME_LOOKBACK);
+  for (let i = Math.min(index, lines.length - 1); i >= floor; i -= 1) {
+    const line = lines[i];
+    if (!line || line.type === 'del' || line.content.length > MAX_NAME_LINE_CHARS) continue;
+    const call = line.content.match(TEST_CALL_RE);
+    const title = call?.[4];
+    if (call === null || call === undefined || title === undefined) continue;
+    const indent = indentOf(line.content);
+    const isSuite = SUITE_BASES.has(call[1] ?? '');
+    if (test === undefined && (i === index || !isSuite)) {
+      test = { title, indent };
+      // A line below the test's own opening line must be inside its block to be in the test.
+      if (i !== index && hereIndent <= indent) test = undefined;
+      if (test === undefined) break;
+      continue;
+    }
+    if (isSuite && indent < (test?.indent ?? hereIndent)) {
+      suite = title;
+      break;
+    }
+  }
+  const name = [suite, test?.title].filter((part) => part !== undefined).join(' ');
+  return name === '' ? undefined : name.slice(0, MAX_TEST_NAME_CHARS);
+}
+
+/** Every test title the diff shows in a file's removed lines, for a file removed whole. */
+function removedTitles(file: DiffFile): string | undefined {
+  const titles = file.hunks
+    .flatMap((hunk) => hunk.lines)
+    .filter((line) => line.type === 'del')
+    .flatMap((line) => {
+      const title = line.content.match(TEST_CALL_RE)?.[4];
+      return title === undefined ? [] : [title];
+    });
+  return titles.length === 0 ? undefined : titles.join(' ').slice(0, MAX_TEST_NAME_CHARS);
+}
+
 type Off = { kind: 'skipped' | 'todo' | 'only'; marker: string; looks: string };
 
 /** Whether a line starts a test that is switched off, unwritten or run alone, and by what. */
@@ -209,15 +283,28 @@ function offOf(line: string): Off | null {
   return null;
 }
 
-function switchedOff(file: string, removedHere: ReadonlySet<string>, pair: Pair, out: TestChange[]): void {
+function switchedOff(
+  file: string,
+  removedHere: ReadonlySet<string>,
+  pair: Pair,
+  lines: readonly DiffLine[],
+  out: TestChange[],
+): void {
   const added = pair.add?.content ?? '';
   const removed = pair.del?.content ?? '';
   const line = pair.add?.newNumber ?? null;
+  const testName = nameNear(lines, pair.index);
   const off = offOf(added);
   // Already so on the line it replaced, or the very same line removed elsewhere in the hunk:
   // reworded or moved, not newly switched off.
   if (off && offOf(removed)?.kind !== off.kind && !removedHere.has(added.trim())) {
-    out.push({ kind: off.kind, file, line, text: say(off.looks, `\`${quote(off.marker)}\` was added here`) });
+    out.push({
+      kind: off.kind,
+      file,
+      line,
+      text: say(off.looks, `\`${quote(off.marker)}\` was added here`),
+      ...(testName === undefined ? {} : { testName }),
+    });
   }
   const retry = added.match(RETRY_RE)?.[0];
   if (retry && !RETRY_RE.test(removed)) {
@@ -226,6 +313,7 @@ function switchedOff(file: string, removedHere: ReadonlySet<string>, pair: Pair,
       file,
       line,
       text: say('a failing test may now pass on a later try', `\`${quote(retry)}\` was added here`),
+      ...(testName === undefined ? {} : { testName }),
     });
   }
 }
@@ -244,8 +332,16 @@ function oneNumberChanged(before: string, after: string): { from: number; to: nu
   return Number.isFinite(from) && Number.isFinite(to) ? { from, to, last: at === a.length - 1 } : null;
 }
 
-function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChange[]): void {
+function numberLoosened(
+  file: string,
+  pair: Pair,
+  config: boolean,
+  lines: readonly DiffLine[],
+  out: TestChange[],
+): void {
   if (!pair.del || !pair.add) return;
+  const testName = config ? undefined : nameNear(lines, pair.index);
+  const named = testName === undefined ? {} : { testName };
   const before = pair.del.content;
   const after = pair.add.content;
   const changed = oneNumberChanged(before, after);
@@ -260,6 +356,7 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
         kind: 'loosened-threshold',
         file,
         line,
+        ...named,
         text: say(
           'a check was made easier to pass',
           `the digits \`toBeCloseTo\` holds to went from ${from} to ${to}`,
@@ -276,6 +373,7 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
       kind: 'loosened-threshold',
       file,
       line,
+      ...named,
       text: say('a check was made easier to pass', `\`${more}\` went from ${from} to ${to}`),
     });
     return;
@@ -291,6 +389,7 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
       kind: 'loosened-threshold',
       file,
       line,
+      ...named,
       text: say('a check was made easier to pass', `\`${less}\` went from ${from} to ${to}`),
     });
     return;
@@ -301,6 +400,7 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
       kind: 'loosened-threshold',
       file,
       line,
+      ...named,
       text: say(
         'less of the code has to be covered by tests',
         `the \`${coverage}\` threshold went from ${from} to ${to}`,
@@ -313,6 +413,7 @@ function numberLoosened(file: string, pair: Pair, config: boolean, out: TestChan
       kind: 'raised-timeout',
       file,
       line,
+      ...named,
       text: say('a test was given longer to pass', `a timeout went from ${from} to ${to}`),
     });
   }
@@ -455,10 +556,12 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
     const flush = (): void => {
       if (segment.removed > segment.added && segment.first !== -1) {
         const { removed, added: gained } = segment;
+        const testName = nameNear(lines, segment.first);
         out.push({
           kind: 'deleted-assertion',
           file: file.path,
           line: near[segment.first] ?? null,
+          ...(testName === undefined ? {} : { testName }),
           text: say(
             'this test checks less than it did',
             `${removed} assertion${removed === 1 ? ' was' : 's were'} removed here and ${gained === 0 ? 'none' : gained} ${gained === 1 ? 'was' : 'were'} added`,
@@ -488,12 +591,17 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
         const where = added.same.get(key);
         const quoted = `"${quote(title).replace(/"/g, "'")}"`;
         const to = where?.shift();
+        const named = (() => {
+          const testName = nameNear(lines, i, title);
+          return testName === undefined ? {} : { testName };
+        })();
         if (to && to.off !== null) {
           // The same test, added where it will not run: that is a test switched off.
           out.push({
             kind: 'skipped',
             file: file.path,
             line: near[i] ?? null,
+            ...named,
             text: say(
               'a test was switched off',
               `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)} inside a block that is already switched off (\`${quote(to.off)}\`)`,
@@ -504,6 +612,7 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
             kind: 'moved-test',
             file: file.path,
             line: near[i] ?? null,
+            ...named,
             text: say(
               'a test was moved',
               `${quoted} was removed here and the same test, word for word, was added in ${quote(to.file)}`,
@@ -514,6 +623,7 @@ function deletions(file: DiffFile, added: AddedTests, out: TestChange[]): void {
             kind: 'deleted-test',
             file: file.path,
             line: near[i] ?? null,
+            ...named,
             text: say(
               'a test was deleted',
               added.titles.has(title)
@@ -586,16 +696,18 @@ export function testsChangedIn(files: readonly DiffFile[]): { changes: TestChang
       const removedHere = new Set<string>();
       for (const line of hunk.lines) if (line.type === 'del') removedHere.add(line.content.trim());
       for (const pair of pairs(hunk)) {
-        if (pair.add) switchedOff(file.path, removedHere, pair, found);
-        numberLoosened(file.path, pair, config, found);
+        if (pair.add) switchedOff(file.path, removedHere, pair, hunk.lines, found);
+        numberLoosened(file.path, pair, config, hunk.lines, found);
       }
     }
     if (isTest && file.status === 'deleted') {
+      const testName = removedTitles(file);
       found.push({
         kind: 'deleted-test',
         file: file.path,
         line: null,
         text: say('tests were deleted', 'this whole test file was removed'),
+        ...(testName === undefined ? {} : { testName }),
       });
     }
     found.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));

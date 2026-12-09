@@ -32,7 +32,7 @@ const goodPlan = () => ({
       id: 'T1',
       title: 'Submit claim endpoint',
       repo: 'insurer/claims-service',
-      changes: 'c',
+      changes: 'c, with a contract test',
       examples: [e1?.id],
       mergesDark: true,
       touches: ['contract', 'data'],
@@ -52,6 +52,7 @@ const goodPlan = () => ({
       riskReason: 'A form behind the flag.',
     },
   ],
+  interfaces: [{ name: 'Claim status', between: ['T1', 'T2'], description: 'POST /claims, returns the id.' }],
   flag: { name: 'claims.submit', description: 'Hides the claim form' },
 });
 function planFile(content: unknown): string {

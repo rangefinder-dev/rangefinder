@@ -33,7 +33,14 @@ export interface PlanCheckInput {
 }
 
 /** What the model may say. Anything else it says is dropped. */
-const MODEL_CODES = ['not_simplest', 'reuse_available', 'unrequested', 'risk_missed', 'other'] as const;
+const MODEL_CODES = [
+  'not_simplest',
+  'reuse_available',
+  'unrequested',
+  'risk_missed',
+  'changes_acceptance_test',
+  'other',
+] as const;
 const MAX_MODEL_FINDINGS = 20;
 const MAX_MESSAGE = 500;
 
@@ -123,13 +130,14 @@ function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[]
     '- not_simplest: is there a plainly simpler approach that satisfies the same examples?',
     '- reuse_available: does the plan write something the guidance says already exists, or add a dependency where one is already used?',
     '- unrequested: does any task or addition go beyond what the examples ask for?',
-    '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches", change stored data without saying so in "storedData", or give a risk tier ("low", "medium", "high") lower than what it changes calls for?',
+    '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches", change stored data without saying so in "storedData", or give a risk tier ("low", "medium", "high") lower than what it changes calls for? The tiers in a plan are suggestions and a person sets the real one, but a change to standing guidance (agent instruction files, the rules a team works to) is always high.',
+    '- changes_acceptance_test: does the plan change, skip or loosen any acceptance test, any test that checks an example of the slice? It should not: the acceptance tests are fixed, and a change to one is made by a person first, with its example.',
     '- other: anything else a careful engineer would challenge before building.',
     'Say nothing about things that are fine. If there is nothing to challenge, return an empty list of findings.',
     // Described in words, not as JSON, so that this description can never be mistaken for an answer.
     'Reply with one JSON object and nothing else. It has two properties:',
     `  "marker": "${marker}"   (exactly this value; it shows the reply is yours)`,
-    '  "findings": a list of objects, each with "code" (one of the five codes above), "message" (one or two sentences) and, optionally, "taskId".',
+    '  "findings": a list of objects, each with "code" (one of the codes above), "message" (one or two sentences) and, optionally, "taskId".',
     '## The slice',
     fence('slice', `${slice.key}: ${slice.title}\n\n${sliceText(slice)}`, marker),
     '## Standing guidance',

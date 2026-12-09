@@ -476,3 +476,61 @@ test('the sample is dated from the clock compose is given: two built with one cl
   expect(await flag(real)).not.toBe(await flag(first));
   expect(Math.abs(real.clock.now().getTime() - Date.now())).toBeLessThan(5000);
 });
+
+test('a different model for the second check at the highest tier is only there when the config names one, and is built like any agent', async () => {
+  const base = loadConfig(DEMO);
+  expect(base.review.disprove.highTierAgent).toBeUndefined();
+  expect(compose(base).disproveAgentAtHigh).toBeUndefined();
+  const config = {
+    ...base,
+    review: {
+      ...base.review,
+      disprove: {
+        ...base.review.disprove,
+        highTierAgent: {
+          kind: 'command' as const,
+          command: ['other-agent', '-p', '{prompt}'],
+          timeoutMs: 1000,
+          env: [],
+          maxOutputBytes: 1000,
+        },
+      },
+    },
+  };
+  const deps = compose(config);
+  expect(deps.disproveAgentAtHigh).toBeInstanceOf(CommandAgent);
+  // The ordinary agent is untouched.
+  expect(deps.agent).toBeNull();
+  // One that cannot be built does not stop the server: it never answers, and says why without the key.
+  const api = {
+    ...config,
+    review: {
+      ...config.review,
+      disprove: {
+        ...config.review.disprove,
+        highTierAgent: {
+          kind: 'api' as const,
+          provider: 'anthropic' as const,
+          model: 'a-different-model',
+          apiKeyEnv: 'HIGH_TIER_KEY',
+        },
+      },
+    },
+  };
+  const parsed = RangefinderConfigSchema.parse(JSON.parse(JSON.stringify(api)));
+  expect(compose(parsed, {}).disproveAgentAtHigh).toBeInstanceOf(UnconfiguredAgent);
+  expect((compose(parsed, {}).disproveAgentAtHigh as UnconfiguredAgent).problem).toMatch(
+    /review\.disprove\.highTierAgent\.apiKeyEnv/,
+  );
+  expect(compose(parsed, { HIGH_TIER_KEY: 'sk-x' }).disproveAgentAtHigh).toBeInstanceOf(ApiAgent);
+});
+
+test('the setting for the second check takes only an agent that can be run, and rejects a misspelt key', () => {
+  const base = loadConfig(DEMO);
+  const raw = JSON.parse(JSON.stringify(base));
+  raw.review.disprove.highTierAgent = { kind: 'none' };
+  expect(() => RangefinderConfigSchema.parse(raw)).toThrow();
+  raw.review.disprove.highTierAgent = undefined;
+  raw.review.disprove.highTierAgnet = { kind: 'api' };
+  expect(() => RangefinderConfigSchema.parse(raw)).toThrow();
+});
