@@ -67,8 +67,8 @@ test('a dark marker, a build signal and a limit on each team column are each ask
 
 test('a tester per team is checked only where the tracker states it', () => {
   expect(adoptionItems(WELL).some((item) => item.id === 'tester')).toBe(false);
-  const found = byId({ ...WELL, testersMissing: ['claims'] })['tester'];
+  const found = byId({ ...WELL, testersMissing: ['claims'] }).tester;
   expect(found?.state).toBe('to-fix');
   expect(found?.line).toContain('claims');
-  expect(byId({ ...WELL, testersMissing: [] })['tester']?.state).toBe('ok');
+  expect(byId({ ...WELL, testersMissing: [] }).tester?.state).toBe('ok');
 });

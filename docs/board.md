@@ -298,14 +298,14 @@ The book's rule (chapter 5): improvement work, such as a dependency upgrade, a t
 
 The walk lists what the data shows of the book's symptoms, as the book asks for before changing anything (chapter 25), and `rangefinder check --symptoms` prints the same list alone (`--json` for data). It is made without a model, from what the walk has already read, and asks nothing more of the tracker, except one held reading of the history for the last row where the Reporting module is on. Each row says seen, not seen or n/a, and points to a chapter. It is a place to start looking with the team and the team confirms it: it is not a diagnosis. It never names a person.
 
-| Row | Chapter | Where the data comes from | n/a when |
-| :-- | :------ | :------------------------ | :------- |
-| Work over its limit | 16 | The Team board's own count against its limits | The board could not be read |
-| Slices in Planning with no examples | 8 | The slices listed | The slices could not be read |
-| Work that has stopped moving | 16 | The slices past `board.staleAfterDays` | The slices could not be read |
-| Defects with no team | 23 | The defects listed | The tracker reads no defects or cannot say who owns one |
-| Unplanned work rising | 23 | The trend of defects raised, in the Reporting module's history | Reporting is off, or the history is too short |
-| Released with no Learn decision | 15 | Learn's count of released slices past their review date | Proof and release is off or its notes could not be read |
+| Row                                 | Chapter | Where the data comes from                                      | n/a when                                                |
+| :---------------------------------- | :------ | :------------------------------------------------------------- | :------------------------------------------------------ |
+| Work over its limit                 | 16      | The Team board's own count against its limits                  | The board could not be read                             |
+| Slices in Planning with no examples | 8       | The slices listed                                              | The slices could not be read                            |
+| Work that has stopped moving        | 16      | The slices past `board.staleAfterDays`                         | The slices could not be read                            |
+| Defects with no team                | 23      | The defects listed                                             | The tracker reads no defects or cannot say who owns one |
+| Unplanned work rising               | 23      | The trend of defects raised, in the Reporting module's history | Reporting is off, or the history is too short           |
+| Released with no Learn decision     | 15      | Learn's count of released slices past their review date        | Proof and release is off or its notes could not be read |
 
 Symptoms the book names that no data here can show are **not listed**, and are not detectable: tasks assigned from outside the team (the tracker does not say who is on a team, and the board is never about people), late nights before every release and reviews that get quicker as the day goes on (nothing here sees when people work), and every question waiting for someone who is not in the room (an open question has an age, not who it waits for). Nor are the symptoms of the review (merge conditions, several reviewers answering one author) or of accessibility found late; the last has its own advice under Specify.
 

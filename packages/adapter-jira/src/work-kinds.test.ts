@@ -146,7 +146,9 @@ describe('improvement work, recognised beside the spike and enabling work', () =
     (await tracker.listSlices({})).slices.flatMap((slice) => (slice.improvement ? [slice.key] : []));
 
   test('names an issue type or a label; left out, nothing is recognised, and the other kinds still read as they did', () => {
-    expect(config({ workKinds: { spike: { label: 'spike' } } }).workKinds).toEqual({ spike: { label: 'spike' } });
+    expect(config({ workKinds: { spike: { label: 'spike' } } }).workKinds).toEqual({
+      spike: { label: 'spike' },
+    });
     expect(config({ workKinds: { improvement: { label: 'improvement' } } }).workKinds).toEqual({
       improvement: { label: 'improvement' },
     });

@@ -63,6 +63,7 @@ import {
 import { z } from 'zod';
 import { adfToText } from './adf.js';
 import {
+  isImprovement,
   isSliceIssueType,
   type JiraCredentials,
   type JiraTrackerConfig,
@@ -70,7 +71,6 @@ import {
   recognisedAs,
   recognisedByLabel,
   sliceIssueTypeJql,
-  isImprovement,
   workKindOf,
 } from './config.js';
 import { splitDescription } from './examples.js';

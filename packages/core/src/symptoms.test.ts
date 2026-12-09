@@ -38,7 +38,7 @@ test('a count above none is seen and says how many, in words and without a name'
   });
   expect(found['over-limit']).toMatchObject({ state: 'seen', says: '2 columns are over their limit.' });
   expect(found['no-examples']?.says).toBe('1 slice is in Planning with no examples.');
-  expect(found['ageing']?.says).toBe('3 slices have not moved for longer than the days agreed.');
+  expect(found.ageing?.says).toBe('3 slices have not moved for longer than the days agreed.');
   expect(found['defects-no-team']?.says).toBe('4 defects have no team.');
   expect(found['unplanned-rising']?.state).toBe('seen');
   expect(found['learn-undecided']?.says).toBe(

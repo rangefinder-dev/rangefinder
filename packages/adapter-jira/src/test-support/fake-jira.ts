@@ -694,7 +694,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           statuses: statuses.map((name) => ({
             id: statusId(name),
             name: said(name),
-            ...(options.statusCategories?.[name] ? { statusCategory: { key: options.statusCategories[name] } } : {}),
+            ...(options.statusCategories?.[name]
+              ? { statusCategory: { key: options.statusCategories[name] } }
+              : {}),
           })),
         })),
       );
