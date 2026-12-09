@@ -27,8 +27,13 @@ import {
   ShapedAheadSchema,
   type Slice,
   SliceNamesSchema,
+  SYMPTOMS_NOTE,
+  type SymptomsInput,
+  SymptomsSchema,
+  sliceStage,
   slicesNamedOff,
   stageIndex,
+  symptomsSeen,
   type Task,
   type TrackerProblem,
   TrackerProblemSchema,
@@ -90,6 +95,11 @@ export const BoardResponseSchema = z.object({
    * Committed that have waited longer than that. Advice, and nothing is moved.
    */
   improvement: ImprovementWaitingSchema.optional(),
+  /**
+   * Present only where the caller asks (the walk does): what the data shows of the book's
+   * symptoms, each with its chapter, and n/a where it cannot tell. Read-only, advice, no names.
+   */
+  symptoms: SymptomsSchema.optional(),
 });
 export type BoardResponse = z.infer<typeof BoardResponseSchema>;
 
@@ -261,6 +271,11 @@ export async function buildBoard(
     learn?: (team: string | null) => Promise<BoardLearn | undefined>;
     /** Incidents closed lately with nothing recorded, for the team shown. Left out, the walk says nothing of them. */
     incidents?: (team: string | null) => Promise<BoardIncidents | undefined>;
+    /**
+     * Asks for the symptoms the data shows. `unplanned` says how defects raised are trending, where
+     * the history is read; left out, that row is n/a. Left out, the walk says nothing of symptoms.
+     */
+    symptoms?: SymptomsAsk;
   } = {},
 ): Promise<BoardResponse> {
   const flight = async () => {
@@ -321,9 +336,37 @@ export async function buildBoard(
   // Active slices: counted from the slices already read.
   const improvement = await improvementOf({ tracker, config, clock }, list.slices, team);
   const active = activeSlices(list.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
+  const summary = summariseBoard({
+    slices: list.slices,
+    tasks: taskList.tasks,
+    now: clock.now(),
+    // The summary says nothing of which limits are suggestions, and takes none of that.
+    config: boardSettings(config.board),
+    // Only a limit that is the book's own number is called its suggestion, whatever the config says.
+    suggestedLimits: config.board.suggestedLimits.filter(
+      (column) => config.board.limits[column] === SUGGESTED_LIMITS[column],
+    ),
+    ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
+    ...(flagged ? { flagMismatches: flagged } : {}),
+    // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.
+    ...(defects.read
+      ? {
+          defects: {
+            listed: defects.listed,
+            byStage: defects.byStage,
+            team,
+            teamsKnown: defects.teamsKnown,
+          },
+        }
+      : {}),
+  });
+  const symptoms = options.symptoms
+    ? await symptomsOf(options.symptoms, { slices: list.slices, defects, learn, summary })
+    : undefined;
   return {
     ...(active ? { activeSlices: active } : {}),
     ...(improvement ? { improvement } : {}),
+    ...(symptoms ? { symptoms } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     ...(learn ? { learn } : {}),
     ...(incidents ? { incidents } : {}),
@@ -331,33 +374,45 @@ export async function buildBoard(
     ...(shaped ? { shaped } : {}),
     ...(links ? { links } : {}),
     ...(gates ? { gates } : {}),
-    summary: summariseBoard({
-      slices: list.slices,
-      tasks: taskList.tasks,
-      now: clock.now(),
-      // The summary says nothing of which limits are suggestions, and takes none of that.
-      config: boardSettings(config.board),
-      // Only a limit that is the book's own number is called its suggestion, whatever the config says.
-      suggestedLimits: config.board.suggestedLimits.filter(
-        (column) => config.board.limits[column] === SUGGESTED_LIMITS[column],
-      ),
-      ...(merged ? { mismatches: findStatusMismatches({ tasks: taskList.tasks, merged }) } : {}),
-      ...(flagged ? { flagMismatches: flagged } : {}),
-      // Counted and listed as the Team board counts and lists them: see `countAgainstLimits`.
-      ...(defects.read
-        ? {
-            defects: {
-              listed: defects.listed,
-              byStage: defects.byStage,
-              team,
-              teamsKnown: defects.teamsKnown,
-            },
-          }
-        : {}),
-    }),
+    summary,
     // The walk of the board is in no order of priority, so a tracker with no rank is nothing to say here.
     problems: splitRankProblems(
       uniqueProblems([...list.problems, ...taskList.problems, ...defects.problems.team, ...notes]),
     ).problems,
+  };
+}
+
+export interface SymptomsAsk {
+  unplanned?: () => Promise<SymptomsInput['unplanned']>;
+}
+
+/** The symptoms from what the walk has already read: no tracker call is made for any of them. */
+async function symptomsOf(
+  asked: SymptomsAsk,
+  read: {
+    slices: readonly Slice[];
+    defects: Awaited<ReturnType<typeof readBoardDefects>>;
+    learn: BoardLearn | undefined;
+    summary: ReturnType<typeof summariseBoard>;
+  },
+): Promise<NonNullable<BoardResponse['symptoms']>> {
+  const unplanned = asked.unplanned
+    ? await asked.unplanned().catch((): SymptomsInput['unplanned'] => 'n/a')
+    : 'n/a';
+  return {
+    rows: symptomsSeen({
+      columnsOver: read.summary.columns.filter((column) => column.state === 'over').length,
+      noExamplesAtPlanning: read.slices.filter(
+        (slice) => sliceStage(slice.stage) === 'planning' && slice.examples.length === 0,
+      ).length,
+      ageing: read.summary.stuck.length,
+      defectsWithNoTeam:
+        read.defects.read && read.defects.teamsKnown
+          ? read.defects.listed.filter((defect) => !defect.owningTeam).length
+          : null,
+      unplanned,
+      learnUndecided: read.learn ? read.learn.counts.passed : null,
+    }),
+    note: SYMPTOMS_NOTE,
   };
 }

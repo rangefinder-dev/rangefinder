@@ -1588,8 +1588,15 @@ test('with no defects in the tracker, the morning summary is exactly what it is 
   const { listDefects: _none, ...rest } = over(deps.tracker, {});
   deps.tracker = rest;
   const never = await walk(createApp(deps, quiet));
-  expect(JSON.stringify(reading)).toBe(JSON.stringify(never));
-  expect(JSON.stringify(reading)).not.toMatch(/defect/i);
+  // The symptoms list has a row for defects with no team: "none now" where defects are read and
+  // there are none, and n/a where the tracker reads none. The summary itself is the same.
+  type Walked = typeof reading & { symptoms?: { rows: { id: string; state: string }[] } };
+  const { symptoms: ofNone, ...summaryOfNone } = reading as Walked;
+  const { symptoms: ofNever, ...summaryOfNever } = never as Walked;
+  expect(JSON.stringify(summaryOfNone)).toBe(JSON.stringify(summaryOfNever));
+  expect(ofNone?.rows.find((row) => row.id === 'defects-no-team')?.state).toBe('not seen');
+  expect(ofNever?.rows.find((row) => row.id === 'defects-no-team')?.state).toBe('n/a');
+  expect(JSON.stringify(summaryOfNone)).not.toMatch(/defect/i);
 });
 
 test('the morning summary passes on what the tracker says about its defects', async () => {

@@ -545,3 +545,41 @@ describe('improvement work that has waited near the top', () => {
     expect(screen.queryByRole('heading', { name: 'Improvement work waiting' })).toBeNull();
   });
 });
+
+describe('symptoms seen in your data', () => {
+  const symptoms = {
+    rows: [
+      {
+        id: 'over-limit',
+        label: 'Work over its limit',
+        chapter: 16,
+        state: 'seen',
+        says: '1 column is over its limit.',
+      },
+      {
+        id: 'unplanned-rising',
+        label: 'Unplanned work rising',
+        chapter: 23,
+        state: 'n/a',
+        says: 'n/a: the history is not read.',
+      },
+    ],
+    note: 'These are what the numbers show, not a diagnosis.',
+  };
+  it('lists each row with its chapter, says n/a where it is n/a, and names nobody', async () => {
+    mockFetch(jsonResponse(200, { ...board, symptoms }));
+    renderBoard();
+    const heading = await screen.findByRole('heading', { name: 'Symptoms seen in your data' });
+    const region = heading.closest('section') as HTMLElement;
+    expect(within(region).getByText(/Work over its limit/)).toBeVisible();
+    expect(within(region).getByText(/chapter 16/)).toBeVisible();
+    expect(within(region).getByText(/n\/a: the history is not read\./)).toBeVisible();
+    expect(within(region).getByText(/not a diagnosis/)).toBeVisible();
+  });
+  it('is not there when the answer has none', async () => {
+    mockFetch(jsonResponse(200, board));
+    renderBoard();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('heading', { name: 'Symptoms seen in your data' })).toBeNull();
+  });
+});

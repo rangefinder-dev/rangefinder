@@ -15,6 +15,7 @@ import {
   ShapedAheadSchema,
   SliceNamesSchema,
   StageSchema,
+  SymptomsSchema,
   shapedAheadWords,
   sliceNamesWords,
   TrackerProblemSchema,
@@ -124,6 +125,8 @@ const BoardResponseSchema = z.object({
   names: SliceNamesSchema.optional(),
   /** Only when an age is agreed: improvement work that has waited near the top longer than it. */
   improvement: ImprovementWaitingSchema.optional(),
+  /** What the data shows of the book's symptoms, each with its chapter. Read-only. */
+  symptoms: SymptomsSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -522,6 +525,7 @@ function Board({
   incidents,
   names,
   improvement,
+  symptoms,
   activeSlices,
   level,
 }: BoardResponse & { level: Level }) {
@@ -679,6 +683,20 @@ function Board({
           "Updated" is the tracker's last change of any kind, so a comment can make a slice look fresh.
         </p>
       </section>
+
+      {symptoms && (
+        <section>
+          <Heading level={level}>Symptoms seen in your data</Heading>
+          <ul className="plain-list">
+            {symptoms.rows.map((row) => (
+              <li key={row.id}>
+                <strong>{row.label}</strong> (chapter {row.chapter}): {row.says}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">{symptoms.note}</p>
+        </section>
+      )}
 
       {summary.statusDisagrees !== undefined && (
         <section>

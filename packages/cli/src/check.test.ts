@@ -2738,8 +2738,6 @@ test('the adoption section gives the share of slices with no owning team from th
     'adoption',
   );
   expect(asks).toBe(1);
-  expect(adoption.lines.join('\n')).toMatch(
-    /Not yet: 3 of 23 slices read \(13%\) have no owning-team value/,
-  );
+  expect(adoption.lines.join('\n')).toMatch(/Not yet: 3 of 23 slices read \(13%\) have no owning-team value/);
   expect(adoption.lines.join('\n')).toMatch(/To fix: Set the owning-team field/);
 });

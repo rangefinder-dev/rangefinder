@@ -651,6 +651,19 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // With Operate on, the walk also lists the incidents closed lately that left nothing
         // recorded. With it off nothing is read of them and nothing is said.
         ...(config.modules.operate === true ? { incidents: (team) => boardIncidents(deps, team) } : {}),
+        // What the data shows of the book's symptoms, from what the walk has read. The one row that
+        // needs the history asks the reporting module's own held reading, and only where it is on.
+        symptoms: {
+          ...(reporting
+            ? {
+                unplanned: async () => {
+                  const read = await reporting.flow(deps, chooseTeam(config, c.req.query('team')));
+                  const trend = read.flow?.trends.find((one) => one.id === 'defects-raised');
+                  return trend && trend.word !== 'n/a' ? trend.word : 'n/a';
+                },
+              }
+            : {}),
+        },
       }),
     );
   });

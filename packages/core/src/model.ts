@@ -46,6 +46,7 @@ export * from './slicing.js';
 export * from './specification.js';
 export * from './specify-contract.js';
 export * from './stage.js';
+export * from './symptoms.js';
 export * from './systems.js';
 export * from './team-board.js';
 export * from './upstream-claimed.js';
