@@ -440,7 +440,12 @@ export function buildReport(input: ReportInput): Report {
   } else {
     const { made, queue } = input.forecast;
     why = made.why;
-    basis = `A range worked out from the weeks that have been, not a commitment. From the slices released in each of the last ${made.weeksOfHistory} whole weeks (${made.released} in all), by ${made.trials.toLocaleString('en')} seeded trials: for each slice, half of the trials had released that many by the first date, and 85 in a hundred by the second. Each date is the end of a week. The week now under way is not counted, so a date may be up to a week late. It assumes the coming weeks will be like those, and that slices are much of a size.`;
+    const whose =
+      input.team === null
+        ? "This is the rate of every team's weeks added together."
+        : 'This is the rate of the team this report is for, from its own weeks.';
+    basis =
+      `A range worked out from the weeks that have been, not a commitment. From the slices released in each of the last ${made.weeksOfHistory} whole weeks (${made.released} in all), by ${made.trials.toLocaleString('en')} seeded trials: for each slice, half of the trials had released that many by the first date, and 85 in a hundred by the second. Each date is the end of a week. The week now under way is not counted, so a date may be up to a week late. It assumes the coming weeks will be like those, and that slices are much of a size. ${whose} ${made.smallSample === true ? `Small sample: only ${plural(made.released, 'slice')} ${made.released === 1 ? 'was' : 'were'} released in these ${made.weeksOfHistory} weeks, which is too few to read a narrow range from: read the range as wide, and do not plan to its first date.` : ''}`.trim();
     if (why === null) {
       queue.forEach((key, index) => {
         const slice = slices.get(key);
@@ -654,7 +659,7 @@ export function buildReport(input: ReportInput): Report {
     },
     inProgress: { lines: cut(progress, progressNotes), notes: notesOf([...progressNotes, ...caveats]) },
     forecast: {
-      basis: clip(basis, 600),
+      basis: clip(basis, 1200),
       why,
       lines: cut(forecastLines, forecastNotes),
       notes: notesOf([...forecastNotes, ...(why === null ? caveats : [])]),

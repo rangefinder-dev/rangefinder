@@ -4,6 +4,8 @@ import {
   type ChangesResponse,
   ChangesResponseSchema,
   type ChangeWindow,
+  type CheckpointResponse,
+  CheckpointResponseSchema,
   type FlowResponse,
   FlowResponseSchema,
   type GateCommentsResponse,
@@ -20,6 +22,8 @@ import {
   ReplenishmentSchema,
   type ReportResponse,
   ReportResponseSchema,
+  type RitualsResponse,
+  RitualsResponseSchema,
   type RoadmapResponse,
   RoadmapResponseSchema,
   type ShapedAhead,
@@ -150,6 +154,15 @@ export const api = {
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),
+  /** The fortnight and the slices passed over: the reporting module's. Never by person. */
+  getRituals: (teamQuery = ''): Promise<RitualsResponse> =>
+    get(`/api/reporting/rituals${teamQuery}`, RitualsResponseSchema),
+  /** The six-week checkpoint from a day: the reporting module's. Never by person. */
+  getCheckpoint: (teamQuery = '', since = ''): Promise<CheckpointResponse> => {
+    const query = new URLSearchParams(teamQuery.replace(/^\?/, ''));
+    query.set('since', since);
+    return get(`/api/reporting/checkpoint?${query.toString()}`, CheckpointResponseSchema);
+  },
   /** Gate comments by week and by gate: the reporting module's. Never by person. */
   getGateComments: (teamQuery = ''): Promise<GateCommentsResponse> =>
     get(`/api/reporting/gates${teamQuery}`, GateCommentsResponseSchema),

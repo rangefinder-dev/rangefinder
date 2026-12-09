@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { forgetEverything } from './cache';
-import { boardColumns, defect } from './test/board-fixtures';
+import { boardColumns, defect, sliceBoardColumns } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const VIEW_KEY = 'rangefinder.board-view';
@@ -612,5 +612,61 @@ describe('the Team board: small things about defects', () => {
     );
     expect(within(alert).getByRole('button', { name: 'Retry' })).toBeVisible();
     expect(screen.queryByRole('heading', { level: 2, name: 'In build' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the routing offer and the defect-share advice', () => {
+  const offered = () => {
+    const board = withDefects();
+    return {
+      ...board,
+      defects: board.defects.map((one) =>
+        one.key === 'CLAIM-71'
+          ? {
+              ...one,
+              suggestedTeam: {
+                team: 'claims',
+                repo: 'acme/<b>quote-service</b>',
+                why: 'The title names the repo acme/<b>quote-service</b>, which only claims has tasks in.',
+              },
+            }
+          : one,
+      ),
+    };
+  };
+
+  it('offers a team for a defect with none, with why, as text, and sets nothing', async () => {
+    await renderBoard(offered());
+    const [unrouted] = within(
+      within(lane(OTHER)).getByRole('list', { name: `Planning: ${OTHER}` }),
+    ).getAllByRole('listitem');
+    const card = within(unrouted as HTMLElement);
+    expect(card.getByText(/Suggested team: claims/)).toBeVisible();
+    expect(card.getByText(/for a person to set in the tracker/)).toBeVisible();
+    expect(card.getByText(/which only claims has tasks in/)).toHaveTextContent('<b>quote-service</b>');
+    expect(unrouted?.querySelector('b')).toBeNull();
+    expect(card.queryByRole('button', { name: /assign|set the team|apply/i })).toBeNull();
+  });
+
+  it('offers nothing where the server offered nothing', async () => {
+    await renderBoard();
+    expect(screen.queryByText(/Suggested team/)).toBeNull();
+  });
+
+  it('says defects in progress exceed slices in progress, as advice, where the server says so', async () => {
+    await renderBoard({
+      ...sliceBoardColumns(),
+      defectShare: {
+        defects: 3,
+        slices: 1,
+        advice: 'Defects in progress (3) exceed slices in progress (1). Look at where they come from.',
+      },
+    });
+    expect(screen.getByText(/Defects in progress \(3\) exceed slices in progress \(1\)/)).toBeVisible();
+  });
+
+  it('says nothing of the share where there is no advice', async () => {
+    await renderBoard({ ...sliceBoardColumns(), defectShare: { defects: 1, slices: 1, advice: null } });
+    expect(screen.queryByText(/exceed slices in progress/)).toBeNull();
   });
 });

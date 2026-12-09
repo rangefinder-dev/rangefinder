@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FORECAST_HORIZON_WEEKS, forecast } from './flow.js';
+import { FORECAST_HORIZON_WEEKS, forecast, SMALL_SAMPLE_SLICES } from './flow.js';
 import { roadmapRangeWords } from './roadmap.js';
 import { type NeededByState, neededByAgainstForecast } from './slicing.js';
 import { isTeamDone, type Stage } from './stage.js';
@@ -45,7 +45,7 @@ export function neededByOfSlice(input: {
 }
 
 /** Fewer proved slices than this in the weeks read, and a rate rests on a small sample. */
-export const SMALL_SAMPLE_PROVED = 10;
+export const SMALL_SAMPLE_PROVED = SMALL_SAMPLE_SLICES;
 
 export interface ReleaseForecastInput {
   releaseName: string;

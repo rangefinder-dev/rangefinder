@@ -901,6 +901,7 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
         {opening.rest}
       </p>
       {use !== null && <p className="board-lede">Slice limit: {use}.</p>}
+      {board.defectShare?.advice != null && <p className="board-lede">{board.defectShare.advice}</p>}
       {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length > 1 && (
         <p className="board-lede upstream-over-limit">
           {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length}{' '}

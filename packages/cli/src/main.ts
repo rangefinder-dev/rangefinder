@@ -105,6 +105,7 @@ Commands:
                                Decides nothing: the decision is the release owner's, in the app
   report                       Print the five-part report as Markdown: delivered, in progress, forecast,
                                decisions needed, what has changed. --out writes it to a file.
+                               --since D --checkpoint prints the six weeks from D beside the six before.
                                Needs modules.reporting. Reads only
   flow                         Print the flow measures: throughput, cycle time, work in progress,
                                ageing, rework, the DORA five and a forecast. Needs modules.reporting
@@ -124,7 +125,10 @@ Options:
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start
-                     of the last whole week (a Monday, in UTC)
+                     of the last whole week (a Monday, in UTC). With --checkpoint: the day the team began
+  --checkpoint       With "report" and --since: the six whole weeks from that day beside the six before:
+                     cycle time, throughput, weeks over a limit, rework, defects and the unplanned share.
+                     Report only: no score, and never per person
   --team <name>      With "slices", "board", "audit", "report", "flow" and "roadmap": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
@@ -444,8 +448,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (rest.length > 0) return usage(`${command} takes no arguments.`);
       const deps = demoDeps();
       const team = chooseTeam(deps.config, values.team);
+      if (command === 'flow' && values.checkpoint) return usage('--checkpoint is for "report" only.');
       if (command === 'flow') return emit(await flowCommand(deps, { team, json: values.json }));
-      const lines = await reportCommand(deps, { team, since: values.since, out: values.out });
+      const lines = await reportCommand(deps, {
+        team,
+        since: values.since,
+        out: values.out,
+        checkpoint: values.checkpoint,
+      });
       emit(lines);
       return lines.writeFailed ? EXIT.input : EXIT.ok;
     }
@@ -688,6 +698,7 @@ function parse(argv: string[]) {
       at: { type: 'string' },
       team: { type: 'string' },
       since: { type: 'string' },
+      checkpoint: { type: 'boolean', default: false },
       out: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },
       color: { type: 'boolean', default: false },

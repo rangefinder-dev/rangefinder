@@ -299,3 +299,14 @@ test('systems.environmentMap is read from the file, strictly: an unknown setting
     ),
   ).toThrow(/systems\.environmentMap\.environments\.0\.talksTo/);
 });
+
+test('reporting.historyFrom is a day, read from the file; reporting.weeks still reads as it did; a bad day is rejected by name', () => {
+  const read = (reporting: unknown) => loadConfig(tmpConfig({ ...valid(), reporting })).reporting;
+  expect(read({ weeks: 8 })).toEqual({ weeks: 8 });
+  expect(read({ weeks: 8, historyFrom: '2026-11-02' })).toEqual({ weeks: 8, historyFrom: '2026-11-02' });
+  expect(read({})?.historyFrom).toBeUndefined();
+  expect(() => read({ historyFrom: '2026-02-30' })).toThrow(/reporting\.historyFrom/);
+  expect(() => read({ historyFrom: 'last Tuesday' })).toThrow(/reporting\.historyFrom/);
+  expect(() => read({ historyFrom: '2026-11-02T00:00:00Z' })).toThrow(/reporting\.historyFrom/);
+  expect(() => read({ historyfrom: '2026-11-02' })).toThrow(/reporting/);
+});

@@ -42,6 +42,11 @@ export const MIN_SHARE_ITEMS = 5;
 export const MIN_RECOVERIES = 3;
 /** The most items in flight listed by age; the rest are counted. */
 export const MAX_AGEING_ITEMS = 50;
+/**
+ * Fewer slices than this in the weeks a rate is made from, and the rate is a small sample: the
+ * book's few slices a month. A forecast then says so beside its dates.
+ */
+export const SMALL_SAMPLE_SLICES = 10;
 export const FORECAST_SEED = 0x52414e47;
 export const FORECAST_TRIALS = 2000;
 export const FORECAST_HORIZON_WEEKS = 104;
@@ -152,6 +157,34 @@ export function historySince(now: Date, weeks: number = DEFAULT_HISTORY_WEEKS): 
   const whole = Number.isFinite(weeks) ? Math.floor(weeks) : DEFAULT_HISTORY_WEEKS;
   const held = Math.min(MAX_HISTORY_WEEKS, Math.max(1, whole));
   return new Date(weekStart(now.getTime()) - held * WEEK_MS);
+}
+
+/**
+ * The window the history is read for, with a day a person may set after a team changed
+ * (`reporting.historyFrom`): nothing before that day is counted. The window then begins on the
+ * first whole week that starts on or after the day, never earlier than `weeks` allows. `from` is
+ * the day itself, for the few things that are not counted by whole weeks (a span's start); null
+ * when no day is set. `wholeWeeks` is how many whole weeks the window holds: nought when the day
+ * is in the week now under way, and there is then no week to measure yet.
+ */
+export function historyWindow(
+  now: Date,
+  weeks: number,
+  historyFrom: string | null | undefined,
+): { since: Date; from: Date | null; wholeWeeks: number } {
+  const usual = historySince(now, weeks).getTime();
+  const until = weekStart(now.getTime());
+  const day = historyFrom ? Date.parse(`${historyFrom}T00:00:00.000Z`) : Number.NaN;
+  if (!Number.isFinite(day))
+    return { since: new Date(usual), from: null, wholeWeeks: Math.round((until - usual) / WEEK_MS) };
+  const monday = weekStart(day);
+  const firstWhole = monday === day ? monday : monday + WEEK_MS;
+  const since = Math.max(usual, firstWhole);
+  return {
+    since: new Date(since),
+    from: new Date(day),
+    wholeWeeks: Math.max(0, Math.round((until - since) / WEEK_MS)),
+  };
 }
 
 const finite = (values: readonly number[]): number[] =>
@@ -468,6 +501,11 @@ export interface FlowInput {
   countBy: 'task' | 'slice';
   /** Whether the tracker reads defects at all. Where it does not, nothing about defects is nought: it is n/a. */
   defectsRead: boolean;
+  /**
+   * The day a person set for the history to begin (`reporting.historyFrom`): a span whose clock
+   * began before it is left out, and so is a stay that began before it. Left out, nothing is.
+   */
+  notBefore?: Date | undefined;
 }
 
 interface Step {
@@ -520,6 +558,19 @@ function read(item: StageHistory): Read {
 function enteredAt(item: Read, stage: Stage): number | null {
   const wanted = stageIndex(stage);
   return item.steps.find((step, index) => index > 0 && stageIndex(step.stage) >= wanted)?.at ?? null;
+}
+
+/**
+ * A history's moves as numbers and in order of time, as the measures read it: for another measure
+ * (the fortnight, the checkpoint) that must read a history the same way.
+ */
+export function historySteps(item: StageHistory): Array<{ stage: Stage; at: number; joined: boolean }> {
+  return read(item).steps;
+}
+
+/** When the item first moved into the stage, or past it. Null where it was created there: that is no entry. */
+export function historyEnteredAt(item: StageHistory, stage: Stage): number | null {
+  return enteredAt(read(item), stage);
 }
 
 /** Whether the item was created (or first seen) at the stage or past it, with no entry to show. */
@@ -582,6 +633,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   const items = everything.filter((item) => item.kind !== 'task');
   const slices = items.filter((item) => item.kind === 'slice');
   const defects = items.filter((item) => item.kind === 'defect');
+  const notBefore = input.notBefore === undefined ? null : input.notBefore.getTime();
   // Spikes and enabling work: work like any other in a column, and counted apart from slices.
   const otherWork = items.filter((item) => item.kind === 'spike' || item.kind === 'enabling');
 
@@ -640,6 +692,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     let unknownStart = 0;
     let noEntry = 0;
     let fellBack = 0;
+    let beforeDay = 0;
     for (const item of slices) {
       const end = enteredAt(item, endStage);
       if (!inWindow(end)) continue;
@@ -659,6 +712,11 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
         noEntry += 1;
         continue;
       }
+      // Its clock began before the day the history is set to begin: it belongs to the team as it was.
+      if (notBefore !== null && start < notBefore) {
+        beforeDay += 1;
+        continue;
+      }
       if (usedFallback) fellBack += 1;
       ends.push([end, days(end - start)]);
     }
@@ -671,6 +729,9 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
         : '',
       unknownStart > 0
         ? `${noun(unknownStart, 'slice')} left out: the tracker no longer has ${unknownStart === 1 ? 'its' : 'their'} beginning.`
+        : '',
+      beforeDay > 0
+        ? `${noun(beforeDay, 'slice')} left out: ${beforeDay === 1 ? 'its clock' : 'their clocks'} began before the day the history is set to begin (reporting.historyFrom).`
         : '',
     ].filter(Boolean);
     return {
@@ -750,6 +811,8 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       const next = item.steps[index + 1];
       // A stay counts once it has ended, in the window; one whose start is not known is too short to use.
       if (!next || !inWindow(next.at) || (index === 0 && item.partial)) return;
+      // A stay that began before the day the history is set to begin belongs to the team as it was.
+      if (notBefore !== null && step.at < notBefore) return;
       const column = limitColumn(step.stage);
       stays.set(column, [...(stays.get(column) ?? []), days(next.at - step.at)]);
     });
@@ -1014,6 +1077,11 @@ export const ForecastSchema = z.strictObject({
   weeksOfHistory: z.number().int().min(0),
   /** How many slices were released in those weeks: what the rate is made of. */
   released: z.number().int().min(0),
+  /**
+   * True when fewer than SMALL_SAMPLE_SLICES were released in those weeks: the rate rests on little.
+   * Left out where there is no forecast, and in one made before the word existed.
+   */
+  smallSample: z.boolean().optional(),
   trials: z.number().int().min(0),
   seed: z.number().int(),
   items: z
@@ -1117,6 +1185,7 @@ export function forecast(input: ForecastInput): Forecast {
     why: null,
     weeksOfHistory: weekly.length,
     released,
+    smallSample: released < SMALL_SAMPLE_SLICES,
     trials,
     seed,
     items: reachedIn.map((weeks, index) => {

@@ -22,7 +22,7 @@ import {
   defectOnTeamBoard,
   type EnvironmentMap,
   environmentMapPage,
-  historySince,
+  historyWindow,
   isReleased,
   NO_ACCESSIBILITY_LEVEL,
   namesAccessibilityLevel,
@@ -1903,8 +1903,14 @@ function checkSystems(parts: CheckParts, map: EnvironmentMap): CheckSection {
 async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const weeks = config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS;
+  const window = historyWindow(new Date(), weeks, config.reporting?.historyFrom);
   const lines = [
     `${weeks} whole weeks of history are read (reporting.weeks); weeks are Monday to Sunday in UTC.`,
+    ...(config.reporting?.historyFrom
+      ? [
+          `reporting.historyFrom is ${config.reporting.historyFrom}: the history before it is ignored, and the weeks begin on the first Monday on or after it.`,
+        ]
+      : []),
   ];
   const problems: CheckProblem[] = [];
   const seconds = Math.round(timeoutMs / 1000);
@@ -1918,10 +1924,7 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
       );
     } else {
       try {
-        const read = await before(
-          Date.now() + timeoutMs,
-          tracker.stageHistory({}, { since: historySince(new Date(), weeks) }),
-        );
+        const read = await before(Date.now() + timeoutMs, tracker.stageHistory({}, { since: window.since }));
         const count = (kind: string): number => read.items.filter((item) => item.kind === kind).length;
         lines.push(
           `The history can be read: ${count('slice')} slices${defectsRead ? ` and ${count('defect')} defects` : ''} that changed in the window or are in flight.`,

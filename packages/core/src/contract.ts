@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ActiveSlicesSchema } from './active-slices.js';
 import { MAX_DEFECT_RELEASE_NAME, MAX_DEFECT_RELEASES, MAX_PRIORITY_NAME } from './defect.js';
+import { DefectShareSchema, DefectSuggestionSchema } from './defect-routing.js';
 import { ImprovementWaitingSchema } from './improvement.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
@@ -395,6 +396,11 @@ export const BoardDefectSchema = z.object({
   blockerCount: z.number().int().min(0),
   /** As a slice's: whole days since the last recorded change, when that is the threshold or more. */
   staleDays: z.number().int().min(0).nullable(),
+  /**
+   * For a defect no team owns: the one team whose slices have tasks in a repo its title names. An
+   * offer for a person to set in the tracker; nothing is set. Left out when there is none to offer.
+   */
+  suggestedTeam: DefectSuggestionSchema.optional(),
 });
 export type BoardDefect = z.infer<typeof BoardDefectSchema>;
 
@@ -617,6 +623,11 @@ export const BoardColumnsResponseSchema = z.object({
    * Said by the slice board: the team's slice limit, how many of its slices are from Specifying to
    * In testing, and where the limit came from. `suggested` is true when nobody set it.
    */
+  /**
+   * Said by the slice board: the defects and the slices in progress (Specifying to In testing), and a
+   * line of advice when defects are more. Advice only.
+   */
+  defectShare: DefectShareSchema.optional(),
   sliceLimit: z
     .object({
       limit: z.number().int().min(1).nullable(),
