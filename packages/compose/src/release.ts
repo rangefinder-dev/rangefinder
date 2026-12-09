@@ -60,6 +60,14 @@ export const ReleaseConfigSchema = z
      * then on the fix version and the slice, exactly as they were. See docs/release.md.
      */
     deploymentMeaning: z.enum(DEPLOYMENT_MEANINGS).default('deployment'),
+    /**
+     * The word the deployment board puts on a task or defect that carries the marker: dark. Left
+     * out, it is the dark label (`release.darkLabel`), as before the board had a setting of its own.
+     */
+    deploymentMarker: z
+      .string()
+      .regex(/^[^\s\u0000-\u001f\u007f-\u009f]{1,255}$/, 'must be one label: 1 to 255 characters, no spaces')
+      .optional(),
   })
   .superRefine((release, ctx) => {
     if (release.proveIn !== undefined && !release.environments.includes(release.proveIn)) {
@@ -80,6 +88,8 @@ export interface ReleaseSettings {
   owners: string[];
   flags: { kind: 'recorded' };
   deploymentMeaning: DeploymentMeaning;
+  /** The marker label the deployment board reads: `release.deploymentMarker`, else the dark label. */
+  deploymentMarker: string;
 }
 
 /** The release settings in use: the file's, with the defaults filled in. */
@@ -89,7 +99,11 @@ export function releaseSettings(config: Pick<RangefinderConfig, 'release'>): Rel
     release.flagLevel === 'all-or-nothing' && release.environments.includes('pre-production')
       ? 'pre-production'
       : (release.environments.at(-1) as string);
-  return { ...release, proveIn: release.proveIn ?? fallback };
+  return {
+    ...release,
+    proveIn: release.proveIn ?? fallback,
+    deploymentMarker: release.deploymentMarker ?? release.darkLabel,
+  };
 }
 
 /**

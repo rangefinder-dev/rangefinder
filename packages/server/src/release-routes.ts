@@ -1,5 +1,6 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
+  type DeploymentBoardResponse,
   type ErrorResponse,
   FlagNameActSchema,
   isTeamDone,
@@ -13,6 +14,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
+import { buildDeploymentBoard } from './deployment-board.js';
 import type { HealthSignalsList } from './health-signals.js';
 import { registerLearnRoutes } from './learn-routes.js';
 import {
@@ -239,6 +241,17 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
         ),
       };
     }),
+  );
+
+  // The deployment board: what goes out in one deployment, as tasks and defects. Reads only.
+  app.get(
+    '/api/deployment-board',
+    answering<DeploymentBoardResponse>((c) =>
+      buildDeploymentBoard(c.get('deps'), {
+        versionId: c.req.query('version') ?? null,
+        deployment: c.req.query('deployment') ?? null,
+      }),
+    ),
   );
 
   // The release flag: the one switch behind which a release's slices go out. A person records each step.

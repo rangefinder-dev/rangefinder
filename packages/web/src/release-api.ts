@@ -1,5 +1,7 @@
 import {
   BrokenGateSchema,
+  type DeploymentBoardResponse,
+  DeploymentBoardResponseSchema,
   ReleaseBoardRowSchema,
   type ReleaseFlagResponse,
   ReleaseFlagResponseSchema,
@@ -133,6 +135,17 @@ export const releaseApi = {
     request(`${slicePath(key)}/flag-name`, SliceProofResponseSchema, { name }),
   recordFlagStep: (key: string, step: FlagStepRequest): Promise<SliceProofResponse> =>
     request(`${slicePath(key)}/flag`, SliceProofResponseSchema, step),
+  /** The deployment board: what goes out in one deployment, as tasks and defects. */
+  getDeploymentBoard: (
+    versionId: string | null,
+    deployment: string | null,
+  ): Promise<DeploymentBoardResponse> => {
+    const query = new URLSearchParams();
+    if (versionId) query.set('version', versionId);
+    if (deployment) query.set('deployment', deployment);
+    const path = `/api/deployment-board${query.size > 0 ? `?${query}` : ''}`;
+    return remembered(path, () => request(path, DeploymentBoardResponseSchema));
+  },
   /** Releases as issues of their own, with the slices each holds. */
   listReleaseRecords: (): Promise<ReleaseRecordsResponse> =>
     remembered('/api/release-records', () => request('/api/release-records', ReleaseRecordsResponseSchema)),

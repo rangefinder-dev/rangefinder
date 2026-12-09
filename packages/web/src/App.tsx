@@ -6,6 +6,7 @@ import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
+import { DeploymentBoardPage } from './DeploymentBoardPage';
 import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
@@ -222,6 +223,8 @@ export function App() {
                 <Route path="/features" element={<Navigate to="/upstream" replace />} />
                 {/* One feature: its slices in order, its rough count and how it was funded. */}
                 <Route path="/features/:key" element={<FeaturePage />} />
+                {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
+                <Route path="/deployment" element={<DeploymentBoardPage />} />
                 <Route path="/release" element={<ReleasePage />} />
                 {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
                 {/* A release as an issue of its own, with its slices, forecast and flag. */}

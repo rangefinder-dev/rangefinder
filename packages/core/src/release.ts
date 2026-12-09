@@ -73,6 +73,11 @@ export const ReleaseTicketSchema = z.strictObject({
   /** For a defect: the tracker's name for its priority, and whether that means fix first. */
   priority: z.string().min(1).max(MAX_PRIORITY_NAME).nullable(),
   urgent: z.boolean(),
+  /**
+   * The deployment the ticket names beside its fix version, where the tracker records one
+   * (`tracker.deployment`): a field's value or a label. Left out where it records none.
+   */
+  deployment: z.string().min(1).max(255).optional(),
 });
 export type ReleaseTicket = z.infer<typeof ReleaseTicketSchema>;
 

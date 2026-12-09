@@ -75,6 +75,9 @@ export const BlockerSchema = z.object({
   title: z.string().max(MAX_BLOCKER_TITLE),
   /** The blocking ticket in the tracker. Null when there is no ticket, or nowhere to open it. */
   url: UrlField,
+  /** Who it waits on and since when: only where the tracker states them. No tracker adapter reads either yet. */
+  waitingOn: z.string().min(1).max(200).optional(),
+  since: z.iso.datetime().optional(),
 });
 export type Blocker = z.infer<typeof BlockerSchema>;
 

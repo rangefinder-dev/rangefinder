@@ -231,10 +231,14 @@ function releaseNotes(
   ];
   const proved = input.items.filter(
     (item) =>
-      item.kind === 'slice' && item.group === 'proved' && (release === undefined || release.keys.has(item.key)),
+      item.kind === 'slice' &&
+      item.group === 'proved' &&
+      (release === undefined || release.keys.has(item.key)),
   );
   const out = proved.filter((item) =>
-    release ? release.out || input.flagLevel === 'none' : input.flagLevel === 'none' || item.rung === 'everyone',
+    release
+      ? release.out || input.flagLevel === 'none'
+      : input.flagLevel === 'none' || item.rung === 'everyone',
   );
   const waiting = proved.filter((item) => !out.includes(item));
   const intents = new Map(input.slices.map((slice) => [slice.key, slice.intent]));

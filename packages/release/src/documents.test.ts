@@ -417,7 +417,9 @@ test('a release has release notes of its own: what its slices let users do, name
   expect(notes).not.toContain('CLAIM-3');
   // The slice's own flag does not decide it: the release flag does.
   const waiting = releaseNotesFor(pack, { name: 'Claims pilot', out: false }, ['CLAIM-1']);
-  expect(waiting).toContain('Nothing in this release has complete evidence and is switched on for customers yet.');
+  expect(waiting).toContain(
+    'Nothing in this release has complete evidence and is switched on for customers yet.',
+  );
   expect(waiting).toContain('## Proved, not yet switched on');
 });
 
@@ -430,10 +432,20 @@ test('the hash of a document goes by its own subject, not by the pack it was dra
   expect(log('a')).not.toBe(log('a', 'v2'));
   // Tickets in any order.
   expect(
-    documentHash({ kind: 'deployment', id: 'v1', name: '2026.11' }, 'change-log', ['CLAIM-6', 'CLAIM-1'], 'a'),
+    documentHash(
+      { kind: 'deployment', id: 'v1', name: '2026.11' },
+      'change-log',
+      ['CLAIM-6', 'CLAIM-1'],
+      'a',
+    ),
   ).toBe(log('a'));
   // The same words for a release are another document.
   expect(
-    documentHash({ kind: 'release', id: 'v1', name: '2026.11' }, 'release-notes', ['CLAIM-1', 'CLAIM-6'], 'a'),
+    documentHash(
+      { kind: 'release', id: 'v1', name: '2026.11' },
+      'release-notes',
+      ['CLAIM-1', 'CLAIM-6'],
+      'a',
+    ),
   ).not.toBe(log('a'));
 });
