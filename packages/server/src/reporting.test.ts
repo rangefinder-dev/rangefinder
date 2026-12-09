@@ -718,3 +718,13 @@ test('where a fix version still means a release, there is still no source of dep
   const body = await flow();
   expect(body.dora.every((one) => one.value === null && /^n\/a: needs /.test(one.why ?? ''))).toBe(true);
 });
+
+test('the slice measures are in the flow: committed to proved, proved to released, and the stock between, for a team and never a person', async () => {
+  const { flow } = setup();
+  const body = await flow('?team=claims');
+  const measures = body.flow?.sliceMeasures;
+  expect(measures?.committedToProved).toBeDefined();
+  expect(measures?.provedToReleased).toBeDefined();
+  expect(measures?.stockBetween.now).toBeGreaterThanOrEqual(0);
+  expect(JSON.stringify(measures)).not.toMatch(/@|assignee|person/);
+});

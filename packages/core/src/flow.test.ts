@@ -829,3 +829,56 @@ describe('spikes and enabling work in the measures', () => {
     ]);
   });
 });
+
+describe('the slice measures: committed to proved, proved to released, and the stock between', () => {
+  const MIN = MIN_CYCLE_ITEMS;
+  /** `n` slices committed, proved two days later, and released three days after that. */
+  const through = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const proved = MONDAY - (10 + i) * DAY;
+      return item(`CLAIM-${i + 1}`, [
+        ['committed', proved - 2 * DAY],
+        ['planning', proved - 1.5 * DAY],
+        ['in-build', proved - DAY],
+        ['proved', proved],
+        ['released', proved + 3 * DAY],
+      ]);
+    });
+
+  it('counts the days from committed to proved, and from proved to released, apart', () => {
+    const flow = measure(through(MIN));
+    expect(flow.sliceMeasures?.committedToProved).toMatchObject({ n: MIN, median: 2, p85: 2, why: null });
+    expect(flow.sliceMeasures?.provedToReleased).toMatchObject({ n: MIN, median: 3, p85: 3, why: null });
+  });
+
+  it('counts the stock between: slices proved, or deployed, and not yet released, at the end of each week and now', () => {
+    const waiting = [
+      item('CLAIM-70', [
+        ['committed', MONDAY - 20 * DAY],
+        ['proved', MONDAY - 9 * DAY],
+      ]),
+      item('CLAIM-71', [
+        ['committed', MONDAY - 20 * DAY],
+        ['proved', MONDAY - 8 * DAY],
+        ['deployed', MONDAY - 2 * DAY],
+      ]),
+      ...through(1),
+    ];
+    const flow = measure(waiting);
+    expect(flow.sliceMeasures?.stockBetween.now).toBe(2);
+    // The last whole week ended with those two waiting.
+    expect(flow.sliceMeasures?.stockBetween.weeks.at(-1)).toBe(2);
+  });
+
+  it('says plainly when there are too few to measure, and counts no person', () => {
+    const flow = measure(through(1));
+    expect(flow.sliceMeasures?.committedToProved.median).toBeNull();
+    expect(flow.sliceMeasures?.committedToProved.why).toMatch(/^n\/a: /);
+    expect(JSON.stringify(flow.sliceMeasures)).not.toMatch(/by|person|who/i);
+  });
+
+  it('is optional on what was kept before it, so older reports still read', () => {
+    const { sliceMeasures: _gone, ...older } = measure(through(MIN));
+    expect(FlowMeasuresSchema.safeParse(older).success).toBe(true);
+  });
+});

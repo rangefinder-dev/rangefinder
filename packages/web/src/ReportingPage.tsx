@@ -304,6 +304,20 @@ function Flow({ data }: { data: FlowResponse }) {
               flow.cycleTime.committedToReleased.leftOut && (
                 <p className="reporting-stat">{flow.cycleTime.committedToReleased.leftOut}</p>
               )}
+            {flow.sliceMeasures && (
+              <>
+                <p className="reporting-stat">
+                  The slice's, from committed to proved: {spread(flow.sliceMeasures.committedToProved)}
+                </p>
+                <p className="reporting-stat">
+                  The slice's, from proved to released: {spread(flow.sliceMeasures.provedToReleased)}
+                </p>
+                <p className="reporting-stat">
+                  Slices proved or deployed and not yet released: {flow.sliceMeasures.stockBetween.now}. This
+                  is the stock between the team being done and users having it.
+                </p>
+              </>
+            )}
           </section>
         </>
       )}
