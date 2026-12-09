@@ -46,13 +46,22 @@ import { useTeam } from './team';
 import './upstream.css';
 
 /**
- * The book's upstream board, in two sections. Discovery: Proposed, Selected, Sliced and Committed,
- * with no rows for teams; Delivery: Claimed, Released and Closed, a row for each team. A request or
+ * The book's upstream board, in two sections of four columns. Discovery: Proposed, Selected, Sliced
+ * and Committed, with no rows for teams; Delivery: Claimed, Deployed, Released and Closed, a row for
+ * each team. A request or
  * a feature is a card with a dashed edge in Proposed, Selected and Sliced (the feature's card stays
  * in Sliced, listing the slices not yet committed); a slice has a card of its own, with a solid
  * edge, from Committed on. Committed is one numbered list in the order of rank, the top the next.
  */
-type ColumnId = 'proposed' | 'being-sliced' | 'sliced' | 'committed' | 'claimed' | 'released' | 'closed';
+type ColumnId =
+  | 'proposed'
+  | 'being-sliced'
+  | 'sliced'
+  | 'committed'
+  | 'claimed'
+  | 'deployed'
+  | 'released'
+  | 'closed';
 
 interface ColumnSpec {
   id: ColumnId;
@@ -68,13 +77,14 @@ const COLUMNS: readonly ColumnSpec[] = [
   { id: 'sliced', name: 'Sliced', words: 'sliced' },
   { id: 'committed', name: 'Committed', words: 'committed' },
   { id: 'claimed', name: 'Claimed', words: 'claimed' },
+  { id: 'deployed', name: 'Deployed', words: 'deployed' },
   { id: 'released', name: 'Released', words: 'released' },
   { id: 'closed', name: 'Closed', words: 'closed' },
 ];
 
-/** The board's two sections: the first four columns are Discovery, the last three Delivery. */
+/** The board's two sections: the first four columns are Discovery, the last four Delivery. */
 const DISCOVERY: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced', 'committed'];
-const DELIVERY: readonly ColumnId[] = ['claimed', 'released', 'closed'];
+const DELIVERY: readonly ColumnId[] = ['claimed', 'deployed', 'released', 'closed'];
 
 /** The columns each tick box shows or hides: what is not yet promised, and what has gone out. */
 const BEFORE_COMMITTED: readonly ColumnId[] = ['proposed', 'being-sliced', 'sliced'];
@@ -82,8 +92,9 @@ const GONE_OUT: readonly ColumnId[] = ['released', 'closed'];
 
 /**
  * Where each stage is drawn. Backlog (the tracker says no more than "not ready") is with what has
- * been asked for; everything from specifying until it is out is Claimed (a slice leaves Committed
- * when a team claims it), and each chip there says which. Every stage is named, so one added later
+ * been asked for; everything from specifying to proved is Claimed (a slice leaves Committed when a
+ * team claims it), and each chip there says which. Deployed is a column of its own: every part is in
+ * production, dark, and the slice waits to be switched on. Every stage is named, so one added later
  * does not compile until it has been given a column: nothing is ever drawn under a column that
  * does not exist.
  */
@@ -102,8 +113,7 @@ const COLUMN_OF: Record<Stage, ColumnId> = {
   handover: 'claimed',
   'in-testing': 'claimed',
   proved: 'claimed',
-  // Deployed has no column of its own on this board yet: it is drawn under Claimed, and says so.
-  deployed: 'claimed',
+  deployed: 'deployed',
   released: 'released',
   closed: 'closed',
 };
@@ -117,8 +127,9 @@ const columnOf = (stage: Stage): ColumnId => COLUMN_OF[stage];
 const isDiscovery = (stage: Stage): boolean => BEFORE_COMMITTED.includes(columnOf(stage));
 
 /**
- * The stage a column stands for when a slice is dropped on it. Claimed holds six stages and names
- * none: nothing can be moved into it from this board, and the server refuses it too.
+ * The stage a column stands for when a slice is dropped on it. Claimed holds five stages and names
+ * none, and Deployed is the release owner's: nothing can be moved into either from this board, and
+ * the server refuses it too.
  */
 const STAGE_OF: Record<ColumnId, Stage> = {
   proposed: 'proposed',
@@ -126,6 +137,7 @@ const STAGE_OF: Record<ColumnId, Stage> = {
   sliced: 'sliced',
   committed: 'committed',
   claimed: 'in-build',
+  deployed: 'deployed',
   released: 'released',
   closed: 'closed',
 };

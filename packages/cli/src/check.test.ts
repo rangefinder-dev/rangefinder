@@ -1951,7 +1951,7 @@ test('for Jira, the tracker section says which stages no status is mapped to', a
   const line = some.lines.find((l) => l.startsWith('Stages with no Jira status mapped'));
   // The test config maps only "In Dev" to in-build.
   expect(line).toBe(
-    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   expect(some.status).toBe('ok');
 });
@@ -2030,7 +2030,7 @@ test('the optional stages are never listed among the stages with no status, and 
   // A stage that is missing and is not optional is still said as before, with the optional ones apart.
   const few = await linesFor({ stageLabels: { closed: 'rf-closed' } });
   expect(few).toContain(
-    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
@@ -2066,6 +2066,26 @@ test('a Jira with nothing that says sliced is told that a sliced slice reads as 
   expect(await linesFor({ statusMap: { ...base, Sl: 'sliced' } })).not.toContain(SAID);
   expect(await linesFor({ statusMap: base, stageLabels: { sliced: 'rf-sliced' } })).not.toContain(SAID);
   expect(await linesFor({ statusMap: { ...base, Sel: 'selected' } })).toContain(SAID);
+});
+
+test('a Jira with no status for deployed is told that a deployed slice reads as Claimed; one that has it is not', async () => {
+  const linesFor = async (tracker: Record<string, unknown>) =>
+    section(
+      await checkSetup(
+        parts(config({ tracker: { ...jira, ...tracker } }), {
+          tracker: () => ({ tracker: stubTracker(), trackerWriter: null }),
+        }),
+      ),
+      'tracker',
+    ).lines;
+  const SAID =
+    'Deployed has no Jira status here, so a slice whose every part is in production but not yet switched on reads as Proved, and the Upstream board draws it in Claimed, not in Deployed: docs/jira-setup.md.';
+  const base = { Backlog: 'backlog', 'To Do': 'ready', 'In Dev': 'in-build', Proved: 'proved' };
+  const lines = await linesFor({ statusMap: base });
+  expect(lines).toContain(SAID);
+  // It is said on its own line and not as a stage nothing is mapped to.
+  expect(lines.join('\n')).not.toMatch(/Stages with no Jira status mapped:[^.]*deployed/);
+  expect(await linesFor({ statusMap: { ...base, Deployed: 'deployed' } })).not.toContain(SAID);
 });
 
 test('a Jira with nothing that says specifying, planning or proved is told what reads in its place, and what it costs; one that has them is not', async () => {

@@ -1,14 +1,14 @@
 /*
  * The upstream board: Discovery (Proposed, Selected, Sliced, Committed) and Delivery (Claimed,
- * Released, Closed, a row for each team). Written only with the shared design tokens, each with its
+ * Deployed, Released, Closed, a row for each team). Written only with the shared design tokens, each with its
  * light value as a fallback. State is always said in words; colour and form only back the words up.
  */
 
 .upstream-board {
-  /* Delivery: a team's own column, then Claimed, Released and Closed. Discovery: four columns of its own. */
-  --upstream-grid: minmax(150px, 1.2fr) repeat(3, minmax(130px, 1fr));
+  /* Delivery: a team's own column, then Claimed, Deployed, Released and Closed. Discovery: four columns of its own. */
+  --upstream-grid: minmax(150px, 1.2fr) repeat(4, minmax(130px, 1fr));
   --upstream-discovery-grid: repeat(4, minmax(150px, 1fr));
-  min-width: 700px;
+  min-width: 830px;
 }
 
 .upstream-section {

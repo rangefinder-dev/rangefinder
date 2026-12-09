@@ -1,6 +1,6 @@
 # Shape
 
-The book, chapter 7: between slicing and specifying, a slice is **shaped**. A designer and a technical lead work out what it looks like and how it will be built, enough to specify it. A slice is ready when it is shaped **and** specified.
+The book, chapter 7: between slicing and specifying, a slice is **shaped**. A designer and a technical lead work out what it looks like and how it will be built, enough to specify it. A slice is ready for its plan when it is shaped **and** specified. There is no Ready column for a slice: it is Committed until a team claims it, then Specifying, then Planning.
 
 Rangefinder does not do the shaping and does not hold the design. It keeps a few links and two names on the ticket, answers two more ready conditions from them, and points out a team that has shaped further ahead than it is building. It advises only. Nothing here approves, blocks or moves anything, and nothing is written except by a signed-in person's own act.
 

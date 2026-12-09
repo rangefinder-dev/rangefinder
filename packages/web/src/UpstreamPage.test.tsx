@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 
 describe('the upstream board: two sections', () => {
-  it('has Discovery and Delivery, and the book’s seven columns in order, each with its count; Released and Closed say their window', async () => {
+  it('has Discovery and Delivery, and the book’s eight columns in order, each with its count; Released and Closed say their window', async () => {
     await renderUpstream(wholeBoard());
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
       'Discovery',
@@ -76,6 +76,7 @@ describe('the upstream board: two sections', () => {
     ]);
     expect(heads('Delivery')).toEqual([
       ['Claimed', '7 of 3 slices, over limit'],
+      ['Deployed', '1 slice'],
       ['Released, last 14 days', '2 slices'],
       ['Closed, last 14 days', '0 slices'],
     ]);
@@ -92,7 +93,7 @@ describe('the upstream board: two sections', () => {
     await renderUpstream(wholeBoard());
     expect(
       screen.getByText(
-        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 8 claimed, 2 released in the last 14 days.',
+        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 7 claimed, 1 deployed, 2 released in the last 14 days.',
       ),
     ).toBeVisible();
     expect(screen.queryByText(/in flight/)).not.toBeInTheDocument();
@@ -469,16 +470,18 @@ describe('the upstream board', () => {
     expect(keysOf(at('Closed: sales'))).toEqual(['QUOTE-7']);
   });
 
-  it('holds everything from in build to deployed together in Claimed, in key order, each chip saying which', async () => {
+  it('holds everything from specifying to proved together in Claimed, in key order, each chip saying which, and a deployed slice in Deployed', async () => {
     await renderUpstream(upstream());
     const claims = screen.getByRole('list', { name: 'Claimed: claims' });
-    expect(keysOf(claims)).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-6', 'CLAIM-10']);
+    expect(keysOf(claims)).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-10']);
     expect(
       within(within(claims).getByRole('link', { name: /^CLAIM-1 / })).getByText('In build'),
     ).toBeVisible();
-    expect(
-      within(within(claims).getByRole('link', { name: /^CLAIM-6 / })).getByText('Deployed'),
-    ).toBeVisible();
+    expect(within(within(claims).getByRole('link', { name: /^CLAIM-4 / })).getByText('Proved')).toBeVisible();
+    // Deployed is a column of its own, on the team's row: every part is in production, not yet switched on.
+    const deployed = screen.getByRole('list', { name: 'Deployed: claims' });
+    expect(keysOf(deployed)).toEqual(['CLAIM-6']);
+    expect(row('claims')).toContainElement(deployed);
   });
 
   it('says the window in the singular when it is one day', async () => {
@@ -578,17 +581,23 @@ describe('hiding columns', () => {
   it('shows every column unless told otherwise; "Show proposed, selected and sliced" hides those three, "Show released" Released and Closed, remembered', async () => {
     const first = await renderUpstream(wholeBoard());
     const names = () => [...document.querySelectorAll('.upstream-head h3')].map((h) => h.textContent);
-    expect(names()).toHaveLength(7);
+    expect(names()).toHaveLength(8);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' }));
-    expect(names()).toEqual(['Committed', 'Claimed', 'Released, last 14 days', 'Closed, last 14 days']);
+    expect(names()).toEqual([
+      'Committed',
+      'Claimed',
+      'Deployed',
+      'Released, last 14 days',
+      'Closed, last 14 days',
+    ]);
     // A hidden feature card is off the page; the count in the opening line is of what is held.
     expect(screen.queryByLabelText('Feature: Cancel a policy')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
-    expect(names()).toEqual(['Committed', 'Claimed']);
+    expect(names()).toEqual(['Committed', 'Claimed', 'Deployed']);
     expect(stored()).toMatchObject({ showProposed: false, showReleased: false });
     first.unmount();
     await renderUpstream(wholeBoard());
-    expect(names()).toEqual(['Committed', 'Claimed']);
+    expect(names()).toEqual(['Committed', 'Claimed', 'Deployed']);
   });
 });
 

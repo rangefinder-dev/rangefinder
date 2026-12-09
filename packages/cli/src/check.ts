@@ -787,8 +787,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
     // A workflow that says "proposed" has no need of a plain backlog as well.
     // Ready, In review and Handover are a task's and a defect's stages: a slice never stands at them.
-    // Specifying, Planning and Proved each have a line of their own below, as Sliced has.
-    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved'];
+    // Specifying, Planning, Proved and Deployed each have a line of their own below, as Sliced has.
+    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved', 'deployed'];
     const empty = STAGES.filter(
       (stage) =>
         !reached.has(stage) &&
@@ -827,6 +827,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     if (!reached.has('proved')) {
       lines.push(
         'Proved has no Jira status here (nor Ready for Release, which reads as Proved), so a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted: docs/jira-setup.md.',
+      );
+    }
+    // A Jira that cannot say deployed is not wrong: the slice reads as Proved, which the Upstream board draws in Claimed.
+    if (!reached.has('deployed')) {
+      lines.push(
+        'Deployed has no Jira status here, so a slice whose every part is in production but not yet switched on reads as Proved, and the Upstream board draws it in Claimed, not in Deployed: docs/jira-setup.md.',
       );
     }
     // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
