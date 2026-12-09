@@ -250,6 +250,37 @@ function ReleaseDecision({ releaseKey }: { releaseKey: string }) {
           </ul>
         </>
       )}
+      {page.flagRemoval && (
+        <div className="release-flag-removal">
+          <h4>Remove the release flag</h4>
+          <p>
+            Every slice of this release has a Learn decision. The release flag is removed by a task of its
+            own, closed only after the review.
+          </p>
+          <pre>{page.flagRemoval.text}</pre>
+          {page.flagRemoval.task ? (
+            <p>Raised as {page.flagRemoval.task}.</p>
+          ) : page.flagRemoval.canCreate ? (
+            <button
+              type="button"
+              className="button"
+              aria-disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                releaseApi
+                  .raiseReleaseFlagRemoval(releaseKey)
+                  .then(setFresh)
+                  .catch((caught: unknown) => setError(explainRelease(caught)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Raise the removal task
+            </button>
+          ) : (
+            <p className="muted">{page.flagRemoval.whyNot}</p>
+          )}
+        </div>
+      )}
       {page.notes.map((line) => (
         <p key={line} className="muted">
           {line}

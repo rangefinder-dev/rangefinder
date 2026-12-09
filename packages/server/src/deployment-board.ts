@@ -5,6 +5,7 @@ import {
   type DeploymentBoardResponse,
   type DeploymentCard,
   deploymentCanGo,
+  deploymentRiskAdvice,
   isTeamDone,
   placeOnDeploymentBoard,
   type ReleaseTicket,
@@ -12,7 +13,11 @@ import {
   type Task,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { readStoredPlan } from './plan-page.js';
 import { ReleaseRequestError } from './proof.js';
+
+/** The slices whose plans are read for the advice: more are not read, and it is said. */
+export const MAX_PLANS_FOR_ADVICE = 30;
 
 const DRAWN_FROM =
   'the tickets that carry the deployment in the tracker (its fix version), the tasks and defects as the tracker lists them';
@@ -78,6 +83,29 @@ export async function buildDeploymentBoard(
     notes.push('What blocks each ticket could not be read, so none is shown as blocked.');
   }
 
+  // Plans already record what each task touches: read only where the deployment has work, capped.
+  const advice: string[] = [];
+  if (deps.config.modules.plan === true) {
+    const parents = [...new Set(work.flatMap((one) => (one.parentKey ? [one.parentKey] : [])))];
+    try {
+      const plans = [];
+      for (const key of parents.slice(0, MAX_PLANS_FOR_ADVICE)) {
+        const kept = (await readStoredPlan(deps, { key })).stored;
+        if (kept) {
+          plans.push({ sliceKey: key, touches: kept.plan.tasks.flatMap((task) => task.touches) });
+        }
+      }
+      const line = deploymentRiskAdvice(plans);
+      if (line) advice.push(line);
+      if (parents.length > MAX_PLANS_FOR_ADVICE) {
+        notes.push(`The plans of only the first ${MAX_PLANS_FOR_ADVICE} slices were read for the advice.`);
+      }
+    } catch (error) {
+      if (!(error instanceof PortUnavailableError)) throw error;
+      notes.push('The plans could not be read, so there is no advice on what the deployment changes.');
+    }
+  }
+
   const placed = work.map((one): DeploymentCard => {
     const blocked = blockers.get(one.key) ?? null;
     const sliceStage = one.parentKey ? (sliceStages.get(one.parentKey) ?? null) : null;
@@ -122,6 +150,7 @@ export async function buildDeploymentBoard(
     canGo: sayCanGo.canGo,
     canGoWords: sayCanGo.words,
     deployments: named.slice(0, 100),
+    advice,
     notes: notes.slice(0, 20).map((note) => brief(note, 600)),
   };
 }

@@ -285,6 +285,12 @@ describe('part 1, delivered', () => {
     ).toBe(
       'Rework in the same period: defects raised n/a (this tracker reads no defects); 2 moves back to an earlier stage; 1 slice reopened after release.',
     );
+    // A pointer to the reviews, only where rework is known, and never a finding.
+    expect(report.delivered.reworkLook).toMatch(/look next at the reviews and the findings they decline/);
+    expect(report.delivered.reworkLook).toMatch(/cannot say why/);
+    expect(
+      buildReport(input({ history: null, flow: null, forecast: null })).delivered.reworkLook,
+    ).toBeUndefined();
     expect(buildReport(input({ history: null, flow: null, forecast: null })).delivered.rework).toBe(
       'Rework in the same period: n/a: the history of the tracker could not be read.',
     );

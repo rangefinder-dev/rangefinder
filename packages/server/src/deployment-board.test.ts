@@ -9,11 +9,11 @@ import { createApp } from './app.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
-function setup(release: Record<string, unknown> = {}) {
+function setup(release: Record<string, unknown> = {}, modules: Record<string, boolean> = {}) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
-    modules: { ...base.modules, release: true },
+    modules: { ...base.modules, release: true, ...modules },
     release: { flagLevel: 'gradual', ...release },
   });
   const deps = compose(config, {}, { clock: { now: () => new Date(SAMPLE_TODAY) } });
@@ -62,4 +62,33 @@ test('the board is the release module’s: with it off there is none', async () 
   const config = RangefinderConfigSchema.parse({ ...base, modules: { ...base.modules, release: false } });
   const app = createApp(compose(config, {}), { logError: () => undefined });
   expect((await app.request('/api/deployment-board')).status).toBe(404);
+});
+
+test('advice: a deployment that carries a change to stored data or a contract, as plans record it, is said to be risky in itself', async () => {
+  const { board, deps } = setup();
+  const page = await board('?version=rel-2026-11');
+  // Said only from what plans record: none of the sample plans for this version says data or contract.
+  expect(Array.isArray(page.advice)).toBe(true);
+  const keys = [...new Set(page.cards.flatMap((card) => (card.sliceKey ? [card.sliceKey] : [])))];
+  expect(keys.length).toBeGreaterThan(0);
+  const plans = await import('@rangefinder-dev/core');
+  expect(plans.deploymentRiskAdvice([{ sliceKey: keys[0] as string, touches: ['ui'] }])).toBeNull();
+  const line = plans.deploymentRiskAdvice([
+    { sliceKey: 'A-1', touches: ['data'] },
+    { sliceKey: 'B-2', touches: ['contract', 'ui'] },
+  ]);
+  expect(line).toMatch(/stored data \(A-1\)/);
+  expect(line).toMatch(/contract \(B-2\)/);
+  expect(line).toMatch(/nothing is stopped/);
+  expect(deps).toBeDefined();
+});
+
+test('advice, end to end: with plans on, a version whose slice has a plan that touches stored data carries the line', async () => {
+  const { board } = setup({}, { plan: true });
+  const versions = (await board()).versions;
+  const lines: string[] = [];
+  for (const version of versions) lines.push(...(await board(`?version=${version.id}`)).advice);
+  expect(lines.some((line) => /stored data/.test(line) && /nothing is stopped/.test(line))).toBe(true);
+  const off = setup({}, { plan: false });
+  for (const version of versions) expect((await off.board(`?version=${version.id}`)).advice).toEqual([]);
 });

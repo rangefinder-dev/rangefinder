@@ -91,6 +91,8 @@ type Code =
   | 'slice_not_found'
   | 'release_not_found'
   | 'writes_off'
+  | 'nothing_to_raise'
+  | 'copy_only'
   | 'bad_request'
   | 'no_such_example'
   | 'no_such_environment'

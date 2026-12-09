@@ -105,6 +105,8 @@ export const ReportSchema = z.strictObject({
     unlisted: Lines,
     /** Rework in the same period, in one sentence: the book says to show rework beside output. */
     rework: z.string().max(600),
+    /** Where rework is known: where to look next if it rises with output. A pointer, not a finding. */
+    reworkLook: z.string().max(400).optional(),
     notes: Notes,
   }),
   inProgress: z.strictObject({ lines: Lines, notes: Notes }),
@@ -389,6 +391,7 @@ function render(report: Report, own: Own, markdown: boolean): string {
     lines(report.delivered.unlisted, null);
   }
   out.push(report.delivered.rework, '');
+  if (report.delivered.reworkLook) out.push(report.delivered.reworkLook, '');
   notes(report.delivered.notes);
 
   part('inProgress');

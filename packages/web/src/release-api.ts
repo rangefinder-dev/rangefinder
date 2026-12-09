@@ -167,6 +167,9 @@ export const releaseApi = {
     },
   ): Promise<ReleaseDecisionPage> =>
     request(`${releaseRecordPath(key)}/decision`, ReleaseDecisionPageSchema, decision),
+  /** Raise the removal task of the release flag: a task of its own, apart from each slice's. */
+  raiseReleaseFlagRemoval: (key: string): Promise<ReleaseDecisionPage> =>
+    request(`${releaseRecordPath(key)}/flag-removal`, ReleaseDecisionPageSchema, {}),
   /** A release's flag: the one switch. */
   getReleaseFlag: (key: string): Promise<ReleaseFlagResponse> =>
     remembered(`${releaseRecordPath(key)}/flag`, () =>

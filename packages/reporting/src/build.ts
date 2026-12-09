@@ -644,6 +644,12 @@ export function buildReport(input: ReportInput): Report {
       notSwitchedOn: notSwitchedOn === null ? null : cut(notSwitchedOn, deliveredNotes),
       unlisted: cut(unlisted, deliveredNotes),
       rework: `Rework in the same period: ${rework}`,
+      ...(unknown === null && history !== null
+        ? {
+            reworkLook:
+              'If rework rises while output rises, look next at the reviews and the findings they decline. Rework is counted late and cannot say why.',
+          }
+        : {}),
       notes: notesOf([...deliveredNotes, ...caveats]),
     },
     inProgress: { lines: cut(progress, progressNotes), notes: notesOf([...progressNotes, ...caveats]) },

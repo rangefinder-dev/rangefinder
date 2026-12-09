@@ -161,6 +161,32 @@ export const DeploymentBoardResponseSchema = z.strictObject({
   canGoWords: z.string().max(600),
   /** Deployment names among the cards, where the tracker records one beside the fix version. */
   deployments: z.array(z.string().min(1).max(255)).max(100),
+  /** Advice lines about the deployment itself, from what plans record. Never a stop. */
+  advice: z.array(z.string().max(600)).max(5).default([]),
   notes: z.array(z.string().max(600)).max(20),
 });
 export type DeploymentBoardResponse = z.infer<typeof DeploymentBoardResponseSchema>;
+
+/** What a slice's recorded plan says its tasks touch, for the advice on a deployment. */
+export interface DeploymentPlanTouches {
+  sliceKey: string;
+  touches: readonly string[];
+}
+
+/**
+ * Advice, never a stop: a deployment that carries a change to stored data or to a contract is
+ * risky in itself, however well each slice is proved, because it cannot be taken back by
+ * switching a flag off. Made only from what plans already record (what a task touches).
+ */
+export function deploymentRiskAdvice(plans: readonly DeploymentPlanTouches[]): string | null {
+  const data = plans.filter((plan) => plan.touches.includes('data')).map((plan) => plan.sliceKey);
+  const contract = plans.filter((plan) => plan.touches.includes('contract')).map((plan) => plan.sliceKey);
+  if (data.length === 0 && contract.length === 0) return null;
+  const what = [
+    data.length > 0 ? `a change to stored data (${[...new Set(data)].slice(0, 5).join(', ')})` : null,
+    contract.length > 0 ? `a change to a contract (${[...new Set(contract)].slice(0, 5).join(', ')})` : null,
+  ]
+    .filter((one): one is string => one !== null)
+    .join(' and ');
+  return `This deployment carries ${what}, as the plans record. A flag does not take that back, so the deployment is risky in itself: say how it would be undone before it goes. This is advice; nothing is stopped.`;
+}

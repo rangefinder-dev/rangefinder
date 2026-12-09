@@ -14,7 +14,7 @@ import {
   type User,
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { buildDeploymentBoard } from './deployment-board.js';
 import type { HealthSignalsList } from './health-signals.js';
 import { registerLearnRoutes } from './learn-routes.js';
@@ -49,6 +49,7 @@ import {
 } from './release-pack.js';
 import {
   ReleaseRecordDecisionRequestSchema,
+  raiseReleaseFlagRemovalTask,
   readReleaseDecisions,
   recordReleaseRecordDecision,
 } from './release-record-decisions.js';
@@ -270,6 +271,12 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     writing(ReleaseRecordDecisionRequestSchema, (c, request) =>
       recordReleaseRecordDecision(c.get('deps'), key(c), request, c.get('user')),
     ),
+  );
+
+  // One person's act: raise the release flag's removal task, apart from each slice's.
+  app.post(
+    '/api/release-records/:key/flag-removal',
+    writing(z.strictObject({}), (c) => raiseReleaseFlagRemovalTask(c.get('deps'), key(c), c.get('user'))),
   );
 
   // The release flag: the one switch behind which a release's slices go out. A person records each step.

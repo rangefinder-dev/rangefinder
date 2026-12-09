@@ -10,11 +10,14 @@ import {
   MAX_DECISION_REASON,
   MAX_GATE_COMMENT,
   MAX_RELEASE_RECORD_DECISIONS,
+  RELEASE_FLAG_REMOVAL_REF,
   RELEASE_RECORD_DECISION_MARKER,
   type ReleaseDecisionPage,
+  type ReleaseFlagRemoval,
   type ReleaseRecord,
   type ReleaseRecordDecision,
   ReleaseRecordDecisionsNoteSchema,
+  releaseFlagRemovalTask,
   type Slice,
   type User,
 } from '@rangefinder-dev/core';
@@ -32,8 +35,9 @@ import {
 import { readDecisions } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
-import { recordGate } from './gate-log.js';
+import { readGateLog, recordGate } from './gate-log.js';
 import { type HealthSaid, healthSignalsState, releaseHealthGate } from './health-signals.js';
+import { learnNotesOnce, readDecisionNote } from './learn.js';
 import { ReleaseRequestError } from './proof.js';
 import { readFlagView } from './release-flags.js';
 import { readReleasesOnce } from './release-records.js';
@@ -93,7 +97,7 @@ function marked(held: readonly ReleaseRecordDecision[]): ReleaseRecordDecision[]
   );
 }
 
-async function slicesOf(deps: Deps, key: string) {
+export async function slicesOf(deps: Deps, key: string) {
   const reading = await readReleasesOnce(deps);
   const record = reading?.records.find((one) => one.key === key.toUpperCase());
   if (!reading || !record) throw new ReleaseRequestError('release_not_found', 404);
@@ -184,6 +188,7 @@ export async function readReleaseDecisions(
     madeOnDeployment: [...old.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 50),
     canDecide: whyNot === null,
     whyNot,
+    flagRemoval: await flagRemovalOf(deps, record, slices, state?.rung ?? null, unread),
     notes: notes.map((line) => brief(line, 600)),
   };
 }
@@ -313,3 +318,90 @@ export async function recordReleaseRecordDecision(
 }
 
 export { releaseSettings };
+
+const RAISED = /^Release flag-removal task raised: ([A-Za-z][A-Za-z0-9_]*-\d+)$/;
+
+/**
+ * The removal prompt for the release flag: once the flag is recorded on the ladder and every
+ * slice of the release has a Learn decision. A task of its own, apart from each slice's. A
+ * reading that fails says nothing: the prompt is advice.
+ */
+async function flagRemovalOf(
+  deps: Deps,
+  record: ReleaseRecord,
+  slices: readonly Slice[],
+  rung: Parameters<typeof releaseFlagRemovalTask>[0]['rung'] | null,
+  unread: number,
+): Promise<ReleaseFlagRemoval | null> {
+  if (rung === null || unread > 0 || slices.length === 0 || slices.length > 30) return null;
+  try {
+    const notes = { tracker: learnNotesOnce(deps.tracker) };
+    for (const slice of slices) {
+      if ((await readDecisionNote(notes, slice.key)).note === null) return null;
+    }
+    const first = slices[0] as Slice;
+    const log = await readGateLog(deps, first.key);
+    const raised = log.map((entry) => RAISED.exec(entry.what)?.[1]).find((key) => key !== undefined);
+    const canCreate = deps.trackerWriter !== null && (first.grouped?.from.length ?? 0) <= 1;
+    return {
+      ...releaseFlagRemovalTask({
+        releaseKey: record.key,
+        releaseName: brief(record.name, 200),
+        rung,
+        sliceKeys: slices.map((slice) => slice.key),
+      }),
+      canCreate,
+      whyNot: canCreate
+        ? null
+        : 'Writing to the tracker is switched off here. Copy the text and raise the task in the tracker.',
+      task: raised ?? null,
+    };
+  } catch (error) {
+    if (error instanceof PortUnavailableError) return null;
+    throw error;
+  }
+}
+
+/** One person's explicit act: raise the release flag's removal task, under the release's first slice. One task, however often asked. */
+export async function raiseReleaseFlagRemovalTask(
+  deps: Deps,
+  key: string,
+  actor: User,
+): Promise<ReleaseDecisionPage> {
+  const writer = deps.trackerWriter;
+  if (!writer) throw new ReleaseRequestError('writes_off', 409);
+  return oneAtATime(`release-flag-removal\u0001${key.toUpperCase()}`, async () => {
+    const before = await readReleaseDecisions(deps, key, actor);
+    const prompt = before.flagRemoval;
+    if (!prompt) {
+      throw new ReleaseRequestError(
+        'nothing_to_raise',
+        409,
+        'There is no removal task to raise: it is prompted once the release flag is recorded and every slice has a Learn decision.',
+      );
+    }
+    if (!prompt.canCreate) throw new ReleaseRequestError('copy_only', 409, prompt.whyNot ?? undefined);
+    const { slices } = await slicesOf(deps, key);
+    const first = slices[0] as Slice;
+    let made: Awaited<ReturnType<typeof writer.createTasks>>;
+    try {
+      made = await writer.createTasks(
+        first.key,
+        [{ ref: RELEASE_FLAG_REMOVAL_REF, title: prompt.title, description: prompt.text, repo: null }],
+        actor,
+      );
+    } finally {
+      deps.tracker.forget?.();
+    }
+    if (made === null) throw new ReleaseRequestError('release_not_found', 404);
+    const task = (made.created[0] ?? made.existing[0])?.key;
+    if (task !== undefined && prompt.task !== task) {
+      await recordGate(deps, first.key, `Release flag-removal task raised: ${task}`, actor);
+      deps.tracker.forgetNotes?.();
+    }
+    const after = await readReleaseDecisions(deps, key, actor);
+    return after.flagRemoval && task !== undefined && after.flagRemoval.task === null
+      ? { ...after, flagRemoval: { ...after.flagRemoval, task } }
+      : after;
+  });
+}

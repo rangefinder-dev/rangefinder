@@ -127,3 +127,67 @@ test('a decision made on a fix version before still reads, shown as made on the 
   // The decision on the release is its own, and is not the deployment's.
   expect(shown.decisions).toHaveLength(1);
 });
+
+// The removal of the release flag is a task of its own, prompted once every slice has a Learn decision.
+const LINE = {
+  expect: 'More claims are sent with a photo.',
+  number: '30% of claims',
+  measuredIn: 'Claims dashboard',
+};
+
+async function learned(post: ReturnType<typeof setup>['post'], key: string) {
+  expect(
+    (await post(`/api/slices/${key}/learn/expectation`, { lines: [LINE], reviewOn: '2026-11-20' })).status,
+  ).toBe(200);
+  expect(
+    (
+      await post(`/api/slices/${key}/learn/decision`, {
+        decision: 'continue',
+        why: 'It did what was expected.',
+        seen: [{ result: 'met', line: 'Calls fell.' }],
+      })
+    ).status,
+  ).toBe(200);
+}
+
+test('the release flag has its own removal task, prompted only once the flag is recorded and every slice has a Learn decision, raised once and apart from the slices', async () => {
+  const { page, post, app } = setup();
+  expect((await page()).flagRemoval).toBeNull();
+  const flagged = await post('/api/release-records/REL-1/flag', {
+    rung: 'testers',
+    audience: null,
+    note: 'Switched in the flag service.',
+    rehearsalNote: '',
+    rehearsed: null,
+    reason: null,
+  });
+  expect(flagged.status).toBe(200);
+  // Flag recorded, but no slice has a Learn decision yet: no prompt.
+  expect((await page()).flagRemoval).toBeNull();
+  await learned(post, 'CLAIM-1');
+  expect((await page()).flagRemoval).toBeNull();
+  await learned(post, 'CLAIM-2');
+  const prompt = (await page()).flagRemoval;
+  expect(prompt?.title).toBe('Remove the release flag of Claims pilot');
+  expect(prompt?.text).toMatch(/Close this task only after the review has been held/);
+  expect(prompt?.text).toMatch(/task of its own/);
+  expect(prompt?.canCreate).toBe(true);
+  const first = await post('/api/release-records/REL-1/flag-removal', {});
+  expect(first.status).toBe(200);
+  const raised = ReleaseDecisionPageSchema.parse(await first.json()).flagRemoval?.task;
+  expect(raised).toMatch(/^[A-Z]+-\d+$/);
+  // Asking again makes nothing twice.
+  const again = ReleaseDecisionPageSchema.parse(
+    await (await post('/api/release-records/REL-1/flag-removal', {})).json(),
+  );
+  expect(again.flagRemoval?.task).toBe(raised);
+  // The slice's own prompt is a different task, and says so.
+  const sliceLearn = (await (await app.request('/api/slices/CLAIM-1/learn')).json()) as {
+    flagRemoval: { text: string; task: string | null } | null;
+  };
+  expect(sliceLearn.flagRemoval?.task ?? null).not.toBe(raised);
+  if (sliceLearn.flagRemoval) {
+    expect(sliceLearn.flagRemoval.text).toMatch(/flag of the slice/);
+    expect(sliceLearn.flagRemoval.text).toMatch(/only after the review/);
+  }
+});

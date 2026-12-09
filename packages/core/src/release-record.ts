@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RUNG_WORDS, type RungSchema } from './flags.js';
 import { isRealDay } from './learn.js';
 import { MAX_DECISION_REASON as MAX_DECISION_WORDS } from './release.js';
 import { ReleaseForecastShownSchema } from './release-forecast.js';
@@ -218,6 +219,44 @@ export const DeploymentDecisionShownSchema = z.strictObject({
   at: z.iso.datetime(),
 });
 
+/** The ref the release flag's removal task is known by: its own, apart from every slice flag's. */
+export const RELEASE_FLAG_REMOVAL_REF = 'release-flag-removal';
+
+/**
+ * The removal task for a release's flag: a task of its own, apart from the removal of each
+ * slice's flag. It names the release and its slices, and asks that it be closed only after the
+ * review has been held.
+ */
+export function releaseFlagRemovalTask(input: {
+  releaseKey: string;
+  releaseName: string;
+  rung: z.infer<typeof RungSchema>;
+  sliceKeys: readonly string[];
+}): { title: string; text: string } {
+  const title = `Remove the release flag of ${input.releaseName}`;
+  const text = [
+    title,
+    '',
+    `Release: ${input.releaseKey} ${input.releaseName}`,
+    `Slices: ${input.sliceKeys.slice(0, 30).join(', ')}`,
+    `The release flag is recorded as ${RUNG_WORDS[input.rung]}.`,
+    'Every slice of the release has a Learn decision, so the flag has done its work: remove it from the code and from the flag service.',
+    "This is a task of its own: the flag of each slice is removed by that slice's own task.",
+    'Close this task only after the review has been held, not when the code is merged.',
+  ].join('\n');
+  return { title, text };
+}
+
+export const ReleaseFlagRemovalSchema = z.strictObject({
+  title: z.string().min(1).max(300),
+  text: z.string().min(1).max(6000),
+  canCreate: z.boolean(),
+  whyNot: z.string().max(600).nullable(),
+  /** The key of the task raised through Rangefinder, once one was. */
+  task: z.string().max(100).nullable(),
+});
+export type ReleaseFlagRemoval = z.infer<typeof ReleaseFlagRemovalSchema>;
+
 export const ReleaseDecisionPageSchema = z.strictObject({
   release: z.strictObject({ key: z.string().min(1).max(100), name: z.string().min(1).max(255) }),
   /** What the owner is shown, as a hash: sent back with the decision. */
@@ -229,6 +268,8 @@ export const ReleaseDecisionPageSchema = z.strictObject({
   madeOnDeployment: z.array(DeploymentDecisionShownSchema).max(50),
   canDecide: z.boolean(),
   whyNot: z.string().max(600).nullable(),
+  /** Prompted once the release flag is recorded and every slice has a Learn decision. Never automatic. */
+  flagRemoval: ReleaseFlagRemovalSchema.nullable().default(null),
   notes: z.array(z.string().max(600)).max(10),
 });
 export type ReleaseDecisionPage = z.infer<typeof ReleaseDecisionPageSchema>;
