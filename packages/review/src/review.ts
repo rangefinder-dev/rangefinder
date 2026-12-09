@@ -241,6 +241,16 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       `${tests.total - tests.changes.length} more changed tests were past the ${tests.changes.length} listed, and were not checked for naming an example of the slice (an acceptance test).`,
     );
   }
+  // A changed test the diff does not name (its title is out of the hunk or too far above, or it is a
+  // snapshot): whether it is an acceptance test is not known, and is said so, not silently passed over.
+  if (slice) {
+    const unnamed = tests.changes.filter((change) => change.testName === undefined).length;
+    if (unnamed > 0) {
+      problems.push(
+        `${unnamed} changed ${unnamed === 1 ? 'test' : 'tests'} could not be named from the diff, so whether ${unnamed === 1 ? 'it is an acceptance test' : 'they are acceptance tests'} is not known.`,
+      );
+    }
+  }
   // A rule switched off in the change (a lint ignore, a type-check ignore): found by rule too.
   const suppressed = suppressionsIn(parsed.files);
   if (suppressed.total > suppressed.found.length) {

@@ -66,6 +66,19 @@ test('a later record takes the place of the earlier, which stays in the gate log
   expect(log).toContain('Exploratory time recorded: none');
 });
 
+test('a later record keeps the words of the earlier ones in the note, newest first, up to five, and the data is only the latest', async () => {
+  const { post, deps } = setup();
+  for (let n = 1; n <= 7; n += 1) await post(PATH, { minutes: n, line: `Round ${n}.` });
+  const text = (await deps.tracker.getNote('CLAIM-2', EXPLORATORY_MARKER))?.text ?? '';
+  const lines = text.split('\n');
+  expect(lines[0]).toMatch(/^Exploratory time: 7 minutes\. Round 7\./);
+  const earlier = lines.filter((line) => line.startsWith('Earlier: '));
+  expect(earlier).toHaveLength(5);
+  expect(earlier[0]).toMatch(/^Earlier: 6 minutes\. Round 6\./);
+  expect(earlier[4]).toMatch(/^Earlier: 2 minutes\. Round 2\./);
+  expect(JSON.parse(lines.at(-1) ?? '{}').minutes).toBe(7);
+});
+
 test('what a person may send is the minutes and a plain line, and never who or when', async () => {
   const { post } = setup();
   for (const bad of [

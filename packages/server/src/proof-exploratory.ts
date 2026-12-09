@@ -47,6 +47,11 @@ export class ExploratoryNoteError extends Error {
   }
 }
 
+const MAIN = 'Exploratory time: ';
+const EARLIER = 'Earlier: ';
+/** How many earlier records the note's readable lines keep. */
+const MAX_EARLIER = 5;
+
 const parse = (text: string): ExploratoryNote | null => {
   const read = ExploratoryNoteSchema.safeParse(readStructuredNote(text));
   return read.success ? read.data : null;
@@ -57,6 +62,8 @@ interface Kept {
   problem: string | null;
   spare: string[];
   blocked: boolean;
+  /** The readable lines of the note as it was, for the earlier ones a replacing note keeps. */
+  earlier: string[];
 }
 
 async function readKept(reader: NoteReader, sliceKey: string): Promise<Kept> {
@@ -66,13 +73,20 @@ async function readKept(reader: NoteReader, sliceKey: string): Promise<Kept> {
   );
   const spare = picked.damaged.map((one) => one.id);
   const problem = picked.damaged.length > 0 ? UNREADABLE : null;
-  if (!picked.note) return { note: null, problem, spare, blocked: false };
+  if (!picked.note) return { note: null, problem, spare, blocked: false, earlier: [] };
   const note = parse(picked.note.text);
-  if (!note) return { note: null, problem: UNREADABLE, spare, blocked: true };
+  if (!note) return { note: null, problem: UNREADABLE, spare, blocked: true, earlier: [] };
   if (!recordedFor(picked.note, sliceKey, note.sliceKey)) {
-    return { note: null, problem: OF_ANOTHER, spare, blocked: true };
+    return { note: null, problem: OF_ANOTHER, spare, blocked: true, earlier: [] };
   }
-  return { note, problem, spare, blocked: false };
+  // What the ticket's readers saw: this record's line, then the lines of the ones before it.
+  const lines = picked.note.text.split('\n').map((line) => line.trim());
+  const main = lines.find((line) => line.startsWith(MAIN));
+  const earlier = [
+    ...(main === undefined ? [] : [`${EARLIER}${main.slice(MAIN.length)}`]),
+    ...lines.filter((line) => line.startsWith(EARLIER)),
+  ].slice(0, MAX_EARLIER);
+  return { note, problem, spare, blocked: false, earlier };
 }
 
 async function sliceOrFail(deps: Pick<Deps, 'tracker'>, key: string): Promise<Slice> {
@@ -130,9 +144,9 @@ export async function writeExploratory(
       written = await writer.upsertNote(slice.key, {
         marker: EXPLORATORY_MARKER,
         text: structuredNoteText(
-          `Exploratory time: ${exploratoryTimeSaid(note.minutes)}.${note.line === '' ? '' : ` ${note.line}`} (${note.by}, ${note.at.slice(0, 10)})`,
+          `${MAIN}${exploratoryTimeSaid(note.minutes)}.${note.line === '' ? '' : ` ${note.line}`} (${note.by}, ${note.at.slice(0, 10)})`,
           note,
-          [],
+          kept.earlier,
         ),
         actor: user,
         ...(kept.spare.length > 0 ? { spare: kept.spare } : {}),

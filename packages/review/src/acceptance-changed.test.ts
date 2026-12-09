@@ -249,3 +249,16 @@ test('naming the tests of a very large diff stays linear: each change reads only
   expect(found.length).toBe(50);
   expect(Date.now() - started).toBeLessThan(4_000);
 });
+
+test('a changed test whose name the diff does not show is said to be not known, never silently passed over', async () => {
+  const unnamed = diffOf('src/a.test.ts', ['-  await waitFor(() => done, { timeout: 1000 });', '+  await waitFor(() => done, { timeout: 20_000 });']);
+  const result = await reviewDiff({ diff: unnamed, pullRequest, slice: SLICE, agent: null, route: route('high') });
+  expect(result.findings.find((f) => f.title.startsWith('An acceptance test changed'))).toBeUndefined();
+  expect(result.testsChanged?.length ?? 0).toBeGreaterThan(0);
+  expect(result.problems.join(' ')).toMatch(
+    /1 changed test could not be named from the diff, so whether it is an acceptance test is not known/,
+  );
+  // Nothing is said where the slice has no examples to name, or where every change was named.
+  const named = await reviewDiff({ diff: ONE_SKIP, pullRequest, slice: SLICE, agent: null, route: route('high') });
+  expect(named.problems.join(' ')).not.toMatch(/could not be named/);
+});
