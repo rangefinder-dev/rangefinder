@@ -280,7 +280,7 @@ export class JiraTracker implements Tracker {
         return this.#toilOf(issue);
       };
     }
-    if (config.incidents || config.toil) {
+    if (config.incidents || config.toil || config.releases?.issueType !== undefined) {
       // One listing of the ticket's comments: only a comment by our own account is ever ours.
       this.getItemNote = async (key, marker) => {
         const wanted = NoteMarkerSchema.parse(marker);

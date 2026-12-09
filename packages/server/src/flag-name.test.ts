@@ -10,12 +10,12 @@ import { createApp } from './app.js';
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
 
-function setup(options: { writes?: boolean } = {}) {
+function setup(options: { writes?: boolean; deploymentMeaning?: 'deployment' | 'release' } = {}) {
   const base = loadConfig(DEMO);
   const config = RangefinderConfigSchema.parse({
     ...base,
     modules: { ...base.modules, release: true, operate: true, plan: true },
-    release: { flagLevel: 'gradual' },
+    release: { flagLevel: 'gradual', ...(options.deploymentMeaning ? { deploymentMeaning: options.deploymentMeaning } : {}) },
   });
   const deps: Deps = compose(config, {});
   if (options.writes === false) deps.trackerWriter = null;
@@ -112,7 +112,8 @@ test('the name is on the release page beside the slice and on the flag-step line
 
 // C2: the move to Released is offered when the flag is recorded on for everyone. Never made.
 test('with the flag recorded on for everyone and the slice not in Released, the slice\u2019s proof and the release\u2019s page offer the move; nothing is moved, and with the flag anywhere else nothing is offered', async () => {
-  const { app, post, proof, deps } = setup();
+  // Held against the slice's own flag, as it always was where a fix version still means a release.
+  const { app, post, proof, deps } = setup({ deploymentMeaning: 'release' });
   const release = async () =>
     (await (await app.request('/api/releases/rel-2026-11')).json()) as {
       items: Array<{ key: string; offerReleased?: boolean }>;

@@ -27,6 +27,7 @@ export * from './position-why.js';
 export * from './proof.js';
 export * from './rank.js';
 export * from './release.js';
+export * from './release-flag.js';
 export * from './release-forecast.js';
 export * from './release-record.js';
 export * from './replenishment.js';

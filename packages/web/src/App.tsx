@@ -12,6 +12,7 @@ import { IncidentPage } from './IncidentPage';
 import { ModulesContext } from './modules';
 import { MovesEnabledContext } from './moves';
 import { ReleasePage } from './ReleasePage';
+import { ReleaseRecordsPage } from './ReleaseRecordsPage';
 import { ReleasesPage } from './ReleasesPage';
 import { ReplenishmentPage } from './ReplenishmentPage';
 import { ReportingPage } from './ReportingPage';
@@ -223,6 +224,9 @@ export function App() {
                 <Route path="/features/:key" element={<FeaturePage />} />
                 <Route path="/release" element={<ReleasePage />} />
                 {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+                {/* A release as an issue of its own, with its slices, forecast and flag. */}
+                <Route path="/release-records" element={<ReleaseRecordsPage />} />
+                <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
                 <Route path="/releases" element={<ReleasesPage />} />
                 <Route path="/releases/:id" element={<ReleasesPage />} />
                 <Route path="/walk" element={<BoardPage />} />

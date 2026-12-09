@@ -13,7 +13,6 @@ import {
   flagAdvice,
   flagGateCommentLine,
   flagOffStanding,
-  flagStageMismatch,
   flagState,
   GATE_ANSWER_MARKER,
   type GateAnswer,
@@ -26,7 +25,6 @@ import {
   MAX_FLAG_NOTE,
   MAX_GATE_ANSWERS,
   MAX_GATE_COMMENT,
-  offersReleased,
   placeFlagAnswers,
   proofGrid,
   provedIn,
@@ -76,6 +74,7 @@ import {
   type TesterAnswersList,
   testerNoteText,
 } from './proof-tester.js';
+import { readFlagView, stageAgainstFlag } from './release-flags.js';
 
 /**
  * The Proof section of a slice: its examples against the environments, the flag ladder and the
@@ -297,6 +296,9 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     }
   }
   const state = flagState(flag.steps);
+  // Held against the flag of the release that holds the slice, where one does: the slice's own
+  // flag being on says nothing of whether customers have it.
+  const against = stageAgainstFlag(await readFlagView(deps, [slice.key]), slice.key, slice.stage, state);
   // The gate answers of the steps shown: read from the same listing of the ticket's comments.
   const answered = await readGateAnswers(notesReader, slice.key);
   if (answered.unreadable) {
@@ -371,7 +373,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     environments: settings.environments,
     proveIn: settings.proveIn,
     grid,
-    ...(offersReleased(slice.stage, state) ? { offerReleased: true as const } : {}),
+    ...(against.offerReleased ? { offerReleased: true as const } : {}),
     ...(map
       ? {
           stoodAgainst: Object.fromEntries(
@@ -394,7 +396,16 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
       steps: flag.steps.slice(-40),
       recordable:
         deps.flags?.record !== undefined && flag.unreadable !== true && settings.flagLevel !== 'none',
-      mismatch: flagStageMismatch(slice.stage, state),
+      mismatch: against.mismatch,
+      ...(against.heldBy
+        ? {
+            heldBy: {
+              release: against.heldBy.key,
+              name: brief(against.heldBy.name, 255),
+              rung: against.heldBy.state?.rung ?? null,
+            },
+          }
+        : {}),
       name: named.said,
       dropped: flag.dropped ?? 0,
       // Each gate comment whole, with the step it was given with: from the note beside the record.

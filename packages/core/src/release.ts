@@ -458,6 +458,18 @@ export const SliceFlagSchema = z.object({
   /** Whether a person records the steps here. False where a flag service is the source. */
   recordable: z.boolean(),
   mismatch: z.string().max(300).nullable(),
+  /**
+   * Set where a release holds the slice: its stage is then held against the RELEASE's flag, not
+   * this one, and `mismatch` and the offer to move it to Released are about that. `rung` is where
+   * the release's flag stands, null where nothing is recorded for it.
+   */
+  heldBy: z
+    .strictObject({
+      release: z.string().min(1).max(100),
+      name: z.string().min(1).max(255),
+      rung: RungSchema.nullable(),
+    })
+    .optional(),
   /** How many of the oldest steps are no longer kept. */
   dropped: z.number().int().min(0),
   /**

@@ -1,7 +1,7 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
-import { RecordedFlags } from '@rangefinder-dev/adapter-flags-recorded';
+import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
   GitHubSourceControl,
@@ -124,6 +124,11 @@ export interface Deps {
   releaseRecords?: ReleaseRecords | null;
   /** Where the state of a slice's flag comes from. Null (or absent) unless `modules.release` is on. */
   flags?: Flags | null;
+  /**
+   * Where the state of a RELEASE's flag comes from: a person's record on the release's own issue,
+   * where the tracker keeps notes on one. Null (or absent) unless `modules.release` is on.
+   */
+  releaseFlags?: Flags | null;
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
@@ -146,8 +151,16 @@ export function compose(
 ): Deps {
   // The sample is dated from the clock given, where one is: never from another clock beside it.
   const today = options.today ?? options.clock;
-  const { tracker, trackerWriter, trackerMoves, configuredAccount, releases, releaseRecords, flags } =
-    makeTracker(config, env, today);
+  const {
+    tracker,
+    trackerWriter,
+    trackerMoves,
+    configuredAccount,
+    releases,
+    releaseRecords,
+    flags,
+    releaseFlags,
+  } = makeTracker(config, env, today);
   return {
     config,
     tracker,
@@ -155,7 +168,7 @@ export function compose(
     trackerMoves,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true ? { releases, releaseRecords, flags } : {}),
+    ...(config.modules.release === true ? { releases, releaseRecords, flags, releaseFlags } : {}),
     agent: makeAgent(config, env),
     sourceControl: makeSourceControl(config, env),
     notifier: makeNotifier(config, env),
@@ -187,12 +200,19 @@ export function makeTracker(
   releases: Releases | null;
   releaseRecords: ReleaseRecords | null;
   flags: Flags | null;
+  releaseFlags: Flags | null;
 } {
   const made = makeTrackerAlone(config, env, today);
-  if (config.modules.release !== true) return { ...made, releases: null, releaseRecords: null, flags: null };
+  if (config.modules.release !== true) {
+    return { ...made, releases: null, releaseRecords: null, flags: null, releaseFlags: null };
+  }
   // The one adapter there is: a person's record on the slice, kept through the same tracker and
   // its writer. A flag service would be another case here, and nothing else would change.
-  return { ...made, flags: new RecordedFlags(made.tracker, made.trackerWriter) };
+  return {
+    ...made,
+    flags: new RecordedFlags(made.tracker, made.trackerWriter),
+    releaseFlags: made.releaseRecords ? releaseFlagsOver(made.tracker, made.trackerWriter) : null,
+  };
 }
 
 function makeTrackerAlone(

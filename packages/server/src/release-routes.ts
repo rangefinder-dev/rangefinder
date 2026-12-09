@@ -3,6 +3,7 @@ import {
   type ErrorResponse,
   FlagNameActSchema,
   isTeamDone,
+  type ReleaseFlagResponse,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
   type ReleaseRecordsResponse,
@@ -30,6 +31,7 @@ import {
   SystemProofRequestSchema,
 } from './proof.js';
 import { MAX_TESTER_KEYS, TesterAnswerRequestSchema, type TesterAnswersList } from './proof-tester.js';
+import { readReleaseFlag, recordReleaseFlagStep } from './release-flag-page.js';
 import {
   buildReleasePack,
   forgetReleasePacks,
@@ -237,6 +239,18 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
         ),
       };
     }),
+  );
+
+  // The release flag: the one switch behind which a release's slices go out. A person records each step.
+  app.get(
+    '/api/release-records/:key/flag',
+    answering<ReleaseFlagResponse>((c) => readReleaseFlag(c.get('deps'), key(c))),
+  );
+  app.post(
+    '/api/release-records/:key/flag',
+    writing(FlagStepRequestSchema, (c, request) =>
+      recordReleaseFlagStep(c.get('deps'), key(c), request, c.get('user')),
+    ),
   );
 
   registerLearnRoutes(app, on, options);

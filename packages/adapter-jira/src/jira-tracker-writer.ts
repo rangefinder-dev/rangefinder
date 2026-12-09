@@ -279,7 +279,11 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (body === null) return null;
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || recognisedAs(this.#config, type, fields.labels) === null) return null;
+    if (typeof type !== 'string') return null;
+    // An incident, a toil item, or a release (an issue of its own: its flag and decision are kept on it).
+    const release = this.#config.releases?.issueType;
+    const isRelease = release !== undefined && same(type, release);
+    if (!isRelease && recognisedAs(this.#config, type, fields.labels) === null) return null;
     return this.#writeNote(key, note, null);
   }
 

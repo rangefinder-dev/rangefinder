@@ -4,7 +4,6 @@ import {
   brief,
   commentCounts,
   type Feature,
-  flagStageMismatch,
   flagState,
   type GateAnswer,
   GateIdSchema,
@@ -19,7 +18,6 @@ import {
   MAX_RELEASE_PACK_SLICES,
   MAX_RELEASE_ROW_KEYS,
   type MergeState,
-  offersReleased,
   type Proved,
   placeInRelease,
   proofGrid,
@@ -83,6 +81,7 @@ import {
   releaseHealthGate,
 } from './health-signals.js';
 import { evidenceNotes, ReleaseRequestError, releaseMarkers, releaseNotesOnce } from './proof.js';
+import { readFlagView, rungHeldAgainst, stageAgainstFlag } from './release-flags.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
@@ -595,6 +594,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     });
   });
   const taskList = await tracker.listTasksFor([...read.keys()]);
+  // A slice held by a release is checked against that release's flag, not its own.
+  const flagView = await readFlagView(deps, [...read.keys()]);
+  for (const problem of flagView.problems.slice(0, 3)) notes.push(problem);
   const featureKeys = [
     ...new Set([...read.values()].flatMap(({ slice }) => (slice.featureKey ? [slice.featureKey] : []))),
   ];
@@ -727,10 +729,15 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       rung: held?.rung ?? null,
       audience: held?.audience?.slice(0, 100) ?? null,
       mismatch:
-        isSlice && held && stage ? flagStageMismatch(stage, held.rung ? { rung: held.rung } : null) : null,
+        isSlice && held && stage
+          ? stageAgainstFlag(flagView, held.slice.key, stage, held.rung ? { rung: held.rung } : null).mismatch
+          : null,
       merged,
       ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
-      ...(isSlice && held && stage && offersReleased(stage, held.rung ? { rung: held.rung } : null)
+      ...(isSlice &&
+      held &&
+      stage &&
+      stageAgainstFlag(flagView, held.slice.key, stage, held.rung ? { rung: held.rung } : null).offerReleased
         ? { offerReleased: true as const }
         : {}),
       ...(map && isSlice && held
@@ -1230,7 +1237,8 @@ export interface ReleaseMarks {
  * is left out and said, and the board is never held up for it.
  */
 export async function readReleaseMarks(
-  deps: Pick<Deps, 'tracker' | 'releases' | 'flags' | 'config'>,
+  deps: Pick<Deps, 'tracker' | 'releases' | 'flags' | 'config'> &
+    Pick<Partial<Deps>, 'releaseRecords' | 'releaseFlags'>,
   slices: ReadonlyArray<{ key: string; stage: Slice['stage']; tasks: readonly string[] }>,
 ): Promise<ReleaseMarks> {
   const notes: string[] = [];
@@ -1258,12 +1266,19 @@ export async function readReleaseMarks(
       if (slices.length > asked.length)
         notes.push(`The flags of ${slices.length - asked.length} slices were not read.`);
       const readings = await inBatches(asked, READS_AT_ONCE, (slice) => flags.read(slice.key));
+      // A slice held by a release is held against the release's flag, not its own.
+      const view = await readFlagView(
+        deps,
+        asked.map((slice) => slice.key),
+      );
+      for (const problem of view.problems) notes.push(problem);
       asked.forEach((slice, index) => {
-        const message = flagStageMismatch(slice.stage, flagState(readings[index]?.steps ?? []));
+        const own = flagState(readings[index]?.steps ?? []);
+        const { mismatch: message } = stageAgainstFlag(view, slice.key, slice.stage, own);
         if (message) mismatches.push({ key: slice.key, message });
         // The two released rows, from the same reading: nothing more is read for them.
         if (!noFlag && isReleased(slice.stage)) {
-          const rung = flagState(readings[index]?.steps ?? [])?.rung ?? null;
+          const rung = rungHeldAgainst(view, slice.key, own);
           if (rung === 'everyone') put('released-on-for-everyone', slice.key);
           else if (rung === 'testers' || rung === 'group') put('released-on-for-some', slice.key);
           else releasedInNeither += 1;

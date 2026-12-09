@@ -84,11 +84,13 @@ export interface ReleaseNeededBy {
   byKey: Map<string, { release: string; name: string; date: string }>;
   /** The releases themselves, as read: empty where none is read. */
   records: ReleaseRecord[];
+  /** By slice key: the keys of the releases that hold it. A slice in two is named under both. */
+  held: Map<string, string[]>;
   /** Why the release dates could not be read, where they could not: the card's are then used. */
   problem: string | null;
 }
 
-const NO_RELEASE_DATES: ReleaseNeededBy = { byKey: new Map(), records: [], problem: null };
+const NO_RELEASE_DATES: ReleaseNeededBy = { byKey: new Map(), records: [], held: new Map(), problem: null };
 
 /**
  * The needed-by point each slice takes from its release: one search for the release issues, or
@@ -103,12 +105,14 @@ export async function releaseNeededByOf(
   }
   try {
     const list = await deps.releaseRecords.list();
-    return { byKey: readReleases(list.releases).neededBy, records: list.releases, problem: null };
+    const read = readReleases(list.releases);
+    return { byKey: read.neededBy, records: list.releases, held: read.holding, problem: null };
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
     return {
       byKey: new Map(),
       records: [],
+      held: new Map(),
       problem:
         'The needed-by dates of releases could not be read, so slices are held against the dates on their own cards.',
     };

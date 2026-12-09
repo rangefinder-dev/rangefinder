@@ -1,8 +1,12 @@
 import {
   BrokenGateSchema,
   ReleaseBoardRowSchema,
+  type ReleaseFlagResponse,
+  ReleaseFlagResponseSchema,
   type ReleasePackResponse,
   ReleasePackResponseSchema,
+  type ReleaseRecordsResponse,
+  ReleaseRecordsResponseSchema,
   type ReleaseVersionsResponse,
   ReleaseVersionsResponseSchema,
   type SliceProofResponse,
@@ -76,6 +80,7 @@ async function request<T>(path: string, schema: Parser<T>, body?: unknown): Prom
 
 const slicePath = (key: string): string => `/api/slices/${encodeURIComponent(key)}/proof`;
 const releasePath = (id: string): string => `/api/releases/${encodeURIComponent(id)}`;
+const releaseRecordPath = (key: string): string => `/api/release-records/${encodeURIComponent(key)}`;
 
 /** What the Release board adds to its cards when the release module is on. */
 export const ReleaseMarksSchema = z.object({
@@ -128,6 +133,16 @@ export const releaseApi = {
     request(`${slicePath(key)}/flag-name`, SliceProofResponseSchema, { name }),
   recordFlagStep: (key: string, step: FlagStepRequest): Promise<SliceProofResponse> =>
     request(`${slicePath(key)}/flag`, SliceProofResponseSchema, step),
+  /** Releases as issues of their own, with the slices each holds. */
+  listReleaseRecords: (): Promise<ReleaseRecordsResponse> =>
+    remembered('/api/release-records', () => request('/api/release-records', ReleaseRecordsResponseSchema)),
+  /** A release's flag: the one switch. */
+  getReleaseFlag: (key: string): Promise<ReleaseFlagResponse> =>
+    remembered(`${releaseRecordPath(key)}/flag`, () =>
+      request(`${releaseRecordPath(key)}/flag`, ReleaseFlagResponseSchema),
+    ),
+  recordReleaseFlagStep: (key: string, step: FlagStepRequest): Promise<ReleaseFlagResponse> =>
+    request(`${releaseRecordPath(key)}/flag`, ReleaseFlagResponseSchema, step),
   listReleases: (): Promise<ReleaseVersionsResponse> =>
     remembered('/api/releases', () => request('/api/releases', ReleaseVersionsResponseSchema)),
   getRelease: (id: string): Promise<ReleasePackResponse> =>
