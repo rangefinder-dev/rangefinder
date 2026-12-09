@@ -123,7 +123,7 @@ test('the flow measures of the sample: twelve weeks, every figure with what it r
   expect(body.columns?.map((one) => [one.stage, one.count, one.limit, one.state])).toEqual(
     board.summary.columns.map((one) => [one.stage, one.count, one.limit, one.state]),
   );
-  expect(body.countBy).toBe('task');
+  expect(body.countBy).toBe('slice');
 });
 
 test("the measures are of the team's system: no person is named anywhere in them", async () => {
@@ -150,7 +150,7 @@ test('the report of the sample has the five parts, each line traced to a slice, 
   ).toEqual([['Get a quote and buy', ['QUOTE-6']]]);
   expect(made.delivered.groups[0]?.lines[0]?.quoted[0]).toMatch(/\.$/);
   expect(made.delivered.notSwitchedOn).toBeNull();
-  expect(made.inProgress.lines.filter((one) => one.rule === 'column')).toHaveLength(5);
+  expect(made.inProgress.lines.filter((one) => one.rule === 'column')).toHaveLength(3);
   expect(made.inProgress.lines.filter((one) => one.rule === 'in-flight').map((one) => one.ref?.key)).toEqual([
     'CLAIM-3',
     'CLAIM-4',
@@ -266,7 +266,7 @@ test('a failed reading of the history gives a report that says what is missing, 
   expect(JSON.stringify(flow)).not.toContain('tok-secret');
   expect(logged.length).toBeGreaterThan(0);
   // What can still be read is still there.
-  expect(flow.columns).toHaveLength(5);
+  expect(flow.columns).toHaveLength(3);
 
   const { report } = ReportResponseSchema.parse(await (await app.request('/api/reporting/report')).json());
   expect(report.delivered.groups).toEqual([]);

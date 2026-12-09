@@ -124,7 +124,7 @@ test('board prints the morning summary, headline first', async () => {
 test('board --json prints the summary as data', async () => {
   const t = io();
   expect(await run(['board', '--json'], t.value)).toBe(0);
-  expect(JSON.parse(t.out.join('\n')).summary.columns).toHaveLength(5);
+  expect(JSON.parse(t.out.join('\n')).summary.columns).toHaveLength(3);
 });
 
 test('board --send with no notifier configured exits 1 and says what to set', async () => {

@@ -115,13 +115,13 @@ test('with some committed slices unranked nothing is numbered and the view says 
 });
 
 test('a Planning limit nobody set is the book’s suggestion, and is called suggested, as on the Team board', async () => {
-  // No board.limits in the file: Ready's limit is the book's suggested 6.
+  // No board.limits in the file: Planning's limit is the book's suggested 2.
   const suggested = await setup({ countBy: 'slice' }).get();
-  expect(suggested.ready).toMatchObject({ limit: 6, limitSuggested: true });
+  expect(suggested.ready).toMatchObject({ limit: 2, limitSuggested: true });
   expect(suggested.words).toMatch(
-    /^Planning (holds \d+ of 6 slices, its suggested limit|is full: \d+ of 6 slices, its suggested limit|is over its suggested limit)/,
+    /^Planning (holds \d+ of 2 slices, its suggested limit|is full: \d+ of 2 slices, its suggested limit|is over its suggested limit)/,
   );
-  const set = await setup({ countBy: 'slice', limits: { ready: 6 } }).get();
+  const set = await setup({ countBy: 'slice', limits: { ready: 2 } }).get();
   expect(set.ready.limitSuggested).toBeUndefined();
   expect(set.words).not.toMatch(/suggested/);
 });

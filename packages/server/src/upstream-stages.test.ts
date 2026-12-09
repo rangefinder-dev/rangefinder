@@ -74,7 +74,7 @@ function setup(board: Record<string, unknown> = {}, given: TrackerSeed = seed())
       ...composed.config,
       defaultTeam: null,
       modules: { ...composed.config.modules, boardSummary: true, plan: true },
-      board: { ...composed.config.board, ...board } as Deps['config']['board'],
+      board: { ...composed.config.board, countBy: 'task', ...board } as Deps['config']['board'],
     },
   };
   const app = createApp(deps, { logError: () => undefined });

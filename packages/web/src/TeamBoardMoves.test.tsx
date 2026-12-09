@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
-import { boardColumns, card, defect } from './test/board-fixtures';
+import { boardColumns, card, defect, sliceBoardColumns } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 import {
   allMoveButtons,
@@ -310,10 +310,12 @@ describe('dragging a card', () => {
   });
 
   it('a drop of a slice into a column past its limit goes to the server at once, as the control does', async () => {
-    const routes = await board(connected(), { ...boardColumns(), countBy: 'slice' });
-    await moveButton('QUOTE-2');
-    fireEvent.dragStart(within(column('Planning')).getByRole('listitem'));
-    fireEvent.drop(column('In build').querySelector('.board-column-body') as HTMLElement);
+    const routes = await board(connected(), { ...sliceBoardColumns() });
+    await moveButton('CLAIM-3');
+    const slices = screen.getByRole('region', { name: 'Slices' });
+    fireEvent.dragStart(within(slices).getByText('Slice CLAIM-3').closest('li') as HTMLElement);
+    // In build is the fourth cell of the row.
+    fireEvent.drop(slices.querySelectorAll('.board-lane-cell')[3] as HTMLElement);
     await waitFor(() => expect(routes.sent).toHaveLength(1));
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
   });

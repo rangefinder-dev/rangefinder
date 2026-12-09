@@ -224,7 +224,7 @@ test('config points out a missing In review limit, and which limits are the sugg
   const unset = section(await checkSetup(parts(config())), 'config').lines;
   expect(unset).toContain(REVIEW);
   expect(unset).toContain(
-    'Limits: Planning 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
+    'Limits: Planning 2 and In testing 2 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
   );
   // Lifted on purpose is still no limit, and still worth saying.
   const lifted = section(
@@ -244,7 +244,7 @@ test('config points out a missing In review limit, and which limits are the sugg
     'config',
   ).lines;
   expect(one).toContain(
-    'Limits: In testing 3 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
+    'Limits: In testing 2 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
   );
   // With the boards off there is nothing a limit is shown on.
   const off = section(

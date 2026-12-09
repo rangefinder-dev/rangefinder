@@ -118,12 +118,12 @@ describe('into a column at or over its limit', () => {
 
   test('a limit nobody set is called the suggested limit', async () => {
     // No limit given for In testing: the book's suggestion is in force. OPS-7 has no team, so it
-    // is held against the count for every team together, and three are in testing.
+    // is held against the count for every team together, and three are in testing against a suggested two.
     const { move } = make({ board: { countBy: 'slice' }, tracker: { groupedSlice: true } });
     const asked = await move('OPS-7', { toStage: 'in-testing' });
     expect(asked.status).toBe(409);
     expect(asked.body.gates[0].reason).toMatch(
-      /^In testing already holds 3 of 3 slices( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds 3 of 2 slices( and defects)?\. That is the suggested limit\.$/,
     );
   });
 
@@ -1034,7 +1034,9 @@ describe('the walk goes by the stage and the time of a comment, not by its gate 
   });
 
   test('where the tracker keeps no record of when a slice entered a stage, the column is said to be over and no slice is named', async () => {
-    const { get, live } = make({ board: { countBy: 'slice', limits: { ready: null, 'in-build': 1 } } });
+    const { get, live } = make({
+      board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } },
+    });
     await inJira(live, 'CLAIM-2', 'in-build');
     const tracker = live.deps().tracker as { stageHistory?: unknown };
     tracker.stageHistory = undefined;
@@ -1193,7 +1195,7 @@ describe('the sample data, to try both gates on', () => {
 
 describe('a deployment that sets no limits at all', () => {
   test("the book's suggested limits are the ones the gate uses: a move into a column at its suggested limit asks for a comment, and then goes ahead", async () => {
-    // No `board` in the config: Ready 6, In build 4 and In testing 3 are in force, counted by tasks.
+    // No `board` in the config: Planning 2 and In testing 2 are in force, counted by slices and defects.
     const config = RangefinderConfigSchema.parse({
       modules: { plan: false, review: false, boardSummary: true },
       tracker: { kind: 'memory', moves: { enabled: true, useConfiguredAccount: true } },
@@ -1212,7 +1214,7 @@ describe('a deployment that sets no limits at all', () => {
     };
     // Under the suggested limit a move asks for nothing.
     expect((await move('CLAIM-2', { toStage: 'in-build', rightSize: 'yes' })).status).toBe(200);
-    // A task is moved into In testing, which takes it to its suggested limit of three. A task is not gated.
+    // A task is moved into In testing: a task is not gated, and the slice board counts slices and defects.
     expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
     const asked = await move('CLAIM-2', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
@@ -1220,7 +1222,7 @@ describe('a deployment that sets no limits at all', () => {
       {
         id: 'column-limit',
         name: 'Column limit',
-        reason: 'In testing already holds 3 of 3 tasks. That is the suggested limit.',
+        reason: 'In testing already holds 3 of 2 slices. That is the suggested limit.',
       },
     ]);
     const done = await move('CLAIM-2', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });

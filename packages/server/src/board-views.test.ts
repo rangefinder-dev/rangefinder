@@ -114,7 +114,8 @@ function setup(
         plan: options.plan ?? true,
         boardSummary: options.boardSummary ?? true,
       },
-      board: { ...composed.config.board, ...options.board } as Deps['config']['board'],
+      // These cases are of the task view, now the optional one (`board.countBy: task`); the slice board has its own.
+      board: { ...composed.config.board, countBy: 'task', ...options.board } as Deps['config']['board'],
     },
   };
   const app = createApp(deps, quiet);
@@ -238,17 +239,16 @@ test("a limit nobody set is the book's suggestion, and the column says so; one t
   const suggested = (body: typeof untouched) =>
     body.columns.map((c) => [c.stage, c.limit, c.limitSuggested ?? false] as const);
   expect(suggested(untouched).filter(([, limit]) => limit !== null)).toEqual([
-    ['ready', 6, true],
-    ['in-build', 4, true],
-    ['in-testing', 3, true],
+    ['ready', 2, true],
+    ['in-testing', 2, true],
   ]);
   // A column with no limit has nothing to call suggested.
   expect(suggested(untouched).filter(([, limit, said]) => limit === null && said)).toEqual([]);
-  // With a limit set for ready (to the book's own number) and in build, only in testing is suggested.
+  // With a limit set for ready (to a number the book once suggested) and in build, only in testing is suggested.
   const set = await setup({
     board: BoardSummaryConfigSchema.parse({ limits: { ready: 6, 'in-build': 2 } }),
   }).columns();
-  expect(suggested(set).filter(([, , said]) => said)).toEqual([['in-testing', 3, true]]);
+  expect(suggested(set).filter(([, , said]) => said)).toEqual([['in-testing', 2, true]]);
   expect(set.columns.find((c) => c.stage === 'ready')).not.toHaveProperty('limitSuggested');
 });
 

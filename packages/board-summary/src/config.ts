@@ -23,11 +23,11 @@ const limit = z.number().int().min(1).max(1000).nullable().optional();
  * review and Handover have no limit until one is set. A limit only advises.
  */
 export const SUGGESTED_LIMITS: Readonly<Record<BoardColumn, number | null>> = {
-  ready: 6,
-  'in-build': 4,
+  ready: 2,
+  'in-build': null,
   'in-review': null,
   handover: null,
-  'in-testing': 3,
+  'in-testing': 2,
 };
 
 /**
@@ -58,7 +58,7 @@ export const BoardSummaryFileSchema = z.strictObject({
   /** A slice not updated for this many days or more is pointed out as stuck. */
   staleAfterDays: z.number().int().min(1).max(365).default(3),
   /** What a limit counts. Slices by default, as the book draws the Team board; `task` brings back the older view of tasks, off unless asked for. */
-  countBy: z.enum(['task', 'slice']).default('task'),
+  countBy: z.enum(['task', 'slice']).default('slice'),
   /**
    * How long a released slice stays on the boards that show released work (upstream and release).
    * The morning summary does not use it: it is here because it is a setting of the board.

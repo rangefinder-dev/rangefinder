@@ -1,7 +1,23 @@
 import { sampleData } from '@rangefinder-dev/adapter-memory';
 import type { Blocker, Slice, Stage, Task } from '@rangefinder-dev/core';
 import { describe, expect, it } from 'vitest';
-import { BoardSummarySchema, findStatusMismatches, renderBoardSummary, summariseBoard } from './index.js';
+import {
+  BoardSummarySchema,
+  findStatusMismatches,
+  renderBoardSummary,
+  summariseBoard as summariseBoardOf,
+} from './index.js';
+
+/**
+ * These tests are about the task view, which is now `board.countBy: task` and no longer the default:
+ * it is said here, once, so that each case below reads as it always did.
+ */
+const summariseBoard = (input: Parameters<typeof summariseBoardOf>[0]) =>
+  summariseBoardOf({
+    ...input,
+    // The limits the book suggested before the slice limit, set by the team: honoured as they were.
+    config: { countBy: 'task', limits: { ready: 6, 'in-build': 4, 'in-testing': 3 }, ...input.config },
+  });
 
 const NOW = new Date('2026-11-22T00:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;

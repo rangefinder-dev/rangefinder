@@ -85,6 +85,12 @@ describe('when the next run is', () => {
 });
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+/** These cases are of the task view (`board.countBy: task`), the optional one: the five older columns are what the message lists. */
+const taskView = <T extends { board: object }>(config: T): T => ({
+  ...config,
+  // The limits the book once suggested, set by the team: honoured as they were.
+  board: { ...config.board, countBy: 'task', limits: { ready: 6, 'in-build': 4, 'in-testing': 3 } },
+});
 
 /** A clock and timers the test moves by hand. */
 function world(startIso: string) {
@@ -92,7 +98,7 @@ function world(startIso: string) {
   let timers: Array<{ at: number; fn: () => void }> = [];
   const sent: NotifierMessage[] = [];
   const logged: string[] = [];
-  const deps: Deps = compose(loadConfig(DEMO));
+  const deps: Deps = compose(taskView(loadConfig(DEMO)));
   deps.clock = { now: () => new Date(now) };
   deps.notifier = { send: async (message) => void sent.push(message) };
   deps.config = { ...deps.config, schedule: { boardSummary: melbourne } };
@@ -233,7 +239,7 @@ describe('the schedule', () => {
 
 describe('the message that is posted', () => {
   const boardOf = async (publicUrl?: string) => {
-    const deps = compose(loadConfig(DEMO));
+    const deps = compose(taskView(loadConfig(DEMO)));
     deps.config = { ...deps.config, server: { ...deps.config.server, ...(publicUrl ? { publicUrl } : {}) } };
     return boardMessage(await buildBoard(deps, null), deps.config);
   };
@@ -273,7 +279,7 @@ describe('the message that is posted', () => {
   });
 
   test('says which lines are defects, links a defect to its own ticket, and says what a column’s count holds', async () => {
-    const deps = compose(loadConfig(DEMO));
+    const deps = compose(taskView(loadConfig(DEMO)));
     const board = await buildBoard(deps, null);
     const stale = board.summary.stuck[0];
     if (!stale) throw new Error('the sample has something stale');
@@ -325,7 +331,7 @@ describe('the message that is posted', () => {
 });
 
 test('a card that cannot hold every item says how many it left out', async () => {
-  const deps = compose(loadConfig(DEMO));
+  const deps = compose(taskView(loadConfig(DEMO)));
   const board = await buildBoard(deps, null);
   const stuck = Array.from({ length: 14 }, (_, i) => ({
     key: `S-${i + 1}`,
@@ -345,7 +351,7 @@ test('a card that cannot hold every item says how many it left out', async () =>
 });
 
 test('the morning message says how many slices are due for a Learn review: the count only, and nothing when none is', async () => {
-  const deps = compose(loadConfig(DEMO));
+  const deps = compose(taskView(loadConfig(DEMO)));
   const board = await buildBoard(deps, null);
   const learn = (passed: number) => ({
     passed: [{ key: 'QUOTE-1', title: 'A secret title', team: 'sales', reviewOn: '2026-11-01', days: 27 }],

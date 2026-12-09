@@ -589,6 +589,7 @@ p.board-not-shown {
   font: inherit;
 }
 
+.board-card-changes,
 .board-card-note {
   font-size: 12px;
   color: var(--muted, #586172);

@@ -162,7 +162,7 @@ test("with nothing stored, every setting is the file's own", () => {
 
 test("limits changed in the app are the team's: none of them is called the book's suggestion", () => {
   const file = base({ board: { limits: { ready: 5 } } });
-  expect(file.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+  expect(file.board.suggestedLimits).toEqual(['in-testing']);
   const { config } = effectiveConfig(file, {
     overrides: [
       override('board.limits', {
@@ -178,7 +178,7 @@ test("limits changed in the app are the team's: none of them is called the book'
   expect(config.board.suggestedLimits).toEqual([]);
   // Another setting changed in the app leaves what the file left unset as it was.
   const other = effectiveConfig(file, { overrides: [override('board.upstreamLimit', 4)], problems: [] });
-  expect(other.config.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+  expect(other.config.board.suggestedLimits).toEqual(['in-testing']);
 });
 
 test('a stored value overrides the file, and says who changed it and when', () => {
@@ -318,7 +318,7 @@ test('the effective values can be written out in the shape of the config file', 
   expect(settingsAsConfig(settings)).toEqual({
     board: {
       // The book's suggestions are not written as limits: pasted into a file they stay suggestions.
-      limits: { 'in-review': null, handover: null },
+      limits: { 'in-build': null, 'in-review': null, handover: null },
       releasedWithinDays: 14,
       upstreamLimit: 4,
       selectedLimit: null,
@@ -337,19 +337,19 @@ test("a limit nobody set is said to be the book's suggestion, not the file's; ex
   const { settings } = effectiveConfig(file, none);
   expect(find(settings, 'board.limits')).toMatchObject({
     source: 'file',
-    value: { ready: 5, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
-    suggested: ['in-build', 'in-testing'],
+    value: { ready: 5, 'in-build': null, 'in-review': null, handover: null, 'in-testing': 2 },
+    suggested: ['in-testing'],
   });
   // No other setting has parts that are suggestions.
   expect(settings.filter((one) => one.suggested !== undefined).map((one) => one.key)).toEqual([
     'board.limits',
   ]);
   const exported = settingsAsConfig(settings) as { board: { limits: Record<string, number | null> } };
-  expect(exported.board.limits).toEqual({ ready: 5, 'in-review': null, handover: null });
+  expect(exported.board.limits).toEqual({ ready: 5, 'in-build': null, 'in-review': null, handover: null });
   // Export, then import: the same limits in use, the same ones suggested.
   const back = base({ board: exported.board });
   expect(back.board.limits).toEqual(file.board.limits);
-  expect(back.board.suggestedLimits).toEqual(['in-build', 'in-testing']);
+  expect(back.board.suggestedLimits).toEqual(['in-testing']);
   // Limits saved from the app are every column's, and none of them is a suggestion.
   const app = effectiveConfig(file, {
     overrides: [

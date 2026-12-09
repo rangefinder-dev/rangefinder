@@ -2529,17 +2529,17 @@ describe('a move that breaks a gate', () => {
     await connect(h, ADA, ADA_TOKEN);
     const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
     const testing = columns.find((column: Body) => column.stage === 'in-testing');
-    expect(testing).toMatchObject({ limit: 3, limitSuggested: true });
-    // Tasks are moved in until In testing is at its suggested limit; a task is not gated.
+    expect(testing).toMatchObject({ limit: 2, limitSuggested: true });
+    // Tasks are moved in; a task is not gated.
     const tasks = ['CLAIM-13', 'CLAIM-14', 'CLAIM-7', 'CLAIM-10'];
-    for (let at = testing.count; at < 3; at += 1) {
+    for (let at = testing.count; at < 2; at += 1) {
       const moved = await h.as(ADA).send('POST', `/api/issues/${tasks[at]}/move`, { toStage: 'in-testing' });
       expect(moved.status).toBe(200);
     }
     const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates[0].reason).toMatch(
-      /^In testing already holds \d+ of 3 tasks( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds \d+ of 2 slices( and defects)?\. That is the suggested limit\.$/,
     );
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-testing',

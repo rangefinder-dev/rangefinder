@@ -9,6 +9,7 @@ import {
   STAGES,
   type Stage,
   StageSchema,
+  sliceColumnOf,
   workKindSaid,
 } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -53,6 +54,7 @@ import {
   defectOnBoard,
   defectsIn,
 } from './TeamBoardDefects';
+import { defectColumn, ROW_KEYS, SliceColumn, SliceRows, sliceUse } from './TeamBoardSlices';
 import {
   laneHasCardIn,
   OnlyInFolded,
@@ -808,6 +810,200 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   );
 }
 
+/**
+ * The slice board: six columns, and the rows Urgent, Other defects and Slices. Cards are slices and
+ * defects, never tasks. The slices row says how much of the team's slice limit is in use.
+ */
+function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
+  const [view, setView] = useState<View>(rememberedView);
+  const narrow = useNarrow();
+  const filterId = useId();
+  const walkId = useId();
+  const walkButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => rememberView(view), [view]);
+  const needle = view.filter.trim().toLowerCase();
+  const slices = needle === '' ? board.cards : board.cards.filter((card) => matches(card, needle));
+  const defects =
+    needle === ''
+      ? board.defects
+      : board.defects.filter((defect) =>
+          [defect.key, defect.title].some((text) => text.toLowerCase().includes(needle)),
+        );
+  const hiddenDefects = board.defects.filter((defect) => defectColumn(defect, view.showBacklog) === null);
+  const columns: ShownColumn[] = board.columns.map((column) => {
+    const { stage } = column;
+    const slicesHere = slices.filter((card) => sliceColumnOf(card.stage) === stage).length;
+    const defectsHere = defects.filter((defect) => defectColumn(defect, view.showBacklog) === stage).length;
+    const here = defectsText(column, defectsHere, plural(slicesHere, 'slice'));
+    // These two are held by the team's slice limit, which is on the Slices row: said, so no column looks unlimited by mistake.
+    const note = stage === 'specifying' || stage === 'in-build' ? 'covered by the slice limit' : undefined;
+    const said: ShownColumn = note === undefined ? { column, here } : { column, here, note };
+    if (narrow) {
+      return {
+        ...said,
+        fold: {
+          folded: view.collapsed.includes(stage),
+          onFold: (folded) =>
+            setView((current) => ({
+              ...current,
+              collapsed: folded
+                ? [...new Set([...current.collapsed, stage])]
+                : current.collapsed.filter((held) => held !== stage),
+            })),
+        },
+      };
+    }
+    if (stage !== 'proved') return said;
+    return {
+      ...said,
+      fold: {
+        folded: view.releaseFolded,
+        onFold: (folded) => setView((current) => ({ ...current, releaseFolded: folded })),
+      },
+    };
+  });
+  const opening = lede(
+    board.columns,
+    board.cards.length,
+    board.defects.filter((defect) => defectColumn(defect, true) !== null),
+    view.showBacklog,
+  );
+  const use = sliceUse(board);
+  const closeWalk = () => {
+    setView((current) => ({ ...current, walkOpen: false }));
+    walkButton.current?.focus();
+  };
+  const foldRow = (key: string, folded: boolean) =>
+    setView((current) => ({
+      ...current,
+      collapsedLanes: withFold(current.collapsedLanes, key, folded, [...ROW_KEYS]),
+    }));
+  return (
+    <MovesBoard board="team" data={board} columnOf={(stage) => sliceColumnOf(stage) ?? stage}>
+      <p className="board-lede">
+        {opening.defects !== '' && `${opening.defects} `}
+        {board.defectsPastBoard > 0 && (
+          <>
+            <PastBoard count={board.defectsPastBoard} />{' '}
+          </>
+        )}
+        {opening.rest}
+      </p>
+      {use !== null && <p className="board-lede">Slice limit: {use}.</p>}
+      {board.committed !== undefined && board.committed.claimedByOthers > 0 && (
+        <p className="board-note">
+          {plural(board.committed.claimedByOthers, 'slice')} on the Committed list{' '}
+          {board.committed.claimedByOthers === 1 ? 'has' : 'have'} been claimed by another team and{' '}
+          {board.committed.claimedByOthers === 1 ? 'is' : 'are'} not shown here.
+        </p>
+      )}
+      {board.activeSlices?.teams.map((one) => (
+        <p key={one.team ?? ''} className="board-lede upstream-over-limit">
+          {activeSlicesWords(one, one.limit ?? board.activeSlices?.limit ?? 0, true)}
+        </p>
+      ))}
+      <Problems problems={board.problems} />
+      <BoardTopRow row={board.topRow} />
+      <div className="board-controls">
+        <span className="board-control">
+          <label htmlFor={filterId}>Filter</label>
+          <input
+            id={filterId}
+            type="search"
+            maxLength={MAX_FILTER}
+            value={view.filter}
+            onChange={(event) => setView({ ...view, filter: event.target.value })}
+          />
+        </span>
+        <label className="board-control">
+          <input
+            type="checkbox"
+            checked={view.showBacklog}
+            onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
+          />
+          Show backlog
+        </label>
+        {!narrow && (
+          <span className="board-control">
+            <button
+              type="button"
+              className="button"
+              ref={walkButton}
+              aria-expanded={view.walkOpen}
+              aria-controls={view.walkOpen ? walkId : undefined}
+              onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
+            >
+              Walk the board
+            </button>
+          </span>
+        )}
+        {needle !== '' && (
+          <span className="board-control board-shown" role="status">
+            Showing {slices.length} of {plural(board.cards.length, 'slice')}
+            {board.defects.length > 0 && ` · ${defects.length} of ${plural(board.defects.length, 'defect')}`}
+          </span>
+        )}
+      </div>
+      {narrow && (
+        <WalkSection
+          open={view.walkOpen}
+          onToggle={(walkOpen) => setView((current) => ({ ...current, walkOpen }))}
+        />
+      )}
+      {hiddenDefects.length > 0 && (
+        <p className="board-note board-not-shown">
+          {plural(hiddenDefects.length, 'defect')} in backlog, not shown.{' '}
+          <button
+            type="button"
+            className="button board-show-backlog"
+            onClick={() => setView((current) => ({ ...current, showBacklog: true }))}
+          >
+            Show backlog
+          </button>
+        </p>
+      )}
+      <div className="board-split">
+        <ScrollRegion label="Board columns">
+          {narrow ? (
+            <div className="board-grid">
+              {columns.map((shown) => (
+                <SliceColumn
+                  key={shown.column.stage}
+                  shown={shown}
+                  slices={slices}
+                  defects={defects}
+                  showBacklog={view.showBacklog}
+                />
+              ))}
+            </div>
+          ) : (
+            <SliceRows
+              board={board}
+              columns={columns}
+              slices={slices}
+              defects={defects}
+              showBacklog={view.showBacklog}
+              folded={(key) => isLaneFolded(view.collapsedLanes, key)}
+              onFold={foldRow}
+            />
+          )}
+        </ScrollRegion>
+        {!narrow && view.walkOpen && <WalkPanel id={walkId} onClose={closeWalk} />}
+      </div>
+      <p className="board-note">
+        <MovesNote /> Work past proved is the release owner's, and is not on this board. Limits count slices
+        {board.columns.some((column) => column.defects > 0) && ', and each defect once at its column'}.
+        {board.columns.some((column) => column.limitSuggested) &&
+          ' A suggested limit is the book’s, shown because no limit is set for that column (board.limits).'}
+        {board.sliceLimit?.suggested === true &&
+          ' The slice limit is the book’s suggestion of two, because no slice limit is set (board.sliceLimit).'}{' '}
+        A slice or a defect is called not updated after {plural(board.staleAfterDays, 'day')} without a change
+        in the tracker.
+      </p>
+    </MovesBoard>
+  );
+}
+
 /** What the page does and does not do to a ticket: nothing, unless the person can move work and does. */
 function MovesNote() {
   return useMover()
@@ -830,7 +1026,11 @@ export function ColumnBoardPage() {
         // A defect is work in flight whether or not any slice is.
         (state.data.cards.some((card) => isBoardStage(card.stage)) ||
         state.data.defects.some((defect) => isBoardStage(defect.stage)) ? (
-          <Board board={state.data} />
+          state.data.countBy === 'slice' ? (
+            <SliceBoardView board={state.data} />
+          ) : (
+            <Board board={state.data} />
+          )
         ) : (
           <>
             <Problems problems={state.data.problems} />

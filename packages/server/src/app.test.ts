@@ -345,13 +345,8 @@ test('the board summary is served when the module is on', async () => {
   const res = await app.request('/api/board');
   expect(res.status).toBe(200);
   const body = BoardResponseSchema.parse(await res.json());
-  expect(body.summary.columns.map((c) => c.stage)).toEqual([
-    'ready',
-    'in-build',
-    'in-review',
-    'handover',
-    'in-testing',
-  ]);
+  // The slice board has no In review or Handover: a slice there is In build or In testing.
+  expect(body.summary.columns.map((c) => c.stage)).toEqual(['ready', 'in-build', 'in-testing']);
   expect(body.summary.headline.length).toBeGreaterThan(10);
   expect(body.problems).toEqual([]);
 });
@@ -401,7 +396,7 @@ test("the board summary says which limits are the book's suggestions; one the te
     return body.summary.columns.filter((c) => c.limitSuggested === true).map((c) => c.stage);
   };
   // The demo config sets no limits.
-  expect((await suggested(deps.config)).sort()).toEqual(['in-build', 'in-testing', 'ready']);
+  expect((await suggested(deps.config)).sort()).toEqual(['in-testing', 'ready']);
   const set = RangefinderConfigSchema.parse({
     ...deps.config,
     board: { limits: { ready: 6, 'in-build': 2 } },
@@ -534,7 +529,12 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
 });
 
 test('the board is for the team asked for', async () => {
-  const deps = demoDeps();
+  const demo = demoDeps();
+  // The task view, where every defect has a column the walk counts in.
+  const deps = {
+    ...demo,
+    config: { ...demo.config, board: { ...demo.config.board, countBy: 'task' as const } },
+  };
   const app = createApp(deps, quiet);
   const count = async (query: string) => {
     const body = BoardResponseSchema.parse(await (await app.request(`/api/board${query}`)).json());

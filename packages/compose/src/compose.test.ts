@@ -193,7 +193,7 @@ test('no notifier by default; a webhook notifier reads its address from the name
 });
 
 test("board limits come from config, with the book's defaults", () => {
-  expect(loadConfig(DEMO).board.limits).toMatchObject({ ready: 6, 'in-build': 4, 'in-testing': 3 });
+  expect(loadConfig(DEMO).board.limits).toMatchObject({ ready: 2, 'in-build': null, 'in-testing': 2 });
   expect(loadConfig(DEMO).board.staleAfterDays).toBe(3);
 });
 

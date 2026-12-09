@@ -6,8 +6,19 @@ import {
   BoardSummarySchema,
   renderBoardSummary,
   safeText,
-  summariseBoard,
+  summariseBoard as summariseBoardOf,
 } from './index.js';
+
+/**
+ * These tests are about the task view, which is now `board.countBy: task` and no longer the default:
+ * it is said here, once, so that each case below reads as it always did.
+ */
+const summariseBoard = (input: Parameters<typeof summariseBoardOf>[0]) =>
+  summariseBoardOf({
+    ...input,
+    // The limits the book suggested before the slice limit, set by the team: honoured as they were.
+    config: { countBy: 'task', limits: { ready: 6, 'in-build': 4, 'in-testing': 3 }, ...input.config },
+  });
 
 const NOW = new Date('2026-11-22T00:00:00.000Z');
 const HOUR = 60 * 60 * 1000;
@@ -41,9 +52,9 @@ const column = (summary: ReturnType<typeof summariseBoard>, stage: string) =>
 describe('config', () => {
   it('has the book defaults', () => {
     expect(BoardSummaryConfigSchema.parse({})).toEqual({
-      limits: { ready: 6, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 },
+      limits: { ready: 2, 'in-build': null, 'in-review': null, handover: null, 'in-testing': 2 },
       staleAfterDays: 3,
-      countBy: 'task',
+      countBy: 'slice',
       releasedWithinDays: 14,
       upstreamLimit: null,
       // Claimed has a limit of one or two for each team named here; none until one is.
@@ -55,8 +66,8 @@ describe('config', () => {
       askRightSize: true,
       // The book's form for a slice's name, as a template.
       sliceNameForm: '{feature}, slice {n}: {outcome}',
-      // Nobody set these three: they are the book's suggestions, and the config says so.
-      suggestedLimits: ['ready', 'in-build', 'in-testing'],
+      // Nobody set these two: they are the book's suggestions, and the config says so.
+      suggestedLimits: ['ready', 'in-testing'],
     });
   });
 
@@ -79,25 +90,27 @@ describe('config', () => {
   it("says which limits are the book's suggestions: those of a column the team gave no limit", () => {
     const suggested = (limits: Record<string, number | null>) =>
       BoardSummaryConfigSchema.parse({ limits }).suggestedLimits;
-    expect(suggested({})).toEqual(['ready', 'in-build', 'in-testing']);
+    expect(suggested({})).toEqual(['ready', 'in-testing']);
     // A limit the team wrote is the team's, even when it is the number the book suggests.
-    expect(suggested({ ready: 6 })).toEqual(['in-build', 'in-testing']);
+    expect(suggested({ ready: 6 })).toEqual(['in-testing']);
     // A limit lifted is a choice too, and a column the book suggests nothing for is never named.
-    expect(suggested({ 'in-build': null, 'in-review': 2, handover: null })).toEqual(['ready', 'in-testing']);
+    expect(suggested({ 'in-build': 4, 'in-review': 2, handover: null })).toEqual(['ready', 'in-testing']);
     expect(suggested({ ready: 2, 'in-build': 9, 'in-testing': 1 })).toEqual([]);
     const config = BoardSummaryConfigSchema.parse({ limits: { ready: 2 } });
     expect(config.limits).toEqual({
       ready: 2,
-      'in-build': 4,
+      'in-build': null,
       'in-review': null,
       handover: null,
-      'in-testing': 3,
+      'in-testing': 2,
     });
+    // The numbers the book once suggested are read where a team sets them, and are the team's.
+    expect(BoardSummaryConfigSchema.parse({ limits: { 'in-build': 4 } }).limits['in-build']).toBe(4);
   });
 
   it('suggestedLimits in a file must be exactly the columns with a book default and no limit set; anything else is refused in plain words', () => {
     const MESSAGE =
-      'must be exactly the columns the book suggests a limit for and board.limits sets none: here that is in-build, in-testing. Leave suggestedLimits out: Rangefinder works it out and writes it, and it is not for editing by hand';
+      'must be exactly the columns the book suggests a limit for and board.limits sets none: here that is in-testing. Leave suggestedLimits out: Rangefinder works it out and writes it, and it is not for editing by hand';
     const refused = (given: unknown) => {
       const parsed = BoardSummaryConfigSchema.safeParse(given);
       return parsed.success
@@ -105,29 +118,28 @@ describe('config', () => {
         : parsed.error.issues.map((issue) => `${issue.path.join('.')} ${issue.message}`);
     };
     // Exactly the set: accepted, and nothing changes.
+    expect(BoardSummaryConfigSchema.parse({ limits: { ready: 2 }, suggestedLimits: ['in-testing'] })).toEqual(
+      BoardSummaryConfigSchema.parse({ limits: { ready: 2 } }),
+    );
     expect(
-      BoardSummaryConfigSchema.parse({ limits: { ready: 2 }, suggestedLimits: ['in-build', 'in-testing'] }),
-    ).toEqual(BoardSummaryConfigSchema.parse({ limits: { ready: 2 } }));
-    expect(
-      BoardSummaryConfigSchema.parse({ suggestedLimits: ['in-testing', 'ready', 'in-build'] })
-        .suggestedLimits,
-    ).toEqual(['ready', 'in-build', 'in-testing']);
+      BoardSummaryConfigSchema.parse({ suggestedLimits: ['in-testing', 'ready'] }).suggestedLimits,
+    ).toEqual(['ready', 'in-testing']);
     // Empty, or short, when limits are missing.
     expect(refused({ limits: { ready: 2 }, suggestedLimits: [] })).toEqual([`suggestedLimits ${MESSAGE}`]);
-    expect(refused({ limits: { ready: 2 }, suggestedLimits: ['in-build'] })).toEqual([
+    expect(refused({ limits: { ready: 2 }, suggestedLimits: ['ready'] })).toEqual([
       `suggestedLimits ${MESSAGE}`,
     ]);
     // Naming a column whose limit is set: changed, or even set to the book's own number.
-    expect(refused({ limits: { ready: 5 }, suggestedLimits: ['ready', 'in-build', 'in-testing'] })).toEqual([
+    expect(refused({ limits: { ready: 5 }, suggestedLimits: ['ready', 'in-testing'] })).toEqual([
       `suggestedLimits ${MESSAGE}`,
     ]);
-    expect(refused({ limits: { ready: 6 }, suggestedLimits: ['ready', 'in-build', 'in-testing'] })).toEqual([
+    expect(refused({ limits: { ready: 6 }, suggestedLimits: ['ready', 'in-testing'] })).toEqual([
       `suggestedLimits ${MESSAGE}`,
     ]);
     // A column the book suggests nothing for, a stage that is no column, and a name twice.
-    expect(refused({ suggestedLimits: ['ready', 'in-build', 'in-testing', 'in-review'] })).not.toBeNull();
+    expect(refused({ suggestedLimits: ['ready', 'in-testing', 'in-review'] })).not.toBeNull();
     expect(refused({ suggestedLimits: ['backlog'] })).not.toBeNull();
-    expect(refused({ suggestedLimits: ['ready', 'ready', 'in-build', 'in-testing'] })).not.toBeNull();
+    expect(refused({ suggestedLimits: ['ready', 'ready', 'in-testing'] })).not.toBeNull();
     // With every limit set there is nothing to suggest, and the message says so.
     expect(
       refused({ limits: { ready: 6, 'in-build': 4, 'in-testing': 3 }, suggestedLimits: ['ready'] })?.[0],
@@ -159,14 +171,14 @@ describe('config', () => {
       now: NOW,
       config: { limits: { ready: 2 } },
       // Whoever holds the config in use says which: here in build, and handover, which has no limit to call suggested.
-      suggestedLimits: ['in-build', 'handover'],
+      suggestedLimits: ['in-testing', 'handover'],
     });
     expect(of(told)).toEqual([
       ['ready', 2, false],
-      ['in-build', 4, true],
+      ['in-build', null, false],
       ['in-review', null, false],
       ['handover', null, false],
-      ['in-testing', 3, false],
+      ['in-testing', 2, true],
     ]);
     expect(told.columns[0]).not.toHaveProperty('limitSuggested');
     // Not told, it says nothing: a summary made from settings alone does not guess.
@@ -177,11 +189,11 @@ describe('config', () => {
   it('keeps the other defaults when one limit is changed or lifted', () => {
     const config = BoardSummaryConfigSchema.parse({ limits: { 'in-build': null, handover: 2 } });
     expect(config.limits).toEqual({
-      ready: 6,
+      ready: 2,
       'in-build': null,
       'in-review': null,
       handover: 2,
-      'in-testing': 3,
+      'in-testing': 2,
     });
   });
 
