@@ -369,6 +369,11 @@ export const JiraTrackerConfigSchema = z
     /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
     owningTeamField: FieldIdSchema.nullable().default(null),
     /**
+     * The id of a text field the slice owner is written to when a person claims a slice, such as
+     * customfield_10002. Absent, the owner is said in a comment made as the person.
+     */
+    sliceOwnerField: FieldIdSchema.nullable().default(null),
+    /**
      * An issue is blocked by the open issues linked to it under this name: the INWARD name of the link
      * type, as Jira shows it on the blocked issue. Link type names vary by site; this is Jira's default.
      */

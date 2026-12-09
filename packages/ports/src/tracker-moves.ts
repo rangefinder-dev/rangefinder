@@ -139,6 +139,8 @@ export class MoveRefusedError extends Error {
   readonly wrote: boolean;
   /** For a slice shown from several stories: every ticket, with what would become or became of it. */
   readonly members: MoveMember[];
+  /** For `owning_team_taken`: which team has the slice, and who set it and when, as the tracker says. */
+  readonly taken: { team: string; by: string | null; at: string | null } | null;
   /** For `confirm_group`: what stands for the list in `members`. */
   readonly plan: string | null;
   constructor(
@@ -152,6 +154,7 @@ export class MoveRefusedError extends Error {
       wrote?: boolean;
       members?: MoveMember[];
       plan?: string | null;
+      taken?: { team: string; by: string | null; at: string | null };
     } = {},
   ) {
     super(code);
@@ -165,6 +168,7 @@ export class MoveRefusedError extends Error {
     this.wrote = detail.wrote === true;
     this.members = detail.members ?? [];
     this.plan = detail.plan ?? null;
+    this.taken = detail.taken ?? null;
   }
 }
 
@@ -180,9 +184,28 @@ export interface MoveDone {
   members?: MoveMember[];
 }
 
+/**
+ * The claim of a slice: the signed-in person's explicit act of taking it for a team. It is made with
+ * their own connection and names the owning team and the slice owner. It is never made by itself.
+ */
+export interface ClaimOf {
+  /** The team that takes the slice. */
+  team: string;
+  /** The person who owns it from here, as the person is named in Rangefinder. */
+  owner: string;
+}
+
 /** What a move to a stage is asked with. */
 export interface MoveTo {
   stage: Stage;
+  /**
+   * Set only by a claim, a move from Committed to Specifying that also sets the owning team and
+   * names the slice owner, in the same act. Another team's setting is never written over: it is
+   * an `owning_team_taken` refusal, said before anything is written. The writes are made after
+   * every question of the move (the list of stories, the labels) is answered, and before the status
+   * changes.
+   */
+  claim?: ClaimOf;
   /** The person's choice when the workflow offers several ways, for one issue moved on its own. */
   transitionId?: string;
   /**

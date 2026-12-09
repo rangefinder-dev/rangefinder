@@ -1307,6 +1307,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // The three moves, each for the one issue the address names. Part of the boards: with that
   // module off, or with tracker.moves absent, they are not there at all. Each is a POST of JSON
   // sent as JSON, which a page on another site cannot make a browser send.
+  app.all('/api/slices/*', async (c, next) => {
+    if (!config.modules.boardSummary || !moves.enabled)
+      return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
   app.all('/api/issues/*', async (c, next) => {
     if (!config.modules.boardSummary || !moves.enabled)
       return c.json<ErrorResponse>({ error: 'not_found' }, 404);
@@ -1323,6 +1328,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       return c.json<MoveSaid>(await run(c.get('deps'), c.get('user'), c.req.param('key') ?? '', sent.body));
     });
   moveRoute('/api/issues/:key/move', (deps, user, key, body) => moves.move(deps, user, key, body));
+  moveRoute('/api/slices/:key/claim', (deps, user, key, body) => moves.claim(deps, user, key, body));
   moveRoute('/api/issues/:key/rank', (deps, user, key, body) => moves.rank(deps, user, key, body));
   moveRoute('/api/issues/:key/priority', (deps, user, key, body) => moves.setPriority(deps, user, key, body));
   // The priorities Jira allows this person to give this defect: a read, made as the person.

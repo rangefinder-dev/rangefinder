@@ -1226,3 +1226,123 @@ describe("a gate note as the person: the gate-log line that goes with a person's
     expect(writes().every((call) => call.headers.authorization !== BOT_AUTH)).toBe(true);
   });
 });
+
+describe('claiming a slice', () => {
+  const teams = [
+    { id: 'team-claims', name: 'claims' },
+    { id: 'team-sales', name: 'sales' },
+  ];
+  const owner = 'Ada Lovelace';
+  const claim = { team: 'claims', owner };
+  const asClaim = (key: string) => ({ stage: 'specifying' as const, claim });
+
+  /** A slice that no team has, set up by hand on the fake so the tests do not depend on the sample. */
+  function unowned(options: FakeJiraOptions = {}, overrides: Record<string, unknown> = {}) {
+    const made = make({ teams, ...options }, overrides);
+    const issue = made.jira.issue('CLAIM-2');
+    if (!issue) throw new Error('no CLAIM-2');
+    issue.fields[TEAM_FIELD] = null;
+    return made;
+  }
+
+  test('writes the owning team as the person, after every question is answered, then the status', async () => {
+    const { raw, jira, writes } = unowned({}, { sliceOwnerField: 'customfield_10077' });
+    await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    const sent = writes();
+    expect(sent.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'PUT /rest/api/3/issue/CLAIM-2',
+      'POST /rest/api/3/issue/CLAIM-2/transitions',
+    ]);
+    expect(sent[0]?.body).toEqual({
+      fields: { [TEAM_FIELD]: { id: 'team-claims' }, customfield_10077: owner },
+    });
+    expect(sent.every((call) => call.headers.authorization !== BOT_AUTH)).toBe(true);
+    expect(jira.issue('CLAIM-2')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+  });
+
+  test('with no owner field the owner is said in a comment as the person', async () => {
+    const { raw, jira, writes } = unowned();
+    await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    expect(writes().map((call) => `${call.method} ${call.path}`)).toEqual([
+      'PUT /rest/api/3/issue/CLAIM-2',
+      'POST /rest/api/3/issue/CLAIM-2/comment',
+      'POST /rest/api/3/issue/CLAIM-2/transitions',
+    ]);
+    expect(JSON.stringify(jira.comments('CLAIM-2'))).toContain(owner);
+  });
+
+  test('a team that is already set by another team is shown and nothing is written', async () => {
+    const other = make({ teams });
+    const held = other.jira.issue('CLAIM-2');
+    if (!held) throw new Error('no CLAIM-2');
+    held.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    const error = await refusal(
+      other.raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada),
+    );
+    expect(error.code).toBe('owning_team_taken');
+    expect(error.taken?.team).toBe('sales');
+    expect(other.writes()).toEqual([]);
+  });
+
+  test('a slice that already has this team is not written over', async () => {
+    const made = make({ teams });
+    const held = made.jira.issue('CLAIM-2');
+    if (!held) throw new Error('no CLAIM-2');
+    held.fields[TEAM_FIELD] = { id: 'team-claims', name: 'claims' };
+    await made.raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    expect(made.writes().some((call) => call.method === 'PUT' && call.path.endsWith('CLAIM-2'))).toBe(false);
+  });
+
+  test('a comment by another account that says the slice is another team is ignored', async () => {
+    const { raw, jira, writes } = unowned();
+    jira.addComment(
+      'CLAIM-2',
+      {
+        type: 'doc',
+        version: 1,
+        content: [
+          {
+            type: 'paragraph',
+            content: [{ type: 'text', text: 'Owning team: sales. rangefinder:slice-claim' }],
+          },
+        ],
+      },
+      'acc-bob',
+    );
+    await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    expect(writes()[0]?.body).toEqual({ fields: { [TEAM_FIELD]: { id: 'team-claims' } } });
+  });
+
+  test('a held claim writes nothing', async () => {
+    const { raw, writes } = unowned();
+    const error = await refusal(
+      raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true, hold: true }, ada),
+    );
+    expect(error.code).toBe('comment_needed');
+    expect(writes()).toEqual([]);
+  });
+
+  test('a team the field does not offer is not guessed', async () => {
+    const { raw, writes } = unowned();
+    const error = await refusal(
+      raw.moveToStage(
+        'CLAIM-2',
+        { stage: 'specifying', claim: { team: 'nobody', owner }, confirmLabels: true },
+        ada,
+      ),
+    );
+    expect(error.code).toBe('not_movable');
+    expect(writes()).toEqual([]);
+  });
+
+  test('when the status then fails, it says the team was written and the status was not', async () => {
+    const { raw, jira } = unowned();
+    jira.failWhen((call) => call.path.endsWith('/transitions'), 403);
+    const error = await refusal(
+      raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada),
+    );
+    expect(error.code).toBe('move_partial');
+    expect(error.partial?.notDone).toMatch(/status/);
+    expect(jira.issue('CLAIM-2')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+  });
+});

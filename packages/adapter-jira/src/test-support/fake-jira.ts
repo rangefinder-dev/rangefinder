@@ -27,6 +27,8 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
 };
 
 export const TEAM_FIELD = 'customfield_10001';
+/** The field a slice owner is written to, where the site has one: a plain text field. */
+export const OWNER_FIELD = 'customfield_10077';
 
 /** Jira's "Flagged" field has a different id on every site; this one is made up. */
 export const FLAG_FIELD = 'customfield_10021';
@@ -165,6 +167,8 @@ export interface FakeJiraOptions {
   transitions?: FakeTransition[];
   /** The priority names an issue's edit metadata allows. Absent, the field cannot be edited. */
   priorities?: string[];
+  /** The teams the owning team field offers to be set to. Absent, the field is not editable. */
+  teams?: Array<{ id: string; name: string }>;
   /** Statuses the site has beyond those of its issues and transitions. */
   statuses?: string[];
   /**
@@ -767,6 +771,17 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
                 },
               }
             : {}),
+          ...(options.teams && !account?.readOnly
+            ? {
+                [TEAM_FIELD]: {
+                  required: false,
+                  name: 'Team',
+                  operations: ['set'],
+                  allowedValues: options.teams.map((team) => ({ id: team.id, name: team.name })),
+                },
+                [OWNER_FIELD]: { required: false, name: 'Slice owner', operations: ['set'] },
+              }
+            : {}),
         },
       });
     }
@@ -798,6 +813,24 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         if (name === undefined)
           return json(400, { errorMessages: [], errors: { priority: 'Priority is invalid' } });
         issue.fields.priority = { id, name };
+        return new Response(null, { status: 204 });
+      }
+      if (
+        shape === '["fields"]' &&
+        Object.keys(body.fields).every((k) => k === TEAM_FIELD || k === OWNER_FIELD)
+      ) {
+        if (body.fields[TEAM_FIELD] !== undefined) {
+          const asked = body.fields[TEAM_FIELD] as { id?: string };
+          const team = (options.teams ?? []).find((held) => held.id === asked.id);
+          if (!team || JSON.stringify(Object.keys(asked)) !== '["id"]')
+            return json(400, { errorMessages: [], errors: { [TEAM_FIELD]: 'Team is invalid' } });
+          issue.fields[TEAM_FIELD] = { id: team.id, name: team.name };
+        }
+        if (body.fields[OWNER_FIELD] !== undefined) {
+          if (typeof body.fields[OWNER_FIELD] !== 'string')
+            return json(400, { errors: { [OWNER_FIELD]: 'Text' } });
+          issue.fields[OWNER_FIELD] = body.fields[OWNER_FIELD];
+        }
         return new Response(null, { status: 204 });
       }
       // A summary, an assignee, a description: the adapter must never send one.

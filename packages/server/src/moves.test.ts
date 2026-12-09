@@ -2895,3 +2895,61 @@ describe('an incident on Jira is never closed past its own gate by a slice\u2019
     expect(h.writes()).toEqual([]);
   });
 });
+
+describe('claiming a slice', () => {
+  const teams = [
+    { id: 'team-claims', name: 'claims' },
+    { id: 'team-sales', name: 'sales' },
+  ];
+  const claimHarness = () => {
+    const h = harness({}, { jira: { teams } });
+    const issue = h.jira.issue('CLAIM-2');
+    if (!issue) throw new Error('no CLAIM-2');
+    issue.fields[TEAM_FIELD] = null;
+    return h;
+  };
+
+  test('takes the owner from who is signed in, writes as them, and moves to Specifying', async () => {
+    const h = claimHarness();
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    // An owner in the request is no field of the route.
+    const forged = await h
+      .as(ADA)
+      .send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims', owner: 'Someone Else' });
+    expect(forged.status).toBe(400);
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect(done.status).toBe(200);
+    const sent = h.writes();
+    expect(sent.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'PUT /rest/api/3/issue/CLAIM-2',
+      'POST /rest/api/3/issue/CLAIM-2/comment',
+      'POST /rest/api/3/issue/CLAIM-2/transitions',
+    ]);
+    expect(sent.every((call) => call.headers.authorization === authOf(ADA, ADA_TOKEN))).toBe(true);
+    expect(JSON.stringify(h.jira.comments('CLAIM-2'))).toContain('Name of ada@example.com');
+  });
+
+  test('another team that has the slice is shown and nothing is written', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) issue.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error, done.body.taken?.team, done.body.changed]).toEqual([
+      409,
+      'owning_team_taken',
+      'sales',
+      false,
+    ]);
+    expect(done.body.message).toContain('sales');
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a team with nothing to see in it is not a claim', async () => {
+    const h = claimHarness();
+    await connect(h, ADA, ADA_TOKEN);
+    expect((await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: '  ' })).status).toBe(400);
+  });
+});
