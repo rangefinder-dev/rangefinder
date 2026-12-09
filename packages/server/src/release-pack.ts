@@ -3,6 +3,7 @@ import {
   answersDecision,
   brief,
   commentCounts,
+  type DocumentsBySubject,
   type Feature,
   flagState,
   type GateAnswer,
@@ -29,13 +30,16 @@ import {
   type ReleaseDecision,
   type ReleaseDecisionShown,
   type ReleaseDefectLine,
+  type ReleaseDocuments,
   type ReleaseItem,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
   type ReleaseTicket,
+  type ReleaseVersion,
   type ReleaseVersionsResponse,
   type Rung,
   releaseDecisionGateCommentLine,
+  releaseIsOut,
   type Slice,
   type SliceEvidence,
   type SliceFlagName,
@@ -58,15 +62,18 @@ import {
 import {
   buildDocuments,
   DecisionNoteFullError,
+  documentHash,
   keepDecision,
   keepGateAnswer,
   type PackChanges,
+  type PackInput,
   type PackPullRequest,
   type PackSlice,
   packHash,
   readDecisions,
   readEvidence,
   readGateAnswers,
+  releaseNotesFor,
 } from '@rangefinder-dev/release';
 import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
@@ -81,7 +88,8 @@ import {
   releaseHealthGate,
 } from './health-signals.js';
 import { evidenceNotes, ReleaseRequestError, releaseMarkers, releaseNotesOnce } from './proof.js';
-import { readFlagView, rungHeldAgainst, stageAgainstFlag } from './release-flags.js';
+import { type FlagView, readFlagView, rungHeldAgainst, stageAgainstFlag } from './release-flags.js';
+import { releaseNeededByOf } from './release-records.js';
 import { compareSliceKeys, inBatches } from './slices.js';
 
 /**
@@ -805,7 +813,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       : [];
   });
 
-  const documents = buildDocuments({
+  const packInput = {
     version: list.version,
     flagLevel: settings.flagLevel,
     proveIn: settings.proveIn,
@@ -816,7 +824,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     defects,
     changes,
     notes,
-  });
+  };
+  const documents = buildDocuments(packInput);
   const tickets = list.tickets.map((ticket) => ticket.key);
   // What identifies the pack knows a slice shown from stories by its title, not by the story it
   // happens to be shown under: when that story leaves scope the slice is the same slice, and a
@@ -864,6 +873,14 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     canonical,
   );
 
+  // The documents by their own subjects: the deployment's change log and test summary, and the
+  // release notes of each release that holds slices of it. Only where a fix version means a
+  // deployment; a site that still reads one as a release has the combined pack alone.
+  const bySubject =
+    settings.deploymentMeaning === 'deployment'
+      ? await documentsBySubject(deps, packInput, documents, list.version, tickets, sliceKeys, flagView)
+      : null;
+
   return {
     sliceKeys,
     apart,
@@ -884,6 +901,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       defects,
       changedAfterProof,
       documents,
+      ...(bySubject ? { bySubject } : {}),
       hash,
       tickets,
       decisions: decisionsShown(
@@ -895,6 +913,76 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       ),
       notes: notes.slice(0, 40),
     },
+  };
+}
+
+/**
+ * Each document under its own subject. The change log and test summary are the deployment's (the
+ * fix version); the release notes are made again for each release that holds slices of it, from
+ * those slices alone, and are out only when that release's flag is on for customers. A slice
+ * that no release holds is named. A reading of releases that fails leaves the combined pack as
+ * it is, with nothing by subject.
+ */
+async function documentsBySubject(
+  deps: Deps,
+  input: PackInput,
+  documents: ReleaseDocuments,
+  version: ReleaseVersion,
+  tickets: readonly string[],
+  sliceKeys: readonly string[],
+  view: FlagView,
+): Promise<DocumentsBySubject | null> {
+  const releases = await releaseNeededByOf(deps);
+  if (releases.problem !== null || releases.records.length === 0) return null;
+  const inPack = new Set(sliceKeys);
+  const held = new Set<string>();
+  const shown = releases.records
+    .flatMap((record) => {
+      const slices = record.sliceKeys
+        .filter((key) => inPack.has(key))
+        .sort()
+        .slice(0, MAX_RELEASE_PACK_SLICES);
+      return slices.length === 0 ? [] : [{ record, slices }];
+    })
+    .slice(0, 50)
+    .map(({ record, slices }) => {
+      for (const key of slices) held.add(key);
+      const state = view.releaseState(record.key);
+      const out = state === undefined || state === null ? null : releaseIsOut(state);
+      const releaseNotes = releaseNotesFor(input, { name: record.name, out: out === true }, slices);
+      return {
+        key: record.key,
+        name: record.name.slice(0, 255),
+        out,
+        slices,
+        releaseNotes,
+        hash: documentHash(
+          { kind: 'release', id: record.key, name: record.name },
+          'release-notes',
+          slices,
+          releaseNotes,
+        ),
+      };
+    });
+  return {
+    deployment: {
+      id: version.id,
+      name: version.name.slice(0, 255),
+      changeLogHash: documentHash(
+        { kind: 'deployment', id: version.id, name: version.name },
+        'change-log',
+        tickets,
+        documents.changeLog,
+      ),
+      testSummaryHash: documentHash(
+        { kind: 'deployment', id: version.id, name: version.name },
+        'test-summary',
+        tickets,
+        documents.testSummary,
+      ),
+    },
+    releases: shown,
+    inNoRelease: sliceKeys.filter((key) => !held.has(key)).slice(0, MAX_RELEASE_PACK_SLICES),
   };
 }
 

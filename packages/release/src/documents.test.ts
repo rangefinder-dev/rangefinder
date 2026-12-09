@@ -8,7 +8,15 @@ import {
   type SliceEvidence,
 } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
-import { buildDocuments, md, type PackInput, type PackSlice, packHash } from './documents.js';
+import {
+  buildDocuments,
+  documentHash,
+  md,
+  type PackInput,
+  type PackSlice,
+  packHash,
+  releaseNotesFor,
+} from './documents.js';
 
 const e1 = makeExample('CLAIM-1-E1', 'a policy holder', 'they submit a claim', 'it is recorded');
 const e2 = makeExample('CLAIM-1-E2', 'a claim form', 'the photo cannot be read', 'they are asked again');
@@ -394,4 +402,38 @@ test('the hash covers the documents, the tickets, each flag state and whether th
   expect(
     packHash(base.version, tickets, flags, buildDocuments(input({ slices: [sliceOf(failing)] }))),
   ).not.toBe(hash);
+});
+
+// Documents by subject: the change log and the test summary are of a DEPLOYMENT; release notes
+// are of a RELEASE. Each is identified by its own subject, so a decision on one is not undone by
+// a change to another.
+
+test('a release has release notes of its own: what its slices let users do, named for the release, and out only once its flag is', () => {
+  const pack = input();
+  const notes = releaseNotesFor(pack, { name: 'Claims pilot', out: true }, ['CLAIM-1', 'CLAIM-2']);
+  expect(notes.startsWith('# Release notes: Claims pilot\n')).toBe(true);
+  expect(notes).toContain('**Claim for one item** (CLAIM-1)');
+  // Not a slice of this release.
+  expect(notes).not.toContain('CLAIM-3');
+  // The slice's own flag does not decide it: the release flag does.
+  const waiting = releaseNotesFor(pack, { name: 'Claims pilot', out: false }, ['CLAIM-1']);
+  expect(waiting).toContain('Nothing in this release has complete evidence and is switched on for customers yet.');
+  expect(waiting).toContain('## Proved, not yet switched on');
+});
+
+test('the hash of a document goes by its own subject, not by the pack it was drawn in', () => {
+  const log = (text: string, id = 'v1') =>
+    documentHash({ kind: 'deployment', id, name: '2026.11' }, 'change-log', ['CLAIM-1', 'CLAIM-6'], text);
+  expect(log('a')).toMatch(/^[0-9a-f]{64}$/);
+  expect(log('a')).toBe(log('a'));
+  expect(log('a')).not.toBe(log('b'));
+  expect(log('a')).not.toBe(log('a', 'v2'));
+  // Tickets in any order.
+  expect(
+    documentHash({ kind: 'deployment', id: 'v1', name: '2026.11' }, 'change-log', ['CLAIM-6', 'CLAIM-1'], 'a'),
+  ).toBe(log('a'));
+  // The same words for a release are another document.
+  expect(
+    documentHash({ kind: 'release', id: 'v1', name: '2026.11' }, 'release-notes', ['CLAIM-1', 'CLAIM-6'], 'a'),
+  ).not.toBe(log('a'));
 });

@@ -28,13 +28,20 @@ export interface FlagView {
    * by none, and is held against its own flag as before.
    */
   heldBy(sliceKey: string): HeldBy | null;
+  /** Where a release's flag stands: undefined where it was not read, null where nothing is recorded. */
+  releaseState(releaseKey: string): FlagStep | null | undefined;
   /** Whether the slice is in a release at all, so its own flag does not decide its stage. */
   inRelease(sliceKey: string): boolean;
   /** What could not be read, in plain words. */
   problems: string[];
 }
 
-const NO_VIEW: FlagView = { heldBy: () => null, inRelease: () => false, problems: [] };
+const NO_VIEW: FlagView = {
+  heldBy: () => null,
+  releaseState: () => undefined,
+  inRelease: () => false,
+  problems: [],
+};
 
 /**
  * Where the release flags stand, for the slices asked about: the releases that hold them, read
@@ -55,7 +62,7 @@ export async function readFlagView(
   const wanted = new Set<string>();
   for (const key of asked) {
     const held = releases.held.get(key) ?? [];
-    if (held.length === 1 && held[0] !== undefined) wanted.add(held[0]);
+    for (const releaseKey of held) wanted.add(releaseKey);
   }
   const keys = [...wanted].sort().slice(0, MAX_RELEASE_FLAG_READS);
   if (wanted.size > keys.length) {
@@ -91,6 +98,7 @@ export async function readFlagView(
       if (key === undefined || !states.has(key)) return null;
       return { key, name: names.get(key) ?? key, state: states.get(key) ?? null };
     },
+    releaseState: (releaseKey) => states.get(releaseKey),
     inRelease: (sliceKey) => (releases.held.get(sliceKey) ?? []).length > 0,
     problems,
   };

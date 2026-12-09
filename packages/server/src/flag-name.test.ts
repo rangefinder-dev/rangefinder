@@ -15,7 +15,10 @@ function setup(options: { writes?: boolean; deploymentMeaning?: 'deployment' | '
   const config = RangefinderConfigSchema.parse({
     ...base,
     modules: { ...base.modules, release: true, operate: true, plan: true },
-    release: { flagLevel: 'gradual', ...(options.deploymentMeaning ? { deploymentMeaning: options.deploymentMeaning } : {}) },
+    release: {
+      flagLevel: 'gradual',
+      ...(options.deploymentMeaning ? { deploymentMeaning: options.deploymentMeaning } : {}),
+    },
   });
   const deps: Deps = compose(config, {});
   if (options.writes === false) deps.trackerWriter = null;
