@@ -230,7 +230,16 @@ function refusedMove(
   detail: Partial<
     Pick<
       MoveRefusedResponse,
-      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates' | 'rightSize' | 'taken'
+      | 'url'
+      | 'choices'
+      | 'cause'
+      | 'labels'
+      | 'changed'
+      | 'members'
+      | 'plan'
+      | 'gates'
+      | 'rightSize'
+      | 'taken'
     >
   > & {
     message?: string;

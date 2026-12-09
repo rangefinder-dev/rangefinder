@@ -385,7 +385,11 @@ export const MoveRefusedResponseSchema = z.object({
   plan: GroupPlanSchema.nullable().default(null),
   /** For `owning_team_taken`: the team that already has the slice, shown first. Never written over. */
   taken: z
-    .object({ team: z.string().max(200), by: z.string().max(200).nullable(), at: z.string().max(40).nullable() })
+    .object({
+      team: z.string().max(200),
+      by: z.string().max(200).nullable(),
+      at: z.string().max(40).nullable(),
+    })
     .nullable()
     .default(null),
   /**

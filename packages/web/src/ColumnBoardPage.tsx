@@ -815,6 +815,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
  * defects, never tasks. The slices row says how much of the team's slice limit is in use.
  */
 function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
+  const { choice: team } = useTeam();
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
   const filterId = useId();
@@ -879,7 +880,17 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
       collapsedLanes: withFold(current.collapsedLanes, key, folded, [...ROW_KEYS]),
     }));
   return (
-    <MovesBoard board="team" data={board} columnOf={(stage) => sliceColumnOf(stage) ?? stage}>
+    <MovesBoard
+      board="team"
+      data={board}
+      columnOf={(stage) => sliceColumnOf(stage) ?? stage}
+      claim={(issue, toStage) => {
+        // Only a slice of Committed that no team has, on a board for one team, moved to Specifying.
+        if (issue.kind !== 'slice' || issue.stage !== 'committed' || toStage !== 'specifying') return null;
+        const card = board.cards.find((one) => one.key === issue.key);
+        return card && !card.owningTeam && team !== null && team !== '*' ? team : null;
+      }}
+    >
       <p className="board-lede">
         {opening.defects !== '' && `${opening.defects} `}
         {board.defectsPastBoard > 0 && (

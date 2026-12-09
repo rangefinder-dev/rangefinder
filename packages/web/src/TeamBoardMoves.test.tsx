@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
+import { TeamProvider } from './team';
 import { boardColumns, card, defect, sliceBoardColumns } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 import {
@@ -875,5 +876,59 @@ describe('right-sizing at the pull', () => {
     await userEvent.click(within(group).getByRole('button', { name: 'Move' }));
     expect(routes.sent.at(-1)?.body).toEqual({ toStage: 'in-build', rightSize: 'yes' });
     expect(routes.sent).toHaveLength(2);
+  });
+});
+
+describe('claiming a slice from Committed', () => {
+  const claimBoard = async () => {
+    localStorage.setItem(VIEW_KEY, JSON.stringify({ cards: 'slices' }));
+    localStorage.setItem('rangefinder.team', 'claims');
+    const routes = routedFetch({
+      '/api/board/columns?team=claims': () => sliceBoardColumns(),
+      '/api/connection': connected(),
+    });
+    renderWithMoves(
+      <TeamProvider>
+        <ColumnBoardPage />
+      </TeamProvider>,
+    );
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    return routes;
+  };
+
+  it('asks first, says the owner is the person, and sends only the team to the claim route', async () => {
+    const routes = await claimBoard();
+    routes.on('POST', '/api/slices/QUOTE-1/claim', now('QUOTE-1', 'specifying'));
+    await chooseMove('QUOTE-1', 'Specifying');
+    expect(routes.sent).toEqual([]);
+    expect(screen.getByText(/claims/)).toBeInTheDocument();
+    expect(screen.getByText(/you as the slice owner/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Claim it' }));
+    await waitFor(() => expect(routes.sent).toHaveLength(1));
+    expect(routes.sent[0]).toMatchObject({ path: '/api/slices/QUOTE-1/claim', body: { team: 'claims' } });
+    expect(routes.sent[0]?.body).not.toHaveProperty('toStage');
+  });
+
+  it('a slice that already has a team is moved as before', async () => {
+    const routes = await claimBoard();
+    routes.on('POST', '/api/issues/CLAIM-3/move', now('CLAIM-3', 'in-build'));
+    await chooseMove('CLAIM-3', 'In build');
+    await waitFor(() => expect(routes.sent[0]?.path).toBe('/api/issues/CLAIM-3/move'));
+  });
+
+  it('shows the team that already has it, and writes nothing, when the server says so', async () => {
+    const routes = await claimBoard();
+    routes.on(
+      'POST',
+      '/api/slices/QUOTE-1/claim',
+      refused(409, 'owning_team_taken', {
+        message:
+          'sales has already claimed this slice in Jira, so it was not written over. Nothing was changed.',
+        taken: { team: 'sales', by: null, at: null },
+      }),
+    );
+    await chooseMove('QUOTE-1', 'Specifying');
+    await userEvent.click(screen.getByRole('button', { name: 'Claim it' }));
+    expect(await screen.findByText(/sales has already claimed/)).toBeInTheDocument();
   });
 });
