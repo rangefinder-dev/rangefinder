@@ -373,6 +373,9 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.'
         : `Shaped and not started: a team with more than ${shaped} slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 2 ? '; 2 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
     );
+    if (shaped !== null && config.modules.specify !== true) {
+      lines.push('Note: board.shapedLimit counts nothing while modules.specify is off.');
+    }
     // Active slices and the name form: each said, with what it does and that nothing is refused.
     const active = config.board.activeSlicesLimit;
     lines.push(

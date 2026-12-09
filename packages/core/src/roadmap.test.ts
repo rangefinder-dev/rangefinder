@@ -668,6 +668,13 @@ test('progress says how many of a feature’s slices are released, and where the
   expect(roadmapProgressWords({ released: 3, total: null, withinDays: 90 })).toBe(
     '3 released so far (counting the last 90 days)',
   );
+  // Where the slices read were cut, the count may be low, and the line says so.
+  expect(roadmapProgressWords({ released: 2, total: 5, mayBeLow: true })).toBe(
+    '2 of 5 slices released (may be low: not every slice was read)',
+  );
+  expect(roadmapProgressWords({ released: 3, total: null, withinDays: 90, mayBeLow: true })).toBe(
+    '3 released so far (counting the last 90 days; may be low: not every slice was read)',
+  );
   // Nothing is said of a total that is not known when none is released: it would read as none.
   expect(roadmapProgressWords({ released: 0, total: null, withinDays: 90 })).toBeNull();
 });

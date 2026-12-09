@@ -235,6 +235,10 @@ export async function buildRoadmap(
       releasedBy.set(one.featureKey, (releasedBy.get(one.featureKey) ?? 0) + 1);
     }
   }
+  // A cut list of slices (too many released, say) may have left some out: the count may be low.
+  const cutRead = (everyTeam?.problems ?? flight.problems).some((problem) =>
+    problem.code.startsWith('too_many'),
+  );
   const listedBy = new Map((listed ?? []).map((one) => [one.feature.key, one]));
   const progressOf = (slice: RoadmapSlice): RoadmapSlice['ofFeature'] => {
     if (slice.feature === null) return undefined;
@@ -244,9 +248,15 @@ export async function buildRoadmap(
       return {
         released: Math.min(Math.max(counted, held.released), held.slices),
         total: Math.max(held.slices, 1),
+        ...(cutRead ? { mayBeLow: true as const } : {}),
       };
     }
-    return { released: counted, total: null, withinDays: config.board.releasedWithinDays };
+    return {
+      released: counted,
+      total: null,
+      withinDays: config.board.releasedWithinDays,
+      ...(cutRead ? { mayBeLow: true as const } : {}),
+    };
   };
   const withWhy = (slice: RoadmapSlice): RoadmapSlice => {
     const why = whys.get(slice.key);

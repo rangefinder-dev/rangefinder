@@ -143,7 +143,7 @@ describe('the name form in the walk of the board', () => {
     const part = heading.closest('section') as HTMLElement;
     expect(
       within(part).getByText(
-        '2 slices are named by number. The book names a slice for what the user can do, such as "Claim for one item".',
+        '2 slices are may be named by number. The book names a slice for what the user can do, such as "Claim for one item".',
       ),
     ).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Not named in the form' })).not.toBeInTheDocument();

@@ -71,6 +71,8 @@ export const RoadmapSliceSchema = z.strictObject({
       released: z.number().int().min(0),
       total: z.number().int().min(1).nullable(),
       withinDays: z.number().int().min(1).optional(),
+      /** True where the slices read were cut, so the count may be low. */
+      mayBeLow: z.literal(true).optional(),
     })
     .optional(),
   /** Why the slice sits where it does, where a person has written it: the position-why note, read for Now and Next. */
@@ -225,12 +227,17 @@ export function roadmapBandSays(roadmap: RoadmapDrawn, name: RoadmapBandName): s
  * Nothing where none is released and the total is not known: that would read as none.
  */
 export function roadmapProgressWords(progress: NonNullable<RoadmapSlice['ofFeature']>): string | null {
+  const low = 'may be low: not every slice was read';
   if (progress.total !== null) {
-    return `${progress.released} of ${progress.total} ${progress.total === 1 ? 'slice' : 'slices'} released`;
+    const said = `${progress.released} of ${progress.total} ${progress.total === 1 ? 'slice' : 'slices'} released`;
+    return progress.mayBeLow ? `${said} (${low})` : said;
   }
   if (progress.released === 0) return null;
-  const window = progress.withinDays === undefined ? '' : ` (counting the last ${progress.withinDays} days)`;
-  return `${progress.released} released so far${window}`;
+  const notes = [
+    ...(progress.withinDays === undefined ? [] : [`counting the last ${progress.withinDays} days`]),
+    ...(progress.mayBeLow ? [low] : []),
+  ];
+  return `${progress.released} released so far${notes.length === 0 ? '' : ` (${notes.join('; ')})`}`;
 }
 
 /** What weakens a band, each in one line: its own slices with no place in the order, and why it has no dates. */

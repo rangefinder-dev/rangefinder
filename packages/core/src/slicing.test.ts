@@ -464,10 +464,10 @@ test('by default a slice is named for what the user can do: one named by number 
   );
   expect(said).toMatchObject({ by: 'number', count: 1, slices: [{ key: 'A-1' }], more: 0 });
   expect(sliceNamesWords(said as NonNullable<typeof said>)).toBe(
-    '1 slice is named by number. The book names a slice for what the user can do, such as "Claim for one item".',
+    '1 slice is may be named by number. The book names a slice for what the user can do, such as "Claim for one item".',
   );
   expect(sliceNamesWords({ ...(said as NonNullable<typeof said>), count: 3 })).toBe(
-    '3 slices are named by number. The book names a slice for what the user can do, such as "Claim for one item".',
+    '3 slices are may be named by number. The book names a slice for what the user can do, such as "Claim for one item".',
   );
   // Nothing is said when none is named by number.
   expect(slicesNamedOff([slice('A-2', 'Claim for one item')], { form: DEFAULT_SLICE_NAME_FORM })?.count).toBe(

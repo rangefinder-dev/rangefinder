@@ -212,6 +212,18 @@ test('config says the limit on slices shaped and not started, that it only advis
   expect(off).toContain(
     'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.',
   );
+  // Specify off: nothing is known to be shaped, so the limit counts nothing, and check says so.
+  const COUNTS_NOTHING = 'Note: board.shapedLimit counts nothing while modules.specify is off.';
+  expect(section(await checkSetup(parts(config())), 'config').lines).toContain(COUNTS_NOTHING);
+  expect(
+    section(
+      await checkSetup(
+        parts(config({ modules: { plan: false, review: false, boardSummary: true, specify: true } })),
+      ),
+      'config',
+    ).lines,
+  ).not.toContain(COUNTS_NOTHING);
+  expect(off).not.toContain(COUNTS_NOTHING);
   // With the boards off there is nowhere it would be said.
   const hidden = section(
     await checkSetup(parts(config({ modules: { plan: false, review: false, boardSummary: false } }))),

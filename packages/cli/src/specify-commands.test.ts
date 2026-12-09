@@ -232,7 +232,9 @@ describe('rangefinder check, of Specify', () => {
         identity: { kind: 'local', user: { id: 'u', name: 'Ada', email: 'ada@example.test' } },
       }),
     );
-    expect(text).not.toMatch(/[Ss]pecif|documents|Confluence/);
+    // The one line that names the module is the shaped limit's, which counts nothing while it is off.
+    const rest = text.replace('Note: board.shapedLimit counts nothing while modules.specify is off.', '');
+    expect(rest).not.toMatch(/[Ss]pecif|documents|Confluence/);
   });
 
   test('reports the module, that nothing is counted without a store, and that links are not read', async () => {

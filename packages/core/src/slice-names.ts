@@ -223,7 +223,7 @@ export function slicesNamedOff(
 export function sliceNamesWords(names: SliceNames): string {
   const many = names.count === 1 ? 'slice is' : 'slices are';
   if (names.by === 'number') {
-    return `${names.count} ${many} named by number. The book names a slice for what the user can do, such as "Claim for one item".`;
+    return `${names.count} ${many} may be named by number. The book names a slice for what the user can do, such as "Claim for one item".`;
   }
   return `${names.count} ${many} not named in the form "${names.form}".`;
 }

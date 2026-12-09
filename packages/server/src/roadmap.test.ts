@@ -793,6 +793,24 @@ test('a slice in Now or Next shows how far its feature has got: of how many in a
   expect(text).toContain('2 of 5 slices released');
   expect(text).toContain('0 of 1 slice released');
 
+  // Where the list of slices was cut, the count may be low and says so.
+  const cut = setup({
+    now: NOW,
+    tracker: () => {
+      const memory = new InMemoryTracker(seed, { now: () => Date.parse(NOW) });
+      return altered(memory, {
+        listSlices: async (...args: Parameters<Tracker['listSlices']>) => {
+          const list = await memory.listSlices(...args);
+          return { ...list, problems: [...list.problems, { code: 'too_many_released', message: 'cut' }] };
+        },
+      });
+    },
+  });
+  const cutDrawn = await cut.roadmap();
+  const cutRow = [...cutDrawn.now.slices, ...cutDrawn.next.slices].find((one) => one.key === 'F-3');
+  expect(cutRow?.ofFeature?.mayBeLow).toBe(true);
+  expect(progress('F-3')).not.toHaveProperty('mayBeLow');
+
   // A tracker that cannot say how many a feature has in all: only the released slices read.
   const unsure = setup({
     now: NOW,
