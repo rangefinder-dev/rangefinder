@@ -21,6 +21,7 @@ import {
   recordOf,
   renderSummaryComment,
   splitRecordedComment,
+  withDifferentModel,
 } from '@rangefinder-dev/review';
 import { z } from 'zod';
 import { recordReviewGate } from './gate-log.js';
@@ -407,8 +408,14 @@ export async function runReviewPage(
   const said = await publishRun(deps, run, actor);
   const page = await readReviewPage(deps, target);
   // Only what a person needs to know: what was kept or could not be, not the count of comments left.
+  const pass = run.result.disprovePass;
+  const route =
+    page.route && pass?.differentModel === true && pass.calls > 0
+      ? withDifferentModel(page.route)
+      : page.route;
   return {
     ...page,
+    route,
     // What the run said, once: the reading of the page may say the same of the tracker again.
     notices: [...new Set([...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))])],
   };
@@ -467,7 +474,7 @@ export async function decideOnFinding(
     `${target.repo}#${target.number}: finding "${brief((title ?? '').replace(/"/g, "'"), 80)}" ${DECIDED[request.decision ?? 'undone']}`,
     actor,
   );
-  const routed = await reviewRouteOf(deps, pullRequest);
+  const routed = await reviewRouteOf(deps, pullRequest, guidanceOf(record));
   return pageOf(
     deps,
     pullRequest,

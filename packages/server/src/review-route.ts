@@ -40,7 +40,7 @@ async function taskOf(deps: Pick<Deps, 'tracker'>, pullRequest: PullRequest): Pr
  * Null, with a notice, when the tracker cannot be reached; null with none where there is no tracker.
  */
 export async function reviewRouteOf(
-  deps: Pick<Deps, 'tracker' | 'sourceControl' | 'config'> & Partial<Pick<Deps, 'disproveAgentAtHigh'>>,
+  deps: Pick<Deps, 'tracker' | 'sourceControl' | 'config'>,
   pullRequest: PullRequest,
   /** The standing guidance files the change edits: any of them makes it high tier. */
   guidanceEdited: readonly string[] = [],
@@ -99,7 +99,6 @@ export async function reviewRouteOf(
           noReviewerWhy: named?.why ?? null,
           because: named?.because ?? null,
           second: named?.second ?? null,
-          differentModel: deps.disproveAgentAtHigh != null,
           actualReviewers,
           tierRead,
         },

@@ -261,6 +261,13 @@ function insideSlice(input: MergeConditionsInput): Pick<MergeCondition, 'answer'
           : 'This review did not say whether it was held against a specification, so scope is not known.',
     };
   }
+  if (record.modelPass !== 'ran') {
+    return {
+      answer: 'not known',
+      evidence:
+        'Only the model reads the change against the out-of-scope lines, and it did not answer in this review, so scope is not known.',
+    };
+  }
   return {
     answer: 'yes',
     evidence:

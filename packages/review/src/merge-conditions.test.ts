@@ -180,6 +180,11 @@ test('inside the slice: no when a finding says work is out of scope, answered or
   expect(by(out, 'inside-slice').evidence).toContain('O1');
   const inside = mergeConditions(input({ record: record({ specification: 'used' }) }));
   expect(by(inside, 'inside-slice').answer).toBe('yes');
+  for (const modelPass of ['skipped', 'failed'] as const) {
+    const noModel = mergeConditions(input({ record: record({ specification: 'used', modelPass }) }));
+    expect(by(noModel, 'inside-slice').answer).toBe('not known');
+    expect(by(noModel, 'inside-slice').evidence).toMatch(/model/);
+  }
   const noSpec = mergeConditions(input({ record: record({ specification: 'none' }) }));
   expect(by(noSpec, 'inside-slice').answer).toBe('not known');
   expect(by(noSpec, 'inside-slice').evidence).toMatch(/specification/);

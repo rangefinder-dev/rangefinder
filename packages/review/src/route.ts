@@ -151,6 +151,16 @@ export function routeForReview(task: TaskRoute | null, options: RouteOptions = {
  * `raised`: the tier is high only because the change edits standing guidance, so the task is not
  * called high. Where a person was named, why them and, at high, the second seat are said too.
  */
+/** What the route says when a different model made the second check of this run's findings. */
+export const DIFFERENT_MODEL_LINE =
+  'The second check of its findings is made by a different model than the one that raised them. A person reviews a high-risk change in any case: no model\u2019s check stands in for a person.';
+
+/** The route with that line added, for a high one: said only of a run whose second check was so made. */
+export function withDifferentModel(route: ReviewRoute): ReviewRoute {
+  if (route.tier !== 'high' || route.lines.includes(DIFFERENT_MODEL_LINE)) return route;
+  return { ...route, lines: [...route.lines, DIFFERENT_MODEL_LINE] };
+}
+
 function routeForTask(task: TaskRoute | null, raised = false): ReviewRoute {
   const route = routeForTaskBase(task, raised);
   if (task === null || (route.tier !== 'high' && route.tier !== 'medium')) return route;

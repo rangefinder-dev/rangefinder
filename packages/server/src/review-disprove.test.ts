@@ -195,7 +195,7 @@ function twoModels(second: boolean) {
       .filter((c) => c.own)
       .map((c) => c.body)
       .join('\n');
-  return { deps, prompts, secondPrompts, runAt, comment, commentOn, run };
+  return { deps, app, prompts, secondPrompts, runAt, comment, commentOn, run };
 }
 const HIGH_PR = '/api/reviews/insurer/claims-service/41';
 
@@ -207,6 +207,39 @@ test('a high-tier change has its findings checked by the other model, and says s
   expect(prompts.filter((p) => p.startsWith('# Try to disprove one finding'))).toEqual([]);
   expect(secondPrompts).toHaveLength(2);
   expect(await commentOn(41)).toMatch(/by a different model than the one that raised them/);
+});
+
+test('the route says a different model checked only after a run in which it did, never from the config alone', async () => {
+  const said = /different model/;
+  const routeOf = async (page: Promise<{ route?: { lines: string[] } | null }>) =>
+    ((await page).route?.lines ?? []).join(' ');
+  const a = twoModels(true);
+  const ran = await a.runAt(HIGH_PR);
+  expect(ran.route?.lines.join(' ')).toMatch(said);
+  // Read later, nothing records which model checked, so nothing is said.
+  expect(
+    await routeOf(
+      (async () => ReviewPageResponseSchema.parse(await (await a.app.request(HIGH_PR)).json()))(),
+    ),
+  ).not.toMatch(said);
+  // Configured, but the review ran without the model.
+  const b = twoModels(true);
+  const rules = ReviewPageResponseSchema.parse(
+    await (
+      await b.app.request(`${HIGH_PR}/run`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: false }),
+      })
+    ).json(),
+  );
+  expect(rules.route?.lines.join(' ')).not.toMatch(said);
+  // Configured, but the second check is turned off.
+  const c = twoModels(true);
+  c.deps.config.review.disprove.enabled = false;
+  expect((await c.runAt(HIGH_PR)).route?.lines.join(' ')).not.toMatch(said);
+  // Not configured.
+  expect((await twoModels(false).runAt(HIGH_PR)).route?.lines.join(' ')).not.toMatch(said);
 });
 
 test('a medium-tier change is checked by the one model, even where another is named', async () => {

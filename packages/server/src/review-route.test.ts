@@ -328,6 +328,51 @@ test('a change that edits standing guidance is high tier whatever its task says,
   expect(later.route?.lines[0]).toMatch(/^This change edits standing guidance \(AGENTS\.md\)/);
 });
 
+test('deciding on a finding gives back the same route: a change that edits guidance is still high', async () => {
+  const { app, deps } = setup({ guidanceOnIos: 'AGENTS.md' });
+  deps.agent = {
+    run: async ({ prompt }) => ({
+      text: JSON.stringify({
+        marker: prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none',
+        findings: [
+          {
+            risk: 'medium',
+            layer: 2,
+            lens: 'correctness',
+            file: 'AGENTS.md',
+            line: 2,
+            title: 'Tabs are used',
+            body: 'Tabs are used. AGENTS.md:2',
+            action: 'Look at it.',
+          },
+        ],
+      }),
+    }),
+  };
+  deps.config.review.disprove.enabled = false;
+  const url = '/api/reviews/insurer/ios-app/17';
+  const post = async (path: string, body: unknown) =>
+    ReviewPageResponseSchema.parse(
+      await (
+        await app.request(path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      ).json(),
+    );
+  const run = await post(`${url}/run`, { model: true });
+  const finding = run.review?.findings[0];
+  expect(finding).toBeDefined();
+  const decided = await post(`${url}/decisions`, {
+    fingerprint: finding?.fingerprint,
+    decision: 'comment',
+    note: 'seen',
+  });
+  expect(decided.route?.tier).toBe('high');
+  expect(decided.route?.lines[0]).toMatch(/^This change edits standing guidance/);
+});
+
 test('a change that edits no guidance keeps the tier its task was set to', async () => {
   const { app, page } = setup();
   const url = '/api/reviews/insurer/ios-app/17';
@@ -339,16 +384,8 @@ test('a change that edits no guidance keeps the tier its task was set to', async
   expect((await page(url)).route?.tier).toBe('low');
 });
 
-test('high: the page says a different model makes the second check, and a person reviews in any case, only where one is set', async () => {
+test('a reading of the page never says a different model checked: only a run that did can say it', async () => {
   const { page, deps } = setup();
-  expect((await page(HIGH)).route?.lines.join(' ')).not.toMatch(/different model/);
   deps.disproveAgentAtHigh = { run: async () => ({ text: '' }) };
-  const route = (await page(HIGH)).route;
-  expect(route?.lines.at(-1)).toMatch(
-    /^The second check of its findings is made by a different model than the one that raised them\. A person reviews a high-risk change in any case/,
-  );
-  // Not for a medium one.
-  expect((await page('/api/reviews/insurer/claims-service/42')).route?.lines.join(' ')).not.toMatch(
-    /different model/,
-  );
+  expect((await page(HIGH)).route?.lines.join(' ')).not.toMatch(/different model/);
 });
