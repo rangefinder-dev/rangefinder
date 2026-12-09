@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { hasVisibleCharacter } from '@rangefinder-dev/core';
 import { z } from 'zod';
 import { MAX_PATH_CHARS } from './diff.js';
 import {
@@ -292,6 +293,12 @@ export function decide(
   if (decision === null) {
     delete decisions[fingerprintOfFinding];
     return { ...record, decisions };
+  }
+  // Every finding gets an answer: a fix, or a decline with a reason a person can see. The shared
+  // rule (hasVisibleCharacter) is the one every reason in Rangefinder goes by. A record already on
+  // a pull request, with a comment and no reason, still reads: only a new decision is held to this.
+  if (decision.decision !== 'must-fix' && !hasVisibleCharacter(decision.note)) {
+    throw new RecordError('A finding cannot be declined without a reason that can be seen.');
   }
   const parsed = ReviewDecisionSchema.safeParse(decision);
   if (!parsed.success) {

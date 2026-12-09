@@ -36,7 +36,15 @@ function safeUrl(url: string): string | null {
  */
 export function reviewStanding(record: ReviewRecord | null, headSha: string): SlicePullRequestReview {
   if (!record) {
-    return { state: 'none', modelPass: null, findings: 0, mustFix: 0, undecidedHigh: 0, dismissed: 0 };
+    return {
+      state: 'none',
+      modelPass: null,
+      findings: 0,
+      mustFix: 0,
+      undecided: 0,
+      undecidedHigh: 0,
+      dismissed: 0,
+    };
   }
   const decisions = Object.values(record.decisions);
   return {
@@ -45,6 +53,8 @@ export function reviewStanding(record: ReviewRecord | null, headSha: string): Sl
     modelPass: record.modelPass,
     findings: record.findings.length,
     mustFix: decisions.filter((d) => d.decision === 'must-fix').length,
+    // Every finding nobody has answered, at every risk level: a low one left open is not an answer.
+    undecided: record.findings.filter((f) => !record.decisions[f.fingerprint]).length,
     undecidedHigh: record.findings.filter((f) => f.risk === 'high' && !record.decisions[f.fingerprint])
       .length,
     dismissed: decisions.filter((d) => d.decision === 'dismissed').length,
@@ -63,6 +73,7 @@ export function reviewTotals(reviews: readonly (SlicePullRequestReview | null)[]
     rulesOnly: 0,
     findings: 0,
     mustFix: 0,
+    undecided: 0,
     undecidedHigh: 0,
   };
   for (const review of reviews) {
@@ -72,6 +83,7 @@ export function reviewTotals(reviews: readonly (SlicePullRequestReview | null)[]
     else if (review.modelPass !== 'ran') totals.rulesOnly += 1;
     totals.findings += review.findings;
     totals.mustFix += review.mustFix;
+    totals.undecided += review.undecided;
     totals.undecidedHigh += review.undecidedHigh;
   }
   return totals;

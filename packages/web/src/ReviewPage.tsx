@@ -1,3 +1,4 @@
+import { hasVisibleCharacter } from '@rangefinder-dev/core/model';
 import { useCallback, useId, useState } from 'react';
 import { useParams } from 'react-router';
 import { z } from 'zod';
@@ -198,7 +199,8 @@ function FindingCard({
   finding: Finding;
   onDecide: (decision: Decision | null, note: string) => Promise<void>;
 }) {
-  const [dismissing, setDismissing] = useState(false);
+  // The decline being written: a finding is answered with a fix, or declined with a reason.
+  const [declining, setDeclining] = useState<'comment' | 'dismissed' | null>(null);
   const [reason, setReason] = useState('');
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -211,7 +213,7 @@ function FindingCard({
     setFailure(null);
     try {
       await onDecide(decision, note);
-      setDismissing(false);
+      setDeclining(null);
       setReason('');
     } catch (error) {
       setFailure(error instanceof ApiError ? errorMessage(error) : 'Something went wrong');
@@ -282,19 +284,22 @@ function FindingCard({
             Undo decision
           </button>
         </p>
-      ) : dismissing ? (
+      ) : declining ? (
         <form
           className="decision"
           onSubmit={(event) => {
             event.preventDefault();
-            if (reason.trim() === '') {
+            // The rule every reason goes by: something a person can see.
+            if (!hasVisibleCharacter(reason)) {
               setMissing(true);
               return;
             }
-            void decide('dismissed', reason.trim());
+            void decide(declining, reason.trim());
           }}
         >
-          <label htmlFor={reasonId}>Why this does not need fixing</label>
+          <label htmlFor={reasonId}>
+            {declining === 'dismissed' ? 'Why this does not need fixing' : 'Why this is kept as a comment'}
+          </label>
           <textarea
             id={reasonId}
             value={reason}
@@ -306,11 +311,25 @@ function FindingCard({
               setMissing(false);
             }}
           />
-          {missing && <p className="field-error">Say why: a finding is never dismissed without a reason.</p>}
+          {missing && (
+            <p className="field-error">
+              {declining === 'dismissed'
+                ? 'Say why: a finding is never dismissed without a reason.'
+                : 'Say why: a finding is never kept as a comment without a reason.'}
+            </p>
+          )}
           <button type="submit" className="button" disabled={busy}>
-            Dismiss with this reason
+            {declining === 'dismissed' ? 'Dismiss with this reason' : 'Keep as a comment with this reason'}
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(false)}>
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => {
+              setDeclining(null);
+              setMissing(false);
+            }}
+          >
             Cancel
           </button>
         </form>
@@ -319,10 +338,10 @@ function FindingCard({
           <button type="button" className="button" disabled={busy} onClick={() => decide('must-fix')}>
             Must fix
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => decide('comment')}>
+          <button type="button" className="button" disabled={busy} onClick={() => setDeclining('comment')}>
             Keep as a comment
           </button>{' '}
-          <button type="button" className="button" disabled={busy} onClick={() => setDismissing(true)}>
+          <button type="button" className="button" disabled={busy} onClick={() => setDeclining('dismissed')}>
             Dismiss
           </button>
         </p>
@@ -380,13 +399,21 @@ function AndMore({ count }: { count: number | undefined }) {
 
 function Counts({ findings }: { findings: Finding[] }) {
   if (findings.length === 0) return <p className="headline">Nothing to decide.</p>;
-  const open = findings.filter((f) => f.decision === null).length;
+  const undecided = findings.filter((f) => f.decision === null);
   const mustFix = findings.filter((f) => f.decision?.decision === 'must-fix').length;
+  // Every risk level counts: a low finding nobody has answered is still not answered.
+  const byRisk = RISK_ORDER.flatMap((risk) => {
+    const n = undecided.filter((f) => f.risk === risk).length;
+    return n > 0 ? [`${n} ${RISK_LABEL[risk].toLowerCase()}`] : [];
+  });
   return (
-    <p className="headline" aria-live="polite">
-      {plural(open, 'finding', 'findings')} to decide
-      {mustFix > 0 ? `, ${mustFix} must fix before merge` : ''}
-    </p>
+    <>
+      <p className="headline" aria-live="polite">
+        {plural(undecided.length, 'finding', 'findings')} to decide
+        {mustFix > 0 ? `, ${mustFix} must fix before merge` : ''}
+      </p>
+      {byRisk.length > 0 && <p className="muted">Undecided: {byRisk.join(', ')}.</p>}
+    </>
   );
 }
 

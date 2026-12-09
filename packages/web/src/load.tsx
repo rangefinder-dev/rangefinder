@@ -83,7 +83,8 @@ export function errorMessage(error: ApiError): string {
   if (error.code === 'record_full') {
     return 'There is no room on the pull request for another decision with a note this long: shorten it';
   }
-  if (error.code === 'reason_needed') return 'Say why: a finding is never dismissed without a reason';
+  if (error.code === 'reason_needed')
+    return 'Say why: a finding is never dismissed or kept as a comment without a reason';
   if (error.code === 'too_large') return 'That is too large to send';
   if (error.code === 'pull_request_not_found') return 'That pull request was not found';
   if (error.code === 'no_review') return 'There is no review on the pull request to decide on: run it first';

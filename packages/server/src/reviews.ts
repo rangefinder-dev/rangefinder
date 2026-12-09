@@ -1,5 +1,5 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { brief, type User } from '@rangefinder-dev/core';
+import { brief, hasVisibleCharacter, type User } from '@rangefinder-dev/core';
 import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
 import {
   AlreadyThereSchema,
@@ -396,7 +396,10 @@ export async function decideOnFinding(
     throw new ReviewRequestError('finding_not_found', 404);
   }
   const note = request.note.trim();
-  if (request.decision === 'dismissed' && note === '') throw new ReviewRequestError('reason_needed', 400);
+  // A fix needs no reason; a decline does, with a character a person can see (the rule every reason goes by).
+  if (request.decision !== null && request.decision !== 'must-fix' && !hasVisibleCharacter(note)) {
+    throw new ReviewRequestError('reason_needed', 400);
+  }
   const decision: ReviewDecision | null =
     request.decision === null
       ? null

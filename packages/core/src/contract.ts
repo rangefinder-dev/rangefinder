@@ -204,7 +204,9 @@ export const SlicePullRequestReviewSchema = z.object({
   findings: z.number().int().min(0),
   /** Findings a person has marked "must fix". */
   mustFix: z.number().int().min(0),
-  /** High-risk findings nobody has decided on yet. */
+  /** Findings nobody has answered yet, at every risk level. */
+  undecided: z.number().int().min(0),
+  /** Of those, the high-risk ones. */
   undecidedHigh: z.number().int().min(0),
   dismissed: z.number().int().min(0),
 });
@@ -222,6 +224,9 @@ export const SliceReviewTotalsSchema = z.object({
   rulesOnly: z.number().int().min(0).default(0),
   findings: z.number().int().min(0),
   mustFix: z.number().int().min(0),
+  /** Findings nobody has answered yet, at every risk level. */
+  undecided: z.number().int().min(0),
+  /** Of those, the high-risk ones. */
   undecidedHigh: z.number().int().min(0),
 });
 export type SliceReviewTotals = z.infer<typeof SliceReviewTotalsSchema>;
