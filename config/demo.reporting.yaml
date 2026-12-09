@@ -39,3 +39,5 @@ release:
 reporting:
   # How many whole weeks of history the measures rest on: 6 to 26. Weeks are Monday to Sunday, UTC.
   weeks: 12
+  # Optional: a day (YYYY-MM-DD) before which nothing is measured, for a team that changed how it works.
+  # historyFrom: 2026-09-14
