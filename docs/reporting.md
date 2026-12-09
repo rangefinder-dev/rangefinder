@@ -22,6 +22,7 @@ modules:
   reporting: true
 reporting:
   weeks: 12 # how many whole weeks of history: 6 to 26. Optional.
+  historyFrom: 2026-09-14 # optional: nothing before this day is measured (see below)
 ```
 
 With `modules.reporting` off (or left out) there is no Reporting tab, `/api/reporting/...` does not exist (the count of gate comments included), the `report` and `flow` commands say the module is off, and nothing else is any different.
@@ -30,6 +31,7 @@ Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`
 
 - **The page** (`/reporting`): first, "Decisions needed from you", which is the heart of the report; then the measures; then the report in its five parts. It follows the team chosen in the header, and says when what it shows was read.
 - **`rangefinder report [--since YYYY-MM-DD] [--team name] [--out file]`** prints the report as Markdown, or writes it to a file (refused inside a repository: the report names real tickets).
+- **`rangefinder report --since YYYY-MM-DD --checkpoint [--team name] [--out file]`** prints the six-week checkpoint instead (see below). `--checkpoint` needs `--since`, the day the team began.
 - **`rangefinder flow [--json]`** prints the measures.
 - **`rangefinder check`** has a Reporting section: how much history is read, whether it can be, and what the report can and cannot reach (defects, deployments, specifications, releases).
 
@@ -113,6 +115,63 @@ Where `release.deploymentMeaning` is `deployment` (the default), a released fix 
 
 Beside the cycle time are two spans and a stock, for a team and never a person: committed to proved, proved to released, and the slices that are proved or deployed and not yet released (the stock between the team being done and users having it, each week and now). They are slice measures and are never shown under a DORA name.
 
+### Starting the history on a day: `reporting.historyFrom`
+
+A team that changed how it works does not want the old way in its new measures. Set `reporting.historyFrom` to the day it changed ([configuration.md](configuration.md)). It is one day, for every team, set in the file.
+
+- The weeks begin on the first Monday on or after the day, and never earlier than `reporting.weeks` allows.
+- A slice whose cycle-time clock began before the day is left out of cycle time and counted, and a stay in a stage that began before the day is not counted. The fortnight leaves out what was proved, and the stays that began, before the day.
+- Counts by week (throughput, defects raised, the unplanned share) are not cut at the day itself: they are counted over whole weeks, and the weeks begin on the first Monday on or after it. So up to six days between the day and that Monday are not counted.
+- The page and the report say: "History before DAY is ignored (reporting.historyFrom, set after a change to a team): weeks begin on the first Monday on or after it, a slice whose clock began earlier is left out of cycle time, and a forecast rests only on the weeks since."
+- Why it is in the main file only: the history read is what the module costs the tracker, so it is set where `reporting.weeks` is, in [configuration.md](configuration.md), and not among the settings an admin changes in the app ([settings.md](settings.md)).
+- With the day in the week now under way no whole week has passed since, so nothing is measured yet, and the page says that and reads no history.
+- The day is said on the page, in the report and in `rangefinder flow` ("History is counted from ..."). Left out, nothing changes from before.
+
+## The fortnight
+
+For the retrospective and the demonstration, under the measures on the Reporting page. The two whole weeks before the week now under way (Monday to Sunday, UTC), made from the history the measures already read: **it costs the tracker nothing more.** Read-only, never per person, and not a target.
+
+- **Proved in the fortnight**: the slices and defects that reached proved, each with its key, its title and the day (the demonstration list; at most 60 are shown, and the rest counted). A title the tracker's lists no longer carry is not shown: the key stands alone and the page says so.
+- **The longest from planning to proved**: the five slices that took longest, with the days spent in each stage. A slice whose clock starts at build (nothing is known of planning) says "from in build". A slice with no clock at all is counted as left out.
+- **Where work waited**: the stages in which stays ended in the fortnight, by days in all, with the number of stays, the median and the longest.
+- **Came back as rework**: moves to an earlier stage, slices reopened after release, and defects raised (n/a where the tracker reads no defects).
+- **A line for the decisions needed**: a button adds one line to part 4 of the report below, made by a rule from where work waited longest and left for the person to change before it is added. The line is kept in the page only: nothing is stored, sent or written to a ticket, and there is no new kind of note.
+
+A team's page shows only that team's slices and titles. Every bound is said where it was reached.
+
+## Slices passed over
+
+For program prioritisation, under the fortnight. Committed is one list in one order. When a team claims a slice that has others ranked above it still waiting, those are "passed over". The page lists them from the claims in the history (a slice moving out of Committed to a team), with how many times each was passed over, the last time, and whether it is still waiting or was claimed later; and how long the slice at the top of Committed has waited unclaimed.
+
+- It is advice: Rangefinder does not reorder Committed, and says that if the same slices keep being passed over, the teams may no longer match the work, so move people, not the order.
+- A slice that was waiting when a claim was made but has no rank now cannot be compared: it is counted in a note and not listed.
+- Ranks are as they stand now, not as they stood at each claim, and the page says so.
+- Never per person: it counts claims by team and names no one. A team's page counts the slices other teams claimed and never names them.
+- Slices no team owns yet are not in a team's own history, so a team's page reads the history and the slices of every team once more; that is held with the rest and pinned by a test (see "What it costs").
+
+## The six-week checkpoint
+
+`rangefinder report --since <the day the team began> --checkpoint`, or the "Six-week checkpoint" section of the Reporting page (give the day and press "Show the checkpoint"; nothing is read before). The six whole weeks from the first Monday on or after the day, beside the six whole weeks before:
+
+| Measure                                 | What it is                                                                                                     |
+| :-------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| Slices reaching proved                  | Throughput.                                                                                                    |
+| Cycle time                              | Planning to proved: the median and 85th percentile, with the number of slices.                                 |
+| Weeks a column ended over its limit     | Of the weeks known. n/a where `board.countBy` is `task`: a task limit is not held against a history of slices. |
+| Slices that went back after build began | And slices reopened after release.                                                                             |
+| Defects raised                          | n/a where the tracker reads no defects.                                                                        |
+| Defects found after release             | Always n/a today: the tracker does not say where a defect was found.                                           |
+| Unplanned share                         | Defects among what reached proved, with at least 5 items for a share.                                          |
+
+- **n/a, never nought.** The six weeks after are n/a until all have passed, and say how many have ("3 of the 6 whole weeks have passed. Run it again then."). The six before are n/a where the history does not reach back so far (`reporting.weeks` is read, the checkpoint reads once more, up to 26 weeks) or where `reporting.historyFrom` is later. Each reason is said once under the table.
+- **Four questions for people**, printed under it: are tickets clearer than they were? Is assembling a deployment quicker? Has the time to finish a slice changed? Is anything worse? Nothing records an answer.
+- **Report only.** No score, no target, no verdict on better or worse, never per person. A day in the future or that is no day is refused before anything is read.
+- `--out` writes the Markdown to a file for its owner only, refused inside a repository like the report.
+
+## Routing a defect, and defects against slices
+
+On the Team board ([board.md](board.md)), not here, but read from the same history: a defect with no owning team is offered a team, on the slice board only (the task view reads one team and could not tell), where its title names a repo that exactly one team has tasks in (a short plain word such as "core" counts only as owner/repo, e.g. acme/core), and the line "Defects in progress (N) exceed slices in progress (M)" is said as advice when they do. Neither is a measure.
+
 ### The forecast
 
 A range worked out from the weeks that have been. **It is not a commitment.**
@@ -127,6 +186,8 @@ Each of 2,000 trials plays the coming weeks one at a time. Each week releases as
 - The week now under way is not counted: the first week played is the next one. So a date may be up to a week late.
 - The random numbers come from a seeded generator with a fixed seed, so the same history always gives the same dates.
 - It rests on the whole weeks the history reaches, and says how many, and how many slices were released in them.
+- **It says whose rate it is**: the team the report is for, from its own weeks (or every team's, for every team), and where `reporting.historyFrom` begins the history, from when.
+- **"Small sample"**: with fewer than 10 slices released in the weeks it rests on, it says so beside the dates. A range worked out from so few says little, and the same note is on the roadmap's Later band and the release forecast, which use the same rate (the release forecast is pooled over the slices of the release, as before).
 - n/a with fewer than 6 whole weeks of history, or when nothing was released in them.
 - It assumes the coming weeks will be like those, and that slices are much of a size. It knows nothing else about them.
 
@@ -190,6 +251,8 @@ For one team, in those five minutes, at most:
 - The Team board's own reading, for the counts and what is blocked, without source control and without flags.
 - One list of slices: those in flight, and those released in the window.
 - One list of defects, where the tracker reads them.
+- **The fortnight** is made from the history above and costs nothing more. **Slices passed over**, for every team, is made from the same reading. For one team's page it adds one more history read and one more list of slices, for every team, held with the rest (a test pins the calls).
+- **The checkpoint** is made from the history above when the weeks read reach back six weeks before the day given; otherwise from one more history read, held, of up to 26 weeks.
 
 For reports, and then once in five minutes for each **ticket**, **feature** and **release**, whichever periods name it:
 
@@ -227,6 +290,8 @@ The tracker's history says which kind an item is. For Jira that is `tracker.work
 
 ## Not there yet
 
+- **Capitalisation by slice** (days in progress per slice and feature, as a share, by kind of work and defect type): not built. The history has no feature or defect type to split by, and it grows past a small item.
+- A routing offer from a component: only the repo a defect's title names is read, since a defect has no component field here.
 - Tasks in the history, so the team's throughput in tasks says n/a.
 - A source of deployments, so the DORA measures say n/a.
 - Defects found after release, as above.

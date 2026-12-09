@@ -1,6 +1,9 @@
 import { stageLabel } from '@rangefinder-dev/board-summary';
 import { type Deps, movesOf, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  type CheckpointResponse,
+  CheckpointResponseSchema,
+  checkpointView,
   compareRank,
   DEFAULT_HISTORY_WEEKS,
   type Defect,
@@ -15,14 +18,19 @@ import {
   flagState,
   flowMeasures,
   forecast,
-  historySince,
+  fortnightView,
+  historyWindow,
   isReleased,
   MAX_HISTORY_ITEMS,
+  MAX_HISTORY_WEEKS,
+  passedOverView,
   type ReleaseDecision,
   type ReleaseVersion,
   type Report,
   type ReportResponse,
   ReportSchema,
+  type RitualsResponse,
+  RitualsResponseSchema,
   type Rung,
   reportPeriod,
   type Slice,
@@ -114,6 +122,8 @@ interface Base {
   now: Date;
   /** The start of the window the history was read for. */
   since: Date;
+  /** The day a person set for the history to begin (`reporting.historyFrom`), or null. */
+  historyFrom: string | null;
   /** Set when nothing is known for the team: why. Nothing else was then read, or nothing of it is used. */
   unknown: string | null;
   history: StageHistory[] | null;
@@ -200,6 +210,10 @@ interface Holds {
   features: Held<string | null>;
   versions: Held<ReleaseVersion[]>;
   tickets: Held<{ slices: string[]; cut: boolean } | null>;
+  /** The history read for a checkpoint that reaches back further than the page does, by team and its first day. */
+  checkpointHistory: Held<{ history: StageHistory[] | null; since: Date; missing: string[] }>;
+  /** The history and slices of every team, for what a team's page cannot see of its own. */
+  everyone: Held<{ history: StageHistory[] | null; slices: Slice[] | null; missing: string[] }>;
 }
 
 export class Reporting {
@@ -243,6 +257,8 @@ export class Reporting {
         features: held(),
         versions: held(),
         tickets: held(),
+        everyone: held(),
+        checkpointHistory: held(),
       };
       this.#held.set(tracker, holds);
     }
@@ -255,6 +271,7 @@ export class Reporting {
     const response: FlowResponse = {
       team: team === null ? null : team.slice(0, 200),
       generatedAt: base.now.toISOString(),
+      ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
       flow: base.flow,
       columns: base.columns,
       countBy: deps.config.board.countBy,
@@ -270,6 +287,203 @@ export class Reporting {
       missing: bounded(base.missing),
     };
     return this.#checked(FlowResponseSchema, response, 'the measures');
+  }
+
+  /**
+   * The rituals' two views for a team, or for every team: the fortnight and the slices passed over.
+   * Made from the history the measures already read, so the fortnight costs the tracker nothing
+   * more. Passed-over slices are slices no team owns yet, which a team's own history does not
+   * hold: a team's page reads the history and the slices of every team once, held with the rest.
+   */
+  async rituals(deps: ReportingDeps, team: string | null): Promise<RitualsResponse> {
+    const base = await this.#base(deps, team);
+    const missing = [...base.missing];
+    const response = (parts: Pick<RitualsResponse, 'fortnight' | 'passedOver'>): RitualsResponse =>
+      this.#checked(
+        RitualsResponseSchema,
+        {
+          team: team === null ? null : team.slice(0, 200),
+          generatedAt: base.now.toISOString(),
+          ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
+          ...parts,
+          missing: bounded(missing),
+        },
+        'the rituals',
+      );
+    if (base.unknown !== null || base.history === null)
+      return response({ fortnight: null, passedOver: null });
+    const { config } = deps;
+    const window = historyWindow(
+      base.now,
+      config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS,
+      base.historyFrom,
+    );
+    const titles = new Map<string, { title: string; url: string | null }>();
+    for (const slice of base.slices ?? []) titles.set(slice.key, { title: slice.title, url: slice.url });
+    for (const defect of base.defects) titles.set(defect.key, { title: defect.title, url: defect.url });
+    const fortnight = fortnightView({
+      history: base.history,
+      now: base.now,
+      titles,
+      defectsRead: base.defectsRead,
+      reading: { weeks: base.flow?.weeks.length ?? window.wholeWeeks, tickets: base.history.length },
+      notBefore: window.from ?? undefined,
+    });
+
+    // --- passed over: needs the slices no team owns yet, which only the history of every team holds ---
+    let passedOver: RitualsResponse['passedOver'] = null;
+    const everyone =
+      team === null
+        ? { history: base.history, slices: base.slices, missing: [] as string[] }
+        : await this.#holds(deps.tracker).everyone.get('*', () => this.#everyone(deps, base));
+    missing.push(...everyone.missing);
+    if (everyone.history !== null && everyone.slices !== null) {
+      passedOver = passedOverView({
+        history: everyone.history,
+        slices: everyone.slices,
+        team,
+        now: base.now,
+        since: base.since,
+      });
+    }
+    return response({ fortnight, passedOver });
+  }
+
+  /** The history and the slices of every team, read once: for a team's page, which holds only its own. */
+  async #everyone(
+    deps: ReportingDeps,
+    base: Base,
+  ): Promise<{ history: StageHistory[] | null; slices: Slice[] | null; missing: string[] }> {
+    const { tracker } = deps;
+    const missing: string[] = [];
+    let history: StageHistory[] | null = null;
+    if (tracker.stageHistory) {
+      history = await this.#reading(
+        missing,
+        'The history of every team could not be read, so the slices that were passed over are not known.',
+        async () => {
+          const list = await tracker.stageHistory?.({}, { since: base.since });
+          const items = HistoryItemsSchema.safeParse(list?.items);
+          if (!items.success) {
+            throw new PortUnavailableError(
+              'tracker',
+              new Error('The tracker gave a history that is not one'),
+            );
+          }
+          return items.data;
+        },
+      );
+    }
+    const windowDays = Math.max(1, Math.ceil((base.now.getTime() - base.since.getTime()) / DAY_MS) + 1);
+    const listed = await this.#reading(
+      missing,
+      'The slices of every team could not be listed, so the slices that were passed over are not known.',
+      () => tracker.listSlices({ released: { withinDays: windowDays } }),
+    );
+    return { history, slices: listed?.slices ?? null, missing };
+  }
+
+  /**
+   * The six-week checkpoint: the six whole weeks from `adoption` beside the six before, for a team
+   * or for every team. Worked out from the history the page already reads when that reaches back
+   * far enough; otherwise from one more history read, held, reaching back as far as is allowed.
+   */
+  async checkpoint(
+    deps: ReportingDeps,
+    team: string | null,
+    adoption: string | undefined,
+  ): Promise<CheckpointResponse> {
+    // Refused before anything is read: a day that is not one, or that has not come.
+    const at =
+      adoption !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(adoption)
+        ? Date.parse(`${adoption}T00:00:00.000Z`)
+        : Number.NaN;
+    if (
+      !Number.isFinite(at) ||
+      new Date(at).toISOString().slice(0, 10) !== adoption ||
+      at > deps.clock.now().getTime()
+    ) {
+      throw new ReportingRequestError('bad_period', 400);
+    }
+    const day0 = adoption as string;
+    const base = await this.#base(deps, team);
+    const missing = [...base.missing];
+    const response = (checkpoint: CheckpointResponse['checkpoint']): CheckpointResponse =>
+      this.#checked(
+        CheckpointResponseSchema,
+        {
+          team: team === null ? null : team.slice(0, 200),
+          generatedAt: base.now.toISOString(),
+          ...(base.historyFrom === null ? {} : { historyFrom: base.historyFrom }),
+          checkpoint,
+          missing: bounded(missing),
+        },
+        'the checkpoint',
+      );
+    if (base.unknown !== null) return response(null);
+    const { config, tracker } = deps;
+    // The first of the six weeks: the first Monday on or after the day. The six before reach back six weeks more.
+    const monday = Date.parse(`${day0}T00:00:00.000Z`);
+    const weekday = (new Date(monday).getUTCDay() + 6) % 7;
+    const first = weekday === 0 ? monday : monday + (7 - weekday) * DAY_MS;
+    const needed = first - 6 * 7 * DAY_MS;
+    let history = base.history;
+    let readSince = base.since;
+    // Wider only where it would reach further back than the page's own window: the limit of weeks and
+    // `reporting.historyFrom` may already make the two the same.
+    const widest = historyWindow(base.now, MAX_HISTORY_WEEKS, base.historyFrom).since;
+    if (
+      base.history !== null &&
+      base.since.getTime() > needed &&
+      widest.getTime() < base.since.getTime() &&
+      tracker.stageHistory
+    ) {
+      const wider = await this.#holds(tracker).checkpointHistory.get(team === null ? '*' : `=${team}`, () =>
+        this.#checkpointHistory(deps, team),
+      );
+      missing.push(...wider.missing);
+      if (wider.history !== null) {
+        history = wider.history;
+        readSince = wider.since;
+      }
+    }
+    if (history === null) return response(null);
+    const checkpoint = checkpointView({
+      history,
+      adoption: day0,
+      now: base.now,
+      limits: config.board.limits,
+      countBy: config.board.countBy,
+      defectsRead: base.defectsRead,
+      readSince,
+      historyFrom: base.historyFrom === null ? undefined : new Date(`${base.historyFrom}T00:00:00.000Z`),
+    });
+    return response(checkpoint);
+  }
+
+  /** The history for a checkpoint that reaches back past the page's own weeks: as far as the limit allows. */
+  async #checkpointHistory(
+    deps: ReportingDeps,
+    team: string | null,
+  ): Promise<{ history: StageHistory[] | null; since: Date; missing: string[] }> {
+    const now = deps.clock.now();
+    const window = historyWindow(now, MAX_HISTORY_WEEKS, deps.config.reporting?.historyFrom ?? null);
+    const missing: string[] = [];
+    const history = await this.#reading(
+      missing,
+      'The history reaching back six weeks before the date could not be read, so the checkpoint is made from the weeks the page reads.',
+      async () => {
+        const list = await deps.tracker.stageHistory?.(team === null ? {} : { owningTeam: team }, {
+          since: window.since,
+        });
+        const items = HistoryItemsSchema.safeParse(list?.items);
+        if (!items.success) {
+          throw new PortUnavailableError('tracker', new Error('The tracker gave a history that is not one'));
+        }
+        return items.data;
+      },
+    );
+    return { history, since: window.since, missing };
   }
 
   /**
@@ -344,13 +558,17 @@ export class Reporting {
       const { tracker, config, clock } = deps;
       const now = clock.now();
       const weeks = config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS;
-      const since = historySince(now, weeks);
+      // A day a person set after a change to a team: the window begins there, never earlier than the weeks allow.
+      const historyFrom = config.reporting?.historyFrom ?? null;
+      const window = historyWindow(now, weeks, historyFrom);
+      const since = window.since;
       const who = team === null ? {} : { owningTeam: team };
       const missing: string[] = [];
       const caveats: string[] = [];
       const nothing = (unknown: string | null): Base => ({
         now,
         since,
+        historyFrom,
         unknown,
         history: null,
         defectsRead: false,
@@ -389,7 +607,12 @@ export class Reporting {
 
       let history: StageHistory[] | null = null;
       let defectsRead = tracker.readsDefects ? tracker.readsDefects() : Boolean(tracker.listDefects);
-      if (!tracker.stageHistory) missing.push(NO_HISTORY);
+      if (window.wholeWeeks === 0) {
+        // Nothing to measure yet: the tracker is not asked for a history it would not be used for.
+        missing.push(
+          `reporting.historyFrom is ${historyFrom}, in the week now under way: no whole week has passed since, so the flow measures, the forecast and what was delivered are not known yet.`,
+        );
+      } else if (!tracker.stageHistory) missing.push(NO_HISTORY);
       else {
         const read = await this.#reading(missing, HISTORY_MISSING, async () => {
           const list = await tracker.stageHistory?.(who, { since });
@@ -426,6 +649,7 @@ export class Reporting {
             limits: config.board.limits,
             countBy: config.board.countBy,
             defectsRead,
+            notBefore: window.from ?? undefined,
           });
         } catch (error) {
           this.#logError(error);
@@ -515,6 +739,7 @@ export class Reporting {
       return {
         now,
         since,
+        historyFrom,
         unknown: null,
         history,
         defectsRead,
@@ -583,7 +808,7 @@ export class Reporting {
     let periodNote: string | null = null;
     if (wanted.since.getTime() < base.since.getTime()) {
       period = { since: base.since, until: wanted.until };
-      periodNote = `The period asked for began on ${day(wanted.since)}. The history is read from ${day(base.since)} (reporting.weeks is ${config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS}), so this report covers the time from then.`;
+      periodNote = `The period asked for began on ${day(wanted.since)}. The history is read from ${day(base.since)} (reporting.weeks is ${config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS}${base.historyFrom === null ? '' : `, and reporting.historyFrom is ${base.historyFrom}`}), so this report covers the time from then.`;
     }
     const slices = base.slices ?? [];
     const byKey = new Map(slices.map((slice) => [slice.key, slice]));
@@ -851,6 +1076,7 @@ export class Reporting {
         ].slice(0, 20);
       }
     }
+    if (base.historyFrom !== null) report.historyFrom = base.historyFrom;
     return { report: this.#checked(ReportSchema, report, 'the report') };
   }
 }

@@ -86,6 +86,11 @@ export const ReportSchema = z.strictObject({
   /** The team it is for, or null for every team. */
   team: z.string().max(200).nullable(),
   /**
+   * The day a person set for the history to begin (`reporting.historyFrom`), when one is set:
+   * nothing before it is counted, and the report says so. Left out where none is.
+   */
+  historyFrom: z.string().regex(DAY).nullable().optional(),
+  /**
    * Set when nothing is known for that team (no ticket carries its name, or the history holds none
    * of its tickets): why. No part then says "nothing" or "none": each says it is not known.
    */
@@ -112,7 +117,7 @@ export const ReportSchema = z.strictObject({
   inProgress: z.strictObject({ lines: Lines, notes: Notes }),
   forecast: z.strictObject({
     /** What the forecast rests on, in one sentence. */
-    basis: z.string().max(600),
+    basis: z.string().max(1200),
     /** Null when there is a forecast; otherwise "n/a: ..." and the reason. */
     why: z.string().max(400).nullable(),
     lines: Lines,
@@ -189,6 +194,10 @@ export function reportPeriod(now: Date, since: string | undefined): { since: Dat
   if (from.getTime() < historySince(now, MAX_HISTORY_WEEKS).getTime()) return null;
   return { since: from, until: now };
 }
+
+/** Said wherever the history is held to a day a person set after a change to a team. */
+export const historyFromSays = (day: string): string =>
+  `History before ${day} is ignored (reporting.historyFrom, set after a change to a team): weeks begin on the first Monday on or after it, a slice whose clock began earlier is left out of cycle time, and a forecast rests only on the weeks since.`;
 
 /** The days a period covers, the last of them included: "2026-11-16 to 2026-11-22". */
 export function periodDays(period: { since: string; until: string }): string {
@@ -359,6 +368,7 @@ function render(report: Report, own: Own, markdown: boolean): string {
   out.push(aside(REPORT_BANNER), '');
   out.push(aside(`Read at ${report.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`), '');
   out.push(aside(REPORT_DRAWN_FROM), '');
+  if (report.historyFrom) out.push(aside(historyFromSays(report.historyFrom)), '');
   const part = (id: keyof typeof REPORT_PARTS): void => {
     out.push(heading(2, REPORT_PARTS[id][0]), '', REPORT_PARTS[id][1], '');
   };
@@ -507,6 +517,8 @@ export type FlowColumnNow = z.infer<typeof FlowColumnNowSchema>;
 export const FlowResponseSchema = z.strictObject({
   team: z.string().max(200).nullable(),
   generatedAt: When,
+  /** The day set for the history to begin (`reporting.historyFrom`), stated beside the measures. Left out where none is. */
+  historyFrom: z.string().regex(DAY).nullable().optional(),
   /** Null when the history could not be read: `missing` then says so. */
   flow: FlowMeasuresSchema.nullable(),
   /** The Team board's counts now. Null when they could not be read. */

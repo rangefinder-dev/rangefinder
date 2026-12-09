@@ -15,6 +15,7 @@ import type {
   BoardColumnsResponse,
   BoardTopRow,
   ChangesResponse,
+  CheckpointResponse,
   ConnectionResponse,
   DiagnosisResponse,
   ErrorResponse,
@@ -38,6 +39,7 @@ import type {
   ReleaseResponse,
   Replenishment,
   ReportResponse,
+  RitualsResponse,
   RoadmapResponse,
   ShapedAhead,
   ShapeResponse,
@@ -1366,6 +1368,22 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     });
     app.get('/api/reporting/flow', async (c) =>
       c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
+    );
+    // The rituals' views (the fortnight, the slices passed over): made from the history the measures read.
+    app.get('/api/reporting/rituals', async (c) =>
+      c.json<RitualsResponse>(
+        await reporting.rituals(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+      ),
+    );
+    // The six-week checkpoint: six whole weeks from a day beside the six before. Report only, never per person.
+    app.get('/api/reporting/checkpoint', async (c) =>
+      c.json<CheckpointResponse>(
+        await reporting.checkpoint(
+          c.get('deps'),
+          chooseTeam(config, c.req.query('team')),
+          c.req.query('since'),
+        ),
+      ),
     );
     // Gate comments by week and by gate, for one team: counted from the slices' gate logs, never by person.
     app.get('/api/reporting/gates', async (c) =>

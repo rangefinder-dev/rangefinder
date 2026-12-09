@@ -329,3 +329,99 @@ test('report for a team no ticket names says so, with the teams there are', asyn
   expect(text).toContain('there is a team "claims"');
   expect(text).not.toMatch(/Nothing was released|Nothing is being worked on|None found/);
 });
+
+test('the check says the day the history is set to begin from, and reads the history from there', async () => {
+  const config = RangefinderConfigSchema.parse({
+    ...loadConfig(REPORTING),
+    reporting: { weeks: 12, historyFrom: '2026-10-26' },
+  });
+  const said =
+    (await checkSetup(parts(config))).sections.find((one) => one.name === 'reporting')?.lines.join('\n') ??
+    '';
+  expect(said).toMatch(
+    /reporting\.historyFrom is 2026-10-26: the history before it is ignored, and the weeks begin on the first Monday on or after it\./,
+  );
+  const plain =
+    (await checkSetup(parts(loadConfig(REPORTING)))).sections
+      .find((one) => one.name === 'reporting')
+      ?.lines.join('\n') ?? '';
+  expect(plain).not.toMatch(/historyFrom/);
+});
+
+test('flow says whose rate the forecast is, says "small sample" where it is one, and states the day history begins from', async () => {
+  const t = io();
+  expect(await run(['flow', '--json'], t.value)).toBe(0);
+  const data = FlowResponseSchema.parse(JSON.parse(t.out.join('\n')));
+  const few = {
+    ...data,
+    historyFrom: '2026-10-26',
+    forecast: data.forecast === null ? null : { ...data.forecast, released: 4, smallSample: true },
+  };
+  const text = formatFlow(few).join('\n');
+  expect(text).toMatch(/History before 2026-10-26 is ignored \(reporting\.historyFrom/);
+  expect(text).toMatch(/Small sample: only 4 slices were released in these \d+ weeks/);
+  expect(text).toMatch(/Whose rate: every team's weeks added together\./);
+  expect(formatFlow({ ...few, team: 'claims' }).join('\n')).toMatch(
+    /Whose rate: the claims team's own weeks\./,
+  );
+  expect(
+    formatFlow({ ...data, forecast: data.forecast && { ...data.forecast, smallSample: false } }).join('\n'),
+  ).not.toMatch(/Small sample/);
+});
+
+test('report --since D --checkpoint prints the six weeks from the day beside the six before, with the four questions', async () => {
+  const t = io();
+  expect(await run(['report', '--since', '2026-10-12', '--checkpoint'], t.value)).toBe(0);
+  const text = t.out.join('\n');
+  expect(text).toMatch(/^# Six-week checkpoint for every team: from 2026-10-12/);
+  expect(text).toContain('| Slices reaching proved |');
+  expect(text).toContain('Are tickets clearer than they were?');
+  expect(text).toContain('Is assembling a deployment quicker?');
+  expect(text).toContain('Has the time to finish a slice changed?');
+  expect(text).toContain('Is anything worse?');
+  expect(text).toMatch(/never per person/);
+  expect(text).not.toContain('## 1. Delivered');
+});
+
+test('the checkpoint says n/a, and how many weeks have passed, for a day less than six weeks back', async () => {
+  const t = io();
+  expect(await run(['report', '--since', '2026-11-02', '--checkpoint'], t.value)).toBe(0);
+  expect(t.out.join('\n')).toMatch(
+    /n\/a: the six weeks from 2026-11-02 end on 2026-12-13, and 3 of the 6 whole weeks have passed/,
+  );
+});
+
+test('the checkpoint takes a team, and needs a day: refused before anything is read', async () => {
+  const claims = io();
+  expect(
+    await run(['report', '--team', 'claims', '--since', '2026-10-12', '--checkpoint'], claims.value),
+  ).toBe(0);
+  expect(claims.out.join('\n')).toMatch(/^# Six-week checkpoint for claims: /);
+  const none = io();
+  expect(await run(['report', '--checkpoint'], none.value)).toBe(5);
+  expect(none.err.join('\n')).toMatch(/--checkpoint needs --since <day>/);
+  expect(none.out).toEqual([]);
+  const bad = io();
+  expect(await run(['report', '--since', 'last week', '--checkpoint'], bad.value)).toBe(5);
+  expect(bad.err.join('\n')).toMatch(/--since needs a day as YYYY-MM-DD/);
+  const future = io();
+  expect(await run(['report', '--since', '2026-12-07', '--checkpoint'], future.value)).toBe(5);
+});
+
+test('--checkpoint is only for "report"', async () => {
+  const t = io();
+  expect(await run(['flow', '--checkpoint'], t.value)).not.toBe(0);
+});
+
+test('the checkpoint --out writes the file for its owner only, and refuses a place inside a repository', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-checkpoint-'));
+  const file = join(dir, 'checkpoint.md');
+  const t = io();
+  expect(await run(['report', '--since', '2026-10-12', '--checkpoint', '--out', file], t.value)).toBe(0);
+  expect(readFileSync(file, 'utf8')).toMatch(/^# Six-week checkpoint/);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  const inside = fileURLToPath(new URL('../../../checkpoint.md', import.meta.url));
+  const u = io();
+  expect(await run(['report', '--since', '2026-10-12', '--checkpoint', '--out', inside], u.value)).toBe(5);
+  expect(existsSync(inside)).toBe(false);
+});

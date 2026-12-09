@@ -500,6 +500,23 @@ describe('part 3, the forecast', () => {
     }
   });
 
+  it('says whose rate it is: the team shown, or every team together', () => {
+    expect(buildReport(input({ team: 'claims' })).forecast.basis).toMatch(
+      /This is the rate of the team this report is for, from its own weeks\./,
+    );
+    expect(buildReport(input({ team: null })).forecast.basis).toMatch(
+      /This is the rate of every team's weeks added together\./,
+    );
+  });
+
+  it('says "small sample" when few slices were released in the weeks it rests on', () => {
+    const few = forecast({ weekly: [1, 0, 1, 0, 0, 1, 0, 1], count: 3, from: now });
+    const report = buildReport(input({ forecast: { made: few, queue: ['CLAIM-4', 'CLAIM-1'] } }));
+    expect(report.forecast.basis).toMatch(/Small sample: only 4 slices were released in these 8 weeks/);
+    expect(report.forecast.basis).toMatch(/read the range as wide/);
+    expect(buildReport(input()).forecast.basis).not.toMatch(/Small sample/);
+  });
+
   it('is n/a with the reason when there is too little history', () => {
     const report = buildReport(
       input({ forecast: { made: forecast({ weekly: [1, 1], count: 3, from: now }), queue: ['CLAIM-4'] } }),

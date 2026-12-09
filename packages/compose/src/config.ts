@@ -438,6 +438,19 @@ export const DEFAULT_SPECIFY_LIMITS = SpecifyConfigSchema.parse({}).limits;
 export const ReportingConfigSchema = z.strictObject({
   /** How many whole weeks of history the measures rest on. Weeks are Monday to Sunday, in UTC. */
   weeks: z.number().int().min(MIN_FORECAST_WEEKS).max(MAX_HISTORY_WEEKS).default(DEFAULT_HISTORY_WEEKS),
+  /**
+   * A day (YYYY-MM-DD) a person sets after a lasting change to a team: the history before it is
+   * ignored, and the pages and the report say so. Left out, none is. Weeks still begin on a Monday,
+   * so the first whole week counted is the first that starts on or after the day.
+   */
+  historyFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a day written YYYY-MM-DD')
+    .refine((day) => {
+      const at = new Date(`${day}T00:00:00.000Z`);
+      return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day;
+    }, 'must be a real day')
+    .optional(),
 });
 export type ReportingConfig = z.infer<typeof ReportingConfigSchema>;
 

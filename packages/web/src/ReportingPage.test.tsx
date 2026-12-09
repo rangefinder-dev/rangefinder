@@ -813,3 +813,55 @@ describe('spikes and enabling work on the Reporting page', () => {
     expect(screen.queryByText(/Spikes and enabling work/)).not.toBeInTheDocument();
   });
 });
+
+describe('the forecast says whose rate it is, and when it is a small sample', () => {
+  it('says whose rate the forecast is: every team together, or the team shown', async () => {
+    serve();
+    show();
+    await screen.findByRole('table', { name: 'Forecast' });
+    expect(screen.getByText(/Whose rate: every team's weeks added together\./)).toBeVisible();
+  });
+
+  it('says the team where one is shown', async () => {
+    serve({ flow: flow({ team: 'claims' }) });
+    show();
+    await screen.findByRole('table', { name: 'Forecast' });
+    expect(screen.getByText(/Whose rate: the claims team's own weeks\./)).toBeVisible();
+  });
+
+  it('says "small sample" with how few were released, where it is one, and not otherwise', async () => {
+    const few = forecast({ weekly: [1, 0, 1, 0, 0, 1, 0, 1], count: 2, from: now });
+    serve({ flow: flow({ forecast: few }) });
+    show();
+    expect(
+      await screen.findByText(/Small sample: only 4 slices were released in these 8 weeks/),
+    ).toBeVisible();
+  });
+
+  it('says nothing of a small sample where there are enough', async () => {
+    serve({ flow: flow({ forecast: forecast({ weekly: [2, 2, 2, 2, 2, 2, 2, 2], count: 2, from: now }) }) });
+    show();
+    await screen.findByRole('table', { name: 'Forecast' });
+    expect(screen.queryByText(/Small sample/)).not.toBeInTheDocument();
+  });
+
+  it('states the day the history is set to begin from, on the page and in the report', async () => {
+    serve({
+      flow: flow({ historyFrom: '2026-10-26' }),
+      report: report({ historyFrom: '2026-10-26' }),
+    });
+    show();
+    await screen.findByRole('heading', { name: 'Flow' });
+    expect(
+      (await screen.findAllByText(/History before 2026-10-26 is ignored \(reporting\.historyFrom/)).length,
+    ).toBeGreaterThan(0);
+    expect(markdown()).toContain('History before 2026-10-26 is ignored');
+  });
+
+  it('says nothing of a day where none is set', async () => {
+    serve();
+    show();
+    await screen.findByRole('heading', { name: 'Flow' });
+    expect(screen.queryByText(/reporting\.historyFrom/)).not.toBeInTheDocument();
+  });
+});
