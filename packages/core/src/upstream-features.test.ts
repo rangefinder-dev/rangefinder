@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { Stage } from './stage.js';
 import {
   discoveryColumnOf,
+  featureColumnOf,
   MAX_FEATURE_CARD_SLICES,
   type PlacedSlice,
   placeFeatureCards,
@@ -30,6 +31,17 @@ describe('the discovery column a stage belongs to', () => {
     expect(discoveryColumnOf('sliced')).toBe('sliced');
     for (const stage of ['committed', 'ready', 'in-build', 'released', 'closed'] as const) {
       expect(discoveryColumnOf(stage)).toBeNull();
+    }
+  });
+});
+
+describe('the column a feature card can be in', () => {
+  test('only Proposed and Selected: a feature is sliced when its slices are in Sliced, and its card is gone', () => {
+    expect(featureColumnOf('backlog')).toBe('proposed');
+    expect(featureColumnOf('proposed')).toBe('proposed');
+    expect(featureColumnOf('being-sliced')).toBe('being-sliced');
+    for (const stage of ['sliced', 'committed', 'in-build', 'released', 'closed'] as const) {
+      expect(featureColumnOf(stage)).toBeNull();
     }
   });
 });
@@ -83,8 +95,8 @@ describe('placing the feature cards', () => {
     expect(unplaced).toBe(2);
   });
 
-  test('a feature with a slice in Sliced is in Sliced, whatever its own stage says; the slices not committed are listed on it, in order', () => {
-    const { cards, onCards } = place(
+  test('a feature with a slice in Sliced has no card: each of its slices in Sliced is a card of its own, and one still selected stays on no card', () => {
+    const { cards, onCards, unplaced } = place(
       [feature('F-1', 'being-sliced')],
       [
         slice('S-3', 'sliced', 'F-1', 'c'),
@@ -93,27 +105,32 @@ describe('placing the feature cards', () => {
         slice('S-9', 'committed', 'F-1', 'a'),
       ],
     );
-    expect(cards).toHaveLength(1);
-    expect(cards[0]?.stage).toBe('sliced');
-    expect(cards[0]?.basis).toBe('slices');
-    expect(cards[0]?.slices.map((s) => s.key)).toEqual(['S-1', 'S-2', 'S-3']);
-    expect(cards[0]?.sliceCount).toBe(3);
-    // A committed slice has a card of its own: it is not on the feature's.
-    expect(onCards.has('S-9')).toBe(false);
-    expect([...onCards].sort()).toEqual(['S-1', 'S-2', 'S-3']);
+    expect(cards).toEqual([]);
+    expect(onCards.size).toBe(0);
+    expect(unplaced).toBe(0);
   });
 
-  test('the feature stays in Sliced while a slice of it is not committed, and leaves when none is left', () => {
-    const stays = place(
-      [feature('F-1', 'sliced')],
-      [slice('S-1', 'committed', 'F-1'), slice('S-2', 'sliced', 'F-1')],
+  test('a feature whose own status says Sliced has no card either, even when its slices are not read as sliced', () => {
+    const { cards, unplaced } = place([feature('F-1', 'sliced')], [slice('S-1', 'proposed', 'F-1')]);
+    expect(cards).toEqual([]);
+    expect(unplaced).toBe(0);
+  });
+
+  test('a feature marked Sliced that has no slice at all is counted as not placed, never dropped silently', () => {
+    const { cards, unplaced } = place([feature('F-1', 'sliced')], []);
+    expect(cards).toEqual([]);
+    expect(unplaced).toBe(1);
+  });
+
+  test('only the slices still in Proposed or Selected are listed on a feature card', () => {
+    const { cards, onCards } = place(
+      [feature('F-1', 'being-sliced')],
+      [slice('S-1', 'proposed', 'F-1', 'a'), slice('S-2', 'being-sliced', 'F-1', 'b')],
     );
-    expect(stays.cards.map((c) => c.stage)).toEqual(['sliced']);
-    const leaves = place(
-      [feature('F-1', 'sliced')],
-      [slice('S-1', 'committed', 'F-1'), slice('S-2', 'in-build', 'F-1')],
-    );
-    expect(leaves.cards).toEqual([]);
+    expect(cards.map((c) => [c.stage, c.slices.map((s) => s.key)])).toEqual([
+      ['being-sliced', ['S-1', 'S-2']],
+    ]);
+    expect([...onCards].sort()).toEqual(['S-1', 'S-2']);
   });
 
   test('a feature with a committed slice and a slice still selected leaves Selected; that slice is then its own dashed card, never lost', () => {
@@ -163,9 +180,9 @@ describe('placing the feature cards', () => {
 
   test('a card lists at most so many slices and says how many more', () => {
     const many = Array.from({ length: MAX_FEATURE_CARD_SLICES + 3 }, (_, n) =>
-      slice(`S-${String(n).padStart(3, '0')}`, 'sliced', 'F-1'),
+      slice(`S-${String(n).padStart(3, '0')}`, 'proposed', 'F-1'),
     );
-    const { cards, onCards } = place([feature('F-1', 'sliced')], many);
+    const { cards, onCards } = place([feature('F-1', 'proposed')], many);
     expect(cards[0]?.slices).toHaveLength(MAX_FEATURE_CARD_SLICES);
     expect(cards[0]?.sliceCount).toBe(MAX_FEATURE_CARD_SLICES + 3);
     expect(cards[0]?.slicesMore).toBe(3);

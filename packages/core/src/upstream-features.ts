@@ -4,14 +4,18 @@ import { type Stage, stageIndex } from './stage.js';
 
 /**
  * The upstream board's feature cards. The book (chapters 4 to 7): a request or a feature is a card
- * in Proposed, Selected and Sliced; a slice has a card of its own only from Committed on. The
- * feature's card stays in Sliced, listing the slices that are not yet committed, until none is left.
- * Pure: what is read, and from where, is the server's.
+ * in Proposed and Selected, and in those two only. When a feature is sliced its card leaves the
+ * board, and each of its slices has a card of its own in Sliced, naming its feature; a slice that
+ * is committed moves on to Committed. Pure: what is read, and from where, is the server's.
  */
 
-/** The three columns of the board's discovery section that hold feature cards, by the stage that stands for each. */
+/** The three columns of the board's discovery section that a request or a slice can be in before it is committed. */
 export const DISCOVERY_COLUMNS = ['proposed', 'being-sliced', 'sliced'] as const;
 export type DiscoveryColumn = (typeof DISCOVERY_COLUMNS)[number];
+
+/** The two columns that hold a feature's card, and requests: nothing sliced is a feature card. */
+export const FEATURE_COLUMNS = ['proposed', 'being-sliced'] as const;
+export type FeatureColumn = (typeof FEATURE_COLUMNS)[number];
 
 /**
  * The discovery column a stage is drawn in, or null from committed on. Backlog (the tracker says
@@ -23,9 +27,18 @@ export function discoveryColumnOf(stage: Stage): DiscoveryColumn | null {
   return null;
 }
 
+/**
+ * The column a feature card, or a request, can be in: Proposed or Selected. A stage from Sliced on
+ * is null: a feature at it has been sliced and is not a card, and its slices are cards of their own.
+ */
+export function featureColumnOf(stage: Stage): FeatureColumn | null {
+  const column = discoveryColumnOf(stage);
+  return column === 'sliced' || column === null ? null : column;
+}
+
 /** The most feature cards one answer carries; the rest are counted. The tracker's own list is no longer. */
 export const MAX_FEATURE_CARDS = 200;
-/** The most uncommitted slices one feature card lists; the rest are counted on it. */
+/** The most requests (slices still in Proposed or Selected) one feature card lists; the rest are counted on it. */
 export const MAX_FEATURE_CARD_SLICES = 20;
 
 /** What the placing needs to know of a slice: where it is, whose it is and where it stands in the order. */
@@ -45,13 +58,13 @@ export interface FeatureToPlace {
 export interface PlacedFeature<S extends PlacedSlice> {
   feature: Feature;
   /** The column it is drawn in. */
-  stage: DiscoveryColumn;
+  stage: FeatureColumn;
   /**
-   * What put it there: `feature` is the feature's own stage (or a slice of it in Sliced agreeing
-   * with it); `slices` is its slices alone, because the tracker could not say where the feature stands.
+   * What put it there: `feature` is the feature's own stage; `slices` is its slices alone, because
+   * the tracker could not say where the feature stands.
    */
   basis: 'feature' | 'slices';
-  /** Its slices that are not yet committed, in order, as many as a card lists. */
+  /** Its slices still in Proposed or Selected, in order, as many as a card lists. */
   slices: S[];
   /** How many such slices there are in all. */
   sliceCount: number;
@@ -74,25 +87,26 @@ export interface PlacedFeatures<S extends PlacedSlice> {
 
 const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 
-const furthest = (columns: DiscoveryColumn[]): DiscoveryColumn | null =>
-  columns.reduce<DiscoveryColumn | null>(
+const furthest = (columns: FeatureColumn[]): FeatureColumn | null =>
+  columns.reduce<FeatureColumn | null>(
     (best, one) =>
-      best === null || DISCOVERY_COLUMNS.indexOf(one) > DISCOVERY_COLUMNS.indexOf(best) ? one : best,
+      best === null || FEATURE_COLUMNS.indexOf(one) > FEATURE_COLUMNS.indexOf(best) ? one : best,
     null,
   );
 
 /**
  * Which feature cards the board draws, where, and which slices they hold.
  *
- * A feature with no slice committed is where its own stage says (Proposed or Selected). A feature
- * with a slice in Sliced is in Sliced: the card stays there for as long as one of its slices is not
- * committed, though others are, and leaves when none is left. With no stage of its own a feature
- * takes the furthest of its slices not yet committed. A feature none of this can place, with no
- * slice, is counted and never guessed. A feature that has slices but none in the view (all out, or
- * all another team's) is no card: the board is the view's.
+ * A feature with no slice sliced is where its own stage says (Proposed or Selected), or, with no
+ * stage of its own, where the furthest of its slices says. A feature with any slice in Sliced or
+ * later, or whose own stage is Sliced or later, is sliced: it has no card, and each of its slices in
+ * Sliced is a card of its own. A feature none of this can place, with no slice, is counted and never
+ * guessed. A feature that has slices but none in the view (all out, or all another team's) is no
+ * card: the board is the view's.
  *
- * A slice not yet committed that is on no card (its feature has moved on, or is not read, or it has
- * none) is a request card of its own: nothing is lost by this.
+ * A slice still in Proposed or Selected, under a feature with a card, is listed on that card. One
+ * that is on no card (its feature has been sliced, or is not read, or it has none) is a request card
+ * of its own: nothing is lost by this.
  */
 export function placeFeatureCards<S extends PlacedSlice>(
   listed: readonly FeatureToPlace[],
@@ -100,7 +114,7 @@ export function placeFeatureCards<S extends PlacedSlice>(
   options: { cap: number; sliceCap?: number },
 ): PlacedFeatures<S> {
   const sliceCap = options.sliceCap ?? MAX_FEATURE_CARD_SLICES;
-  const committedFrom = stageIndex('committed');
+  const slicedFrom = stageIndex('sliced');
   const byFeature = new Map<string, S[]>();
   for (const slice of slices) {
     if (slice.featureKey === null) continue;
@@ -115,18 +129,20 @@ export function placeFeatureCards<S extends PlacedSlice>(
     // Sliced somewhere else, or out: it is not for this view to draw.
     if (total > 0 && mine.length === 0) continue;
     const left = mine
-      .filter((slice) => discoveryColumnOf(slice.stage) !== null)
+      .filter((slice) => featureColumnOf(slice.stage) !== null)
       .sort((a, b) => compareRank(a.rank, b.rank) || byKey(a.key, b.key));
-    const committed = mine.some((slice) => stageIndex(slice.stage) >= committedFrom);
-    const own = feature.stage === undefined ? null : discoveryColumnOf(feature.stage);
-    const fromSlices = furthest(left.flatMap((slice) => discoveryColumnOf(slice.stage) ?? []));
-    let column: DiscoveryColumn | null;
+    // Sliced: a slice of it is sliced or further on, or the feature itself says so.
+    const sliced =
+      mine.some((slice) => stageIndex(slice.stage) >= slicedFrom) ||
+      (feature.stage !== undefined && discoveryColumnOf(feature.stage) === 'sliced');
+    const own = feature.stage === undefined ? null : featureColumnOf(feature.stage);
+    const fromSlices = furthest(left.flatMap((slice) => featureColumnOf(slice.stage) ?? []));
+    let column: FeatureColumn | null;
     let basis: 'feature' | 'slices' = 'slices';
-    if (left.some((slice) => slice.stage === 'sliced')) {
-      column = 'sliced';
-      if (own === 'sliced') basis = 'feature';
-    } else if (committed) {
+    if (sliced) {
       column = null;
+      // Marked sliced and with no slice anywhere: nothing here says where it stands. Counted and said.
+      if (mine.length === 0) unplaced += 1;
     } else if (own !== null) {
       // An epic still at Proposed or Backlog with a slice already selected is in Selected: the
       // furthest of the two, so the limit on Selected is held against what is there.
@@ -152,7 +168,7 @@ export function placeFeatureCards<S extends PlacedSlice>(
       (top, slice) => (compareRank(slice.rank, top) < 0 ? slice.rank : top),
       null,
     );
-  const column = (one: PlacedFeature<S>): number => DISCOVERY_COLUMNS.indexOf(one.stage);
+  const column = (one: PlacedFeature<S>): number => FEATURE_COLUMNS.indexOf(one.stage);
   const shownOrder = (a: PlacedFeature<S>, b: PlacedFeature<S>): number =>
     column(a) - column(b) || compareRank(best(a), best(b)) || byKey(a.feature.key, b.feature.key);
   const selected = placed.filter((one) => one.stage === 'being-sliced').length;

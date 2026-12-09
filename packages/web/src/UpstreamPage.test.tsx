@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 
 describe('the upstream board: two sections', () => {
-  it('has Discovery and Delivery, and the book’s seven columns in order, each with its count; Released and Closed say their window', async () => {
+  it('has Discovery and Delivery, and the book’s eight columns in order, each with its count; Released and Closed say their window', async () => {
     await renderUpstream(wholeBoard());
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
       'Discovery',
@@ -71,11 +71,12 @@ describe('the upstream board: two sections', () => {
     expect(heads('Discovery')).toEqual([
       ['Proposed', '1 feature, 1 request'],
       ['Selected', '1 of 2 features'],
-      ['Sliced', '1 feature'],
+      ['Sliced', '2 slices'],
       ['Committed', '2 slices'],
     ]);
     expect(heads('Delivery')).toEqual([
-      ['Claimed', '7 of 3 slices, over limit'],
+      ['Claimed', '7 slices'],
+      ['Deployed', '1 slice'],
       ['Released, last 14 days', '2 slices'],
       ['Closed, last 14 days', '0 slices'],
     ]);
@@ -92,7 +93,7 @@ describe('the upstream board: two sections', () => {
     await renderUpstream(wholeBoard());
     expect(
       screen.getByText(
-        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 8 claimed, 2 released in the last 14 days.',
+        '2 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 7 claimed, 1 deployed, 2 released in the last 14 days.',
       ),
     ).toBeVisible();
     expect(screen.queryByText(/in flight/)).not.toBeInTheDocument();
@@ -100,31 +101,37 @@ describe('the upstream board: two sections', () => {
 });
 
 describe('feature cards and slice cards', () => {
-  it('draws a feature as a card with a dashed edge and the word Feature, and a slice from Committed on with a solid one', async () => {
+  it('draws a feature as a card with a dashed edge and the word Feature, and a slice from Sliced on with a solid one', async () => {
     await renderUpstream(wholeBoard());
-    for (const name of ['Renew a policy', 'Pay monthly', 'Cancel a policy']) {
+    for (const name of ['Renew a policy', 'Pay monthly']) {
       const feature = screen.getByLabelText(`Feature: ${name}`);
       expect(feature).toHaveClass('upstream-card-dashed');
       // Said in words as well as drawn: the edge alone tells nobody.
       expect(within(feature).getByText('Feature')).toBeVisible();
     }
     const solid = (key: string) => screen.getByRole('link', { name: new RegExp(`^${key} `) }).closest('li');
+    expect(solid('END-1')).not.toHaveClass('upstream-card-dashed');
     expect(solid('CLAIM-20')).not.toHaveClass('upstream-card-dashed');
     expect(solid('CLAIM-1')).not.toHaveClass('upstream-card-dashed');
     // A request, which is no feature and no slice yet, is dashed too.
     expect(solid('OPS-7')).toHaveClass('upstream-card-dashed');
   });
 
-  it('puts a feature in the column its stage says; the one in Sliced lists the slices not yet committed, in order', async () => {
+  it('puts a feature in Proposed or Selected; once it is sliced its card is gone and each slice is a solid card in Sliced, naming it', async () => {
     await renderUpstream(wholeBoard());
     const inColumn = (name: string) => screen.getByRole('list', { name: `${name}: features` });
     expect(within(inColumn('Proposed')).getByText('Renew a policy')).toBeVisible();
     expect(within(inColumn('Selected')).getByText('Pay monthly')).toBeVisible();
-    const sliced = within(inColumn('Sliced')).getByLabelText('Feature: Cancel a policy');
-    expect(within(sliced).getByText('2 slices to come.')).toBeVisible();
-    const listed = within(sliced).getByRole('list', { name: 'Slices of Cancel a policy not yet committed' });
-    expect(keysOf(listed)).toEqual(['END-1', 'END-2']);
-    // Not a card of its own: a slice has one only from Committed on.
+    // The sliced feature has no card anywhere, and Sliced has no list of features.
+    expect(screen.queryByLabelText('Feature: Cancel a policy')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Sliced: features' })).not.toBeInTheDocument();
+    const sliced = screen.getByRole('list', { name: 'Sliced' });
+    expect(keysOf(sliced)).toEqual(['END-1', 'END-2']);
+    for (const link of within(sliced).getAllByRole('link')) {
+      expect(within(link).getByText('Feature: Cancel a policy')).toBeVisible();
+      expect(link.closest('li')).not.toHaveClass('upstream-card-dashed');
+    }
+    // One card each, never drawn twice.
     expect(screen.getAllByRole('link', { name: /^END-1 / })).toHaveLength(1);
   });
 
@@ -147,7 +154,7 @@ describe('feature cards and slice cards', () => {
   it('says how many slices a card does not list, and where the tracker could not say where a feature stands', async () => {
     const board = wholeBoard();
     board.features = [
-      featureCard('END', 'Cancel a policy', 'sliced', [], {
+      featureCard('END', 'Cancel a policy', 'being-sliced', [], {
         sliceCount: 23,
         slicesMore: 23,
         basis: 'slices',
@@ -298,25 +305,21 @@ describe('Selected, on a team’s page', () => {
 });
 
 describe('Claimed, team by team', () => {
-  it('gives each team its row, with its limit and what it uses, said in words', async () => {
+  it('gives each team its row and says how many slices it has claimed, with no limit and never a breach', async () => {
     await renderUpstream(wholeBoard());
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
-    expect(within(row('sales')).getByText('1 of 1 slice claimed, at limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
+    expect(within(row('sales')).getByText('2 slices claimed')).toBeVisible();
+    expect(screen.queryByText(/over limit|at limit|something leaves before something new starts/)).toBeNull();
   });
 
-  it('says what a team has claimed with no limit set for it', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 6, limit: null, state: null },
-        { team: 'sales', count: 1, limit: null, state: null },
-      ],
-      total: { count: 7, limit: null, state: null, source: 'none', teamsWithoutLimit: 0 },
-    };
-    board.inDelivery = { count: 7, limit: null, state: 'under' };
-    await renderUpstream(board);
-    expect(within(row('claims')).getByText('6 slices claimed, no limit is set for this team')).toBeVisible();
-    expect(screen.getByText('7 slices claimed. No limit is set.')).toBeVisible();
+  it('says in the Claimed heading that limits are on the team boards, and why a total is no breach', async () => {
+    await renderUpstream(wholeBoard());
+    expect(
+      screen.getByText(
+        'Limits are on each team’s board, not here: a finished slice waits in Claimed until it is deployed.',
+      ),
+    ).toBeVisible();
+    expect(screen.getByText('7 slices')).toBeVisible();
   });
 
   it('puts only a team’s own slices in its row, and the slices no team owns in the last row', async () => {
@@ -335,85 +338,12 @@ describe('Claimed, team by team', () => {
     expect(within(row('No team')).getByRole('link', { name: /^OPS-9 / })).toBeVisible();
   });
 
-  it('says the board’s total, and that it is the sum of the teams’ limits', async () => {
-    await renderUpstream(wholeBoard());
-    expect(
-      screen.getByText('7 of 3 slices claimed. The 3 is the sum of the teams’ limits (claims 2, sales 1).'),
-    ).toBeVisible();
-  });
-
-  it('where only the single board limit is set, says that it is one limit for the whole board', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 6, limit: null, state: null },
-        { team: 'sales', count: 1, limit: null, state: null },
-      ],
-      total: { count: 7, limit: 9, state: 'under', source: 'upstreamLimit', teamsWithoutLimit: 0 },
-    };
-    board.inDelivery = { count: 7, limit: 9, state: 'under' };
-    await renderUpstream(board);
-    expect(
-      screen.getByText(
-        '7 of 9 slices claimed. The 9 is one limit for the whole board (board.upstreamLimit): no team has a limit of its own.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('on a team’s page under the board’s one limit, says the limit is the whole board’s and shows the board’s count beside the team’s', async () => {
-    const board = wholeBoard();
-    board.claimed = {
-      teams: [{ team: 'sales', count: 2, limit: null, state: null }],
-      total: {
-        count: 3,
-        limit: 5,
-        state: 'under',
-        source: 'upstreamLimit',
-        teamsWithoutLimit: 0,
-        thisTeam: 2,
-      },
-    };
-    board.inDelivery = { count: 3, limit: 5, state: 'under' };
-    await renderUpstream(board);
-    expect(
-      screen.getByText(
-        '3 of 5 slices claimed across the whole board, 2 of them by this team. The 5 is one limit for the whole board (board.upstreamLimit), not for this team.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('over its limit says so in words, for the board and for the team, and says the rule', async () => {
-    await renderUpstream(wholeBoard());
-    expect(
-      screen.getByText('Claimed is over its limit of 3: something leaves before something new starts.'),
-    ).toBeVisible();
-    expect(
-      screen.getByText(
-        'The team claims has claimed 6 of its limit of 2: something leaves before something new starts.',
-      ),
-    ).toBeVisible();
-  });
-
-  it('at or under its limit adds no line', async () => {
-    const board = wholeBoard();
-    board.inDelivery = { count: 3, limit: 3, state: 'at' };
-    board.claimed = {
-      teams: [
-        { team: 'claims', count: 2, limit: 2, state: 'at' },
-        { team: 'sales', count: 1, limit: 1, state: 'at' },
-      ],
-      total: { count: 3, limit: 3, state: 'at', source: 'teams', teamsWithoutLimit: 0 },
-    };
-    await renderUpstream(board);
-    expect(screen.queryByText(/something leaves before something new starts/)).not.toBeInTheDocument();
-  });
-
   it('the counts are the server’s: a filter and hidden columns do not change them', async () => {
     await renderUpstream(wholeBoard());
     await filterBy('CLAIM-1');
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
   });
 
   it('folds a team’s row away, still saying what it holds, and remembers', async () => {
@@ -422,7 +352,7 @@ describe('Claimed, team by team', () => {
     expect(fold).toHaveAttribute('aria-expanded', 'true');
     await userEvent.click(fold);
     expect(fold).toHaveAttribute('aria-expanded', 'false');
-    expect(within(row('claims')).getByText('6 of 2 slices claimed, over limit')).toBeVisible();
+    expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
     expect(screen.queryByRole('link', { name: /^CLAIM-1 / })).not.toBeInTheDocument();
     first.unmount();
     await renderUpstream(wholeBoard());
@@ -469,16 +399,18 @@ describe('the upstream board', () => {
     expect(keysOf(at('Closed: sales'))).toEqual(['QUOTE-7']);
   });
 
-  it('holds everything from in build to deployed together in Claimed, in key order, each chip saying which', async () => {
+  it('holds everything from specifying to proved together in Claimed, in key order, each chip saying which, and a deployed slice in Deployed', async () => {
     await renderUpstream(upstream());
     const claims = screen.getByRole('list', { name: 'Claimed: claims' });
-    expect(keysOf(claims)).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-6', 'CLAIM-10']);
+    expect(keysOf(claims)).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-10']);
     expect(
       within(within(claims).getByRole('link', { name: /^CLAIM-1 / })).getByText('In build'),
     ).toBeVisible();
-    expect(
-      within(within(claims).getByRole('link', { name: /^CLAIM-6 / })).getByText('Deployed'),
-    ).toBeVisible();
+    expect(within(within(claims).getByRole('link', { name: /^CLAIM-4 / })).getByText('Proved')).toBeVisible();
+    // Deployed is a column of its own, on the team's row: every part is in production, not yet switched on.
+    const deployed = screen.getByRole('list', { name: 'Deployed: claims' });
+    expect(keysOf(deployed)).toEqual(['CLAIM-6']);
+    expect(row('claims')).toContainElement(deployed);
   });
 
   it('says the window in the singular when it is one day', async () => {
@@ -541,7 +473,7 @@ describe('the upstream board', () => {
       jsonResponse(200, {
         ...upstream(),
         cards: [],
-        inDelivery: { count: 0, limit: null, state: 'under' },
+        claimed: { count: 0, teams: [] },
         problems: [{ code: 'too_many_slices', message: 'The tracker cut the list.' }],
       }),
     );
@@ -578,17 +510,23 @@ describe('hiding columns', () => {
   it('shows every column unless told otherwise; "Show proposed, selected and sliced" hides those three, "Show released" Released and Closed, remembered', async () => {
     const first = await renderUpstream(wholeBoard());
     const names = () => [...document.querySelectorAll('.upstream-head h3')].map((h) => h.textContent);
-    expect(names()).toHaveLength(7);
+    expect(names()).toHaveLength(8);
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' }));
-    expect(names()).toEqual(['Committed', 'Claimed', 'Released, last 14 days', 'Closed, last 14 days']);
+    expect(names()).toEqual([
+      'Committed',
+      'Claimed',
+      'Deployed',
+      'Released, last 14 days',
+      'Closed, last 14 days',
+    ]);
     // A hidden feature card is off the page; the count in the opening line is of what is held.
     expect(screen.queryByLabelText('Feature: Cancel a policy')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
-    expect(names()).toEqual(['Committed', 'Claimed']);
+    expect(names()).toEqual(['Committed', 'Claimed', 'Deployed']);
     expect(stored()).toMatchObject({ showProposed: false, showReleased: false });
     first.unmount();
     await renderUpstream(wholeBoard());
-    expect(names()).toEqual(['Committed', 'Claimed']);
+    expect(names()).toEqual(['Committed', 'Claimed', 'Deployed']);
   });
 });
 
@@ -601,17 +539,41 @@ describe('the filter', () => {
     expect(stored()).toMatchObject({ filter: 'photo' });
   });
 
-  it('lets a feature card through by its own name, and by any slice of it that matches', async () => {
+  it('lets a feature card through by its own name, and by any slice of it that matches; a sliced feature’s slices by its name', async () => {
+    const withListed = () => {
+      const board = wholeBoard();
+      const listed = card('MONTHLY-1', 'being-sliced', {
+        featureKey: 'MONTHLY',
+        title: 'Monthly by card',
+        feature: { key: 'MONTHLY', title: 'Pay monthly', url: null },
+      });
+      board.features = [
+        featureCard('RENEW', 'Renew a policy', 'proposed'),
+        featureCard('MONTHLY', 'Pay monthly', 'being-sliced', [listed]),
+      ];
+      return board;
+    };
+    await renderUpstream(withListed());
+    await filterBy('renew a');
+    expect(screen.getByLabelText('Feature: Renew a policy')).toBeVisible();
+    expect(screen.queryByLabelText('Feature: Pay monthly')).not.toBeInTheDocument();
+    cleanup();
+    localStorage.clear();
+    await renderUpstream(withListed());
+    await filterBy('by card');
+    const feature = screen.getByLabelText('Feature: Pay monthly');
+    expect(keysOf(within(feature).getByRole('list', { name: /Slices of/ }))).toEqual(['MONTHLY-1']);
+    cleanup();
+    localStorage.clear();
+    // The slices of a feature that was sliced are let through by the feature's name, and by their own.
     await renderUpstream(wholeBoard());
     await filterBy('cancel a');
-    expect(screen.getByLabelText('Feature: Cancel a policy')).toBeVisible();
-    expect(screen.queryByLabelText('Feature: Renew a policy')).not.toBeInTheDocument();
+    expect(keysOf(screen.getByRole('list', { name: 'Sliced' }))).toEqual(['END-1', 'END-2']);
     cleanup();
     localStorage.clear();
     await renderUpstream(wholeBoard());
     await filterBy('refund');
-    const feature = screen.getByLabelText('Feature: Cancel a policy');
-    expect(keysOf(within(feature).getByRole('list', { name: /Slices of/ }))).toEqual(['END-2']);
+    expect(keysOf(screen.getByRole('list', { name: 'Sliced' }))).toEqual(['END-2']);
   });
 
   it('filters what is in the columns shown: a hidden column is neither matched nor counted', async () => {

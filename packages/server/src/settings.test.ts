@@ -192,27 +192,44 @@ test('nobody signed in reads nothing', async () => {
 test('an admin changes a setting, and the very next request is served with it', async () => {
   const h = harness();
   const before = UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body);
-  expect(before.inDelivery.limit).toBeNull();
+  expect(before.selected?.limit).not.toBe(3);
+  const put = await h.as(ADA).send('PUT', '/api/settings/board.selectedLimit', { value: 3 });
+  expect(put.status).toBe(200);
+  expect(settingIn(put.body, 'board.selectedLimit')).toMatchObject({
+    value: 3,
+    source: 'app',
+    by: { name: `Name of ${ADA}`, email: ADA },
+    at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+  });
+  const after = UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body);
+  expect(after.selected).toMatchObject({ limit: 3, suggested: false });
+  // Returning to the file's value takes effect as quickly.
+  const removed = await h.as(ADA).send('DELETE', '/api/settings/board.selectedLimit');
+  expect(removed.status).toBe(200);
+  expect(settingIn(removed.body, 'board.selectedLimit')).toMatchObject({ source: 'file' });
+  expect(UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body).selected?.limit).toBe(
+    before.selected?.limit,
+  );
+  // Removing what is not there is not an error: the setting is already the file's.
+  expect((await h.as(ADA).send('DELETE', '/api/settings/board.selectedLimit')).status).toBe(200);
+});
+
+test('board.upstreamLimit is still read and still changed from the Settings page, and the Upstream board counts nothing against it', async () => {
+  const h = harness();
+  const before = UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body);
   const put = await h.as(ADA).send('PUT', '/api/settings/board.upstreamLimit', { value: 2 });
   expect(put.status).toBe(200);
   expect(settingIn(put.body, 'board.upstreamLimit')).toMatchObject({
     value: 2,
     fileValue: null,
     source: 'app',
-    by: { name: `Name of ${ADA}`, email: ADA },
-    at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
   });
+  expect(h.live.deps().config.board.upstreamLimit).toBe(2);
   const after = UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body);
-  expect(after.inDelivery.limit).toBe(2);
-  // Returning to the file's value takes effect as quickly.
+  expect(after.claimed).toEqual(before.claimed);
+  expect(JSON.stringify(after)).not.toMatch(/upstreamLimit|inDelivery/);
   const removed = await h.as(ADA).send('DELETE', '/api/settings/board.upstreamLimit');
-  expect(removed.status).toBe(200);
   expect(settingIn(removed.body, 'board.upstreamLimit')).toMatchObject({ value: null, source: 'file' });
-  expect(
-    UpstreamResponseSchema.parse((await h.as(BOB).get('/api/upstream')).body).inDelivery.limit,
-  ).toBeNull();
-  // Removing what is not there is not an error: the setting is already the file's.
-  expect((await h.as(ADA).send('DELETE', '/api/settings/board.upstreamLimit')).status).toBe(200);
 });
 
 test('the limits of the Team board follow the setting', async () => {

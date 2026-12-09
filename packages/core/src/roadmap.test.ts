@@ -12,6 +12,7 @@ import {
   roadmapDatesWords,
   roadmapMarkdown,
   roadmapOn,
+  roadmapProgressWords,
   roadmapRangeWords,
   roadmapSized,
   roadmapSvg,
@@ -499,7 +500,7 @@ const plain = (key: string, ranked: boolean, more: Record<string, unknown> = {})
 test('a band says it is in order of importance only where it is, and each band counts its own slices with no place', () => {
   const full = roadmap();
   expect(roadmapBandSays(full, 'now')).toBe(
-    'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+    'Being built, or deployed and waiting to be switched on, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
   );
   expect(roadmapBandSays(full, 'next')).toBe(
     'Agreed, and next in line when there is room, most important first. No dates.',
@@ -511,14 +512,18 @@ test('a band says it is in order of importance only where it is, and each band c
 
   // No dates in the band: nothing is said about dates that are not there.
   const undated = roadmap({ now: { slices: [plain('A-1', true)], datesNote: 'No dates: x.' } });
-  expect(roadmapBandSays(undated, 'now')).toBe('Being built now, most important first.');
+  expect(roadmapBandSays(undated, 'now')).toBe(
+    'Being built, or deployed and waiting to be switched on, most important first.',
+  );
   expect(roadmapBandNotes(undated, 'now')).toEqual(['No dates: x.']);
 
   const some = roadmap({
     now: { slices: [plain('A-1', true), plain('A-2', false), plain('A-3', false)], datesNote: null },
     next: { slices: [plain('B-1', true), plain('B-2', false)] },
   });
-  expect(roadmapBandSays(some, 'now')).toBe('Being built now, most important first.');
+  expect(roadmapBandSays(some, 'now')).toBe(
+    'Being built, or deployed and waiting to be switched on, most important first.',
+  );
   expect(roadmapBandNotes(some, 'now')).toEqual([
     '2 of these have no place in the order of importance and come last, without a number.',
   ]);
@@ -535,14 +540,14 @@ test('a band says it is in order of importance only where it is, and each band c
     next: { slices: [plain('B-1', false)] },
   });
   expect(roadmapBandSays(none, 'now')).toBe(
-    'Being built now. The order of importance is not known here. The dates depend on how far along each slice is. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+    'Being built, or deployed and waiting to be switched on. The order of importance is not known here. The dates depend on how far along each slice is. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
   );
   expect(roadmapBandSays(none, 'next')).toBe(
     'Agreed, and next in line when there is room. The order of importance is not known here. No dates.',
   );
   expect(roadmapBandNotes(none, 'now')).toEqual([]);
   const empty = roadmap({ now: { slices: [], datesNote: null }, next: { slices: [] } });
-  expect(roadmapBandSays(empty, 'now')).toBe('Being built now.');
+  expect(roadmapBandSays(empty, 'now')).toBe('Being built, or deployed and waiting to be switched on.');
   expect(roadmapBandSays(empty, 'next')).toBe('Agreed, and next in line when there is room. No dates.');
 });
 
@@ -653,4 +658,45 @@ test('the sliced slices of Later say when some have no place in the order', () =
     '1 of the slices here has no place in the order of importance and comes last, without a number.',
     'A note.',
   ]);
+});
+
+test('progress says how many of a feature’s slices are released, and where the total is not known, only how many so far and over what window', () => {
+  expect(roadmapProgressWords({ released: 2, total: 5 })).toBe('2 of 5 slices released');
+  expect(roadmapProgressWords({ released: 0, total: 3 })).toBe('0 of 3 slices released');
+  expect(roadmapProgressWords({ released: 1, total: 1 })).toBe('1 of 1 slice released');
+  expect(roadmapProgressWords({ released: 3, total: null })).toBe('3 released so far');
+  expect(roadmapProgressWords({ released: 3, total: null, withinDays: 90 })).toBe(
+    '3 released so far (counting the last 90 days)',
+  );
+  // Where the slices read were cut, the count may be low, and the line says so.
+  expect(roadmapProgressWords({ released: 2, total: 5, mayBeLow: true })).toBe(
+    '2 of 5 slices released (may be low: not every slice was read)',
+  );
+  expect(roadmapProgressWords({ released: 3, total: null, withinDays: 90, mayBeLow: true })).toBe(
+    '3 released so far (counting the last 90 days; may be low: not every slice was read)',
+  );
+  // Nothing is said of a total that is not known when none is released: it would read as none.
+  expect(roadmapProgressWords({ released: 0, total: null, withinDays: 90 })).toBeNull();
+});
+
+test('a row in Now or Next shows its feature’s progress in the Markdown and the picture, and a row with none shows nothing', () => {
+  const withProgress = roadmap({
+    now: {
+      slices: [
+        plain('A-1', true, { ofFeature: { released: 2, total: 5 } }),
+        plain('A-2', true, { ofFeature: { released: 3, total: null, withinDays: 90 } }),
+        plain('A-3', true),
+      ],
+      datesNote: null,
+    },
+    next: { slices: [plain('B-1', true, { ofFeature: { released: 0, total: 4 } })] },
+  });
+  for (const text of [roadmapMarkdown(withProgress), roadmapSvg(withProgress)]) {
+    expect(text).toContain('2 of 5 slices released');
+    expect(text).toContain('3 released so far');
+    expect(text).toContain('counting the last 90 days');
+    expect(text).toContain('0 of 4 slices released');
+  }
+  expect(RoadmapResponseSchema.safeParse(withProgress).success).toBe(true);
+  expect(roadmapMarkdown(roadmap())).not.toMatch(/released so far|slices? released/);
 });

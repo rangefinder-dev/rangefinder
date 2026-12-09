@@ -12,7 +12,7 @@ import {
   type Stage,
   type StageHistory,
 } from '@rangefinder-dev/core';
-import { PortUnavailableError, type SliceList, type Tracker } from '@rangefinder-dev/ports';
+import { type FeatureList, PortUnavailableError, type SliceList, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
 
@@ -128,6 +128,7 @@ test('nothing on it names a stage, a person or a count of tasks; no slice carrie
         'title',
         'url',
         ...('forecast' in one ? ['forecast'] : []),
+        ...(one.feature === null ? [] : ['ofFeature']),
         ...(one.key === 'CLAIM-3' ? ['why'] : []),
       ].sort(),
     );
@@ -458,7 +459,7 @@ test('the dates follow how far along a slice is, not its place in the list, and 
   expect(JSON.stringify(drawn)).not.toMatch(/first 10 slices in line|slices in line/);
   const text = await (await app.request('/api/roadmap.md')).text();
   expect(text).toContain(
-    'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner.',
+    'Being built, or deployed and waiting to be switched on, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner.',
   );
   expect(text).toContain(
     '7. **Slice A-7**: no forecast yet: only the ten slices furthest along are forecast',
@@ -760,4 +761,75 @@ test('the sample’s sliced slices are in Later, in order, with no dates; its sl
   }
   expect(drawn.later.features.map((one) => one.title)).not.toContain('Add extra cover to a policy');
   expect(drawn.next.slices.map((one) => one.key)).not.toContain('ADDON-1');
+});
+
+test('a slice in Now or Next shows how far its feature has got: of how many in all where the tracker can say, so far where it cannot', async () => {
+  const seed: TrackerSeed = {
+    features: [
+      { key: 'FIVE', title: 'Five parts', url: null },
+      { key: 'ONE', title: 'One part', url: null },
+    ],
+    slices: [
+      seeded('F-1', 'released', { featureKey: 'FIVE', rank: 'a', updatedAt: '2026-11-20T00:00:00.000Z' }),
+      seeded('F-2', 'released', { featureKey: 'FIVE', rank: 'b', updatedAt: '2026-11-21T00:00:00.000Z' }),
+      seeded('F-3', 'in-build', { featureKey: 'FIVE', rank: 'c' }),
+      seeded('F-4', 'committed', { featureKey: 'FIVE', rank: 'd' }),
+      seeded('F-5', 'sliced', { featureKey: 'FIVE', rank: 'e' }),
+      seeded('O-1', 'committed', { featureKey: 'ONE', rank: 'f' }),
+      seeded('N-1', 'in-build', { featureKey: null, rank: 'g' }),
+    ],
+    tasks: [],
+  };
+  const { roadmap, app } = own(seed);
+  const drawn = await roadmap();
+  const progress = (key: string) =>
+    [...drawn.now.slices, ...drawn.next.slices].find((one) => one.key === key)?.ofFeature;
+  expect(progress('F-3')).toEqual({ released: 2, total: 5 });
+  expect(progress('F-4')).toEqual({ released: 2, total: 5 });
+  expect(progress('O-1')).toEqual({ released: 0, total: 1 });
+  // No feature, nothing to say.
+  expect(progress('N-1')).toBeUndefined();
+  const text = await (await app.request('/api/roadmap.md')).text();
+  expect(text).toContain('2 of 5 slices released');
+  expect(text).toContain('0 of 1 slice released');
+
+  // Where the list of slices was cut, the count may be low and says so.
+  const cut = setup({
+    now: NOW,
+    tracker: () => {
+      const memory = new InMemoryTracker(seed, { now: () => Date.parse(NOW) });
+      return altered(memory, {
+        listSlices: async (...args: Parameters<Tracker['listSlices']>) => {
+          const list = await memory.listSlices(...args);
+          return { ...list, problems: [...list.problems, { code: 'too_many_released', message: 'cut' }] };
+        },
+      });
+    },
+  });
+  const cutDrawn = await cut.roadmap();
+  const cutRow = [...cutDrawn.now.slices, ...cutDrawn.next.slices].find((one) => one.key === 'F-3');
+  expect(cutRow?.ofFeature?.mayBeLow).toBe(true);
+  expect(progress('F-3')).not.toHaveProperty('mayBeLow');
+
+  // A tracker that cannot say how many a feature has in all: only the released slices read.
+  const unsure = setup({
+    now: NOW,
+    tracker: () => {
+      const memory = new InMemoryTracker(seed, { now: () => Date.parse(NOW) });
+      return altered(memory, {
+        listFeatures: async () => {
+          const list = await memory.listFeatures?.();
+          return {
+            ...(list ?? { problems: [] }),
+            features: (list?.features ?? []).map(({ released: _released, ...rest }) => rest),
+          } as FeatureList;
+        },
+      });
+    },
+  });
+  const vague = await unsure.roadmap();
+  const found = [...vague.now.slices, ...vague.next.slices].find((one) => one.key === 'F-3');
+  expect(found?.ofFeature?.total).toBeNull();
+  expect(found?.ofFeature?.released).toBe(2);
+  expect(found?.ofFeature?.withinDays).toBeGreaterThan(0);
 });

@@ -28,6 +28,7 @@ const roadmap = (more: Partial<RoadmapResponse> = {}): RoadmapResponse => ({
         feature: { key: 'QUOTE', title: 'Get a quote and buy' },
         ranked: true,
         forecast: { likelyBy: '2026-12-13', safelyBy: '2027-01-10' },
+        ofFeature: { released: 2, total: 5 },
       },
       {
         key: 'CLAIM-4',
@@ -147,7 +148,11 @@ describe('the Roadmap page', () => {
       'Next',
       'Later',
     ]);
-    expect(within(band('Now')).getByText(/^Being built now, most important first\./)).toBeVisible();
+    expect(
+      within(band('Now')).getByText(
+        /^Being built, or deployed and waiting to be switched on, most important first\./,
+      ),
+    ).toBeVisible();
     expect(within(band('Next')).getByText(/^Agreed, and next in line when there is room/)).toBeVisible();
     expect(
       within(band('Later')).getByText(
@@ -170,6 +175,8 @@ describe('the Roadmap page', () => {
     expect(now[0]).toHaveTextContent('Get a quote and buy');
     expect(now[0]).toHaveTextContent('likely by 13 Dec, safely by 10 Jan 2027');
     expect(now[1]).toHaveTextContent('Confirm a claim by email');
+    expect(now[0]).toHaveTextContent('2 of 5 slices released');
+    expect(now[1]).not.toHaveTextContent(/slices? released|released so far/);
     expect(now[1]).not.toHaveTextContent(/likely|safely|\bby \d/);
     expect(now[1]).toHaveTextContent('no forecast yet: only the ten slices furthest along are forecast');
     const next = within(band('Next')).getAllByRole('listitem');
@@ -480,7 +487,7 @@ describe('order and dates, said truthfully', () => {
     await screen.findByRole('heading', { level: 2, name: 'Now' });
     expect(
       within(band('Now')).getByText(
-        'Being built now, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
+        'Being built, or deployed and waiting to be switched on, most important first. The dates depend on how far along each slice is, so a slice lower down can be due sooner. Each pair of dates is a range worked out from how fast work has gone out lately. It is not a promise.',
       ),
     ).toBeVisible();
   });
@@ -532,7 +539,9 @@ describe('order and dates, said truthfully', () => {
     await screen.findByRole('heading', { level: 2, name: 'Now' });
     expect(document.querySelector('.roadmap ol')).toBeNull();
     expect(
-      within(band('Now')).getByText('Being built now. The order of importance is not known here.'),
+      within(band('Now')).getByText(
+        'Being built, or deployed and waiting to be switched on. The order of importance is not known here.',
+      ),
     ).toBeVisible();
     expect(
       within(band('Next')).getByText(

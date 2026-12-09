@@ -148,28 +148,14 @@ test('the upstream board lists closed slices within the window beside the releas
   expect(board.cards.find((card) => card.key === 'S-11')?.staleDays).toBeNull();
 });
 
-test('with no limit set, In delivery is counted and has none', async () => {
+test('claimed is counted from specifying to proved (deployed is its own column), and there is no limit to be under or over', async () => {
   const board = await setup().upstream();
-  // In build to in release testing: S-6, S-13, S-7, S-8, S-9.
-  expect(board.inDelivery).toEqual({ count: 5, limit: null, state: 'under' });
-});
-
-test.each([
-  [6, 'under'],
-  [5, 'at'],
-  [4, 'over'],
-] as const)('with board.upstreamLimit %i, five slices in delivery are %s', async (upstreamLimit, state) => {
-  const board = await setup({ upstreamLimit }).upstream();
-  expect(board.inDelivery).toEqual({ count: 5, limit: upstreamLimit, state });
-});
-
-test('where only board.upstreamLimit is set, the count against it is of the whole board, whichever team is shown, and the team’s own count is beside it', async () => {
-  const claims = await setup({ upstreamLimit: 4 }).upstream('?team=claims');
-  expect(claims.inDelivery).toEqual({ count: 5, limit: 4, state: 'over' });
-  expect(claims.claimed?.total.thisTeam).toBe(4);
-  const sales = await setup({ upstreamLimit: 4 }).upstream('?team=sales');
-  expect(sales.inDelivery).toEqual({ count: 5, limit: 4, state: 'over' });
-  expect(sales.claimed?.total.thisTeam).toBe(1);
+  expect(board.claimed.count).toBe(5);
+  expect(board.claimed.teams.reduce((sum, row) => sum + row.count, 0)).toBe(5);
+  for (const upstreamLimit of [6, 5, 4]) {
+    const limited = await setup({ upstreamLimit }).upstream();
+    expect(limited.claimed).toEqual(board.claimed);
+  }
 });
 
 test('the release board shows a closed slice with the released, at its own stage, and reads no plan for it', async () => {

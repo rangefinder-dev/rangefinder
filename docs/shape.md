@@ -1,6 +1,6 @@
 # Shape
 
-The book, chapter 7: between slicing and specifying, a slice is **shaped**. A designer and a technical lead work out what it looks like and how it will be built, enough to specify it. A slice is ready when it is shaped **and** specified.
+The book, chapter 7: between slicing and specifying, a slice is **shaped**. A designer and a technical lead work out what it looks like and how it will be built, enough to specify it. A slice is ready for its plan when it is shaped **and** specified. There is no Ready column for a slice: it is Committed until a team claims it, then Specifying, then Planning.
 
 Rangefinder does not do the shaping and does not hold the design. It keeps a few links and two names on the ticket, answers two more ready conditions from them, and points out a team that has shaped further ahead than it is building. It advises only. Nothing here approves, blocks or moves anything, and nothing is written except by a signed-in person's own act.
 
@@ -116,11 +116,12 @@ Shaping happens at two depths, and each has its own limit.
 
 The book: shaping far ahead is waste. No more than two slices shaped and not started.
 
-- **What is counted.** A slice that has not reached In build and either sits in Planning, or is before Planning and meets all eight ready conditions. They are counted for each owning team, and slices with no team together.
+- **What is counted.** A Committed slice that meets all eight ready conditions: shaped and specified, and not yet claimed by a team. They are counted for each owning team, and slices with no team together. A claimed slice (Specifying to Proved) is never counted, and a spike or enabling work never is. Shaping runs beside the upstream columns, one slice ahead of the team: the slice that will be claimed next is being shaped while the team builds this one.
+- **An open question for the owner, not guessed at.** Should a claimed slice still in Specifying that meets every ready condition count too? It is shaped and has not started building, so it could. It does not count now: the count is of Committed slices only. If the answer is yes, the change is one filter in `packages/server/src/shaped-ahead.ts`.
 - **Where it is said.** A team with more than the limit is pointed out on the Upstream board, above the columns, and in Walk the board under "Shaped and not started", with the slices named. `rangefinder check` says the limit in force in its config section; it has no board section that reads the tracker, so it counts nothing.
 - **It advises. It is not a gate in this version.** No move is asked for a comment because of it and nothing is refused. A gate may follow.
 - **The number.** `board.shapedLimit`, a whole number from 1 to 1000, default 2: the book's. `null` turns the advice off, and nothing is then counted or read. It can be changed from the Settings page like the other limits.
-- **What it costs.** Slices in Planning are counted from the list the board already has. With `modules.specify` on, the notes of slices before Planning are read as well: at most 30 slices, nearest to Ready first, four at a time; the rest are counted as not looked at and are not in the count. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`). With the module off the board's own answer carries it, when a team is over.
+- **What it costs.** Whether a slice is shaped is known only from its notes, so with `modules.specify` on, the notes of Committed slices are read: at most 30 slices, in the order of Committed, four at a time; the rest are counted as not looked at and are not in the count. With the module off nothing can be known to be shaped, so nothing is counted and nothing is read. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`).
 
 ## Slicing comes before it
 

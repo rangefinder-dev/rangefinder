@@ -158,11 +158,12 @@ describe('a spike and enabling work against the ready conditions', () => {
     );
   });
 
-  test('neither is counted as shaped and not started, in Ready or before it', async () => {
+  test('neither is counted as shaped and not started, committed or past it', async () => {
     const { move, get } = make();
     await move('CLAIM-15', { toStage: 'ready' });
     const shaped = (await get('/api/shaped-ahead?team=claims')).body;
-    expect(shaped.teams).toEqual([{ team: 'claims', count: 1, keys: ['CLAIM-2'], over: false }]);
+    // CLAIM-2 is claimed, so it has started; the spike is committed and is not a slice.
+    expect(shaped.teams).toEqual([]);
   });
 });
 

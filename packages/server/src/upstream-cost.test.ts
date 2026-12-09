@@ -12,7 +12,7 @@ import { createApp } from './app.js';
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const NOW = new Date('2026-11-23T00:00:00.000Z');
 
-function board(extraFeatures = 0) {
+function board(extraFeatures = 0, sliced = 0) {
   const slice = (n: number, stage: string, featureKey: string | null, team = 'claims') => ({
     key: `CLAIM-${n}`,
     title: `Claims, slice ${n}: outcome ${n}`,
@@ -40,6 +40,8 @@ function board(extraFeatures = 0) {
         slice(2, 'committed', 'CLAIM-900'),
         slice(3, 'proposed', 'CLAIM-901'),
         slice(4, 'ready', null, 'sales'),
+        // Slices in Sliced: each is a card of its own and names its feature, at no more cost.
+        ...Array.from({ length: sliced }, (_, i) => slice(10 + i, 'sliced', 'CLAIM-900')),
       ],
       tasks: [],
     } as never,
@@ -88,6 +90,22 @@ test('the Upstream board costs the stand-in for Jira seven requests with two fea
   expect(drawn.requests).toBe(UPSTREAM_REQUESTS_WITH_TWO_FEATURES);
   const searches = drawn.made.filter((path) => path === '/rest/api/3/search/jql');
   expect(searches).toHaveLength(5);
+});
+
+test('slices in Sliced, each a card that names its feature, cost the stand-in for Jira the same seven requests, and the feature has no card', async () => {
+  const { get } = board(0, 3);
+  await get('/api/upstream');
+  const drawn = await get('/api/upstream');
+  expect(drawn.requests).toBe(UPSTREAM_REQUESTS_WITH_TWO_FEATURES);
+  const inSliced = drawn.body.cards.filter((card: { stage: string }) => card.stage === 'sliced');
+  expect(inSliced.map((card: { key: string }) => card.key)).toEqual(['CLAIM-10', 'CLAIM-11', 'CLAIM-12']);
+  expect(
+    inSliced.every(
+      (card: { feature: { title: string } | null }) => card.feature?.title === 'Cancel a policy',
+    ),
+  ).toBe(true);
+  // CLAIM-900 has a slice in Sliced and one committed: it is sliced, and has no card.
+  expect(drawn.body.features.map((card: { key: string }) => card.key)).toEqual(['CLAIM-901']);
 });
 
 test('with 252 features, more than one query holds, the stories are asked for in groups of 100 and the cost does not grow with each feature', async () => {

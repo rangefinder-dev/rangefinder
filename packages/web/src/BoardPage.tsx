@@ -424,13 +424,14 @@ function ActiveSlicesOver({
 }
 
 /**
- * The slices not named in the book's form, "Feature, slice N: outcome": how many, the first few
- * by key and title, and the rest counted. It advises only.
+ * The slices named by number (the book names a slice for what the user can do), or, with a template
+ * of the team's own, not named in it: how many, the first few by key and title, and the rest
+ * counted. It advises only.
  */
 function NamedOff({ names, level }: { names: NonNullable<BoardResponse['names']>; level: Level }) {
   return (
     <section>
-      <Heading level={level}>Not named in the form</Heading>
+      <Heading level={level}>{names.by === 'number' ? 'Named by number' : 'Not named in the form'}</Heading>
       <p>{sliceNamesWords(names)}</p>
       <ul className="plain-list">
         {names.slices.map((one) => (

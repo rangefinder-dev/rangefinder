@@ -27,7 +27,6 @@ import {
   RUNG_WORDS,
   rungsFor,
   SELECTED_SUGGESTED,
-  SLICE_NAME_FORM,
   STAGES,
   type Stage,
   sliceStage,
@@ -374,6 +373,9 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.'
         : `Shaped and not started: a team with more than ${shaped} slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 2 ? '; 2 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
     );
+    if (shaped !== null && config.modules.specify !== true) {
+      lines.push('Note: board.shapedLimit counts nothing while modules.specify is off.');
+    }
     // Active slices and the name form: each said, with what it does and that nothing is refused.
     const active = config.board.activeSlicesLimit;
     lines.push(
@@ -392,22 +394,24 @@ function checkConfig(parts: CheckParts): CheckSection {
     const total = config.board.upstreamLimit;
     if (claimedTeams.length > 0) {
       lines.push(
-        `Claimed: each team has its own limit (board.claimedLimit: ${claimedTeams.map(([team, limit]) => `${team} ${limit}`).join(', ')}), the board\u2019s total is their sum, and a move into Claimed by a team at its limit asks for a comment. Nothing is refused.${total === null ? '' : ' board.upstreamLimit is not read while teams have limits.'}`,
+        `Claimed: each team has its own limit (board.claimedLimit: ${claimedTeams.map(([team, limit]) => `${team} ${limit}`).join(', ')}), kept for the team boards. The Upstream board counts each team\u2019s claimed slices and no total against any limit, since a finished slice waits in Claimed until it is deployed. Nothing is refused.${total === null ? '' : ' board.upstreamLimit is not read while teams have limits, and counts nothing on the Upstream board.'}`,
       );
     } else if (total !== null) {
       lines.push(
-        `Note: only board.upstreamLimit (${total}) is set, so Claimed has one limit for the whole board and no team has one of its own. It is read as a fallback: set board.claimedLimit per team (1 or 2) to replace it.`,
+        `Note: board.upstreamLimit (${total}) is set, but the Upstream board counts nothing against a limit on Claimed any more: the book puts the limit on each team\u2019s own board. It is still read, so the file loads. Set board.claimedLimit per team (1 or 2) for the limit that is used.`,
       );
     } else {
       lines.push(
-        'Note: no limit on Claimed is set: set board.claimedLimit (1 or 2 for each team) and the board shows each team\u2019s use against it.',
+        'Note: no limit on Claimed is set. Limits are on the team boards, not on the Upstream board: set board.claimedLimit (1 or 2 for each team) for the slice limit of a team board.',
       );
     }
     const form = config.board.sliceNameForm;
     lines.push(
       form === null
         ? 'Note: board.sliceNameForm is null, so the names of slices are not held to a form and nothing is said of them.'
-        : `Name form: slices ${form === DEFAULT_SLICE_NAME_FORM ? `not named "${SLICE_NAME_FORM}"` : `whose title does not follow the template "${form}"`} are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.`,
+        : form === DEFAULT_SLICE_NAME_FORM
+          ? 'Name form: a slice named by number, such as "Claims, slice 3", is counted on the Upstream board and in Walk the board, because the book names a slice for what the user can do (board.sliceNameForm; its default, "{outcome}", holds a title to nothing else). A team that set a template of its own is held to that instead. It advises: nothing is renamed or refused.'
+          : `Name form: slices whose title does not follow the template "${form}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.`,
     );
   }
   if (!config.modules.review)
@@ -787,8 +791,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
     // A workflow that says "proposed" has no need of a plain backlog as well.
     // Ready, In review and Handover are a task's and a defect's stages: a slice never stands at them.
-    // Specifying, Planning and Proved each have a line of their own below, as Sliced has.
-    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved'];
+    // Specifying, Planning, Proved and Deployed each have a line of their own below, as Sliced has.
+    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved', 'deployed'];
     const empty = STAGES.filter(
       (stage) =>
         !reached.has(stage) &&
@@ -829,10 +833,16 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         'Proved has no Jira status here (nor Ready for Release, which reads as Proved), so a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted: docs/jira-setup.md.',
       );
     }
+    // A Jira that cannot say deployed is not wrong: the slice reads as Proved, which the Upstream board draws in Claimed.
+    if (!reached.has('deployed')) {
+      lines.push(
+        'Deployed has no Jira status here, so a slice whose every part is in production but not yet switched on reads as Proved, and the Upstream board draws it in Claimed, not in Deployed: docs/jira-setup.md.',
+      );
+    }
     // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
     if (!got('sliced')) {
       lines.push(
-        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column holds only features whose own status is mapped to sliced: docs/jira-setup.md.",
+        "Sliced has no status or label here, so a slice that is sliced reads as Selected, and the Upstream board's Sliced column stays empty (a feature that has been sliced has no card, and its slices would have been in it): docs/jira-setup.md.",
       );
     }
   }

@@ -22,7 +22,7 @@ export const STAGES = [
   // in the app and in every stored history. A person writes it `selected`.
   'being-sliced',
   // Sliced: the slices are named and in order, each with what is in and out, none promised. The
-  // feature's card stays here; a slice has a card of its own only from committed on.
+  // feature's card is gone from the board by now, and each slice has a card of its own, naming it.
   'sliced',
   'committed',
   // Claimed: a team has taken the slice and is writing down what it must do (its examples, a named
