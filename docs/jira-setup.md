@@ -260,6 +260,7 @@ Run `rangefinder check` after any change. Under the tracker it says:
 - how many slices were read in flight and released lately;
 - how many defects were read and how many are urgent, or that defects are not read because `tracker.defects` is not set.
 - for each of the book's three automations (close tickets on release; flag a defect with no team; record when resolved) whether the tracker appears to have it. Rangefinder performs none of them. For Jira this always reads "could not be read", with why and what to look for by hand: Jira's automation rules are not readable at the site's own address with an API token, and Rangefinder never says "there" or "missing" on a guess.
+- under "Adoption", whether the status mapped to Proved is in Jira's done category (read from the project's statuses, read-only, once), and the share of slices with no owning-team value. Advice only, each with a "To fix:" line.
 
 With `modules.release` on, under "Proof and release" it says the flag level and where a slice's evidence must be complete, the dark label, who may record a decision, whether anything can be kept, and how many releases it could read.
 

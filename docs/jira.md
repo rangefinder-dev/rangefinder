@@ -232,6 +232,7 @@ tracker:
 - **What follows from it** is in [shape.md](shape.md): a plain marker on the boards, counted against column limits like any work, not held to the ready conditions, counted apart in reporting, and not on the roadmap.
 - **History, for reporting**: read with the stories' history, and carried as its own kind (`spike`, `enabling`) so that no measure of slices counts it.
 - **Stories that are really tasks** (`tracker.platformStories`): a spike or enabling work is grouped by its title like any story. Give such work a title with no platform prefix.
+- **Improvement work** is a third kind, set the same way (`tracker.workKinds.improvement`, by issue type or label). It is a slice in every way that matters (the ready conditions, limits and the history count it as one) and is only marked, so that the Upstream board and the walk can say when it has waited near the top of Committed ([board.md](board.md)). Its `kind` is not changed, so no gate, ready condition or roadmap treats it differently.
 
 Not yet proved: that a search with `issuetype IN (...)` naming a type the site lacks is refused or ignored as a search naming one type is, and that an issue type of your own behaves as a story does for comments, transitions and rank. Run `check` after setting it and compare the Upstream board with a Jira filter of that type.
 
