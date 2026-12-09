@@ -97,3 +97,56 @@ describe('the merge conditions panel', () => {
     expect(screen.queryByRole('heading', { name: 'Merge conditions' })).not.toBeInTheDocument();
   });
 });
+
+describe('how the work was committed', () => {
+  const practice = [
+    {
+      id: 'test-first',
+      label: 'The tests were written before the code',
+      answer: 'yes',
+      evidence: '“test: a refused claim” comes before the first commit of code.',
+    },
+    {
+      id: 'tidy-apart',
+      label: 'Tidy-ups are in commits of their own',
+      answer: 'not known',
+      evidence:
+        'The commits of this pull request could not be read from the code host, so this is not known.',
+    },
+  ];
+
+  it('says for test-first and for tidy-ups yes, no or not known with the evidence, as advice', async () => {
+    start({ ...page(five), commitPractice: practice });
+    const heading = await screen.findByRole('heading', { name: 'How the work was committed' });
+    const section = heading.closest('section') as HTMLElement;
+    const items = within(section).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('The tests were written before the code: Yes.');
+    expect(items[0]).toHaveTextContent('comes before the first commit of code');
+    expect(items[1]).toHaveTextContent('Tidy-ups are in commits of their own: Not known.');
+    expect(within(section).getByText(/commit titles/)).toBeVisible();
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('is absent when the server sent nothing of it', async () => {
+    start(page(five));
+    await screen.findByRole('heading', { name: 'Merge conditions' });
+    expect(screen.queryByRole('heading', { name: 'How the work was committed' })).not.toBeInTheDocument();
+  });
+
+  it('shows a route that says up to ten lines, none of them cut', async () => {
+    const lines = Array.from({ length: 10 }, (_, i) => `Route line number ${i + 1}.`);
+    start({
+      ...page(five),
+      route: {
+        tier: 'high',
+        taskKey: 'CLAIM-11',
+        reviewer: null,
+        reviewerMissing: false,
+        cannotTell: false,
+        lines,
+      },
+    });
+    expect(await screen.findByText('Route line number 10.')).toBeVisible();
+  });
+});

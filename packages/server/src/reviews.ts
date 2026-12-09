@@ -4,6 +4,8 @@ import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev
 import {
   AlreadyThereSchema,
   attachRecord,
+  type CommitPractice,
+  commitPractice,
   DisprovedFindingSchema,
   decide,
   MAX_DECISION_NOTE_CHARS,
@@ -66,6 +68,20 @@ export const ReviewPageResponseSchema = z.object({
     .array(
       z.object({
         id: z.enum(MERGE_CONDITION_IDS),
+        label: z.string().max(200),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string().max(1000),
+      }),
+    )
+    .default([]),
+  /**
+   * Whether the tests came before the code and tidy-ups were in commits of their own, read from the
+   * commit titles where the code host gives them, and not known where it does not. Advice only.
+   */
+  commitPractice: z
+    .array(
+      z.object({
+        id: z.enum(['test-first', 'tidy-apart']),
         label: z.string().max(200),
         answer: z.enum(['yes', 'no', 'not known']),
         evidence: z.string().max(1000),
@@ -190,6 +206,7 @@ function pageOf(
   record: ReviewRecord | null,
   routed: { route: ReviewRoute | null; notice: string | null } = { route: null, notice: null },
   conditions: MergeCondition[] = [],
+  practice: CommitPractice[] = [],
 ): ReviewPageResponse {
   return {
     pullRequest: {
@@ -204,6 +221,7 @@ function pageOf(
     notices: routed.notice === null ? [] : [routed.notice],
     route: routed.route,
     mergeConditions: conditions,
+    commitPractice: practice,
     review: record && {
       upToDate: record.headSha === pullRequest.headSha,
       sliceKey: record.sliceKey,
@@ -256,6 +274,23 @@ async function conditionsOf(
   });
 }
 
+/**
+ * The commits of the pull request, as titles, for what they say of test-first and tidy-ups: one
+ * read, of at most the commits one comparison lists. Where the code host cannot say, or cannot be
+ * reached, it is not known. No word of a failure is repeated: an error could carry a credential.
+ */
+async function practiceOf(deps: Deps, pullRequest: PullRequest): Promise<CommitPractice[]> {
+  let comparison: Awaited<ReturnType<NonNullable<NonNullable<Deps['sourceControl']>['compareRefs']>>> = null;
+  try {
+    comparison =
+      (await deps.sourceControl?.compareRefs?.(pullRequest.repo, pullRequest.baseRef, pullRequest.headSha)) ??
+      null;
+  } catch {
+    comparison = null;
+  }
+  return commitPractice(comparison);
+}
+
 async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Promise<PullRequest> {
   const pullRequest = await sourceControlOf(deps).getPullRequest(repo, number);
   if (!pullRequest) throw new ReviewRequestError('pull_request_not_found', 404);
@@ -274,6 +309,7 @@ export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<
     record,
     routed,
     await conditionsOf(deps, pullRequest, record, routed.route),
+    await practiceOf(deps, pullRequest),
   );
 }
 
@@ -438,5 +474,6 @@ export async function decideOnFinding(
     record,
     routed,
     await conditionsOf(deps, pullRequest, record, routed.route),
+    await practiceOf(deps, pullRequest),
   );
 }

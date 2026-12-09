@@ -1,4 +1,5 @@
 export * from './classify.js';
+export * from './commit-practice.js';
 export * from './diff.js';
 export * from './disprove.js';
 export { FENCE_RULE } from './fence.js';
@@ -49,5 +50,6 @@ export * from './risk.js';
 export * from './route.js';
 export * from './rules-edited.js';
 export * from './select.js';
+export * from './suppressions-added.js';
 export * from './test-matrix.js';
 export * from './tests-changed.js';

@@ -11,6 +11,9 @@ import {
 import type { Slice } from './slice.js';
 import { hasVisibleCharacter } from './visible.js';
 
+/** A task that names a contract test: in its title, what it changes or how it is verified. */
+const CONTRACT_TEST = /\bcontract[ -]tests?\b/i;
+
 export interface PlanRulesResult {
   findings: PlanFinding[];
   /** Who must review each task. Empty when the plan cannot be judged at all. */
@@ -186,6 +189,34 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
           message: `The interface "${brief(contract.name, 80)}" names task ${id}, which the plan does not have.`,
         });
       }
+    }
+  }
+
+  // Tasks in more than one repo proceed apart, so the interface between them is agreed first, and
+  // each side has a contract test against it. Both are asked for, as advice.
+  const repoOf = new Map(plan.tasks.map((t) => [t.id, t.repo]));
+  const repos = [...new Set(plan.tasks.map((t) => t.repo))];
+  if (repos.length > 1) {
+    const across = plan.interfaces.filter(
+      (contract) => new Set(contract.between.flatMap((id) => repoOf.get(id) ?? [])).size > 1,
+    );
+    if (across.length === 0) {
+      add({
+        code: 'no_agreed_interface',
+        severity: 'medium',
+        message: `The tasks are in ${repos.length} repos (${repos
+          .slice(0, 4)
+          .map((repo) => brief(repo, 60))
+          .join(
+            ', ',
+          )}${repos.length > 4 ? ' and others' : ''}) and no interface between them is agreed. Agree the interface first, under "interfaces", naming the tasks on each side, so the repos can proceed apart. This is advice: you decide.`,
+      });
+    } else if (!plan.tasks.some((t) => CONTRACT_TEST.test(`${t.title} ${t.changes} ${t.verify ?? ''}`))) {
+      add({
+        code: 'no_contract_test',
+        severity: 'medium',
+        message: `The interface "${brief(across[0]?.name ?? '', 80)}" is agreed between repos, but no task writes or runs a contract test against it. A contract test on each side is what lets the repos proceed apart and still fit together: say which task has one. This is advice: you decide.`,
+      });
     }
   }
 

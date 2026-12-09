@@ -64,12 +64,23 @@ const ReviewPageSchema = z.object({
       reviewerMissing: z.boolean(),
       /** The reviewer was typed as a bare name: it is said that it cannot be told, never that they are missing. */
       cannotTell: z.boolean().default(false),
-      lines: z.array(z.string()).max(6),
+      lines: z.array(z.string()).max(12),
     })
     .nullable()
     .default(null),
   /** The five merge conditions, each yes, no or not known, with its evidence. Advice only. */
   mergeConditions: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string(),
+      }),
+    )
+    .default([]),
+  /** Whether the tests came first and tidy-ups were apart, from the commit titles. Advice only. */
+  commitPractice: z
     .array(
       z.object({
         id: z.string(),
@@ -387,6 +398,31 @@ function MergeConditions({ conditions }: { conditions: ReviewPageData['mergeCond
   );
 }
 
+/** What the commits say of test-first and of tidy-ups, as advice. Absent when the server said nothing. */
+function CommitPractice({ practice }: { practice: ReviewPageData['commitPractice'] }) {
+  if (practice.length === 0) return null;
+  return (
+    <section aria-label="How the work was committed">
+      <h2>How the work was committed</h2>
+      <p className="muted">
+        Read from the commit titles of this pull request, which is all the code host gives. This is advice:
+        nothing here blocks anything.
+      </p>
+      <ul className="merge-conditions">
+        {practice.map((one) => (
+          <li key={one.id}>
+            <strong>{one.label}:</strong>{' '}
+            <span className={`merge-answer merge-answer-${one.answer.replace(' ', '-')}`}>
+              {ANSWER_WORD[one.answer]}
+            </span>
+            . <LinkedText text={one.evidence} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** A cut list says what it does not show. */
 function AndMore({ count }: { count: number | undefined }) {
   if (!count || count <= 0) return null;
@@ -517,6 +553,7 @@ export function ReviewPage() {
       )}
 
       <MergeConditions conditions={data.mergeConditions} />
+      <CommitPractice practice={data.commitPractice} />
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

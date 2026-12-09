@@ -29,6 +29,7 @@ import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import type { ReviewRoute } from './route.js';
 import { type RulesEdited, rulesEditedIn } from './rules-edited.js';
 import { type LensPick, selectedLensNames, selectLenses } from './select.js';
+import { suppressionFindings, suppressionsIn } from './suppressions-added.js';
 import {
   type ExampleCoverage,
   type HardRuleFinding,
@@ -240,7 +241,17 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
       `${tests.total - tests.changes.length} more changed tests were past the ${tests.changes.length} listed, and were not checked for naming an example of the slice (an acceptance test).`,
     );
   }
-  const ruleFindings = acceptance.map((one) => acceptanceFinding(one, input.route?.tier ?? null));
+  // A rule switched off in the change (a lint ignore, a type-check ignore): found by rule too.
+  const suppressed = suppressionsIn(parsed.files);
+  if (suppressed.total > suppressed.found.length) {
+    problems.push(
+      `${suppressed.total - suppressed.found.length} more rules switched off in the change were past the ${suppressed.found.length} listed.`,
+    );
+  }
+  const ruleFindings = [
+    ...acceptance.map((one) => acceptanceFinding(one, input.route?.tier ?? null)),
+    ...suppressionFindings(suppressed.found, input.route?.tier ?? null),
+  ];
   /** The rule findings and the model's, ranked together and numbered afresh. What is past the cap is said. */
   const withRuleFindings = (model: readonly Finding[]): Finding[] => {
     if (ruleFindings.length === 0) return [...model];
