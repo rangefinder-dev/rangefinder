@@ -253,3 +253,28 @@ test('extractJson gives up on adversarial nesting quickly', () => {
   expect(extractJson(text, ok)).toBeNull();
   expect(Date.now() - started).toBeLessThan(3000);
 });
+
+test('the model may raise a plan that changes an acceptance test, and is asked to', async () => {
+  const prompts: string[] = [];
+  const agent: AgentRuntime = {
+    run: async ({ prompt }) => {
+      prompts.push(prompt);
+      return {
+        text: JSON.stringify({
+          marker: prompt.match(/"marker": "([0-9a-f]+)"/)?.[1] ?? prompt.match(/"marker":"([0-9a-f]+)"/)?.[1],
+          findings: [
+            { code: 'changes_acceptance_test', message: 'T1 rewrites an acceptance test.', taskId: 'T1' },
+          ],
+        }),
+      };
+    },
+  };
+  const report = await checkPlan({ slice, plan, guidance: [], agent });
+  expect(prompts[0]).toMatch(
+    /changes_acceptance_test: does the plan change, skip or loosen any acceptance test/,
+  );
+  expect(prompts[0]).toMatch(/It should not/);
+  expect(report.findings.some((f) => f.code === 'changes_acceptance_test' && f.source === 'model')).toBe(
+    true,
+  );
+});

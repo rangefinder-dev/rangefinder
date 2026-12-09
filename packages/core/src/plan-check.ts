@@ -1,3 +1,4 @@
+import { namesExampleId } from './example-tag.js';
 import {
   type Plan,
   type PlanFinding,
@@ -267,6 +268,22 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
     });
   }
 
+  // Acceptance tests are fixed. A plan that says it will change one is the plan to stop.
+  for (const t of plan.tasks) {
+    const why = changesAcceptanceTest(
+      t,
+      slice.examples.map((e) => e.id),
+    );
+    if (why !== undefined) {
+      add({
+        code: 'changes_acceptance_test',
+        severity: 'medium',
+        message: `${task(t)} looks like it changes an acceptance test, ${why}. The acceptance tests are fixed: the builder may not change, skip or loosen them. If one has to change, a person changes it first, with its example. Say if it is not so. This is advice: you decide.`,
+        taskId: t.id,
+      });
+    }
+  }
+
   for (const question of plan.openQuestions) {
     add({
       code: 'open_question',
@@ -296,6 +313,34 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
   const routed = new Set<string>();
   const routes = plan.tasks.filter((t) => !routed.has(t.id) && routed.add(t.id)).map(routeFor);
   return { findings: ordered, routes };
+}
+
+/**
+ * Words that say a task will alter a test that already exists: a verb that changes it, then
+ * (within a few words) an "existing", "current", "failing", "old" or "acceptance" test. A plain
+ * "add tests" is not one: new tests are what a plan should have.
+ */
+const CHANGES_A_TEST =
+  /\b(?:chang(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|edit(?:s|ed|ing)?|rewrit(?:e|es|ing)|rewrote|adjust(?:s|ed|ing)?|loosen(?:s|ed|ing)?|relax(?:es|ed|ing)?|weaken(?:s|ed|ing)?|skip(?:s|ped|ping)?|disabl(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|drop(?:s|ped|ping)?|fix(?:es|ed|ing)?)\b(?:\s+[\w'-]+){0,3}?\s+(?:existing|current|failing|broken|old|acceptance|end-to-end|e2e)(?:\s+[\w'-]+){0,2}?\s+tests?\b/i;
+
+/**
+ * Whether a task looks like it changes an acceptance test, and why it looks so: it says it
+ * changes an existing test, or it names a file whose path carries one of the slice's example ids
+ * (a test written for an example). What it looks like, not a fact: the finding says why, and asks
+ * to be told if it is not so.
+ */
+function changesAcceptanceTest(t: Plan['tasks'][number], exampleIds: readonly string[]): string | undefined {
+  const words = CHANGES_A_TEST.exec(`${t.title}\n${t.changes}`)?.[0];
+  if (words !== undefined) return `because it says "${brief(words, 80)}"`;
+  for (const file of t.files ?? []) {
+    const path = slashed(file);
+    if (DOCUMENTATION.test(path) || !/(?:^|[/._-])(?:tests?|spec|specs|e2e)(?:[/._-]|$)/i.test(path))
+      continue;
+    const named = exampleIds.find((id) => namesExampleId(path.toLowerCase(), id.toLowerCase()));
+    if (named !== undefined)
+      return `because it names the test file ${brief(path, 120)}, which carries the id of example ${brief(named, 60)}`;
+  }
+  return undefined;
 }
 
 /** Review by tier: what the tier asks of people, with the plan's reason and whether the tier was read, not stated. */

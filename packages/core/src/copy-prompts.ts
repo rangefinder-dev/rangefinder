@@ -226,6 +226,7 @@ export function handoffPrompt(input: {
     '- Do not push, do not open a pull request, and do not merge. A person does those with their own tools.',
     '- Do not touch tickets, other repos or anything outside this worktree.',
     '- Do not widen the work. If it cannot be done as described, or needs a decision, stop.',
+    "- The slice's acceptance tests are fixed: the tests whose names carry the id of one of its examples. Do not change, skip or loosen them. If one cannot pass as written, or seems wrong, stop and say why, and let a person decide.",
     '- Stop and say plainly what is not done, and what you are unsure of. Never say it is finished when a test fails or was not run.',
     ...(input.contextPack === null
       ? []

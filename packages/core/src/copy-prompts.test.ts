@@ -165,6 +165,27 @@ test('the hand-off pack keeps every value from the tracker inside its one data b
   }
 });
 
+test('the hand-off pack says the acceptance tests are fixed, and that an agent who must change one stops and says why', () => {
+  const prompt = handoffPrompt({
+    key: 'CLAIM-12',
+    title: 'T',
+    kind: 'task',
+    repo: null,
+    branch: 'rf/CLAIM-12-t',
+    baseCommit: null,
+    ready: [],
+    taskText: [],
+    planNote: null,
+    contextPack: null,
+  });
+  const { prose } = parts(prompt, 'hand-off');
+  expect(prose).toMatch(/acceptance tests are fixed/i);
+  expect(prose).toMatch(/do not change, skip or loosen/i);
+  expect(prose).toMatch(/stop and say why/i);
+  // The rule is the pack's own words, outside the data block.
+  expect(parts(prompt, 'hand-off').data.join('\n')).not.toMatch(/acceptance tests are fixed/i);
+});
+
 test('the hand-off pack puts the context pack inside the data block, where a line of it cannot close the block', () => {
   const prompt = handoffPrompt({
     key: 'CLAIM-12',

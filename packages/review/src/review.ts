@@ -1,5 +1,11 @@
 import type { Plan, Slice } from '@rangefinder-dev/core';
 import { type AgentRuntime, PortUnavailableError } from '@rangefinder-dev/ports';
+import {
+  type AcceptanceChange,
+  acceptanceChanges,
+  acceptanceFinding,
+  acceptanceLabelled,
+} from './acceptance-changed.js';
 import { type Classification, classifyDiff } from './classify.js';
 import { parseDiff } from './diff.js';
 import {
@@ -14,7 +20,10 @@ import {
   type ExampleNote,
   type Finding,
   MAX_ALREADY_THERE,
+  MAX_FINDINGS,
   parseReviewAnswer,
+  rankFindings,
+  withIds,
 } from './findings.js';
 import { buildReviewPrompt, type GuidanceFile } from './prompt.js';
 import type { ReviewRoute } from './route.js';
@@ -114,7 +123,10 @@ export interface ReviewResult {
   hardRules: HardRuleFinding[];
   /** Which examples of the slice a changed test names. Null without a slice. */
   exampleCoverage: ExampleCoverage | null;
-  /** The model's findings, most severe first. Empty when the model pass did not run. */
+  /**
+   * Findings, most severe first: the model's, and the ones the rules raise (an acceptance test
+   * changed). Without a model pass only the rules' are here.
+   */
   findings: Finding[];
   /** The model's reading of which examples the changed tests check. */
   exampleNotes: ExampleNote[];
@@ -213,7 +225,33 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   const rules = rulesEditedIn(parsed.files);
   const rulesEdited = rules.rules;
   const tests = testsChangedIn(parsed.files);
-  const changedTests = tests.changes;
+  // An acceptance test changed is a finding in itself: a changed test that names an example of the
+  // slice, found by rule. The labelled ones are listed first among the tests changed.
+  const acceptance: AcceptanceChange[] = slice ? acceptanceChanges(tests.changes, exampleIds) : [];
+  const acceptanceSet = new Set(acceptance.map((a) => a.change));
+  const changedTests = [
+    ...acceptance.map(acceptanceLabelled),
+    ...tests.changes
+      .filter((change) => !acceptanceSet.has(change))
+      .map(({ testName: _name, ...rest }) => rest),
+  ];
+  if (slice && tests.total > tests.changes.length) {
+    problems.push(
+      `${tests.total - tests.changes.length} more changed tests were past the ${tests.changes.length} listed, and were not checked for naming an example of the slice (an acceptance test).`,
+    );
+  }
+  const ruleFindings = acceptance.map((one) => acceptanceFinding(one, input.route?.tier ?? null));
+  /** The rule findings and the model's, ranked together and numbered afresh. What is past the cap is said. */
+  const withRuleFindings = (model: readonly Finding[]): Finding[] => {
+    if (ruleFindings.length === 0) return [...model];
+    const ranked = rankFindings([...ruleFindings, ...model.map(({ id: _id, ...rest }) => rest)]);
+    if (ranked.length > MAX_FINDINGS) {
+      problems.push(
+        `${ranked.length - MAX_FINDINGS} findings past the ${MAX_FINDINGS} most serious were not kept.`,
+      );
+    }
+    return withIds(ranked.slice(0, MAX_FINDINGS));
+  };
   const given = new Set((input.rulesBefore ?? []).map((g) => g.name));
   const rulesUnread = rulesEdited
     .filter((r) => r.kind === 'lint or config' && !given.has(r.file))
@@ -271,7 +309,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   };
   const without = (modelPass: ModelPass): ReviewResult => ({
     ...base,
-    findings: [],
+    findings: withRuleFindings([]),
     exampleNotes: [],
     modelPass,
     problems,
@@ -337,7 +375,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     const alreadyTotal = read.alreadyThereTotal + checked.alreadyThereTotal;
     return {
       ...base,
-      findings: checked.findings,
+      findings: withRuleFindings(checked.findings),
       exampleNotes: read.examples,
       modelPass: { status: 'ran' },
       problems,
@@ -353,7 +391,7 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
   }
   return {
     ...base,
-    findings: read.findings,
+    findings: withRuleFindings(read.findings),
     exampleNotes: read.examples,
     modelPass: { status: 'ran' },
     problems,

@@ -396,3 +396,56 @@ test('the number of findings is bounded however large the plan', () => {
   expect(result.findings.length).toBeLessThanOrEqual(201);
   expect(result.findings.at(-1)?.code).toBe('too_many_findings');
 });
+
+// --- does the plan change an acceptance test? ---
+
+test('a task that says it will change, loosen or skip an existing or acceptance test is pointed out, as advice', () => {
+  for (const words of [
+    'Update the existing tests so they pass.',
+    'We will change the acceptance tests to match the new field.',
+    'Loosen the failing test.',
+    'Skip the flaky acceptance test for now.',
+    'Delete the old tests for the form.',
+    'Rewrite the existing end-to-end tests.',
+  ]) {
+    const result = checkPlanRules(
+      slice,
+      plan((p) => {
+        taskAt(p, 0).changes = words;
+      }),
+    );
+    const found = result.findings.filter((f) => f.code === 'changes_acceptance_test');
+    expect(found, words).toHaveLength(1);
+    expect(found[0]).toMatchObject({ severity: 'medium', taskId: 'T1' });
+    expect(found[0]?.message).toContain('Task T1');
+    expect(found[0]?.message).toMatch(/acceptance tests are fixed/i);
+    expect(found[0]?.message).toMatch(/say if it is not so/i);
+    expect(found[0]?.message).toMatch(/you decide/i);
+  }
+});
+
+test('a task whose files include a test named for an example of the slice is pointed out', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      (taskAt(p, 0) as unknown as { files: string[] }).files = [
+        'src/claims/submit.ts',
+        'test/claim-1-e1.test.ts',
+      ];
+    }),
+  );
+  const found = result.findings.find((f) => f.code === 'changes_acceptance_test');
+  expect(found?.message).toContain('test/claim-1-e1.test.ts');
+  expect(found?.message).toContain('CLAIM-1-E1');
+});
+
+test('a plan that adds new tests, or whose test files name no example, says nothing of acceptance tests', () => {
+  const result = checkPlanRules(
+    slice,
+    plan((p) => {
+      taskAt(p, 0).changes = 'Add tests for the new endpoint, and a new test for the limit.';
+      (taskAt(p, 0) as unknown as { files: string[] }).files = ['test/submit.test.ts'];
+    }),
+  );
+  expect(result.findings.map((f) => f.code)).not.toContain('changes_acceptance_test');
+});
