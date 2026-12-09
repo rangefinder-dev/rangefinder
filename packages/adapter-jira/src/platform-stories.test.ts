@@ -239,7 +239,7 @@ describe('platform stories shown as one slice', () => {
         key: 'CLAIM-13',
         sliceKey: 'CLAIM-12',
         title: '[iOS] Verification status polling',
-        stage: 'in-review',
+        stage: 'in-build',
         repo: 'your-org/ios-app',
         blockers: [],
         url: at('CLAIM-13'),
@@ -460,11 +460,11 @@ describe('platform stories shown as one slice', () => {
     const { tracker } = make([tested, stuck], { blockedStatuses: ['On hold'], blockedStage: 'ready' });
     const { slices } = await tracker.listSlices({});
     const blocker = { key: null, title: 'In the "On hold" status', url: null };
-    expect(slices[0]).toMatchObject({ key: 'CLAIM-12', stage: 'ready', blockers: [blocker] });
+    expect(slices[0]).toMatchObject({ key: 'CLAIM-12', stage: 'planning', blockers: [blocker] });
     const { tasks } = await tracker.listTasks('CLAIM-12');
     expect(tasks.map((t) => [t.key, t.stage, t.blockers])).toEqual([
       ['CLAIM-12', 'in-testing', []],
-      ['CLAIM-13', 'ready', [blocker]],
+      ['CLAIM-13', 'planning', [blocker]],
     ]);
   });
 
@@ -536,9 +536,7 @@ describe('platform stories shown as one slice', () => {
         const { slices, problems } = await tracker.listSlices({});
         const keys = issues.map((i) => i.key).sort();
         // Everything it can place is released, and it still is not shown as released: one stage short.
-        expect(slices.map((s) => [s.key, s.stage, s.grouped?.from])).toEqual([
-          [keys[0], 'ready-for-release', keys],
-        ]);
+        expect(slices.map((s) => [s.key, s.stage, s.grouped?.from])).toEqual([[keys[0], 'proved', keys]]);
         // What it shows is the one story it can place; what it says is that this is not the whole of it.
         expect(problems).toEqual([
           hiddenFrom(slices[0]?.key ?? ''),
@@ -620,7 +618,7 @@ describe('platform stories shown as one slice', () => {
     expect(slices[0]).toMatchObject({
       key: 'CLAIM-13',
       title: 'Verification status polling',
-      stage: 'in-review',
+      stage: 'in-build',
       grouped: { from: ['CLAIM-13'] },
     });
     expect((await tracker.listTasks('CLAIM-13')).tasks).toMatchObject([
@@ -828,7 +826,7 @@ describe('platform stories shown as one slice', () => {
       expect(problems).toEqual([]);
       expect(tasks.map((t) => [t.key, t.sliceKey, t.repo, t.stage])).toEqual([
         ['CLAIM-12', 'CLAIM-12', 'your-org/android-app', 'in-build'],
-        ['CLAIM-13', 'CLAIM-12', 'your-org/ios-app', 'in-review'],
+        ['CLAIM-13', 'CLAIM-12', 'your-org/ios-app', 'in-build'],
         ['CLAIM-31', 'CLAIM-12', 'your-org/android-app', 'in-build'],
         ['CLAIM-32', 'CLAIM-12', 'your-org/ios-app', 'in-review'],
         ['CLAIM-33', 'CLAIM-12', 'your-org/api', 'in-build'],
@@ -1427,7 +1425,7 @@ describe('recently released slices, with platform stories shown as one', () => {
     ];
     const { tracker } = given(hidden);
     const list = await tracker.listSlices(within(14));
-    expect(list.slices.map((s) => [s.key, s.stage])).toEqual([['CLAIM-20', 'ready-for-release']]);
+    expect(list.slices.map((s) => [s.key, s.stage])).toEqual([['CLAIM-20', 'proved']]);
   });
 
   test('the tasks of a released slice are read the same way as any slice’s', async () => {

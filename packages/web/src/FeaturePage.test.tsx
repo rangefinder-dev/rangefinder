@@ -67,7 +67,7 @@ describe('a feature’s page', () => {
     const items = within(list).getAllByRole('listitem');
     expect(items.map((item) => item.textContent)).toEqual([
       'CLAIM-1 Make a claim, slice 1: claim for one item In build',
-      'CLAIM-2 Make a claim, slice 2: see the status Ready',
+      'CLAIM-2 Make a claim, slice 2: see the status Planning',
       'CLAIM-9 Try the photo library Backlog Spike No place in the order',
     ]);
     expect(within(list).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');

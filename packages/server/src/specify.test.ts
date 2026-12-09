@@ -698,9 +698,9 @@ describe('gather from sources', () => {
 });
 
 describe('the walk of the board', () => {
-  it('points out a slice in Ready or later that does not meet the ready conditions, and blocks nothing', async () => {
+  it('points out a slice in Planning or later that does not meet the ready conditions, and blocks nothing', async () => {
     const { app, act } = setup();
-    // CLAIM-2 is in Ready: give it a specification with an open question that would change the build.
+    // CLAIM-2 is in Planning: give it a specification with an open question that would change the build.
     await act({ type: 'add-question', question: 'Cap?', whoKnows: 'PO', changesBuild: true });
     const board = (await (await app.request('/api/board?team=*')).json()) as {
       specify: { notReady: Array<{ key: string; stage: string; why: string }>; unspecified: number };
@@ -708,7 +708,7 @@ describe('the walk of the board', () => {
     expect(board.specify.notReady).toContainEqual({
       key: 'CLAIM-2',
       title: expect.any(String),
-      stage: 'ready',
+      stage: 'planning',
       why: expect.stringMatching(
         /^1 open question would change what gets built, and \d other ready conditions are not met$/,
       ),
@@ -718,7 +718,7 @@ describe('the walk of the board', () => {
     expect(board.specify.unspecified).toBeGreaterThan(0);
     // Nothing before Ready and nothing done for the team is named.
     const stages = new Set(board.specify.notReady.map((s) => s.stage));
-    for (const stage of ['backlog', 'proposed', 'committed', 'ready-for-release', 'released']) {
+    for (const stage of ['backlog', 'proposed', 'committed', 'proved', 'released']) {
       expect(stages.has(stage)).toBe(false);
     }
   });

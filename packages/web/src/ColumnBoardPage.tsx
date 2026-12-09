@@ -86,7 +86,7 @@ const ViewSchema = z.object({
   collapsedLanes: FoldsSchema,
   /** The slice lanes folded away where the cards are tasks, by slice key. */
   collapsedSlices: FoldsSchema,
-  /** Ready for release folded to a strip, on a wide screen. */
+  /** Proved folded to a strip, on a wide screen. */
   releaseFolded: z.boolean().catch(false),
   /** The morning summary open beside the board. */
   walkOpen: z.boolean().catch(false),
@@ -121,7 +121,7 @@ function matches(card: BoardCard, needle: string): boolean {
 const are = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? ' is' : 's are'}`;
 
 /**
- * Defects past ready for release are not on this board: where they are is said in words, and the
+ * Defects past proved are not on this board: where they are is said in words, and the
  * words are the way to the Release board, which shows them.
  */
 function PastBoard({ count }: { count: number }) {
@@ -527,7 +527,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   // A defect sits in a column as a slice does: every stage before ready is the one Backlog column.
   // Done once, here, so that nothing below compares a defect's stage with a column's and misses.
   const boardDefects = board.defects.map((defect) => ({ ...defect, stage: sliceColumn(defect.stage) }));
-  // The board's own stages by name. A slice anywhere else, past ready for release above all, is not here.
+  // The board's own stages by name. A slice anywhere else, past proved above all, is not here.
   const onBoard = board.cards.filter((card) => onTeamBoard(card, view.showBacklog));
   const needle = view.filter.trim().toLowerCase();
   // The rows by kind of work that come before the slices, in both kinds of card.
@@ -580,7 +580,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
       };
     }
     // On a wide screen only the last one does: what is done for the team can be put out of the way.
-    if (stage !== 'ready-for-release') return said;
+    if (stage !== 'proved') return said;
     return {
       ...said,
       fold: {
@@ -794,8 +794,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
         {!narrow && view.walkOpen && <WalkPanel id={walkId} onClose={closeWalk} />}
       </div>
       <p className="board-note">
-        <MovesNote /> Work past ready for release is the release owner's, and is not on this board. Limits
-        count {board.countBy}s
+        <MovesNote /> Work past proved is the release owner's, and is not on this board. Limits count{' '}
+        {board.countBy}s
         {board.columns.some((column) => column.defects > 0) && ', and each defect once at its stage'}.
         {board.columns.some((column) => column.limitSuggested) &&
           ' A suggested limit is the book’s, shown because no limit is set for that column (board.limits).'}
@@ -826,7 +826,7 @@ export function ColumnBoardPage() {
       {state.status === 'loading' && <Loading>Loading the board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
-        // Only what could ever be on this board counts: work past ready for release is not in flight here.
+        // Only what could ever be on this board counts: work past proved is not in flight here.
         // A defect is work in flight whether or not any slice is.
         (state.data.cards.some((card) => isBoardStage(card.stage)) ||
         state.data.defects.some((defect) => isBoardStage(defect.stage)) ? (

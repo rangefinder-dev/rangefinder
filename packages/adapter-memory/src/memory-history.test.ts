@@ -81,13 +81,11 @@ describe('the sample history', () => {
     const { items } = await tracker(
       sampleData(undefined, { release: true, groupedSlice: true }),
     ).stageHistory({}, { since });
-    expect(items.find((item) => item.key === 'CLAIM-1')?.transitions.at(-1)?.stage).toBe(
-      'in-release-testing',
-    );
+    expect(items.find((item) => item.key === 'CLAIM-1')?.transitions.at(-1)?.stage).toBe('deployed');
     const grouped = items.find((item) => item.key === 'CLAIM-30');
-    expect(grouped?.transitions.at(-1)?.stage).toBe('ready');
+    expect(grouped?.transitions.at(-1)?.stage).toBe('planning');
     // The web story is ahead of the others: the slice started when it did.
-    expect(Object.keys(grouped?.firstEntered ?? {})).toContain('in-review');
+    expect(Object.keys(grouped?.firstEntered ?? {})).toContain('in-build');
   });
 });
 

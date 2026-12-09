@@ -90,13 +90,9 @@ test('the one who acts is the sample data itself', async () => {
 
 test('a task and a defect move only where a board shows them, and only a slice is ranked', async () => {
   const { moves } = make();
-  expect(await code(moves.moveToStage('CLAIM-11', { stage: 'in-release-testing' }, nobody))).toBe(
-    'stage_not_on_board',
-  );
+  expect(await code(moves.moveToStage('CLAIM-11', { stage: 'deployed' }, nobody))).toBe('stage_not_on_board');
   expect(await code(moves.moveToStage('CLAIM-72', { stage: 'released' }, nobody))).toBe('stage_not_on_board');
-  expect((await moves.moveToStage('CLAIM-72', { stage: 'ready-for-release' }, nobody)).now?.stage).toBe(
-    'ready-for-release',
-  );
+  expect((await moves.moveToStage('CLAIM-72', { stage: 'proved' }, nobody)).now?.stage).toBe('proved');
   expect(await code(moves.rank('CLAIM-2', { before: 'CLAIM-70' }, nobody))).toBe('issue_not_found');
 });
 
@@ -150,7 +146,7 @@ test('a slice shown from several stories asks for its list to be confirmed, then
       'confirm_group',
     );
   }
-  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('planning');
   const done = await moves.moveToStage(
     'CLAIM-90',
     { stage: 'in-build', confirmMembers: ['CLAIM-90', 'CLAIM-91'], confirmPlan: asked.plan ?? '' },
@@ -202,7 +198,7 @@ test('the sample data carries a slice shown from several stories only when asked
     ['CLAIM-30', 'ready'],
     ['CLAIM-30', 'in-review'],
   ]);
-  expect(slice?.stage).toBe('ready');
+  expect(slice?.stage).toBe('planning');
   // And it moves as one.
   const tracker = new InMemoryTracker(seed);
   const moves = new InMemoryTrackerMoves(tracker);
@@ -241,7 +237,7 @@ test('held, one issue is not moved: a comment is needed', async () => {
   expect(await code(moves.moveToStage('CLAIM-2', { stage: 'in-build', hold: true }, nobody))).toBe(
     'comment_needed',
   );
-  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('ready');
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('planning');
   // What would be refused without the hold is refused the same way with it.
   expect(await code(moves.moveToStage('CLAIM-2', { stage: 'released', hold: true }, nobody))).toBe(
     'stage_not_on_board',
@@ -267,7 +263,7 @@ test('held, a slice of several stories lists them first, and once confirmed stil
     confirmPlan: asked?.plan ?? '',
   };
   expect(await code(moves.moveToStage('CLAIM-30', confirmed, nobody))).toBe('comment_needed');
-  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('ready');
+  expect((await tracker.getSlice('CLAIM-30'))?.stage).toBe('planning');
 });
 
 test('a comment is kept with the sample data, and only for a ticket there is', async () => {
@@ -302,12 +298,30 @@ test('a move is recorded in the history with when it was made, so a later entry 
   now += 60_000;
   await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
   now += 60_000;
-  await moves.moveToStage('CLAIM-2', { stage: 'ready' }, nobody);
+  await moves.moveToStage('CLAIM-2', { stage: 'planning' }, nobody);
   now += 60_000;
   await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
   expect(await entries()).toEqual([
     ['in-build', '2026-11-24T09:01:00.000Z'],
-    ['ready', '2026-11-24T09:02:00.000Z'],
+    ['planning', '2026-11-24T09:02:00.000Z'],
     ['in-build', '2026-11-24T09:03:00.000Z'],
   ]);
+});
+
+test('a move of a slice to Ready, In review or Handover is a move to Planning, In build or In testing; a task keeps its own', async () => {
+  const { tracker, moves } = make();
+  // CLAIM-2 is a slice at Planning: asked for Ready it is where it was asked to be.
+  expect(await code(moves.moveToStage('CLAIM-2', { stage: 'ready' }, nobody))).toBe('stage_not_on_board');
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('in-build');
+  await moves.moveToStage('CLAIM-2', { stage: 'handover' }, nobody);
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('in-testing');
+  await moves.moveToStage('CLAIM-2', { stage: 'in-build' }, nobody);
+  await moves.moveToStage('CLAIM-2', { stage: 'ready' }, nobody);
+  expect((await tracker.getSlice('CLAIM-2'))?.stage).toBe('planning');
+  // A task is not a slice: its Ready, In review and Handover are its own.
+  await moves.moveToStage('CLAIM-14', { stage: 'handover' }, nobody);
+  expect((await tracker.listTasks('CLAIM-1')).tasks.find((task) => task.key === 'CLAIM-14')?.stage).toBe(
+    'handover',
+  );
 });

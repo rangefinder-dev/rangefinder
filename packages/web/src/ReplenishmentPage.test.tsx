@@ -33,7 +33,7 @@ const show = () =>
 afterEach(() => forgetEverything());
 
 describe('the replenishment view', () => {
-  it('says what to pull and how many, and lists Committed in rank order beside Ready with its limit and free places; nothing on it can be moved', async () => {
+  it('says what to pull and how many, and lists Committed in rank order beside Planning with its limit and free places; nothing on it can be moved', async () => {
     const fetchMock = mockFetch(jsonResponse(200, view));
     show();
     expect(await screen.findByRole('heading', { level: 1, name: 'Replenishment' })).toBeVisible();
@@ -47,7 +47,7 @@ describe('the replenishment view', () => {
     ]);
     expect(within(committed).getByRole('link', { name: 'A-9' })).toHaveAttribute('href', '/slices/A-9');
     expect(committed).toHaveTextContent('3 more are not listed.');
-    const ready = screen.getByRole('region', { name: 'Ready' });
+    const ready = screen.getByRole('region', { name: 'Planning' });
     expect(ready).toHaveTextContent('3 of 5 slices. 2 places free.');
     expect(within(ready).getAllByRole('listitem')).toHaveLength(1);
     expect(screen.getByText('A note from the tracker.')).toBeVisible();
@@ -68,10 +68,10 @@ describe('the replenishment view', () => {
     show();
     const committed = await screen.findByRole('region', { name: 'Committed, in key order' });
     expect(within(committed).getAllByRole('listitem')[0]?.textContent).toBe('A-2 Slice A-2 Make a claim');
-    expect(screen.getByRole('region', { name: 'Ready' })).toHaveTextContent('3 slices. No limit is set.');
+    expect(screen.getByRole('region', { name: 'Planning' })).toHaveTextContent('3 slices. No limit is set.');
   });
 
-  it('a suggested limit is called suggested; and what is shaped before Ready is counted only when the box is ticked, which asks again saying so', async () => {
+  it('a suggested limit is called suggested; and what is shaped before Planning is counted only when the box is ticked, which asks again saying so', async () => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url) =>
       jsonResponse(200, {
@@ -81,11 +81,11 @@ describe('the replenishment view', () => {
       }),
     );
     show();
-    expect(await screen.findByRole('region', { name: 'Ready' })).toHaveTextContent(
+    expect(await screen.findByRole('region', { name: 'Planning' })).toHaveTextContent(
       '3 of 6 slices, the suggested limit. 3 places free.',
     );
     const box = screen.getByRole('checkbox', {
-      name: 'Also look at the slices before Ready for being shaped and not started (reads their specifications)',
+      name: 'Also look at the slices before Planning for being shaped and not started (reads their specifications)',
     });
     expect(box).not.toBeChecked();
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/replenishment']);
@@ -96,15 +96,15 @@ describe('the replenishment view', () => {
         '/api/replenishment?shaped=1',
       ]),
     );
-    expect(await screen.findByText(/The slices before Ready were looked at too/)).toBeVisible();
+    expect(await screen.findByText(/The slices before Planning were looked at too/)).toBeVisible();
   });
 
-  it('says how many slices before Ready were not looked at when the box is ticked and the reading was cut', async () => {
+  it('says how many slices before Planning were not looked at when the box is ticked and the reading was cut', async () => {
     mockFetch(jsonResponse(200, { ...view, shapedRead: true, shapedNotLookedAt: 12 }));
     show();
     expect(
       await screen.findByText(
-        'The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition. 12 slices before Ready were not looked at: at most 30 are read, nearest to Ready first, and a reading that fails stops there.',
+        'The slices before Planning were looked at too: shaped and not started counts those that meet every ready condition. 12 slices before Planning were not looked at: at most 30 are read, nearest to Planning first, and a reading that fails stops there.',
       ),
     ).toBeVisible();
   });

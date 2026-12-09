@@ -37,8 +37,8 @@ test('the registry holds the hand-off gate, by its id, for slices and tasks, gua
     'in-review',
     'handover',
     'in-testing',
-    'ready-for-release',
-    'in-release-testing',
+    'proved',
+    'deployed',
     'released',
     'closed',
   ] as const) {

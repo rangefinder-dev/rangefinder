@@ -51,7 +51,7 @@ export const upstream = (): UpstreamResponse => ({
   featuresNotShown: { cut: 0, unplaced: 0 },
   cards: [
     card('OPS-7', 'backlog', { featureKey: null, feature: null, title: 'Look into the old export' }),
-    card('QUOTE-2', 'ready', { featureKey: 'QUOTE', feature: quote, title: 'Pay monthly' }),
+    card('QUOTE-2', 'planning', { featureKey: 'QUOTE', feature: quote, title: 'Pay monthly' }),
     card('CLAIM-1', 'in-build', {
       title: 'Claim with a photo',
       blockers: [{ on: 'CLAIM-14', key: 'PLAT-88', title: 'Android signing certificate' }],
@@ -61,8 +61,8 @@ export const upstream = (): UpstreamResponse => ({
     card('CLAIM-10', 'in-review', { title: 'Claim by phone' }),
     card('QUOTE-4', 'handover', { featureKey: 'QUOTE', feature: quote, title: 'Quote for a second address' }),
     card('CLAIM-3', 'in-testing', { title: 'Claim status' }),
-    card('CLAIM-4', 'ready-for-release', { title: 'Claim receipt' }),
-    card('CLAIM-6', 'in-release-testing', { title: 'Claim history' }),
+    card('CLAIM-4', 'proved', { title: 'Claim receipt' }),
+    card('CLAIM-6', 'deployed', { title: 'Claim history' }),
     card('CLAIM-2', 'released', { title: 'Claim for one item' }),
     card('DONE-1', 'released', { featureKey: 'DONE', feature: done, title: 'Sign in' }),
   ],

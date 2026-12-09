@@ -1,6 +1,17 @@
 import { z } from 'zod';
 
-/** The book's stages, in board order (left to right). */
+/**
+ * The stages, in board order (left to right): the book's slice status line, Proposed to Closed,
+ * and three that only a task or a defect has.
+ *
+ * - The slice's line is: proposed, selected (`being-sliced`), sliced, committed, specifying,
+ *   planning, in build, in testing, proved, deployed, released, closed.
+ * - `ready`, `in-review` and `handover` are not stages of a slice any more. A task or a defect
+ *   still has them (Ready is its To do), and a slice that a tracker or an old setting puts there
+ *   is read as the stage that took its place: see `sliceStage`.
+ * - Two names that were stages are only names now: `ready-for-release` and `in-release-testing`
+ *   read as `proved`. See `STAGE_ALIASES`.
+ */
 export const STAGES = [
   // Not ready, and the tracker says no more than that.
   'backlog',
@@ -14,21 +25,53 @@ export const STAGES = [
   // feature's card stays here; a slice has a card of its own only from committed on.
   'sliced',
   'committed',
+  // Claimed: a team has taken the slice and is writing down what it must do (its examples, a named
+  // tester), then agreeing how it will be built. Specifying comes first.
+  'specifying',
+  'planning',
+  // A task's or a defect's To do. For a slice, `ready` reads as `planning`.
   'ready',
   'in-build',
+  // A task's or a defect's, not a slice's: for a slice, `in-review` reads as `in-build`.
   'in-review',
+  // A task's or a defect's, not a slice's: for a slice, `handover` reads as `in-testing`.
   'handover',
   'in-testing',
-  'ready-for-release',
-  // Release testing is the release owner's: the slice has left the team and is not yet out.
-  'in-release-testing',
+  // Proved: done for the team. The tester has proved the slice, its slot is free and the clock stops.
+  'proved',
+  // Deployed: every part of the slice is in production, dark. Not yet out to users.
+  'deployed',
   'released',
   // Reviewed against what was expected: the last column of the book's upstream board.
   'closed',
 ] as const;
 
-export const StageSchema = z.enum(STAGES);
-export type Stage = z.infer<typeof StageSchema>;
+export type Stage = (typeof STAGES)[number];
+
+/**
+ * Names that were stages and are read as another: in a config file, in a setting, in anything stored,
+ * and on the wire. Both read as `proved`: the slice has left the team's hands either way, and the
+ * wait for a deployment, or for a release owner's testing, is outside the team's clock.
+ */
+export const STAGE_ALIASES = {
+  'ready-for-release': 'proved',
+  'in-release-testing': 'proved',
+} as const satisfies Record<string, Stage>;
+
+/** The stage a name that is only an alias stands for; any other name, a stage, is itself. */
+function aliased(name: string): string {
+  return Object.hasOwn(STAGE_ALIASES, name)
+    ? ((STAGE_ALIASES as Record<string, string>)[name] ?? name)
+    : name;
+}
+
+/**
+ * A stage as it is read from anywhere: an earlier name (`ready-for-release`, `in-release-testing`)
+ * reads as the stage that replaced it, so nothing stored or sent before stops working.
+ */
+export const StageSchema = z
+  .enum([...STAGES, ...(Object.keys(STAGE_ALIASES) as Array<keyof typeof STAGE_ALIASES>)])
+  .transform((name): Stage => aliased(name) as Stage);
 
 /**
  * A stage as it is written for a person: in a config file, and in what the command line prints.
@@ -41,37 +84,67 @@ export function stageWritten(stage: Stage): string {
 
 /**
  * A stage as a config file may write it: "selected", or the earlier "being-shaped", or any
- * identifier ("being-sliced" still reads).
+ * identifier ("being-sliced" still reads), or either earlier name that now reads as `proved`.
  */
 export const StageWrittenSchema = z
-  .enum([...STAGES, 'selected', 'being-shaped'])
-  .transform((stage): Stage => (stage === 'selected' || stage === 'being-shaped' ? 'being-sliced' : stage));
+  .enum([
+    ...STAGES,
+    ...(Object.keys(STAGE_ALIASES) as Array<keyof typeof STAGE_ALIASES>),
+    'selected',
+    'being-shaped',
+  ])
+  .transform(
+    (stage): Stage =>
+      stage === 'selected' || stage === 'being-shaped' ? 'being-sliced' : (aliased(stage) as Stage),
+  );
 
 export function stageIndex(stage: Stage): number {
   return STAGES.indexOf(stage);
 }
 
-/** "Ready for release" is done for the team: the clock stops there, and at every stage after it. */
-export function isTeamDone(stage: Stage): boolean {
-  return stageIndex(stage) >= stageIndex('ready-for-release');
+/**
+ * A stage as it is for a slice. A tracker, or a setting written before the book's new status line,
+ * may put a slice at Ready, In review or Handover; those are a task's stages now. For a slice they
+ * read as the stage that took their place: Ready as planning, In review as in build (the review of
+ * its changes is part of building them), Handover as in testing. Every other stage is itself.
+ * Tasks and defects are never read this way: they keep all three.
+ */
+export function sliceStage(stage: Stage): Stage {
+  if (stage === 'ready') return 'planning';
+  if (stage === 'in-review') return 'in-build';
+  if (stage === 'handover') return 'in-testing';
+  return stage;
 }
 
 /**
- * Before ready: backlog and the upstream board's stages ahead of delivery. Work there has not
- * started, so it is never stuck or stale and no limit of the team's counts it.
+ * The Team board column a stage is counted in, held against a limit and shown in. Planning is the
+ * column that Ready was: `board.limits.ready` is its limit, and a task or a defect at Ready is in
+ * it. So a slice at planning is counted where a slice at ready was, and the limit that guarded a move
+ * into Ready still guards a move into Planning. Every other stage is its own column.
+ */
+export function limitColumn(stage: Stage): Stage {
+  return stage === 'planning' ? 'ready' : stage;
+}
+
+/** "Proved" is done for the team: the clock stops there, and at every stage after it. */
+export function isTeamDone(stage: Stage): boolean {
+  return stageIndex(stage) >= stageIndex('proved');
+}
+
+/**
+ * Before specifying: backlog and the upstream board's stages ahead of delivery. Work there has not
+ * been claimed, so it is never stuck or stale and no limit of the team's counts it.
  */
 export function isNotStarted(stage: Stage): boolean {
-  return stageIndex(stage) < stageIndex('ready');
+  return stageIndex(stage) < stageIndex('specifying');
 }
 
 /**
- * Claimed, as the book's board means it: a team has taken the slice and is building it, from in
- * build until it is out. Ready is not yet that: it is committed work waiting for a team to start,
- * and it stays under Committed until a team starts building (a choice, said in docs/board.md).
- * Released work has left.
+ * Claimed, as the book's board means it: a team has taken the slice, from specifying until it is
+ * proved. Deployed work has left the team, and released work has left.
  */
 export function isClaimed(stage: Stage): boolean {
-  return stageIndex(stage) >= stageIndex('in-build') && stageIndex(stage) < stageIndex('released');
+  return stageIndex(stage) >= stageIndex('specifying') && stageIndex(stage) <= stageIndex('proved');
 }
 
 /** What `isClaimed` was called before the board's columns were renamed: the same answer. */

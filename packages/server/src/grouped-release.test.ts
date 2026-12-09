@@ -48,7 +48,7 @@ test('the stories of one slice are one item, in one group, under the slice’s k
   expect(item).toMatchObject({
     kind: 'slice',
     title: 'See a claim change status as it happens',
-    stage: 'ready',
+    stage: 'planning',
     sliceKey: null,
   });
   expect(item?.stories).toEqual([

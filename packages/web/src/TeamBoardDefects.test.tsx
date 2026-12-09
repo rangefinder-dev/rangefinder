@@ -35,7 +35,7 @@ const sample = () => [
   }),
   defect('CLAIM-73', 'ready', { title: 'Crash on sign-in', priority: 'High', urgent: true }),
   defect('CLAIM-71', 'ready', { title: 'Wrong date after midnight', owningTeam: null }),
-  defect('QUOTE-70', 'ready-for-release', { title: 'Total is rounded down', priority: null }),
+  defect('QUOTE-70', 'proved', { title: 'Total is rounded down', priority: null }),
   defect('CLAIM-72', 'backlog', { title: 'Typo in the footer', priority: 'Low' }),
 ];
 
@@ -110,13 +110,13 @@ describe('the Team board: defect rows, with a card for each task', () => {
     expect(keysIn(within(lane(URGENT)).getByRole('list', { name: `In build: ${URGENT}` }))).toEqual([
       'CLAIM-70',
     ]);
-    expect(keysIn(within(lane(URGENT)).getByRole('list', { name: `Ready: ${URGENT}` }))).toEqual([
+    expect(keysIn(within(lane(URGENT)).getByRole('list', { name: `Planning: ${URGENT}` }))).toEqual([
       'CLAIM-73',
     ]);
-    expect(keysIn(within(lane(OTHER)).getByRole('list', { name: `Ready: ${OTHER}` }))).toEqual(['CLAIM-71']);
-    expect(keysIn(within(lane(OTHER)).getByRole('list', { name: `Ready for release: ${OTHER}` }))).toEqual([
-      'QUOTE-70',
+    expect(keysIn(within(lane(OTHER)).getByRole('list', { name: `Planning: ${OTHER}` }))).toEqual([
+      'CLAIM-71',
     ]);
+    expect(keysIn(within(lane(OTHER)).getByRole('list', { name: `Proved: ${OTHER}` }))).toEqual(['QUOTE-70']);
     expect(within(lane(OTHER)).queryByRole('list', { name: `In build: ${OTHER}` })).not.toBeInTheDocument();
   });
 
@@ -139,23 +139,21 @@ describe('the Team board: defect rows, with a card for each task', () => {
   it('says when a defect has no team and needs routing, and when it has no priority', async () => {
     await renderBoard();
     const [unrouted] = within(
-      within(lane(OTHER)).getByRole('list', { name: `Ready: ${OTHER}` }),
+      within(lane(OTHER)).getByRole('list', { name: `Planning: ${OTHER}` }),
     ).getAllByRole('listitem');
     expect(within(unrouted as HTMLElement).getByText('No team: needs routing')).toBeVisible();
     expect(within(unrouted as HTMLElement).getByText('Priority: Medium')).toBeVisible();
     expect(within(unrouted as HTMLElement).queryByRole('link')).not.toBeInTheDocument();
     expect(within(unrouted as HTMLElement).queryByText(/not updated|Blocked/)).not.toBeInTheDocument();
-    const done = within(lane(OTHER)).getByRole('list', { name: `Ready for release: ${OTHER}` });
+    const done = within(lane(OTHER)).getByRole('list', { name: `Proved: ${OTHER}` });
     expect(within(done).getByText('No priority')).toBeVisible();
   });
 
   it('heads each row with how many defects it holds and where they are', async () => {
     await renderBoard();
-    expect(within(lane(URGENT)).getByText('2 defects: 1 ready, 1 in build, 1 blocked')).toBeVisible();
+    expect(within(lane(URGENT)).getByText('2 defects: 1 planning, 1 in build, 1 blocked')).toBeVisible();
     // Every defect of the kind is counted, the one in backlog too, though backlog is hidden.
-    expect(
-      within(lane(OTHER)).getByText('3 defects: 1 ready, 1 ready for release, 1 with no team'),
-    ).toBeVisible();
+    expect(within(lane(OTHER)).getByText('3 defects: 1 planning, 1 proved, 1 with no team')).toBeVisible();
     expect(within(lane(OTHER)).getByText('1 in backlog, not shown')).toBeVisible();
   });
 
@@ -166,7 +164,7 @@ describe('the Team board: defect rows, with a card for each task', () => {
     expect(keysIn(within(lane(OTHER)).getByRole('list', { name: `Backlog: ${OTHER}` }))).toEqual([
       'CLAIM-72',
     ]);
-    expect(within(lane(OTHER)).getByText(/^3 defects: 1 in backlog, 1 ready,/)).toBeVisible();
+    expect(within(lane(OTHER)).getByText(/^3 defects: 1 in backlog, 1 planning,/)).toBeVisible();
   });
 
   it('treats a defect at any stage before ready as in backlog: hidden with it, and in its one column when shown', async () => {
@@ -224,13 +222,13 @@ describe('the Team board: defect rows, with a card for each task', () => {
     expect(keysIn(lane(OTHER))).toEqual(['CLAIM-71']);
   });
 
-  it('keeps the Ready for release strip working: folded, the defects in that column are not drawn', async () => {
+  it('keeps the Proved strip working: folded, the defects in that column are not drawn', async () => {
     await renderBoard();
-    await userEvent.click(screen.getByRole('button', { name: 'Ready for release' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Proved' }));
     expect(stored().releaseFolded).toBe(true);
     expect(screen.queryByText('Total is rounded down')).not.toBeInTheDocument();
     expect(screen.getByText('Wrong date after midnight')).toBeVisible();
-    expect(within(lane(OTHER)).getByText(/1 ready for release/)).toBeVisible();
+    expect(within(lane(OTHER)).getByText(/1 proved/)).toBeVisible();
   });
 
   it('renders defect text as text', async () => {
@@ -256,11 +254,11 @@ describe('the Team board: defects and the column counts', () => {
       '1 defect, 4 tasks listed, 1 not listed · 6 of 4 tasks and defects, over limit',
     );
     expect(head('In build')).toHaveTextContent('1 more counted is not shown here');
-    expect(head('Ready')).toHaveTextContent(
+    expect(head('Planning')).toHaveTextContent(
       '2 defects, 1 task listed, 1 not listed, 1 slice with no tasks · 4 of 6 tasks and defects',
     );
     // No limit: only what is below it. A defect that is drawn is never reported as out of sight.
-    expect(head('Ready for release')).toHaveTextContent(/^Ready for release1 defect, 6 tasks$/);
+    expect(head('Proved')).toHaveTextContent(/^Proved1 defect, 6 tasks$/);
   });
 
   it('leaves a column with no defects worded as it always was', async () => {
@@ -318,7 +316,7 @@ describe('the Team board: defect rows, with a card for each slice', () => {
   it('without swim lanes, puts the defects first in each column under a sub-heading for each kind', async () => {
     remember({ cards: 'slices' });
     await renderBoard();
-    const ready = screen.getByRole('region', { name: 'Ready' });
+    const ready = screen.getByRole('region', { name: 'Planning' });
     expect(
       within(ready)
         .getAllByRole('heading', { level: 3 })
@@ -345,7 +343,7 @@ describe('the Team board: defect rows, with a card for each slice', () => {
   it('filters the defects in the columns by key and title', async () => {
     remember({ cards: 'slices', filter: 'crash' });
     await renderBoard();
-    expect(keysIn(screen.getByRole('region', { name: 'Ready' }))).toEqual(['CLAIM-73']);
+    expect(keysIn(screen.getByRole('region', { name: 'Planning' }))).toEqual(['CLAIM-73']);
     expect(within(screen.getByRole('region', { name: 'In build' })).getByText('Nothing here')).toBeVisible();
   });
 });
@@ -354,7 +352,7 @@ describe('the Team board on a phone: defects come first in each column', () => {
   it('with a card for each task, under a sub-heading for each kind, before the slices', async () => {
     narrow(true);
     await renderBoard();
-    const ready = screen.getByRole('region', { name: 'Ready' });
+    const ready = screen.getByRole('region', { name: 'Planning' });
     expect(
       within(ready)
         .getAllByRole('heading', { level: 3 })
@@ -537,7 +535,7 @@ describe('the Team board: defects with no team and a team’s limits', () => {
         column.stage === 'ready' ? { ...column, count: 3, defects: 1, defectsNotCounted: 1 } : column,
       ),
     });
-    expect(head('Ready')).toHaveTextContent(
+    expect(head('Planning')).toHaveTextContent(
       '2 defects (1 with no team, not counted), 1 task listed, 1 not listed, 1 slice with no tasks · 3 of 6 tasks and defects',
     );
     expect(head('In build')).not.toHaveTextContent('not counted');
@@ -556,7 +554,7 @@ describe('the Team board: defects with no team and a team’s limits', () => {
         column.stage === 'ready' ? { ...column, count: 2, defects: 0, defectsNotCounted: 1 } : column,
       ),
     });
-    expect(head('Ready')).toHaveTextContent(
+    expect(head('Planning')).toHaveTextContent(
       /1 defect \(1 with no team, not counted\), .* · 2 of 6 tasks(?! and defects)/,
     );
   });
@@ -569,14 +567,14 @@ describe('the Team board: defects with no team and a team’s limits', () => {
         column.stage === 'ready' ? { ...column, count: 7, defects: 5 } : column,
       ),
     });
-    expect(head('Ready')).toHaveTextContent('2 defects listed, 3 not listed, 1 task listed');
+    expect(head('Planning')).toHaveTextContent('2 defects listed, 3 not listed, 1 task listed');
   });
 
   it('where the tracker knows no teams, calls no defect unrouted', async () => {
     await renderBoard({ ...withDefects(), teamsKnown: false });
     expect(screen.queryByText(/No team/)).not.toBeInTheDocument();
     expect(screen.queryByText(/with no team/)).not.toBeInTheDocument();
-    expect(within(lane(OTHER)).getByText('3 defects: 1 ready, 1 ready for release')).toBeVisible();
+    expect(within(lane(OTHER)).getByText('3 defects: 1 planning, 1 proved')).toBeVisible();
   });
 });
 

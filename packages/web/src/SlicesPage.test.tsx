@@ -33,9 +33,9 @@ function slice(
 const several = (): SliceSummary[] => [
   slice('CLAIM-1', 'in-build', photo, LONG_AGO, 'Photo of one receipt'),
   slice('CLAIM-2', 'backlog', photo, LONG_AGO, 'Photo of many receipts'),
-  slice('CLAIM-3', 'ready', quotes, new Date().toISOString(), 'A quote by email'),
+  slice('CLAIM-3', 'planning', quotes, new Date().toISOString(), 'A quote by email'),
   slice('CLAIM-4', 'backlog', null, null, 'Tidy the forms'),
-  slice('CLAIM-10', 'ready', photo, LONG_AGO, 'Photo from the gallery'),
+  slice('CLAIM-10', 'planning', photo, LONG_AGO, 'Photo from the gallery'),
 ];
 
 async function renderSeveral() {
@@ -90,7 +90,7 @@ describe('SlicesPage: grouping', () => {
   it('names a feature that could not be read by its key alone', async () => {
     mockFetch(
       jsonResponse(200, {
-        slices: [{ ...slice('CLAIM-1', 'ready', null, null), featureKey: 'CLAIM-77' }],
+        slices: [{ ...slice('CLAIM-1', 'planning', null, null), featureKey: 'CLAIM-77' }],
         problems: [],
       }),
     );
@@ -102,9 +102,9 @@ describe('SlicesPage: grouping', () => {
     await renderSeveral();
     await userEvent.selectOptions(screen.getByLabelText('Group by'), 'Stage');
 
-    expect(summaries()).toEqual(['Backlog · 2 slices', 'Ready · 2 slices', 'In build · 1 slice']);
-    expect(keysIn(group('Ready · 2 slices'))).toEqual(['CLAIM-3', 'CLAIM-10']);
-    const headers = within(group('Ready · 2 slices')).getAllByRole('columnheader');
+    expect(summaries()).toEqual(['Backlog · 2 slices', 'Planning · 2 slices', 'In build · 1 slice']);
+    expect(keysIn(group('Planning · 2 slices'))).toEqual(['CLAIM-3', 'CLAIM-10']);
+    const headers = within(group('Planning · 2 slices')).getAllByRole('columnheader');
     expect(headers.map((h) => h.textContent)).toEqual(['Slice', 'Title', 'Feature', 'Progress']);
   });
 
@@ -189,7 +189,7 @@ describe('SlicesPage: hiding stale slices', () => {
     mockFetch(
       jsonResponse(200, {
         slices: [
-          slice('CLAIM-1', 'ready', photo, tenDaysAgo),
+          slice('CLAIM-1', 'planning', photo, tenDaysAgo),
           slice('CLAIM-2', 'in-build', photo, tenDaysAgo),
         ],
         problems: [],

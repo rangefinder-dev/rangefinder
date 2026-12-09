@@ -31,11 +31,11 @@ interface Lane {
 /**
  * Which moves each board has columns for. A move is only ever between two columns of one board:
  *
- * - the Team board: its Backlog column (every stage before ready is shown there) and its own six;
+ * - the Team board: its Backlog column (every stage before specifying is shown there) and its own columns;
  * - the Upstream board: the stages before delivery, among themselves, and released with closed.
  *   It has one column for all of delivery, which names no stage to move to, so it offers no way
  *   into delivery or out of it: starting work is the team's act, on the Team board;
- * - the Release board: ready for release, in release testing and released.
+ * - the Release board: proved, deployed and released.
  *
  * And a move is tied to the kind of issue, by what each board draws: a task is a card on the Team
  * board only; a defect is on the Team board and in the Release board's two columns before
@@ -43,28 +43,51 @@ interface Lane {
  */
 const LANES: Record<MoveBoard, readonly Lane[]> = {
   team: [
+    // A slice's stages are the book's: Ready, In review and Handover are a task's and a defect's.
     {
-      kinds: ['slice', 'task', 'defect'],
+      kinds: ['slice'],
       from: [
         'backlog',
         'proposed',
         'being-sliced',
         'sliced',
         'committed',
+        'specifying',
+        'planning',
+        // Not a slice's stages, but one a tracker still puts a slice at is not left with no move.
         'ready',
         'in-build',
         'in-review',
         'handover',
         'in-testing',
-        'ready-for-release',
+        'proved',
       ],
-      to: ['backlog', 'ready', 'in-build', 'in-review', 'handover', 'in-testing', 'ready-for-release'],
+      to: ['backlog', 'specifying', 'planning', 'in-build', 'in-testing', 'proved'],
+    },
+    {
+      kinds: ['task', 'defect'],
+      from: [
+        'backlog',
+        'proposed',
+        'being-sliced',
+        'sliced',
+        'committed',
+        'specifying',
+        'planning',
+        'ready',
+        'in-build',
+        'in-review',
+        'handover',
+        'in-testing',
+        'proved',
+      ],
+      to: ['backlog', 'ready', 'in-build', 'in-review', 'handover', 'in-testing', 'proved'],
     },
   ],
   upstream: [
     {
       kinds: ['slice'],
-      from: ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed', 'ready'],
+      from: ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed', 'specifying', 'planning', 'ready'],
       to: ['proposed', 'being-sliced', 'sliced', 'committed'],
     },
     { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },
@@ -72,13 +95,13 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
   release: [
     {
       kinds: ['slice'],
-      from: ['ready-for-release', 'in-release-testing', 'released'],
-      to: ['ready-for-release', 'in-release-testing', 'released'],
+      from: ['proved', 'deployed', 'released'],
+      to: ['proved', 'deployed', 'released'],
     },
     {
       kinds: ['defect'],
-      from: ['ready-for-release', 'in-release-testing'],
-      to: ['ready-for-release', 'in-release-testing'],
+      from: ['proved', 'deployed'],
+      to: ['proved', 'deployed'],
     },
   ],
 };

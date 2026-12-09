@@ -1,4 +1,4 @@
-import { isNotStarted, type Stage, stageIndex } from '@rangefinder-dev/core';
+import { isNotStarted, type Stage, sliceStage, stageIndex } from '@rangefinder-dev/core';
 import { z } from 'zod';
 
 /**
@@ -106,14 +106,14 @@ export const StageLabelsFileSchema = z
   });
 
 /**
- * The stage of a slice once its labels have had their say. A label only refines what the status
- * gives, and only in two cases:
+ * The stage of a slice once its labels have had their say, and what the status gives, read as a
+ * slice's: see `refineSliceStage`. A label only refines what the status gives, and only in two cases:
  *
  * - a status that means not started (backlog, proposed, selected, sliced, committed) takes the
  *   furthest-along of those stages named by the status or by a label;
  * - a status that means released, with the closed label, is closed.
  *
- * Nothing else: a label never moves work that is at ready or beyond (other than released to
+ * Nothing else: a label never moves work that is at specifying or beyond (other than released to
  * closed), and never moves anything backwards. Labels are compared without regard to letter case,
  * as Jira's own search compares them. `labels` is whatever Jira sent: anything that is not a list
  * of strings says nothing.
@@ -138,4 +138,15 @@ export function refineStage(stage: Stage, labels: unknown, setting: StageLabels 
 /** Whether a stage can be reached through the labels configured, for a check to say. */
 export function stagesByLabel(setting: StageLabels | undefined): LabelStage[] {
   return LABEL_STAGES.filter((stage) => setting?.[stage] !== undefined);
+}
+
+/**
+ * The stage of a slice (a story, or a feature) from the stage its status is mapped to and its labels.
+ * What the status gives is read as a slice's first: a status that a site, or a config written before
+ * the book's new status line, maps to Ready, In review or Handover stands for planning, in build or
+ * in testing, because those three are a task's stages now (see `sliceStage`). Then the labels refine
+ * it as `refineStage` says. Never for a task or a defect: they keep all three.
+ */
+export function refineSliceStage(stage: Stage, labels: unknown, setting: StageLabels | undefined): Stage {
+  return refineStage(sliceStage(stage), labels, setting);
 }

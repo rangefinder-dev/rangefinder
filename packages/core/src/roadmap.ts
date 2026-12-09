@@ -375,9 +375,12 @@ export function roadmapBands(input: RoadmapBandsInput): RoadmapBands {
   const from = stageIndex('sliced');
   const committedFrom = stageIndex('committed');
   const begun = (slice: RoadmapSliceInput): boolean => stageIndex(slice.stage) >= from;
-  const delivering = open.filter((slice) => isClaimed(slice.stage)).sort(inOrder);
+  // Deployed is no longer claimed (the team is done), but it is not out: it stays under now until released.
+  const underDelivery = (slice: RoadmapSliceInput): boolean =>
+    isClaimed(slice.stage) || slice.stage === 'deployed';
+  const delivering = open.filter(underDelivery).sort(inOrder);
   const waiting = open
-    .filter((slice) => !isClaimed(slice.stage) && stageIndex(slice.stage) >= committedFrom)
+    .filter((slice) => !underDelivery(slice) && stageIndex(slice.stage) >= committedFrom)
     .sort(inOrder);
   const notCommitted = open.filter((slice) => slice.stage === 'sliced').sort(inOrder);
 

@@ -82,7 +82,7 @@ describe('blocked', () => {
       slices: [
         slice('S-1', 'released', [by('A-1')]),
         slice('S-2', 'released'),
-        slice('S-3', 'ready-for-release', [by('A-3')]),
+        slice('S-3', 'proved', [by('A-3')]),
         slice('S-4', 'backlog', [by('A-4')]),
       ],
       tasks: [task('T-1', 'S-2', 'in-build', [by('B-1')]), task('T-2', 'S-99', 'in-build', [by('B-2')])],
@@ -191,7 +191,7 @@ describe('status disagrees with the evidence', () => {
     ['in-review', true],
     ['handover', false],
     ['in-testing', false],
-    ['ready-for-release', false],
+    ['proved', false],
     ['released', false],
   ] as const)('a merged task in %s: mismatch %s', (stage, expected) => {
     const found = findStatusMismatches({
@@ -387,7 +387,7 @@ describe('rendering blockers and mismatches', () => {
         '',
         'Blocked:',
         '- CLAIM-1 Claim for one item (in build): its task CLAIM-14 is blocked by PLAT-88 Android signing certificate',
-        '- CLAIM-2 See the status of a claim (ready): blocked by OPS-7 Old export; Flagged in Jira; and 1 more',
+        '- CLAIM-2 See the status of a claim (planning): blocked by OPS-7 Old export; Flagged in Jira; and 1 more',
         '',
         'Status disagrees with the evidence:',
         '- CLAIM-13 is in review, but its pull requests insurer/ios-app #7, insurer/ios-app #8 and 1 more are merged',
@@ -468,6 +468,6 @@ describe('the sample board', () => {
       ['CLAIM-2', ['CLAIM-2<-OPS-7']],
     ]);
     // The blocked slice nearest to done is the one named.
-    expect(summary.headline).toMatch(/^QUOTE-4 \(ready for release\) is blocked by LEGAL-4/);
+    expect(summary.headline).toMatch(/^QUOTE-4 \(proved\) is blocked by LEGAL-4/);
   });
 });

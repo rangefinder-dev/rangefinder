@@ -8,6 +8,7 @@ import {
   facesCustomers,
   isLinkUrl,
   isReleased,
+  limitColumn,
   MAX_REPORT_LINES,
   MAX_REPORT_NOTES,
   MIN_SHARE_ITEMS,
@@ -344,11 +345,11 @@ export function buildReport(input: ReportInput): Report {
       progress.push({ rule: 'column', ref: null, says: columnSays(column, input.countBy), quoted: [] });
     }
 
-    // Unplanned work, as what happened: of what reached ready for release in the period, how much
+    // Unplanned work, as what happened: of what reached proved in the period, how much
     // was not planned. Nothing is set aside for it beforehand, so nothing is held against a reserve.
     // Each side of the share says what it counts: slices and defects that entered the stage, no tasks.
-    const done = stageIndex('ready-for-release');
-    const doneWords = stageWords('ready-for-release');
+    const done = stageIndex('proved');
+    const doneWords = stageWords('proved');
     let unplanned: string;
     if (history === null) unplanned = 'n/a: the history of the tracker could not be read.';
     else if (!input.defectsRead) {
@@ -381,7 +382,8 @@ export function buildReport(input: ReportInput): Report {
     const days = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
     const aged = (key: string, stage: Stage): string => {
       const age = ages.get(key);
-      if (!age || age.stage !== stage) return '.';
+      // An age is of the column the work is in: Planning is counted in the column Ready was.
+      if (!age || age.stage !== limitColumn(stage)) return '.';
       const blocked =
         age.blockedDays !== null && age.blockedDays > 0 ? ` Blocked for ${age.blockedDays} of them.` : '';
       return age.over === true && age.p85 !== null
@@ -403,13 +405,14 @@ export function buildReport(input: ReportInput): Report {
         quoted: [],
       });
     }
-    // Waiting to start is where work sits unnoticed: what is ageing in ready is listed too.
+    // Waiting to start is where work sits unnoticed: what is ageing in planning is listed too.
     for (const slice of [...input.slices].sort((a, b) => byKey(a.key, b.key))) {
-      if (slice.stage !== 'ready' || ages.get(slice.key)?.over !== true) continue;
+      // A slice a tracker still puts at Ready is read as at Planning.
+      if (limitColumn(slice.stage) !== 'ready' || ages.get(slice.key)?.over !== true) continue;
       progress.push({
         rule: 'ageing-ready',
         ref: refOf(slice),
-        says: `${capital(stageWords('ready'))}${aged(slice.key, 'ready')}`,
+        says: `${capital(stageWords('planning'))}${aged(slice.key, 'planning')}`,
         quoted: [],
       });
     }

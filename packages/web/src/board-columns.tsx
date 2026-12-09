@@ -1,4 +1,4 @@
-import { type BoardColumn, isNotStarted, type Stage } from '@rangefinder-dev/core/model';
+import { type BoardColumn, isNotStarted, limitColumn, type Stage } from '@rangefinder-dev/core/model';
 import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from 'react';
 import { plural } from './board-shared';
 import { stageLabel } from './stage-label';
@@ -9,15 +9,18 @@ import { stageLabel } from './stage-label';
  * added to the workflow later is therefore off this board until it is put on this list.
  */
 export const TEAM_STAGES = [
+  'specifying',
+  // The column that Ready was, called Planning: the server counts and limits a slice in Planning
+  // here, and a task or a defect at Ready is in it (see `limitColumn`).
   'ready',
   'in-build',
   'in-review',
   'handover',
   'in-testing',
-  'ready-for-release',
+  'proved',
 ] as const satisfies readonly Stage[];
 
-const LAST_TEAM_STAGE: Stage = 'ready-for-release';
+const LAST_TEAM_STAGE: Stage = 'proved';
 const isTeamStage = (stage: Stage): boolean => (TEAM_STAGES as readonly Stage[]).includes(stage);
 
 /**
@@ -25,13 +28,13 @@ const isTeamStage = (stage: Stage): boolean => (TEAM_STAGES as readonly Stage[])
  * before ready is backlog to this board: proposed, being shaped and committed are the upstream
  * board's to tell apart.
  */
-export const isBoardStage = (stage: Stage): boolean => isNotStarted(stage) || isTeamStage(stage);
+export const isBoardStage = (stage: Stage): boolean => isNotStarted(stage) || isTeamStage(limitColumn(stage));
 
-/** The column a slice is shown in: its own stage, or Backlog for any stage before ready. */
-export const sliceColumn = (stage: Stage): Stage => (isNotStarted(stage) ? 'backlog' : stage);
+/** The column a slice is shown in: its own stage, or Backlog for any stage before specifying. */
+export const sliceColumn = (stage: Stage): Stage => (isNotStarted(stage) ? 'backlog' : limitColumn(stage));
 
 /**
- * The column a task is shown in. A task past ready for release, in a slice the team still holds, is
+ * The column a task is shown in. A task past proved, in a slice the team still holds, is
  * done for the team: it sits in the last column, not off the board.
  */
 export function taskColumn(stage: Stage): Stage {
@@ -42,7 +45,7 @@ export function taskColumn(stage: Stage): Stage {
 export function teamColumns(columns: readonly BoardColumn[], showBacklog: boolean): BoardColumn[] {
   const stages: readonly Stage[] = showBacklog ? ['backlog', ...TEAM_STAGES] : TEAM_STAGES;
   return stages.map((stage) => {
-    // One Backlog column for every stage before ready: what the server counted at each, together.
+    // One Backlog column for every stage before specifying: what the server counted at each, together.
     // None of them has a limit.
     if (stage === 'backlog') {
       const early = columns.filter((column) => isNotStarted(column.stage));

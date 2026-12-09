@@ -217,28 +217,28 @@ function Flow({ data }: { data: FlowResponse }) {
             <Weakened notes={data.notes} />
             <div className="reporting-figures">
               <figure className="reporting-figure">
-                <figcaption>Slices reaching ready for release each week (the team's throughput)</figcaption>
+                <figcaption>Slices reaching proved each week (the team's throughput)</figcaption>
                 {flow.throughput.teamDone.why === null ? (
                   <WeekChart
-                    title="Slices reaching ready for release each week"
+                    title="Slices reaching proved each week"
                     weeks={flow.weeks}
                     values={flow.throughput.teamDone.weeks}
                   />
                 ) : (
                   <p>{flow.throughput.teamDone.why}</p>
                 )}
-                {leftOutOf(flow.throughput.teamDone, 'ready for release') !== null && (
-                  <p>{leftOutOf(flow.throughput.teamDone, 'ready for release')}</p>
+                {leftOutOf(flow.throughput.teamDone, 'proved') !== null && (
+                  <p>{leftOutOf(flow.throughput.teamDone, 'proved')}</p>
                 )}
                 <p className="muted">
-                  Tasks reaching ready for release:{' '}
+                  Tasks reaching proved:{' '}
                   {flow.throughput.tasksTeamDone.why ??
                     `${flow.throughput.tasksTeamDone.total} in the window.`}
                 </p>
                 {/* Only where the history holds such work: counted apart, and said to be. */}
                 {flow.throughput.otherWorkTeamDone && (
                   <p className="muted">
-                    Spikes and enabling work reaching ready for release:{' '}
+                    Spikes and enabling work reaching proved:{' '}
                     {flow.throughput.otherWorkTeamDone.why ??
                       `${flow.throughput.otherWorkTeamDone.total} in the window.`}{' '}
                     Counted apart: they are in no count of slices.
@@ -265,11 +265,11 @@ function Flow({ data }: { data: FlowResponse }) {
               name="Throughput each week"
               weeks={flow.weeks}
               columns={[
-                { heading: 'Slices reaching ready for release', values: flow.throughput.teamDone.weeks },
+                { heading: 'Slices reaching proved', values: flow.throughput.teamDone.weeks },
                 ...(flow.throughput.tasksTeamDone.why === null
                   ? [
                       {
-                        heading: 'Tasks reaching ready for release',
+                        heading: 'Tasks reaching proved',
                         values: flow.throughput.tasksTeamDone.weeks,
                       },
                     ]
@@ -277,7 +277,7 @@ function Flow({ data }: { data: FlowResponse }) {
                 ...(flow.throughput.otherWorkTeamDone && flow.throughput.otherWorkTeamDone.why === null
                   ? [
                       {
-                        heading: 'Spikes and enabling work reaching ready for release',
+                        heading: 'Spikes and enabling work reaching proved',
                         values: flow.throughput.otherWorkTeamDone.weeks,
                       },
                     ]
@@ -291,7 +291,7 @@ function Flow({ data }: { data: FlowResponse }) {
             <h3>Cycle time</h3>
             <Weakened notes={data.notes} />
             <p className="reporting-stat">
-              The team's, from in build to ready for release: {spread(flow.cycleTime.buildToTeamDone)}
+              The team's, from in build to proved: {spread(flow.cycleTime.buildToTeamDone)}
             </p>
             {flow.cycleTime.buildToTeamDone.median !== null && flow.cycleTime.buildToTeamDone.leftOut && (
               <p className="reporting-stat">{flow.cycleTime.buildToTeamDone.leftOut}</p>

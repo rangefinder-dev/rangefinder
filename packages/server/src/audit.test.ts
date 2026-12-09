@@ -230,7 +230,7 @@ test('merged_but_open: a merge 13 days old is too recent to say anything', async
 
 test('merged_but_open: an open pull request, or a ticket already ready for release, is not pointed out', async () => {
   const report = await audit({
-    slices: [slice('CLAIM-1', 'in-build'), slice('CLAIM-2', 'ready-for-release')],
+    slices: [slice('CLAIM-1', 'in-build'), slice('CLAIM-2', 'proved')],
     tasks: [task('CLAIM-11', 'CLAIM-1', 'in-build'), task('CLAIM-21', 'CLAIM-2', 'released')],
     pulls: [
       pull(7, 'CLAIM-1 the form', 'merged', daysAgo(40)),
@@ -346,10 +346,10 @@ test('tasks_done_slice_open: every task ready for release and the slice behind t
       slice('CLAIM-1', 'in-testing'),
       slice('CLAIM-2', 'in-testing'),
       slice('CLAIM-3', 'in-testing'),
-      slice('CLAIM-4', 'ready-for-release'),
+      slice('CLAIM-4', 'proved'),
     ],
     tasks: [
-      task('CLAIM-11', 'CLAIM-1', 'ready-for-release'),
+      task('CLAIM-11', 'CLAIM-1', 'proved'),
       task('CLAIM-12', 'CLAIM-1', 'released'),
       // One task short.
       task('CLAIM-21', 'CLAIM-2', 'released'),
@@ -774,13 +774,13 @@ test('no search is spent on a slice that could get no finding about pull request
     return { matches: [], truncated: false };
   };
   const report = await audit({
-    slices: [slice('CLAIM-1', 'ready-for-release'), slice('CLAIM-2', 'in-build')],
+    slices: [slice('CLAIM-1', 'proved'), slice('CLAIM-2', 'in-build')],
     tasks: [task('CLAIM-11', 'CLAIM-1', 'released'), task('CLAIM-21', 'CLAIM-2', 'in-build')],
     sourceControl,
   });
   expect(asked.sort()).toEqual(['CLAIM-2', 'CLAIM-21']);
   expect(report.searched).toMatchObject({ slicesSearched: 1, slicesNotSearched: 1 });
-  expect(report.searched.notes.join(' ')).toMatch(/1 slice was not searched .*ready-for-release or beyond/);
+  expect(report.searched.notes.join(' ')).toMatch(/1 slice was not searched .*proved or beyond/);
 });
 
 test('a repo that cannot be read, or holds more than was searched, leaves its slices unsearched', async () => {

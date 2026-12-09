@@ -149,7 +149,7 @@ function addGroupedSlice(seed: TrackerSeed): void {
     key: 'CLAIM-30',
     title,
     featureKey: 'CLAIM',
-    stage: 'ready',
+    stage: 'planning',
     intent: 'A policy holder watching a claim sees its status change without reloading, on every platform.',
     intentBlocks: [],
     examples: [
@@ -217,16 +217,15 @@ function addGroupedSlice(seed: TrackerSeed): void {
       [
         ['proposed', 14],
         ['committed', 9],
-        ['ready', 4],
+        ['planning', 4],
       ],
       SAMPLE_TODAY,
     ),
     firstEntered: {
       proposed: ago(14),
       committed: ago(9),
-      ready: ago(5),
+      planning: ago(5),
       'in-build': ago(3),
-      'in-review': ago(1),
     },
   });
 }
@@ -411,7 +410,7 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
   };
 
   // The claims slice is further along here: built, deployed dark, and being switched on.
-  slice('CLAIM-1').stage = 'in-release-testing';
+  slice('CLAIM-1').stage = 'deployed';
   const told = seed.history?.findIndex((one) => one.key === 'CLAIM-1') ?? -1;
   if (seed.history && told >= 0) {
     // Its history goes with it. Written as of the sample's own day: the caller moves every time together.
@@ -423,18 +422,17 @@ function addReleaseSample(seed: TrackerSeed, moved: number): void {
         ['proposed', 60],
         ['being-sliced', 55],
         ['committed', 48],
-        ['ready', 30],
+        ['planning', 30],
         ['in-build', 21],
-        ['in-review', 12],
         ['in-testing', 8],
-        ['ready-for-release', 5],
-        ['in-release-testing', 3],
+        ['proved', 5],
+        ['deployed', 3],
       ],
       SAMPLE_TODAY,
     );
   }
   for (const task of seed.tasks.filter((one) => one.sliceKey === 'CLAIM-1')) {
-    task.stage = task.key === 'CLAIM-11' || task.key === 'CLAIM-12' ? 'released' : 'ready-for-release';
+    task.stage = task.key === 'CLAIM-11' || task.key === 'CLAIM-12' ? 'released' : 'proved';
     task.blockers = [];
   }
 
@@ -889,7 +887,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-2',
       title: 'See the status of a claim, with automatic approval of small claims',
       featureKey: 'CLAIM',
-      stage: 'ready',
+      stage: 'planning',
       intent: 'A policy holder can see where their claim is. Small claims are approved without a person.',
       intentBlocks: [],
       examples: [
@@ -912,7 +910,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-2',
       title: 'Quote and buy with a monthly payment option',
       featureKey: 'QUOTE',
-      stage: 'ready',
+      stage: 'planning',
       intent: 'A customer can choose to pay monthly instead of once a year.',
       intentBlocks: [],
       examples: [
@@ -949,7 +947,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-3',
       title: 'Add more photos to a claim after submitting it',
       featureKey: 'CLAIM',
-      stage: 'in-review',
+      stage: 'in-testing',
       intent: 'A policy holder can add photos to a claim they have already submitted, until it is assessed.',
       intentBlocks: [],
       examples: [
@@ -993,7 +991,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-5',
       title: 'Withdraw a claim before it is assessed',
       featureKey: 'CLAIM',
-      stage: 'handover',
+      stage: 'in-testing',
       intent:
         'A policy holder can withdraw a claim they made by mistake, as long as nobody has started assessing it.',
       intentBlocks: [],
@@ -1016,7 +1014,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-3',
       title: 'See what the price is made up of before buying',
       featureKey: 'QUOTE',
-      stage: 'ready-for-release',
+      stage: 'proved',
       intent: 'A customer can see how the price of their quote breaks down before they decide to buy.',
       intentBlocks: [],
       examples: [
@@ -1038,7 +1036,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-4',
       title: 'Apply a discount code when buying',
       featureKey: 'QUOTE',
-      stage: 'ready-for-release',
+      stage: 'proved',
       intent: 'A customer can enter a discount code before paying and see the lower price.',
       intentBlocks: [],
       examples: [
@@ -1061,8 +1059,8 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-5',
       title: 'Save a quote and come back to it',
       featureKey: 'QUOTE',
-      // Handed to the release owner, and being tested with the rest of the next release.
-      stage: 'in-release-testing',
+      // Every part is in production, dark, and waiting to be switched on with the rest of the next release.
+      stage: 'deployed',
       intent: 'A customer can save a quote and return to it within thirty days at the same price.',
       intentBlocks: [],
       examples: [
@@ -1108,7 +1106,7 @@ function writtenSample(): TrackerSeed {
       key: 'RENEW-1',
       title: 'Remind a customer by email thirty days before renewal',
       featureKey: 'RENEW',
-      stage: 'ready',
+      stage: 'planning',
       intent:
         'A customer is told by email, thirty days ahead, that their policy is about to renew and at what price.',
       intentBlocks: [],
@@ -1330,7 +1328,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-11',
       sliceKey: 'CLAIM-1',
       title: 'Data change: claims table',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/claims-service',
       blockers: [],
       url: null,
@@ -1376,7 +1374,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-6',
       sliceKey: 'CLAIM-3',
       title: 'Backend change: attach a photo to a claim',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/claims-service',
       blockers: [],
       url: null,
@@ -1403,7 +1401,7 @@ function writtenSample(): TrackerSeed {
       key: 'CLAIM-9',
       sliceKey: 'CLAIM-4',
       title: 'Email wording and layout for the confirmation',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/claims-service',
       blockers: [],
       url: null,
@@ -1422,7 +1420,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-31',
       sliceKey: 'QUOTE-3',
       title: 'iOS change: price breakdown screen',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/ios-app',
       blockers: [],
       url: null,
@@ -1431,7 +1429,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-32',
       sliceKey: 'QUOTE-3',
       title: 'Android change: price breakdown screen',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/android-app',
       blockers: [],
       url: null,
@@ -1440,7 +1438,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-41',
       sliceKey: 'QUOTE-4',
       title: 'iOS change: discount code field at checkout',
-      stage: 'ready-for-release',
+      stage: 'proved',
       repo: 'insurer/ios-app',
       blockers: [],
       url: null,
@@ -1449,7 +1447,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-51',
       sliceKey: 'QUOTE-5',
       title: 'Backend change: keep a quote for thirty days',
-      stage: 'in-release-testing',
+      stage: 'deployed',
       repo: 'insurer/quote-service',
       blockers: [],
       url: null,
@@ -1458,7 +1456,7 @@ function writtenSample(): TrackerSeed {
       key: 'QUOTE-52',
       sliceKey: 'QUOTE-5',
       title: 'iOS change: saved quotes screen',
-      stage: 'in-release-testing',
+      stage: 'deployed',
       repo: 'insurer/ios-app',
       blockers: [],
       url: null,
@@ -1475,8 +1473,8 @@ function writtenSample(): TrackerSeed {
   ];
 
   // The Team board's rows by kind of work: one to fix first, one that can wait its turn, and one
-  // raised in release testing with no team, which is the defect that must not vanish. The last two
-  // are the Release board's: one found in release testing and fixed, back with the release owner,
+  // raised deployed with no team, which is the defect that must not vanish. The last two
+  // are the Release board's: one found deployed and fixed, back with the release owner,
   // and one that waits to go out.
   const defects: Defect[] = [
     {
@@ -1520,7 +1518,7 @@ function writtenSample(): TrackerSeed {
     {
       key: 'CLAIM-72',
       title: 'Claim confirmation email is sent twice',
-      stage: 'in-release-testing',
+      stage: 'deployed',
       url: null,
       priority: 'High',
       urgent: true,
@@ -1532,7 +1530,7 @@ function writtenSample(): TrackerSeed {
     {
       key: 'QUOTE-71',
       title: 'Postcode with a trailing space is refused',
-      stage: 'ready-for-release',
+      stage: 'proved',
       url: null,
       priority: 'Medium',
       urgent: false,

@@ -138,10 +138,10 @@ export const api = {
     ),
   /** The environment map, as the config file gives it. Read-only. */
   getSystems: (): Promise<SystemsResponse> => get('/api/systems', SystemsResponseSchema),
-  /** The replenishment view: Committed in rank order beside Ready and its free places. */
+  /** The replenishment view: Committed in rank order beside Planning and its free places. */
   getReplenishment: (teamQuery = '', shaped = false): Promise<Replenishment> =>
     get(
-      // `shaped`: the person ticked the box, so the specifications of slices before Ready are read.
+      // `shaped`: the person ticked the box, so the specifications of slices before Planning are read.
       `/api/replenishment${teamQuery}${shaped ? `${teamQuery === '' ? '?' : '&'}shaped=1` : ''}`,
       ReplenishmentSchema,
     ),

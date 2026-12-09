@@ -104,9 +104,9 @@ describe('stage history from the Jira changelog', () => {
         owningTeam: 'claims',
         transitions: [
           { stage: 'backlog', at: new Date(ago(30)).toISOString() },
-          { stage: 'ready', at: new Date(ago(20)).toISOString() },
+          { stage: 'planning', at: new Date(ago(20)).toISOString() },
+          // Code Review reads as in build for a slice: the two steps are one stage.
           { stage: 'in-build', at: new Date(ago(10)).toISOString() },
-          { stage: 'in-review', at: new Date(ago(2)).toISOString() },
         ],
       },
     ]);
@@ -116,7 +116,7 @@ describe('stage history from the Jira changelog', () => {
   test('a story with no changes has stood where it stands since it was created', async () => {
     const { read } = over([issue('CLAIM-1', 'Ready for Dev')]);
     const { items } = await read();
-    expect(items[0]?.transitions).toEqual([{ stage: 'ready', at: new Date(ago(30)).toISOString() }]);
+    expect(items[0]?.transitions).toEqual([{ stage: 'planning', at: new Date(ago(30)).toISOString() }]);
   });
 
   test('reads the changes in order of time whatever order Jira sends them in, and times in any of its forms', async () => {
@@ -128,7 +128,7 @@ describe('stage history from the Jira changelog', () => {
       ],
     });
     const { items } = await read();
-    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'ready', 'in-build']);
+    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'planning', 'in-build']);
     expect(items[0]?.transitions[2]?.at).toBe(new Date(Math.floor(ago(5) / 1000) * 1000).toISOString());
   });
 
@@ -286,7 +286,7 @@ describe('stage history from the Jira changelog', () => {
     });
     const { items, notes } = await read();
     expect(notes).toEqual([]);
-    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'in-build', 'in-review']);
+    expect(items[0]?.transitions.map((one) => one.stage)).toEqual(['backlog', 'in-build']);
     expect(items[0]?.partial).toBeUndefined();
   });
 
@@ -548,13 +548,13 @@ describe('the history of a slice shown from several stories', () => {
       key: 'CLAIM-1',
       kind: 'slice',
       owningTeam: 'claims',
-      // Backlog while either was; ready once both were; in build once the last of them was.
+      // Backlog while either was; planning once both were; in build once the last of them was.
       transitions: [
         { stage: 'backlog', at: at(30) },
-        { stage: 'ready', at: at(20) },
+        { stage: 'planning', at: at(20) },
         { stage: 'in-build', at: at(4) },
       ],
-      firstEntered: { backlog: at(30), ready: at(22), 'in-build': at(15), released: at(6) },
+      firstEntered: { backlog: at(30), planning: at(22), 'in-build': at(15), released: at(6) },
     });
   });
 
@@ -574,7 +574,7 @@ describe('the history of a slice shown from several stories', () => {
       { stage: 'backlog', at: at(30) },
       { stage: 'in-build', at: at(20) },
       { stage: 'released', at: at(10) },
-      { stage: 'ready', at: at(3), joined: true },
+      { stage: 'planning', at: at(3), joined: true },
     ]);
   });
 

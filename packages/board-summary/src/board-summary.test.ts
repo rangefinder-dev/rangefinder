@@ -207,12 +207,12 @@ describe('how long released work is listed for', () => {
   });
 });
 
-describe('in release testing', () => {
+describe('a blocked slice at deployed', () => {
   it('is treated as ready for release is: not a column, never stuck, not nearly done', () => {
-    const held = slice('in-release-testing', { updatedAt: ago(40 * DAY) });
+    const held = slice('deployed', { updatedAt: ago(40 * DAY) });
     const summary = summariseBoard({
       slices: [held],
-      tasks: tasks('in-release-testing', 9, held.key),
+      tasks: tasks('deployed', 9, held.key),
       now: NOW,
     });
     expect(summary.columns.map((c) => c.stage)).toEqual([
@@ -225,24 +225,24 @@ describe('in release testing', () => {
     expect(summary.stuck).toEqual([]);
     expect(summary.nearlyDone).toEqual([]);
     expect(summary.startNothingNew).toBe(false);
-    expect(() => BoardSummaryConfigSchema.parse({ limits: { 'in-release-testing': 3 } })).toThrow();
+    expect(() => BoardSummaryConfigSchema.parse({ limits: { deployed: 3 } })).toThrow();
   });
 
   it('counts as done for the team in the progress of a slice that is nearly done', () => {
     const near = slice('in-testing');
     const summary = summariseBoard({
       slices: [near],
-      tasks: [...tasks('in-release-testing', 2, near.key), ...tasks('in-testing', 1, near.key)],
+      tasks: [...tasks('deployed', 2, near.key), ...tasks('in-testing', 1, near.key)],
       now: NOW,
     });
     expect(summary.nearlyDone[0]?.progress).toEqual({ total: 3, teamDone: 2 });
   });
 
   it('is named in words when a blocked slice is there', () => {
-    const held = slice('in-release-testing', { blockers: [{ key: 'OPS-1', title: 'Window', url: null }] });
+    const held = slice('deployed', { blockers: [{ key: 'OPS-1', title: 'Window', url: null }] });
     const summary = summariseBoard({ slices: [held], tasks: [], now: NOW });
-    expect(summary.blocked.map((b) => b.stage)).toEqual(['in-release-testing']);
-    expect(renderBoardSummary(summary, { format: 'text' })).toContain('in release testing');
+    expect(summary.blocked.map((b) => b.stage)).toEqual(['deployed']);
+    expect(renderBoardSummary(summary, { format: 'text' })).toContain('(deployed)');
   });
 });
 
@@ -304,7 +304,7 @@ describe('columns', () => {
     expect(summary.startNothingNew).toBe(true);
     expect(summary.startNothingNewReasons).toEqual([
       'In testing is over its limit: 4 tasks against a limit of 3.',
-      'Ready is at its limit of 6 tasks.',
+      'Planning is at its limit of 6 tasks.',
     ]);
   });
 });
@@ -333,7 +333,7 @@ describe('stuck', () => {
 
   it('never calls backlog, ready-for-release or released slices stuck', () => {
     const old = { updatedAt: ago(90 * DAY) };
-    const slices = [slice('backlog', old), slice('ready-for-release', old), slice('released', old)];
+    const slices = [slice('backlog', old), slice('proved', old), slice('released', old)];
     expect(summariseBoard({ slices, tasks: [], now: NOW }).stuck).toEqual([]);
   });
 
@@ -370,12 +370,8 @@ describe('nearly done', () => {
     const handover = slice('handover');
     const build = slice('in-build');
     const summary = summariseBoard({
-      slices: [build, review, slice('ready-for-release'), handover, testing],
-      tasks: [
-        task('ready-for-release', testing.key),
-        task('in-testing', testing.key),
-        task('released', review.key),
-      ],
+      slices: [build, review, slice('proved'), handover, testing],
+      tasks: [task('proved', testing.key), task('in-testing', testing.key), task('released', review.key)],
       now: NOW,
     });
     expect(summary.nearlyDone).toEqual([
@@ -429,7 +425,7 @@ describe('headline', () => {
     const nearest = testingSlice();
     const summary = summariseBoard({
       slices: [slice('in-review'), nearest, slice('in-build')],
-      tasks: [task('ready-for-release', nearest.key), task('in-testing', nearest.key)],
+      tasks: [task('proved', nearest.key), task('in-testing', nearest.key)],
       now: NOW,
     });
     expect(summary.headline).toBe('Finish CLAIM-9 first: it is in testing, 1 of 2 tasks done.');
@@ -486,7 +482,7 @@ describe('the sample board', () => {
   it('only reports slices that are on the board', () => {
     const byKey = new Map(slices.map((s) => [s.key, s]));
     for (const stuck of summary.stuck) {
-      expect(['backlog', 'ready-for-release', 'released']).not.toContain(byKey.get(stuck.key)?.stage);
+      expect(['backlog', 'proved', 'released']).not.toContain(byKey.get(stuck.key)?.stage);
       expect(stuck.daysSinceUpdate).toBeGreaterThanOrEqual(3);
     }
     for (const near of summary.nearlyDone) {

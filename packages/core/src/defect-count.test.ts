@@ -24,8 +24,8 @@ const defect = (stage: Stage, urgent = false, owningTeam: string | null = 'claim
 describe('which defects a board holds', () => {
   it('is every stage up to ready for release, backlog included, and nothing past it', () => {
     expect(defectOnTeamBoard('backlog')).toBe(true);
-    expect(defectOnTeamBoard('ready-for-release')).toBe(true);
-    expect(defectOnTeamBoard('in-release-testing')).toBe(false);
+    expect(defectOnTeamBoard('proved')).toBe(true);
+    expect(defectOnTeamBoard('deployed')).toBe(false);
     expect(defectOnTeamBoard('released')).toBe(false);
     expect(defectOnTeamBoard('closed')).toBe(false);
     // A defect at one of the stages before ready is in the board's Backlog column.
@@ -36,8 +36,8 @@ describe('which defects a board holds', () => {
   it('puts a defect on the Release board at ready for release and in release testing, and nowhere else', () => {
     expect(defectOnReleaseBoard('in-testing')).toBe(false);
     // Ready for release is on both boards, as a slice there is.
-    expect(defectOnReleaseBoard('ready-for-release')).toBe(true);
-    expect(defectOnReleaseBoard('in-release-testing')).toBe(true);
+    expect(defectOnReleaseBoard('proved')).toBe(true);
+    expect(defectOnReleaseBoard('deployed')).toBe(true);
     // There is no Released column for defects.
     expect(defectOnReleaseBoard('released')).toBe(false);
     expect(defectOnReleaseBoard('closed')).toBe(false);
@@ -48,8 +48,8 @@ describe('which defects a board holds', () => {
       defect('backlog', true),
       defect('in-build'),
       defect('in-build', true, null),
-      defect('in-release-testing'),
-      defect('in-release-testing', true),
+      defect('deployed'),
+      defect('deployed', true),
       // Released work is on no board and with nobody: it is not counted anywhere. Closed is released.
       defect('released'),
       defect('closed'),
@@ -167,8 +167,8 @@ describe('the board answer', () => {
     });
     expect(release.defects).toEqual([]);
     expect(release.defectCounts).toEqual({
-      readyForRelease: { count: 0, urgent: 0 },
-      inReleaseTesting: { count: 0, urgent: 0 },
+      proved: { count: 0, urgent: 0 },
+      deployed: { count: 0, urgent: 0 },
     });
     expect(release.teamsKnown).toBe(true);
   });
@@ -177,7 +177,7 @@ describe('the board answer', () => {
     const card = {
       key: 'CLAIM-72',
       title: 'Broken',
-      stage: 'in-release-testing',
+      stage: 'deployed',
       url: null,
       priority: 'High',
       urgent: true,

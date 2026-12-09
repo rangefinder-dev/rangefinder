@@ -24,7 +24,7 @@ const versions = {
 const item = {
   kind: 'slice' as const,
   url: null,
-  stage: 'ready-for-release' as const,
+  stage: 'proved' as const,
   sliceKey: null,
   feature: 'Make a claim',
   dark: false,
@@ -78,7 +78,7 @@ const pack: ReleasePackResponse = {
         key: 'QUOTE-71',
         title: 'Postcode refused',
         url: null,
-        stage: 'ready-for-release',
+        stage: 'proved',
         priority: 'Medium',
         urgent: false,
       },

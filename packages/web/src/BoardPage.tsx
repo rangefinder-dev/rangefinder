@@ -104,7 +104,7 @@ const BoardResponseSchema = z.object({
     headline: z.string(),
   }),
   problems: z.array(TrackerProblemSchema),
-  /** Only where the Specify module is on: the slices in Ready or later that are not ready by their specification. */
+  /** Only where the Specify module is on: the slices in Planning or later that are not ready by their specification. */
   specify: BoardSpecifySchema.optional(),
   /** Only where moves are on: the slices sitting past a gate with no comment recorded for it. */
   gates: BoardGatesSchema.optional(),
@@ -199,11 +199,11 @@ function Heading({ level, id, children }: { level: Level; id?: string; children:
   return level === 2 ? <h2 id={id}>{children}</h2> : <h3 id={id}>{children}</h3>;
 }
 
-/** "in Ready", "in build": a stage as it reads after "in", whatever its name begins with. */
+/** "in Planning", "in build": a stage as it reads after "in", whatever its name begins with. */
 const inStage = (label: string): string => `in ${label.startsWith('In ') ? label.slice(3) : label}`;
 
 /**
- * Slices in Ready or later whose specification does not meet the ready conditions. Words and
+ * Slices in Planning or later whose specification does not meet the ready conditions. Words and
  * links only: it advises, and there is nothing in it to press.
  */
 function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['specify']>; level: Level }) {
@@ -225,7 +225,7 @@ function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['spec
       <p className="muted">
         {specify.notReadyMore > 0 && `And ${specify.notReadyMore} more. `}
         {specify.unspecified > 0 &&
-          `${specify.unspecified} ${specify.unspecified === 1 ? 'slice' : 'slices'} in Ready or later ${specify.unspecified === 1 ? 'has' : 'have'} no specification. `}
+          `${specify.unspecified} ${specify.unspecified === 1 ? 'slice' : 'slices'} in Planning or later ${specify.unspecified === 1 ? 'has' : 'have'} no specification. `}
         {specify.notLookedAt > 0 && `${specify.notLookedAt} more were not looked at. `}
         This advises: nothing is blocked or moved by it.
       </p>
@@ -258,7 +258,7 @@ function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['sha
       </ul>
       <p className="muted">
         {shaped.notLookedAt > 0 &&
-          `${shaped.notLookedAt} more ${shaped.notLookedAt === 1 ? 'slice' : 'slices'} before Ready were not looked at. `}
+          `${shaped.notLookedAt} more ${shaped.notLookedAt === 1 ? 'slice' : 'slices'} before Planning were not looked at. `}
         This advises: it is not a gate, and nothing is blocked or moved by it.
       </p>
     </section>
@@ -270,14 +270,14 @@ function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['sha
  * recorded: what was moved in Jira itself. Words and links only: there is nothing in it to press.
  */
 function PastGates({ gates, level }: { gates: NonNullable<BoardResponse['gates']>; level: Level }) {
-  // A spike or enabling work in Ready was not asked the ready conditions: counted, and no more.
+  // A spike or enabling work in Planning was not asked the ready conditions: counted, and no more.
   const exempt = gates.exempt ?? 0;
   const exemptLine =
     exempt > 0 ? (
       <p className="muted">
         {exempt === 1
-          ? '1 item in Ready is a spike or enabling work: the ready conditions were not asked of it.'
-          : `${exempt} items in Ready are a spike or enabling work: the ready conditions were not asked of them.`}
+          ? '1 item in Planning is a spike or enabling work: the ready conditions were not asked of it.'
+          : `${exempt} items in Planning are a spike or enabling work: the ready conditions were not asked of them.`}
       </p>
     ) : null;
   if (gates.sitting.length === 0 && (gates.unknown ?? []).length === 0) return exemptLine;

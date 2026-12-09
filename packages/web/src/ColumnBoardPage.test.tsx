@@ -54,12 +54,13 @@ describe('the Team board with a card for each slice', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/board/columns');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      'Ready',
+      'Specifying',
+      'Planning',
       'In build',
       'In review',
       'Handover',
       'In testing',
-      'Ready for release',
+      'Proved',
     ]);
     await waitFor(() => expect(document.title).toBe('Team board - Rangefinder'));
     expect(screen.getByRole('heading', { level: 1, name: 'Team board' })).toBeVisible();
@@ -77,9 +78,9 @@ describe('the Team board with a card for each slice', () => {
     await renderBoard();
     expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();
     expect(within(column('In testing')).getByText(/· 3 of 3 tasks, at limit$/)).toBeVisible();
-    expect(within(column('Ready')).getByText(/· 2 of 6 tasks$/)).toBeVisible();
+    expect(within(column('Planning')).getByText(/· 2 of 6 tasks$/)).toBeVisible();
     expect(within(column('In review')).getByText('0 slices')).toBeVisible();
-    expect(within(column('Ready for release')).getByText('1 slice')).toBeVisible();
+    expect(within(column('Proved')).getByText('1 slice')).toBeVisible();
     expect(screen.getByText(/In build is over its limit/)).toBeVisible();
   });
 
@@ -95,7 +96,7 @@ describe('the Team board with a card for each slice', () => {
     expect(within(item).getByText('Claim with a photo')).toBeVisible();
     expect(within(item).getByText('Make a claim')).toBeVisible();
     expect(within(item).getByRole('img', { name: '1 of 4 tasks done' })).toBeInTheDocument();
-    expect(within(column('Ready')).getByRole('img', { name: 'No tasks yet' })).toBeInTheDocument();
+    expect(within(column('Planning')).getByRole('img', { name: 'No tasks yet' })).toBeInTheDocument();
   });
 
   it('names the first blocker and counts the rest', async () => {
@@ -119,7 +120,7 @@ describe('the Team board with a card for each slice', () => {
     expect(screen.getAllByRole('link', { name: /in the tracker/ })).toHaveLength(1);
   });
 
-  it('leaves a slice that is past ready for release off the board altogether', async () => {
+  it('leaves a slice that is past proved off the board altogether', async () => {
     await renderBoard({
       ...boardColumns(),
       columns: [
@@ -169,7 +170,7 @@ describe('the Team board with a card for each slice', () => {
     expect(lanes()).toEqual(['Make a claim', 'Get a quote and buy', 'No feature']);
     // The stages are named once, across the top, with their counts and limits.
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(
-      expect.arrayContaining(['In build', 'Ready']),
+      expect.arrayContaining(['In build', 'Planning']),
     );
     expect(screen.queryByRole('region', { name: 'In build' })).not.toBeInTheDocument();
     const quote = lane('Get a quote and buy');
@@ -259,7 +260,7 @@ describe('the Team board with a card for each slice', () => {
     const first = await renderBoard();
     await userEvent.type(screen.getByRole('searchbox', { name: 'Filter' }), 'quote');
     expect(keysIn(column('In build'))).toEqual(['QUOTE-4']);
-    expect(keysIn(column('Ready'))).toEqual(['QUOTE-2']);
+    expect(keysIn(column('Planning'))).toEqual(['QUOTE-2']);
     expect(screen.getByText('Showing 2 of 6 slices')).toBeVisible();
     // The count against the limit is of the board, not of the filter.
     expect(within(column('In build')).getByText(/· 5 of 4 tasks, over limit$/)).toBeVisible();

@@ -31,7 +31,7 @@ const MAX_KEY = 40;
 
 /** The stages where a slice is close enough to done that finishing it comes before starting anything. */
 const NEARLY_DONE: readonly Stage[] = ['in-testing', 'handover', 'in-review'];
-/** Work before ready has not started, and the rest is done for the team: nothing there can be stuck. */
+/** Work before specifying has not started, and the rest is done for the team: nothing there can be stuck. */
 const neverStuck = (stage: Stage): boolean => isNotStarted(stage) || isTeamDone(stage);
 
 /**
@@ -243,7 +243,7 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
   const nowMs = input.now.getTime();
   if (Number.isNaN(nowMs)) throw new RangeError('now must be a valid date');
 
-  // Only what is on the team's board: a defect past ready for release is the release owner's.
+  // Only what is on the team's board: a defect past proved is the release owner's.
   const defects = (input.defects?.listed ?? []).filter((defect) => defectOnTeamBoard(defect.stage));
   // The same rule the Team board counts by, asked of the same function: the two cannot disagree.
   const countAt = countAgainstLimits({
@@ -540,13 +540,16 @@ const STAGE_LABELS: Record<Stage, string> = {
   'being-sliced': 'selected',
   sliced: 'sliced',
   committed: 'committed',
-  ready: 'ready',
+  specifying: 'specifying',
+  planning: 'planning',
+  // The column that Ready was is Planning (see `limitColumn`): that is what it is called to a person.
+  ready: 'planning',
   'in-build': 'in build',
   'in-review': 'in review',
   handover: 'handover',
   'in-testing': 'in testing',
-  'ready-for-release': 'ready for release',
-  'in-release-testing': 'in release testing',
+  proved: 'proved',
+  deployed: 'deployed',
   released: 'released',
   closed: 'closed',
 };

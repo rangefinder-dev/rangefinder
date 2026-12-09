@@ -7,7 +7,7 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useTeam } from './team';
 
 /**
- * The replenishment view, for the replenishment meeting: Committed in rank order beside Ready
+ * The replenishment view, for the replenishment meeting: Committed in rank order beside Planning
  * with its limit and how many places are free. Read-only: nothing is moved from here.
  */
 
@@ -60,7 +60,7 @@ function View({ view }: { view: Replenishment }) {
           {committed.notListed > 0 && <p className="muted">{more(committed.notListed)}</p>}
         </section>
         <section aria-labelledby={readyId}>
-          <h2 id={readyId}>Ready</h2>
+          <h2 id={readyId}>Planning</h2>
           <p>
             {ready.limit === null
               ? `${ready.count} ${noun}. No limit is set.`
@@ -72,12 +72,12 @@ function View({ view }: { view: Replenishment }) {
       </div>
       <p className="muted">
         {view.shapedRead
-          ? `The slices before Ready were looked at too: shaped and not started counts those that meet every ready condition.${
+          ? `The slices before Planning were looked at too: shaped and not started counts those that meet every ready condition.${
               view.shapedNotLookedAt > 0
-                ? ` ${view.shapedNotLookedAt} ${view.shapedNotLookedAt === 1 ? 'slice' : 'slices'} before Ready ${view.shapedNotLookedAt === 1 ? 'was' : 'were'} not looked at: at most ${MAX_SHAPED_READ} are read, nearest to Ready first, and a reading that fails stops there.`
+                ? ` ${view.shapedNotLookedAt} ${view.shapedNotLookedAt === 1 ? 'slice' : 'slices'} before Planning ${view.shapedNotLookedAt === 1 ? 'was' : 'were'} not looked at: at most ${MAX_SHAPED_READ} are read, nearest to Planning first, and a reading that fails stops there.`
                 : ''
             }`
-          : 'Shaped and not started counts the slices in Ready only.'}
+          : 'Shaped and not started counts the slices in Planning only.'}
       </p>
       <p className="muted">Read {utcTime(view.asOf)}. Nothing is moved from here.</p>
     </>
@@ -87,7 +87,7 @@ function View({ view }: { view: Replenishment }) {
 export function ReplenishmentPage() {
   usePageTitle('Replenishment');
   const { query } = useTeam();
-  // Off until ticked, and not remembered: looking at the slices before Ready reads their
+  // Off until ticked, and not remembered: looking at the slices before Planning reads their
   // specifications, so it is done only when a person asks for it.
   const [shaped, setShaped] = useState(false);
   const boxId = useId();
@@ -97,7 +97,7 @@ export function ReplenishmentPage() {
     <section>
       <h1>Replenishment</h1>
       <p className="muted">
-        For the replenishment meeting: what to pull into Ready next, and how many. The same order as the{' '}
+        For the replenishment meeting: what to pull into Planning next, and how many. The same order as the{' '}
         <Link to="/upstream">Upstream board</Link>.
       </p>
       <p className="board-control">
@@ -108,7 +108,8 @@ export function ReplenishmentPage() {
           onChange={(event) => setShaped(event.target.checked)}
         />{' '}
         <label htmlFor={boxId}>
-          Also look at the slices before Ready for being shaped and not started (reads their specifications)
+          Also look at the slices before Planning for being shaped and not started (reads their
+          specifications)
         </label>
       </p>
       {state.status === 'loading' && <Loading>Loading the replenishment view</Loading>}

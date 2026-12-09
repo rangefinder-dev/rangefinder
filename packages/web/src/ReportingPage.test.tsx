@@ -261,7 +261,7 @@ describe('the Reporting page', () => {
     // The team's clock starts at in build, not at ready.
     expect(
       screen.getByText(
-        /The team's, from in build to ready for release: median 4 days, 85th percentile 4 days, from 9 slices/,
+        /The team's, from in build to proved: median 4 days, 85th percentile 4 days, from 9 slices/,
       ),
     ).toBeVisible();
   });
@@ -761,7 +761,7 @@ describe('spikes and enabling work on the Reporting page', () => {
         owningTeam: 'claims',
         transitions: [
           { stage: 'in-build', at: new Date(monday - WEEK + DAY).toISOString() },
-          { stage: 'ready-for-release', at: new Date(monday - WEEK + 2 * DAY).toISOString() },
+          { stage: 'proved', at: new Date(monday - WEEK + 2 * DAY).toISOString() },
         ],
       },
       {
@@ -784,13 +784,13 @@ describe('spikes and enabling work on the Reporting page', () => {
     await screen.findByRole('heading', { name: 'Flow' });
     expect(
       screen.getByText(
-        'Spikes and enabling work reaching ready for release: 1 in the window. Counted apart: they are in no count of slices.',
+        'Spikes and enabling work reaching proved: 1 in the window. Counted apart: they are in no count of slices.',
       ),
     ).toBeVisible();
     const table = screen.getByRole('table', { name: 'Throughput each week', hidden: true });
     expect(
       within(table).getByRole('columnheader', {
-        name: 'Spikes and enabling work reaching ready for release',
+        name: 'Spikes and enabling work reaching proved',
         hidden: true,
       }),
     ).toBeInTheDocument();

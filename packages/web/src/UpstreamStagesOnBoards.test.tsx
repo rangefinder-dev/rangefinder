@@ -111,31 +111,33 @@ describe('the new stages in words', () => {
 });
 
 describe('the Team board and the upstream stages', () => {
-  it('its columns are unchanged: Ready to Ready for release, and none of the upstream stages', async () => {
+  it('its columns are Specifying to Proved, and none of the upstream stages', async () => {
     await renderBoard({ cards: 'slices' });
     expect(headings()).toEqual([
-      'Ready',
+      'Specifying',
+      'Planning',
       'In build',
       'In review',
       'Handover',
       'In testing',
-      'Ready for release',
+      'Proved',
     ]);
     for (const key of ['OPS-7', 'RENEW-4', 'RENEW-3', 'CLAIM-20']) {
       expect(screen.queryByRole('link', { name: key })).not.toBeInTheDocument();
     }
   });
 
-  it('"Show backlog" adds one Backlog column holding every stage before ready', async () => {
+  it('"Show backlog" adds one Backlog column holding every stage before specifying', async () => {
     await renderBoard({ cards: 'slices', showBacklog: true });
     expect(headings()).toEqual([
       'Backlog',
-      'Ready',
+      'Specifying',
+      'Planning',
       'In build',
       'In review',
       'Handover',
       'In testing',
-      'Ready for release',
+      'Proved',
     ]);
     const backlog = screen.getByRole('region', { name: 'Backlog' });
     expect(
@@ -211,12 +213,12 @@ describe('the Release board and a closed slice', () => {
         <ReleasePage />
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 2, name: 'Ready for release' });
+    await screen.findByRole('heading', { level: 2, name: 'Proved' });
   }
 
   it('keeps its three columns, and shows the closed slice in Released with "Closed" said on its card', async () => {
     await renderRelease();
-    expect(headings()).toEqual(['Ready for release', 'In release testing', 'Released, last 14 days']);
+    expect(headings()).toEqual(['Proved', 'Deployed', 'Released, last 14 days']);
     const released = screen.getByRole('region', { name: /^Released/ });
     expect(within(released).getByText('2 slices')).toBeVisible();
     const item = within(released).getByRole('link', { name: 'QUOTE-7' }).closest('li') as HTMLElement;

@@ -181,7 +181,7 @@ test('the owner records the decision, bound to the pack they were shown, on ever
     );
   }
   // It decides nothing else: no ticket moved, no version marked released, no flag stepped.
-  expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe('in-release-testing');
+  expect((await deps.tracker.getSlice('CLAIM-1'))?.stage).toBe('deployed');
   expect(
     (await deps.releases?.listVersions())?.versions.find((version) => version.id === 'rel-2026-11')?.released,
   ).toBe(false);
@@ -423,7 +423,7 @@ test('the walk summary points out a slice whose flag is on for everyone while it
   // It moved nothing.
   expect(
     ((await (await app.request('/api/slices/QUOTE-5')).json()) as { slice: { stage: string } }).slice.stage,
-  ).toBe('in-release-testing');
+  ).toBe('deployed');
 });
 
 test('a decision that is not on every slice of the release is shown as partly recorded, never as current', async () => {

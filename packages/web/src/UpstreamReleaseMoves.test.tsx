@@ -92,9 +92,9 @@ describe('the Upstream board with moves on', () => {
   it('in rank order, a slice can be moved up, down and to the top among those it is listed with', async () => {
     const routes = await upstreamBoard();
     await moveButton('CLAIM-20');
-    // Committed is one list for every feature: QUOTE-2 (c), CLAIM-20 (d), CLAIM-21 (e), CLAIM-22 (g).
-    expect(screen.queryByRole('button', { name: 'Move up QUOTE-2' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move up CLAIM-20' })).toBeVisible();
+    // Committed is one list for every feature: CLAIM-20 (d), CLAIM-21 (e), CLAIM-22 (g). QUOTE-2 is
+    // at Planning, which is claimed, so it is not in it.
+    expect(screen.queryByRole('button', { name: 'Move up CLAIM-20' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Move down CLAIM-20' })).toBeVisible();
     routes.on('POST', '/api/issues/CLAIM-21/rank', now('CLAIM-21'));
     await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-21' }));
@@ -107,14 +107,14 @@ describe('the Upstream board with moves on', () => {
     routes.on('POST', '/api/issues/CLAIM-21/rank', now('CLAIM-21'));
     await userEvent.click(await screen.findByRole('button', { name: 'Move down CLAIM-21' }));
     expect(routes.sent.at(-1)).toMatchObject({ body: { after: 'CLAIM-22' } });
-    // The top of the Committed column on the whole board is QUOTE-2 (c): "to top" goes before it.
+    // The top of the Committed column on the whole board is CLAIM-20 (d): "to top" goes before it.
     routes.on('POST', '/api/issues/CLAIM-22/rank', now('CLAIM-22'));
     await userEvent.click(await screen.findByRole('button', { name: 'Move to top CLAIM-22' }));
     expect(routes.sent.at(-1)).toMatchObject({
       path: '/api/issues/CLAIM-22/rank',
-      body: { before: 'QUOTE-2' },
+      body: { before: 'CLAIM-20' },
     });
-    expect(screen.queryByRole('button', { name: 'Move to top QUOTE-2' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Move to top CLAIM-20' })).not.toBeInTheDocument();
     await waitFor(() =>
       expect(routes.asked.filter((path) => path === '/api/upstream').length).toBeGreaterThan(1),
     );
@@ -190,8 +190,8 @@ describe('the Upstream board with moves on', () => {
 describe('the Release board', () => {
   const body = () => ({
     ...release(),
-    defects: [releaseDefect('CLAIM-72', 'in-release-testing', { priority: 'High', urgent: true })],
-    defectCounts: { readyForRelease: { count: 0, urgent: 0 }, inReleaseTesting: { count: 1, urgent: 1 } },
+    defects: [releaseDefect('CLAIM-72', 'deployed', { priority: 'High', urgent: true })],
+    defectCounts: { proved: { count: 0, urgent: 0 }, deployed: { count: 1, urgent: 1 } },
   });
 
   it('with moves off is as it was', async () => {
@@ -201,7 +201,7 @@ describe('the Release board', () => {
         <ReleasePage />
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 2, name: 'Ready for release' });
+    await screen.findByRole('heading', { level: 2, name: 'Proved' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(anyMoveButton()).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /priority/i })).not.toBeInTheDocument();
@@ -211,9 +211,9 @@ describe('the Release board', () => {
   it('a slice and a defect can be moved between its columns, by the control and by a drop', async () => {
     const routes = routedFetch({ '/api/release': body, '/api/connection': connected() });
     renderWithMoves(<ReleasePage />);
-    expect(await moveTargetsOf('CLAIM-4')).toEqual(['In release testing', 'Released']);
+    expect(await moveTargetsOf('CLAIM-4')).toEqual(['Deployed', 'Released']);
     // A defect has no Released column on this board: it goes between the two before it.
-    expect(await moveTargetsOf('CLAIM-72')).toEqual(['Ready for release']);
+    expect(await moveTargetsOf('CLAIM-72')).toEqual(['Proved']);
     expect(screen.getByRole('button', { name: 'Move CLAIM-72' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Change the priority of CLAIM-72' })).toBeVisible();
     routes.on('POST', '/api/issues/CLAIM-4/move', now('CLAIM-4'));
@@ -222,7 +222,7 @@ describe('the Release board', () => {
     routes.on('POST', '/api/issues/CLAIM-8/move', now('CLAIM-8'));
     const item = (await screen.findByRole('link', { name: 'CLAIM-8' })).closest('li') as HTMLElement;
     const target = screen
-      .getByRole('region', { name: 'In release testing' })
+      .getByRole('region', { name: 'Deployed' })
       .querySelector('.release-column-body') as HTMLElement;
     fireEvent.dragStart(item);
     fireEvent.dragOver(target);
@@ -230,7 +230,7 @@ describe('the Release board', () => {
     await waitFor(() =>
       expect(routes.sent.at(-1)).toMatchObject({
         path: '/api/issues/CLAIM-8/move',
-        body: { toStage: 'in-release-testing' },
+        body: { toStage: 'deployed' },
       }),
     );
   });

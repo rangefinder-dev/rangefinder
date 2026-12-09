@@ -177,11 +177,11 @@ describe('defects in the lists', () => {
       { on: 'D-2', key: null, title: 'Flagged' },
     ]);
     expect(summary.headline).toBe(
-      'Urgent defect D-2 (ready) is blocked by OPS-1 and 1 more: clear what is in its way before starting anything new.',
+      'Urgent defect D-2 (planning) is blocked by OPS-1 and 1 more: clear what is in its way before starting anything new.',
     );
     BoardSummarySchema.parse(summary);
     const text = renderBoardSummary(summary, { format: 'text' });
-    expect(text).toContain('- Urgent defect D-2 Defect D-2 (ready): blocked by OPS-1 Test data; Flagged');
+    expect(text).toContain('- Urgent defect D-2 Defect D-2 (planning): blocked by OPS-1 Test data; Flagged');
     expect(text).toContain('- Defect D-1 Defect D-1 (in testing): blocked by OPS-1 Test data');
     expect(text).toContain('- S-1 Slice S-1 (in testing): blocked by OPS-1 Test data');
   });
@@ -196,7 +196,7 @@ describe('defects in the lists', () => {
           defect('D-1', 'in-build', { updatedAt: ago(10) }),
           defect('D-2', 'in-review', { urgent: true, updatedAt: ago(4) }),
           defect('D-3', 'backlog', { urgent: true, updatedAt: ago(90) }),
-          defect('D-4', 'ready-for-release', { updatedAt: ago(90) }),
+          defect('D-4', 'proved', { updatedAt: ago(90) }),
           defect('D-5', 'in-build', { updatedAt: ago(2) }),
           defect('D-6', 'in-build', { updatedAt: null }),
         ],

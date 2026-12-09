@@ -56,7 +56,7 @@ const releasedAt = (key: string, released: number): StageHistory =>
     ['in-build', released - 4 * DAY],
     ['in-review', released - 3 * DAY],
     ['in-testing', released - 2 * DAY],
-    ['ready-for-release', released - DAY],
+    ['proved', released - DAY],
     ['released', released],
   ]);
 
@@ -225,13 +225,13 @@ describe('the measures', () => {
     expect(flow.historyWeeks).toBe(4);
   });
 
-  it("counts the team's throughput as what reached ready for release: slices, and tasks apart where the history has them", () => {
+  it("counts the team's throughput as what reached proved: slices, and tasks apart where the history has them", () => {
     const task = (key: string, at: number): StageHistory =>
       item(
         key,
         [
           ['in-build', at - 2 * DAY],
-          ['ready-for-release', at],
+          ['proved', at],
         ],
         { kind: 'task' },
       );
@@ -240,7 +240,7 @@ describe('the measures', () => {
     expect(without.throughput.teamDone.weeks.at(-1)).toBe(1);
     expect(without.throughput.tasksTeamDone.total).toBeNull();
     expect(without.throughput.tasksTeamDone.why).toBe(
-      'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+      'n/a: the history read holds no tasks, so tasks reaching proved cannot be counted.',
     );
     const withTasks = measure([
       ...slices,
@@ -300,7 +300,7 @@ describe('the measures', () => {
   it('does not count as released, or as done, a ticket created already there: its history shows no entry', () => {
     const flow = measure([
       item('A-1', [['released', MONDAY - WEEK + DAY]]),
-      item('A-2', [['ready-for-release', MONDAY - WEEK + DAY]]),
+      item('A-2', [['proved', MONDAY - WEEK + DAY]]),
       releasedAt('A-3', MONDAY - WEEK + 2 * DAY),
     ]);
     expect(flow.throughput.released.total).toBe(1);
@@ -717,7 +717,7 @@ describe('spikes and enabling work in the measures', () => {
       key,
       [
         ['in-build', at - 2 * DAY],
-        ['ready-for-release', at],
+        ['proved', at],
         ['released', at + DAY / 2],
       ],
       { kind },

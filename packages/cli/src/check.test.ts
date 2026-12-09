@@ -216,7 +216,7 @@ test('config points out a missing In review limit, and which limits are the sugg
   const unset = section(await checkSetup(parts(config())), 'config').lines;
   expect(unset).toContain(REVIEW);
   expect(unset).toContain(
-    'Limits: Ready 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
+    'Limits: Planning 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
   );
   // Lifted on purpose is still no limit, and still worth saying.
   const lifted = section(
@@ -1951,7 +1951,7 @@ test('for Jira, the tracker section says which stages no status is mapped to', a
   const line = some.lines.find((l) => l.startsWith('Stages with no Jira status mapped'));
   // The test config maps only "In Dev" to in-build.
   expect(line).toBe(
-    'Stages with no Jira status mapped: backlog, ready, in-review, handover, in-testing, ready-for-release, in-release-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   expect(some.status).toBe('ok');
 });
@@ -1963,8 +1963,8 @@ test('for Jira with every stage mapped, it says so; a stage reached only by a bl
     'Code Review': 'in-review',
     Handover: 'handover',
     'In QA': 'in-testing',
-    'Ready for Release': 'ready-for-release',
-    'Release Testing': 'in-release-testing',
+    Proved: 'proved',
+    Deployed: 'deployed',
     Done: 'released',
   };
   const report = await checkSetup(
@@ -1999,8 +1999,8 @@ test('the optional stages are never listed among the stages with no status, and 
     'Code Review': 'in-review',
     Handover: 'handover',
     'In QA': 'in-testing',
-    'Ready for Release': 'ready-for-release',
-    'Release Testing': 'in-release-testing',
+    Proved: 'proved',
+    Deployed: 'deployed',
     Done: 'released',
   };
   const some = await linesFor({
@@ -2030,7 +2030,7 @@ test('the optional stages are never listed among the stages with no status, and 
   // A stage that is missing and is not optional is still said as before, with the optional ones apart.
   const few = await linesFor({ stageLabels: { closed: 'rf-closed' } });
   expect(few).toContain(
-    'Stages with no Jira status mapped: backlog, ready, in-review, handover, in-testing, ready-for-release, in-release-testing, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
+    'Stages with no Jira status mapped: backlog, in-testing, deployed, released. Nothing can be shown at those stages. docs/jira-setup.md says what each stage expects.',
   );
   // No status maps to released there, so the closed label can never apply: closed is not reached.
   expect(few).toContain(
@@ -2106,12 +2106,12 @@ test('a Jira tracker with no tracker.defects says defects are not read, names th
 test('with tracker.defects, the check says how many defects were read and how many are urgent', async () => {
   const report = await checkSetup(parts(withDefects()));
   expect(section(report, 'tracker').lines).toContain(
-    'Read 5 defects that are not released: 2 urgent. 1 is past ready for release, on the Release board.',
+    'Read 5 defects that are not released: 2 urgent. 1 is past proved, on the Release board.',
   );
   expect(section(report, 'tracker').status).toBe('ok');
   const sample = await checkSetup(parts(loadConfig(DEMO)));
   expect(section(sample, 'tracker').lines).toContain(
-    'Read 5 defects that are not released: 2 urgent. 1 is past ready for release, on the Release board.',
+    'Read 5 defects that are not released: 2 urgent. 1 is past proved, on the Release board.',
   );
 });
 
@@ -2238,7 +2238,7 @@ test('the counts are of every defect, listed or not, and say how many are past t
               byStage: [
                 { stage: 'ready' as const, count: 150, urgent: 4, noTeam: 0 },
                 { stage: 'in-build' as const, count: 55, urgent: 1, noTeam: 0 },
-                { stage: 'ready-for-release' as const, count: 3, urgent: 0, noTeam: 0 },
+                { stage: 'proved' as const, count: 3, urgent: 0, noTeam: 0 },
               ],
               pastBoard: 2,
               pastBoardUrgent: 1,
@@ -2260,7 +2260,7 @@ test('the counts are of every defect, listed or not, and say how many are past t
     releaseListed: 2,
   });
   expect(tracker.lines).toContain(
-    'Read 210 defects that are not released: 6 urgent. 4 of the 208 on the Team board are listed. 2 are past ready for release, on the Release board. 2 of the 5 on the Release board are listed.',
+    'Read 210 defects that are not released: 6 urgent. 4 of the 208 on the Team board are listed. 2 are past proved, on the Release board. 2 of the 5 on the Release board are listed.',
   );
 });
 

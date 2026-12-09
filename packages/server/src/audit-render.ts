@@ -44,10 +44,10 @@ const many = (n: number, one: string, more = `${one}s`): string => `${n} ${n ===
 
 function meanings(t: AuditReport['searched']['thresholds']): Record<AuditKind, string> {
   return {
-    merged_but_open: `every pull request found that mentions the ticket was merged ${t.mergedButOpenDays} days ago or more, and the ticket is not yet ready for release`,
+    merged_but_open: `every pull request found that mentions the ticket was merged ${t.mergedButOpenDays} days ago or more, and the ticket is not yet proved`,
     no_activity: `not updated for ${t.noActivityDays} days or more`,
     started_no_code: `in build or in review, not updated for ${t.startedNoCodeDays} days or more, and no pull request found`,
-    tasks_done_slice_open: 'every task is ready for release or beyond, and the slice is behind them',
+    tasks_done_slice_open: 'every task is proved or beyond, and the slice is behind them',
     no_feature: 'a slice with no feature',
     same_title: 'slices read that have the same title',
     feature_all_idle: 'a feature all of whose slices read have had no activity',

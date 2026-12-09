@@ -64,7 +64,7 @@ describe('recently released slices', () => {
 
   test('the sample holds one slice in release testing, listed as work in flight', async () => {
     const inFlight = (await tracker().listSlices({})).slices;
-    expect(inFlight.filter((s) => s.stage === 'in-release-testing').map((s) => s.key)).toEqual(['QUOTE-5']);
+    expect(inFlight.filter((s) => s.stage === 'deployed').map((s) => s.key)).toEqual(['QUOTE-5']);
     expect(inFlight.some((s) => s.stage === 'released')).toBe(false);
   });
 

@@ -9,7 +9,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * sample was written as of, so the story is the same whatever day a demo is run on.
  *
  * The story it tells is an ordinary one: one or two slices out most weeks, two weeks with none,
- * two slices that went back from review to build, and more defects raised lately than before.
+ * two slices that went back from testing to build, and more defects raised lately than before.
  * The slices known to the history alone were all released more than two weeks before, so a report
  * for the last week or two is of slices the sample lists.
  */
@@ -23,12 +23,12 @@ function through(
 ): Steps {
   const stages: Stage[] = [
     'committed',
-    'ready',
+    'specifying',
+    'planning',
     'in-build',
-    'in-review',
     'in-testing',
-    'ready-for-release',
-    'in-release-testing',
+    'proved',
+    'deployed',
   ];
   let ago = released + spent.reduce((sum, days) => sum + days, 0);
   const steps: Array<readonly [Stage, number]> = [];
@@ -39,17 +39,17 @@ function through(
   return [...steps, ['released', released]];
 }
 
-/** The same, with a trip back from review to build on the way. */
+/** The same, with a trip back from testing to build on the way. */
 function throughWithRework(released: number): Steps {
   return [
     ['committed', released + 31],
-    ['ready', released + 26],
+    ['specifying', released + 28],
+    ['planning', released + 26],
     ['in-build', released + 22],
-    ['in-review', released + 15],
+    ['in-testing', released + 15],
     ['in-build', released + 13],
-    ['in-review', released + 9],
-    ['in-testing', released + 6],
-    ['ready-for-release', released + 3],
+    ['in-testing', released + 9],
+    ['proved', released + 3],
     ['released', released],
   ];
 }
@@ -81,9 +81,9 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
       ['proposed', 60],
       ['being-sliced', 55],
       ['committed', 48],
-      ['ready', 30],
+      ['planning', 30],
       ['in-build', 21],
-      ['in-review', 9],
+      ['in-testing', 9],
       ['in-build', 6],
     ],
   ],
@@ -93,7 +93,7 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     [
       ['proposed', 40],
       ['committed', 20],
-      ['ready', 6],
+      ['planning', 6],
     ],
   ],
   [
@@ -102,7 +102,7 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     [
       ['proposed', 35],
       ['committed', 18],
-      ['ready', 8],
+      ['planning', 8],
     ],
   ],
   ['OPS-7', null, [['backlog', 30]]],
@@ -111,9 +111,9 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'claims',
     [
       ['committed', 30],
-      ['ready', 20],
+      ['planning', 20],
       ['in-build', 12],
-      ['in-review', 3],
+      ['in-testing', 3],
     ],
   ],
   [
@@ -121,10 +121,8 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'claims',
     [
       ['committed', 34],
-      ['ready', 25],
+      ['planning', 25],
       ['in-build', 18],
-      ['in-review', 8],
-      ['handover', 5],
       ['in-testing', 2],
     ],
   ],
@@ -133,10 +131,9 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'claims',
     [
       ['committed', 28],
-      ['ready', 19],
+      ['planning', 19],
       ['in-build', 13],
-      ['in-review', 6],
-      ['handover', 1.5],
+      ['in-testing', 1.5],
     ],
   ],
   [
@@ -144,11 +141,10 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'sales',
     [
       ['committed', 33],
-      ['ready', 26],
+      ['planning', 26],
       ['in-build', 20],
-      ['in-review', 11],
       ['in-testing', 6],
-      ['ready-for-release', 0.8],
+      ['proved', 0.8],
     ],
   ],
   [
@@ -156,11 +152,10 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'sales',
     [
       ['committed', 36],
-      ['ready', 29],
+      ['planning', 29],
       ['in-build', 22],
-      ['in-review', 14],
       ['in-testing', 9],
-      ['ready-for-release', 2],
+      ['proved', 2],
     ],
   ],
   [
@@ -168,12 +163,11 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
     'sales',
     [
       ['committed', 45],
-      ['ready', 38],
+      ['planning', 38],
       ['in-build', 30],
-      ['in-review', 20],
       ['in-testing', 14],
-      ['ready-for-release', 7],
-      ['in-release-testing', 2],
+      ['proved', 7],
+      ['deployed', 2],
     ],
   ],
   [
@@ -183,7 +177,7 @@ const SLICES: ReadonlyArray<readonly [string, string | null, Steps]> = [
       ['proposed', 30],
       ['being-sliced', 22],
       ['committed', 12],
-      ['ready', 3],
+      ['planning', 3],
     ],
   ],
   ['RENEW-2', 'sales', [['backlog', 25]]],
@@ -283,8 +277,8 @@ const DEFECTS: ReadonlyArray<readonly [string, string | null, Steps]> = [
       ['backlog', 12],
       ['in-build', 10],
       ['in-testing', 6],
-      ['ready-for-release', 3],
-      ['in-release-testing', 1],
+      ['proved', 3],
+      ['deployed', 1],
     ],
   ],
   [
@@ -294,7 +288,7 @@ const DEFECTS: ReadonlyArray<readonly [string, string | null, Steps]> = [
       ['backlog', 10],
       ['in-build', 8],
       ['in-testing', 5],
-      ['ready-for-release', 3],
+      ['proved', 3],
     ],
   ],
 ];

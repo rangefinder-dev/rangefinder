@@ -75,13 +75,13 @@ function over(issues: JiraIssue[]) {
 
 test('a defect ready for release is listed on the Release board however many urgent defects the Team board has', async () => {
   // Old and not urgent: the Team board's cut alone would drop all three, and the board would be empty.
-  const ready = bugs(3, 1, 'Ready for Release', { updated: '2025-01-01T10:00:00.000+1100' });
+  const ready = bugs(3, 1, 'Proved', { updated: '2025-01-01T10:00:00.000+1100' });
   const server = over([...ready, ...bugs(250, 100, 'In Dev', { priority: { name: 'Highest' } })]);
   const release = await server.release();
   expect(release.defects.map((d) => d.key)).toEqual(['CLAIM-1', 'CLAIM-2', 'CLAIM-3']);
   expect(release.defectCounts).toEqual({
-    readyForRelease: { count: 3, urgent: 0 },
-    inReleaseTesting: { count: 0, urgent: 0 },
+    proved: { count: 3, urgent: 0 },
+    deployed: { count: 0, urgent: 0 },
   });
   // The Team board's list was cut, which is none of this board's business.
   expect(release.problems).toEqual([]);
@@ -89,31 +89,31 @@ test('a defect ready for release is listed on the Release board however many urg
   // And it is on the Team board too, as a slice at ready for release is.
   const columns = await server.columns();
   expect(columns.defects).toHaveLength(200);
-  expect(columns.defects.filter((d) => d.stage === 'ready-for-release')).toHaveLength(3);
+  expect(columns.defects.filter((d) => d.stage === 'proved')).toHaveLength(3);
   expect(columns.columns.find((c) => c.stage === 'in-build')).toMatchObject({
     defects: 250,
     defectsUrgent: 250,
   });
   expect(columns.problems.map((p) => p.message)).toEqual([
-    'Only 200 of the 253 defects on the Team board are listed: those ready for release, which the Release board lists too, then the urgent ones, then the most recently updated. The 53 not listed, 53 of them urgent, are still counted.',
+    'Only 200 of the 253 defects on the Team board are listed: those at Proved, which the Release board lists too, then the urgent ones, then the most recently updated. The 53 not listed, 53 of them urgent, are still counted.',
   ]);
   expect((await server.summary()).problems).toEqual(columns.problems);
 });
 
-test('more defects ready for release than a stage holds squeeze out none in release testing, and each cut is said in the page’s own numbers', async () => {
+test('more defects at Proved than a stage holds squeeze out none in release testing, and each cut is said in the page’s own numbers', async () => {
   const server = over([
-    ...bugs(203, 1, 'Ready for Release'),
-    ...bugs(2, 500, 'Ready for Release', {
+    ...bugs(203, 1, 'Proved'),
+    ...bugs(2, 500, 'Proved', {
       priority: { name: 'High' },
       updated: '2025-01-01T10:00:00.000+1100',
     }),
-    ...bugs(4, 900, 'Release Testing'),
-    bug('CLAIM-950', 'Release Testing', { priority: { name: 'Highest' } }),
+    ...bugs(4, 900, 'Deployed'),
+    bug('CLAIM-950', 'Deployed', { priority: { name: 'Highest' } }),
   ]);
   const release = await server.release();
   const at = (stage: string) => release.defects.filter((d) => d.stage === stage);
-  expect(at('ready-for-release')).toHaveLength(200);
-  expect(at('in-release-testing').map((d) => d.key)).toEqual([
+  expect(at('proved')).toHaveLength(200);
+  expect(at('deployed').map((d) => d.key)).toEqual([
     'CLAIM-950',
     'CLAIM-900',
     'CLAIM-901',
@@ -121,8 +121,8 @@ test('more defects ready for release than a stage holds squeeze out none in rele
     'CLAIM-903',
   ]);
   expect(release.defectCounts).toEqual({
-    readyForRelease: { count: 205, urgent: 2 },
-    inReleaseTesting: { count: 5, urgent: 1 },
+    proved: { count: 205, urgent: 2 },
+    deployed: { count: 5, urgent: 1 },
   });
   // Once, and from the counts above: not the adapter's sentence and the server's as well.
   expect(release.problems).toEqual([
@@ -131,7 +131,7 @@ test('more defects ready for release than a stage holds squeeze out none in rele
       cut: 'release-listed',
       count: 5,
       message:
-        'Only 200 of the 205 defects ready for release are listed on the Release board, urgent ones first and then the most recently updated: the other 5 are counted but not listed.',
+        'Only 200 of the 205 defects at Proved are listed on the Release board, urgent ones first and then the most recently updated: the other 5 are counted but not listed.',
     },
   ]);
 
@@ -140,14 +140,14 @@ test('more defects ready for release than a stage holds squeeze out none in rele
   expect(columns.defectsPastBoard).toBe(5);
   expect(columns.problems.map((p) => p.cut)).toEqual(['listed']);
   expect(JSON.stringify(columns.problems)).not.toMatch(
-    /release testing|defects ready for release are listed on the Release board/,
+    /release testing|defects at Proved are listed on the Release board/,
   );
 });
 
-test('more defects in release testing than are listed are counted, with their urgent ones, and the Team board says nothing of the cut', async () => {
+test('more defects at Deployed than are listed are counted, with their urgent ones, and the Team board says nothing of the cut', async () => {
   const server = over([
-    ...bugs(201, 1, 'Release Testing'),
-    ...bugs(2, 500, 'Release Testing', {
+    ...bugs(201, 1, 'Deployed'),
+    ...bugs(2, 500, 'Deployed', {
       priority: { name: 'High' },
       updated: '2025-01-01T10:00:00.000+1100',
     }),
@@ -156,9 +156,9 @@ test('more defects in release testing than are listed are counted, with their ur
   const release = await server.release();
   expect(release.defects).toHaveLength(200);
   expect(release.defects.slice(0, 2).map((d) => d.key)).toEqual(['CLAIM-500', 'CLAIM-501']);
-  expect(release.defectCounts.inReleaseTesting).toEqual({ count: 203, urgent: 2 });
+  expect(release.defectCounts.deployed).toEqual({ count: 203, urgent: 2 });
   expect(release.problems.map((p) => p.message)).toEqual([
-    'Only 200 of the 203 defects in release testing are listed on the Release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
+    'Only 200 of the 203 defects at Deployed are listed on the Release board, urgent ones first and then the most recently updated: the other 3 are counted but not listed.',
   ]);
   const columns = await server.columns();
   expect(columns.problems).toEqual([]);

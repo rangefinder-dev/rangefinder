@@ -243,15 +243,13 @@ test('the Jira status map takes the stage in release testing', () => {
     baseUrl: 'https://example.atlassian.net',
     projectKey: 'CLAIM',
     auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
-    statusMap: { 'Release Testing': 'in-release-testing', Done: 'released' },
+    statusMap: { Deployed: 'deployed', Done: 'released' },
   };
   const config = RangefinderConfigSchema.parse({ ...loadConfig(DEMO), demo: false, tracker });
-  expect(config.tracker.kind === 'jira' && config.tracker.statusMap['Release Testing']).toBe(
-    'in-release-testing',
-  );
+  expect(config.tracker.kind === 'jira' && config.tracker.statusMap['Deployed']).toBe('deployed');
   // It is done for the team, so it is not a column a limit can be set on.
   expect(() =>
-    RangefinderConfigSchema.parse({ ...loadConfig(DEMO), board: { limits: { 'in-release-testing': 2 } } }),
+    RangefinderConfigSchema.parse({ ...loadConfig(DEMO), board: { limits: { deployed: 2 } } }),
   ).toThrow();
 });
 

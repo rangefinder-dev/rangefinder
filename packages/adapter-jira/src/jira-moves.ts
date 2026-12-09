@@ -17,6 +17,7 @@ import {
   rankOf,
   STAGES,
   type Stage,
+  sliceStage,
   stageIndex,
 } from '@rangefinder-dev/core';
 import {
@@ -42,7 +43,7 @@ import { noteMarkerLine } from './notes.js';
 import { apiTokenCredential } from './person-credential.js';
 import { listed, type StoryGrouping, type StoryGroupingAnswer } from './platform-stories.js';
 import { RANK_FIELD_ID } from './rank-field.js';
-import { LABEL_STAGES, type LabelStage, refineStage } from './stage-labels.js';
+import { LABEL_STAGES, type LabelStage, refineSliceStage } from './stage-labels.js';
 import { StoryLocks } from './story-locks.js';
 
 /*
@@ -412,9 +413,19 @@ export class JiraMoves implements TrackerMoves {
           if (!alone) return await this.#moveGroup(own, stories, issue, to, person, site);
         }
       }
-      const plan = await this.#prepare(own, issue, kind, target, to.transitionId, person, site, {
-        current: null,
-      });
+      // A slice's stages are the book's: a move to the name Ready is a move to planning, and so on.
+      const plan = await this.#prepare(
+        own,
+        issue,
+        kind,
+        kind === 'slice' ? sliceStage(target) : target,
+        to.transitionId,
+        person,
+        site,
+        {
+          current: null,
+        },
+      );
       if (plan.state !== 'move') throw new MoveRefusedError('stage_not_on_board');
       if (plan.operations.length > 0 && to.confirmLabels !== true) {
         throw new MoveRefusedError('confirm_labels', {
@@ -457,11 +468,15 @@ export class JiraMoves implements TrackerMoves {
     together = false,
   ): Promise<Prepared> {
     const url = this.#browseUrl(own);
-    const statusStage = this.#statusStage(issue, site);
-    if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
+    const read = this.#statusStage(issue, site);
+    if (read === undefined) throw new MoveRefusedError('unmapped_stage', { url });
+    // A slice's stages are the book's: a status mapped to Ready, In review or Handover stands for
+    // planning, in build or in testing. A task's and a defect's are what the status map says.
+    const asKind = (stage: Stage): Stage => (kind === 'slice' ? sliceStage(stage) : stage);
+    const statusStage = asKind(read);
     const labels = labelsOf(issue);
     const setting = kind === 'slice' ? this.#config.stageLabels : undefined;
-    const current = refineStage(statusStage, labels, setting);
+    const current = kind === 'slice' ? refineSliceStage(statusStage, labels, setting) : statusStage;
     seen.current = current;
     if (together && current === target) return { state: 'already' };
     // By the kind of issue as well as the stages: a task is not moved where only slices go.
@@ -484,11 +499,14 @@ export class JiraMoves implements TrackerMoves {
     // A blocked status is shown at a stage it is not really at: leaving it is always a transition.
     if (!fits(statusStage) || this.#isBlocked(issue, site)) {
       const offered = (await this.#transitions(own, person, site)).filter((transition) =>
-        fits(transition.stage),
+        fits(asKind(transition.stage)),
       );
       // A status that is the stage itself is the move; one that only a label would finish is the fallback.
-      const direct = offered.filter((transition) => transition.stage === target);
-      const candidates = direct.length > 0 ? direct : offered;
+      const direct = offered.filter((transition) => asKind(transition.stage) === target);
+      // One whose status is the stage by its own name is preferred to one that only reads as it
+      // (a slice's In review reads as in build): a site that has both is not asked to choose.
+      const exact = direct.filter((transition) => transition.stage === target);
+      const candidates = exact.length > 0 ? exact : direct.length > 0 ? direct : offered;
       const doable = candidates.filter((transition) => !transition.needsMore);
       if (transitionId !== undefined) {
         chosen = candidates.find((transition) => transition.id === transitionId);
@@ -512,7 +530,7 @@ export class JiraMoves implements TrackerMoves {
         chosen = doable[0];
       }
       if (!chosen) throw new MoveRefusedError('no_such_move', { url });
-      after = chosen.stage;
+      after = asKind(chosen.stage);
     }
 
     // Labels have a say only on a story that has not started, or is released (see refineStage):
@@ -714,7 +732,8 @@ export class JiraMoves implements TrackerMoves {
     person: Metered,
     site: Site,
   ): Promise<MoveDone> {
-    const target = to.stage;
+    // A slice's stages are the book's: a move to the name Ready is a move to planning, and so on.
+    const target = sliceStage(to.stage);
     const keys = stories.map((story) => story.key);
     // A choice of transition for a ticket that is not one of these is not passed over: it is refused.
     const choices = new Map<string, string>();
@@ -754,7 +773,7 @@ export class JiraMoves implements TrackerMoves {
         if (this.#movable(issue, site, url) !== 'slice') throw new MoveRefusedError('not_movable', { url });
         const statusStage = this.#statusStage(issue, site);
         if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
-        entry.from = refineStage(statusStage, labelsOf(issue), this.#config.stageLabels);
+        entry.from = refineSliceStage(statusStage, labelsOf(issue), this.#config.stageLabels);
       } catch (error) {
         if (!ofOneStory(error)) throw error;
         entry.refused = error;
@@ -899,7 +918,7 @@ export class JiraMoves implements TrackerMoves {
         const stage =
           statusStage === undefined
             ? null
-            : refineStage(statusStage, labelsOf(now), this.#config.stageLabels);
+            : refineSliceStage(statusStage, labelsOf(now), this.#config.stageLabels);
         if (stage === target) {
           outcome[at] = {
             ...member,
@@ -1350,13 +1369,19 @@ export class JiraMoves implements TrackerMoves {
 
   #now(issue: Issue, site: Site, rankField?: string): IssueNow {
     const statusStage = this.#statusStage(issue, site);
-    const setting = this.#kind(issue, site) === 'slice' ? this.#config.stageLabels : undefined;
+    const isSlice = this.#kind(issue, site) === 'slice';
+    const setting = isSlice ? this.#config.stageLabels : undefined;
     // The site's own name for the status: the one the config maps, whatever the person is shown.
     const id = statusIdOf(issue);
     const status = oneLine((id === null ? undefined : site.statusName.get(id)) ?? '', MAX_MOVE_NAME);
     return {
       key: issue.key.toUpperCase(),
-      stage: statusStage === undefined ? null : refineStage(statusStage, labelsOf(issue), setting),
+      stage:
+        statusStage === undefined
+          ? null
+          : isSlice
+            ? refineSliceStage(statusStage, labelsOf(issue), setting)
+            : statusStage,
       status: status === '' ? null : status,
       priority: priorityOf(issue, site),
       rank: rankField ? rankOf(issue.fields[rankField]) : null,

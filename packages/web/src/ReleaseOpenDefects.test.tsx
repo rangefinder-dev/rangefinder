@@ -84,13 +84,13 @@ describe('the four rows of the Release board', () => {
               ],
               rows: [
                 {
-                  id: 'in-release-testing',
-                  title: 'In release testing',
+                  id: 'deployed',
+                  title: 'Deployed',
                   count: 1,
                   keys: ['A-1'],
                   notListed: 0,
                 },
-                { id: 'ready-for-release', title: 'Ready for release', count: 0, keys: [], notListed: 0 },
+                { id: 'proved', title: 'Proved', count: 0, keys: [], notListed: 0 },
                 {
                   id: 'released-on-for-some',
                   title: 'Released, on for some',
@@ -123,8 +123,8 @@ describe('the four rows of the Release board', () => {
     const table = await screen.findByRole('table', { name: 'The four rows' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((row) => within(row).getByRole('rowheader').textContent)).toEqual([
-      'In release testing',
-      'Ready for release',
+      'Deployed',
+      'Proved',
       'Released, on for some',
       'Released, on for everyone',
     ]);

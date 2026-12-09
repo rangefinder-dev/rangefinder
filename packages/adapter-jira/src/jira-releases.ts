@@ -21,7 +21,7 @@ import {
 import { z } from 'zod';
 import { isSliceIssueType, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, parseAnswer, readJson } from './http.js';
-import { refineStage } from './stage-labels.js';
+import { refineSliceStage } from './stage-labels.js';
 
 /** Jira's own id for a version: a number. Anything else is never put in an address or a query. */
 const JIRA_VERSION_ID = /^[0-9]{1,15}$/;
@@ -244,7 +244,7 @@ export class JiraReleases implements Releases {
     // A story's stage is refined by a label where the config says so; nothing else's is.
     const stage =
       mapped && kind === 'slice'
-        ? refineStage(mapped, issue.fields.labels, this.#config.stageLabels)
+        ? refineSliceStage(mapped, issue.fields.labels, this.#config.stageLabels)
         : mapped;
     const priority = line(text(record(issue.fields.priority)?.name), MAX_PRIORITY_NAME);
     const parent = text(record(issue.fields.parent)?.key).toUpperCase();

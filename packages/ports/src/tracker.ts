@@ -84,10 +84,10 @@ export interface DefectQuery {
 
 export interface DefectList {
   /**
-   * In key order, numbers compared as numbers. Those past ready for release are listed too: the
+   * In key order, numbers compared as numbers. Those past proved are listed too: the
    * Release board shows them. A tracker that has to cut its list gives the Release board's defects
-   * (ready for release, and past it) room of their own: those past ready for release never take
-   * the room of a defect the Team board shows, and those ready for release, which are on both
+   * (proved, and past it) room of their own: those past proved never take
+   * the room of a defect the Team board shows, and those at Proved, which are on both
    * boards, are kept ahead of the Team board's cut. Of each it keeps the urgent ones, and after
    * them the most recently updated, and says each cut as a `too_many_defects` problem whose `cut`
    * names the board: `listed` for the Team board's, `release-listed` for the Release board's.

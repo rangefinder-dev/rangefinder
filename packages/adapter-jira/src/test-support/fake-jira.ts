@@ -13,13 +13,15 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   'being-sliced': 'Being Sliced',
   sliced: 'Sliced',
   committed: 'Committed',
+  specifying: 'Specifying',
+  planning: 'Planning',
   ready: 'Ready for Dev',
   'in-build': 'In Dev',
   'in-review': 'Code Review',
   handover: 'Handover',
   'in-testing': 'In QA',
-  'ready-for-release': 'Ready for Release',
-  'in-release-testing': 'Release Testing',
+  proved: 'Proved',
+  deployed: 'Deployed',
   released: 'Released',
   closed: 'Closed',
 };
@@ -190,8 +192,9 @@ export interface FakeAccount {
 }
 
 /** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
+// Weighted by place, so that two names with the same letters (Planning, Handover) get two ids.
 export const statusId = (name: string): string =>
-  `1${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
+  `1${[...name].reduce((sum, c, at) => sum + c.charCodeAt(0) * (at + 1), 0)}`;
 export const typeId = (name: string): string => `2${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;
 export const priorityId = (name: string): string =>
   `3${[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0)}`;

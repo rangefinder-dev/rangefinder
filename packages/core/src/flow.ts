@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
+import { limitColumn, STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
 
 /**
  * Flow measures (the book's chapters 14 and 21): throughput and cycle time in place of points and
@@ -66,7 +66,7 @@ const When = z.iso.datetime();
 export const StageHistorySchema = z.strictObject({
   key: z.string().min(1).max(100),
   /**
-   * A task is carried only for the team's throughput (tasks reaching ready for release), and only
+   * A task is carried only for the team's throughput (tasks reaching proved), and only
    * by a tracker whose history has them: it is in no other measure.
    */
   /**
@@ -329,14 +329,14 @@ export const FlowMeasuresSchema = z.strictObject({
   /** How many of those weeks the history reaches: from the week of the first thing it knows. */
   historyWeeks: z.number().int().min(0).max(MAX_HISTORY_WEEKS),
   throughput: z.strictObject({
-    /** The team's throughput: slices reaching ready for release each week. */
+    /** The team's throughput: slices reaching proved each week. */
     teamDone: WeekSeriesSchema,
     /** The same for tasks, where the history has them; otherwise n/a and why. */
     tasksTeamDone: WeekSeriesSchema,
     /** The slice's own measure, beside it: slices released each week. */
     released: WeekSeriesSchema,
     /**
-     * Spikes and enabling work reaching ready for release each week, counted apart: they are in
+     * Spikes and enabling work reaching proved each week, counted apart: they are in
      * no count of slices. Present only when the history holds such work, so that without any the
      * measures are exactly what they were.
      */
@@ -347,7 +347,7 @@ export const FlowMeasuresSchema = z.strictObject({
     committedToReleased: DistributionSchema,
     /**
      * The team's cycle time: days from entering in build (the first time at it or beyond) to
-     * entering ready for release (the first time at it or beyond). Not from ready: waiting to
+     * entering proved (the first time at it or beyond). Not from ready: waiting to
      * start is not the team's building time.
      */
     buildToTeamDone: DistributionSchema,
@@ -570,16 +570,16 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     );
 
   const released = entries(slices, 'released');
-  const teamDone = entries(slices, 'ready-for-release');
+  const teamDone = entries(slices, 'proved');
   const tasksTeamDone: WeekSeries =
     tasks.length === 0
       ? {
           weeks: starts.map(() => null),
           total: null,
-          why: 'n/a: the history read holds no tasks, so tasks reaching ready for release cannot be counted.',
+          why: 'n/a: the history read holds no tasks, so tasks reaching proved cannot be counted.',
           leftOut: 0,
         }
-      : entries(tasks, 'ready-for-release');
+      : entries(tasks, 'proved');
 
   // --- cycle time ---
   const span = (
@@ -626,10 +626,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     };
   };
   const committed = span('committed', 'committed', 'released', ['slice released', 'slices released']);
-  const team = span('in-build', 'in build', 'ready-for-release', [
-    'slice reaching ready for release',
-    'slices reaching ready for release',
-  ]);
+  const team = span('in-build', 'in build', 'proved', ['slice reaching proved', 'slices reaching proved']);
 
   // --- work in progress at the end of each week ---
   const atStage = (at: number): Map<Stage, Read[]> => {
@@ -637,7 +634,9 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
     for (const item of items) {
       const step = stageAt(item, at);
       if (!step) continue;
-      held.set(step.stage, [...(held.get(step.stage) ?? []), item]);
+      // Planning is counted in the column that Ready was: see `limitColumn`.
+      const column = limitColumn(step.stage);
+      held.set(column, [...(held.get(column) ?? []), item]);
     }
     return held;
   };
@@ -666,7 +665,8 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       const next = item.steps[index + 1];
       // A stay counts once it has ended, in the window; one whose start is not known is too short to use.
       if (!next || !inWindow(next.at) || (index === 0 && item.partial)) return;
-      stays.set(step.stage, [...(stays.get(step.stage) ?? []), days(next.at - step.at)]);
+      const column = limitColumn(step.stage);
+      stays.set(column, [...(stays.get(column) ?? []), days(next.at - step.at)]);
     });
   }
   const stageStays = FLOW_COLUMNS.map((stage) => ({
@@ -677,14 +677,16 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   const aged = items
     .flatMap((item) => {
       const here = item.steps.at(-1);
-      if (!here || item.kind === 'task' || !isFlowColumn(here.stage) || here.at > now) return [];
-      const p85 = stageStays.find((one) => one.stage === here.stage)?.stay.p85 ?? null;
+      const column = here ? limitColumn(here.stage) : null;
+      if (!here || column === null || item.kind === 'task' || !isFlowColumn(column) || here.at > now)
+        return [];
+      const p85 = stageStays.find((one) => one.stage === column)?.stay.p85 ?? null;
       const age = round1(days(now - here.at));
       return [
         {
           key: item.key,
           kind: item.kind,
-          stage: here.stage,
+          stage: column,
           days: age,
           p85,
           over: p85 === null ? null : age > p85,
@@ -825,7 +827,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   };
   const each = `${TREND_HALF_WEEKS} weeks against the ${TREND_HALF_WEEKS} before`;
   const trends: Trend[] = [
-    counted('team-done', 'Slices reaching ready for release', `slices, ${each}`, teamDone.weeks, 'sum'),
+    counted('team-done', 'Slices reaching proved', `slices, ${each}`, teamDone.weeks, 'sum'),
     counted('released', 'Slices released', `slices, ${each}`, released.weeks, 'sum'),
     counted(
       'work-in-progress',
@@ -869,7 +871,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
       teamDone,
       tasksTeamDone,
       released,
-      ...(otherWork.length > 0 ? { otherWorkTeamDone: entries(otherWork, 'ready-for-release') } : {}),
+      ...(otherWork.length > 0 ? { otherWorkTeamDone: entries(otherWork, 'proved') } : {}),
     },
     cycleTime: { committedToReleased: committed.all, buildToTeamDone: team.all },
     wip: { columns },

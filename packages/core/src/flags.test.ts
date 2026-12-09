@@ -168,7 +168,7 @@ test('status against flag: on for everyone and not released, or released and not
 // C2: the move to Released is offered, never made.
 test('the move to Released is offered when the flag is recorded on for everyone and the slice is not yet in Released, and at no other time', () => {
   expect(offersReleased('in-testing', { rung: 'everyone' })).toBe(true);
-  expect(offersReleased('ready-for-release', { rung: 'everyone' })).toBe(true);
+  expect(offersReleased('proved', { rung: 'everyone' })).toBe(true);
   expect(offersReleased('released', { rung: 'everyone' })).toBe(false);
   expect(offersReleased('closed', { rung: 'everyone' })).toBe(false);
   expect(offersReleased('in-testing', { rung: 'group' })).toBe(false);

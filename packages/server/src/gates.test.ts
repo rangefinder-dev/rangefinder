@@ -111,7 +111,7 @@ describe('into a column at or over its limit', () => {
     expect(asked.body.gates[0].reason).toMatch(
       /^In build already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\.$/,
     );
-    expect(await stageOf('CLAIM-2')).toBe('ready');
+    expect(await stageOf('CLAIM-2')).toBe('planning');
     expect(comments('CLAIM-2')).toEqual([]);
     expect(await log('CLAIM-2')).toEqual([]);
   });
@@ -134,7 +134,7 @@ describe('into a column at or over its limit', () => {
       expect(asked.status).toBe(409);
       expect(asked.body.error).toBe('comment_needed');
     }
-    expect(await stageOf('CLAIM-2')).toBe('ready');
+    expect(await stageOf('CLAIM-2')).toBe('planning');
   });
 
   test('with the comment the move goes ahead, and the comment and a gate-log line are written beside it', async () => {
@@ -186,31 +186,33 @@ describe('Claimed, per team', () => {
 
   test('a slice moved into Claimed by a team already at its limit is asked, and the reason names the team and its limit', async () => {
     const { move, stageOf } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
-    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    // CLAIM-20 is Committed: it has not been claimed, and the move would claim it.
+    const asked = await move('CLAIM-20', { toStage: 'planning' });
     expect(asked.status).toBe(409);
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
     expect(asked.body.gates[0].reason).toBe(
-      'Claimed: the team claims has claimed 4 of its limit of 2 slices. Something leaves before something new starts.',
+      'Claimed: the team claims has claimed 5 of its limit of 2 slices. Something leaves before something new starts.',
     );
-    expect(await stageOf('CLAIM-2')).toBe('ready');
-    const done = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
+    expect(await stageOf('CLAIM-20')).toBe('committed');
+    const done = await move('CLAIM-20', { toStage: 'planning', comment: WHY, gates: ['column-limit'] });
     expect(done.status).toBe(200);
   });
 
   test('a team under its limit is asked nothing, and another team’s limit is not this team’s', async () => {
     const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
-    // The sales team has one claimed slice and a limit of one: claims is over its own limit, sales is not asked of claims.
-    const asked = await roomy.move('QUOTE-2', { toStage: 'in-build' });
+    // The sales team holds more claimed slices than its limit of one: a sliced slice of sales is asked for the
+    // sales limit, and the claims limit is not read for it.
+    const asked = await roomy.move('ADDON-1', { toStage: 'planning' });
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
     expect(asked.body.gates[0].reason).toContain('the team sales');
     const none = make({ board: { ...lifted, claimedLimit: { sales: 1 } } });
     // A team with no limit of its own is asked nothing of Claimed.
-    expect((await none.move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+    expect((await none.move('CLAIM-20', { toStage: 'planning' })).status).toBe(200);
   });
 
   test('a slice moved from one Claimed stage to another adds nothing, and is not asked', async () => {
     const { move } = make({ board: { ...lifted, claimedLimit: { claims: 1 } } });
-    expect((await move('CLAIM-1', { toStage: 'in-review' })).status).toBe(200);
+    expect((await move('CLAIM-2', { toStage: 'specifying' })).status).toBe(200);
   });
 
   test('a slice found sitting in Claimed is asked only when its team holds more than its limit', async () => {
@@ -250,7 +252,7 @@ describe('one in, one out on Committed', () => {
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['committed-one-in-one-out']);
     expect(asked.body.gates[0].name).toBe('One in, one out on Committed');
     expect(asked.body.gates[0].reason).toMatch(
-      /^Committed already holds \d+ slices\. Nothing is added to what is promised without something taken out, or a date or cost moving\.$/,
+      /^Committed already holds \d+ slices?\. Nothing is added to what is promised without something taken out, or a date or cost moving\.$/,
     );
     expect(await stageOf('RENEW-4')).toBe('proposed');
     expect(comments('RENEW-4')).toEqual([]);
@@ -298,7 +300,7 @@ describe('one in, one out on Committed', () => {
     expect(await brokenGates(deps, move, only([]))).toEqual([]);
     expect(await brokenGates(deps, move, only([{ ...slice, stage: 'committed' }]))).toEqual([]);
     // One other slice held: asked, and the sentence says one slice.
-    const other = { ...slice, key: 'OTHER-1', stage: 'ready' as const };
+    const other = { ...slice, key: 'OTHER-1', stage: 'committed' as const };
     const asked = await brokenGates(deps, move, only([other]));
     expect(asked.map((held) => held.reason)).toEqual([
       'Committed already holds 1 slice. Nothing is added to what is promised without something taken out, or a date or cost moving.',
@@ -334,10 +336,11 @@ describe('one in, one out on Committed', () => {
     ]);
   });
 
-  test('a slice already in Committed (at Ready) moved to Committed, and a slice found sitting there, ask nothing of this gate', async () => {
+  test('a slice that has been claimed is no longer in Committed: moved back to it, it is asked like any other', async () => {
+    // CLAIM-2 is at Planning, which is claimed, so Committed does not hold it; CLAIM-20 is in Committed.
     const { move } = make({ board: open });
     const asked = await move('CLAIM-2', { toStage: 'committed' });
-    expect(asked.body.gates ?? []).toEqual([]);
+    expect((asked.body.gates ?? []).map((held: Body) => held.id)).toEqual(['committed-one-in-one-out']);
   });
 
   test('a spike or enabling work is not asked: the gate is for slices', async () => {
@@ -352,7 +355,7 @@ describe('into Ready without the ready conditions', () => {
 
   test('with the Specify module on, a slice with no specification needs a comment', async () => {
     const { move, stageOf } = make(SPECIFY);
-    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    const asked = await move('CLAIM-20', { toStage: 'planning' });
     expect(asked.status).toBe(409);
     expect(asked.body.error).toBe('comment_needed');
     expect(asked.body.gates).toEqual([
@@ -363,9 +366,9 @@ describe('into Ready without the ready conditions', () => {
       },
     ]);
     expect(await stageOf('CLAIM-20')).toBe('committed');
-    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    const done = await move('CLAIM-20', { toStage: 'planning', comment: WHY, gates: ['ready-conditions'] });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('ready');
+    expect(await stageOf('CLAIM-20')).toBe('planning');
   });
 
   /** A specification on CLAIM-20 that meets the book's five conditions, with or without a why. */
@@ -412,7 +415,7 @@ describe('into Ready without the ready conditions', () => {
       'design',
       'solution-design',
     ]);
-    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    const asked = await move('CLAIM-20', { toStage: 'planning' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates).toEqual([
       {
@@ -427,19 +430,19 @@ describe('into Ready without the ready conditions', () => {
     expect(
       (await shape(app, { type: 'none-needed', what: 'design', why: 'No user interface.' })).status,
     ).toBe(200);
-    const again = await move('CLAIM-20', { toStage: 'ready' });
+    const again = await move('CLAIM-20', { toStage: 'planning' });
     expect(again.body.gates[0].reason).toBe(
       'No solution design is linked, and nothing says why none is needed. Link the solution design, or say in a line why this slice needs none.',
     );
     expect((await shape(app, SHAPED[1])).status).toBe(200);
-    expect((await move('CLAIM-20', { toStage: 'ready' })).status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('ready');
+    expect((await move('CLAIM-20', { toStage: 'planning' })).status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('planning');
   });
 
   test('a slice whose specification fails only "says why" is asked for a comment like any other, and then moves', async () => {
     const { app, move, stageOf } = make(WRITES);
     expect(await specified(app, null)).toEqual(['why']);
-    const asked = await move('CLAIM-20', { toStage: 'ready' });
+    const asked = await move('CLAIM-20', { toStage: 'planning' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates).toEqual([
       {
@@ -450,22 +453,22 @@ describe('into Ready without the ready conditions', () => {
       },
     ]);
     expect(await stageOf('CLAIM-20')).toBe('committed');
-    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    const done = await move('CLAIM-20', { toStage: 'planning', comment: WHY, gates: ['ready-conditions'] });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('ready');
+    expect(await stageOf('CLAIM-20')).toBe('planning');
   });
 
   test('with one why on one line the same slice moves into Ready with nothing asked', async () => {
     const { app, move, stageOf } = make(WRITES);
     expect(await specified(app, 'They need the payments slice first.')).toEqual([]);
-    const done = await move('CLAIM-20', { toStage: 'ready' });
+    const done = await move('CLAIM-20', { toStage: 'planning' });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('ready');
+    expect(await stageOf('CLAIM-20')).toBe('planning');
   });
 
   test('with the module off the gate does not exist, and nothing is said', async () => {
     const { move, comments, log } = make();
-    const done = await move('CLAIM-20', { toStage: 'ready' });
+    const done = await move('CLAIM-20', { toStage: 'planning' });
     expect(done.status).toBe(200);
     expect(done.body.beside ?? []).toEqual([]);
     expect(comments('CLAIM-20')).toEqual([]);
@@ -510,7 +513,7 @@ describe('the flow', () => {
       gates: ['column-limit', 'ready-conditions'],
     });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('ready');
+    expect(await stageOf('CLAIM-20')).toBe('planning');
     // The move itself is one act, and the bound on moves still holds for the next.
     const next = await move('CLAIM-2', { toStage: 'in-review', comment: WHY });
     expect([next.status, next.body.error]).toEqual([429, 'too_many_requests']);
@@ -562,7 +565,7 @@ describe('the flow', () => {
       const asked = await move('CLAIM-2', { toStage: 'in-build', comment, gates: ['column-limit'] });
       expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     }
-    expect(await stageOf('CLAIM-2')).toBe('ready');
+    expect(await stageOf('CLAIM-2')).toBe('planning');
   });
 
   test('a body that is not what a move takes is refused as before, and says why where it is the comment or a gate', async () => {
@@ -586,7 +589,7 @@ describe('the flow', () => {
     ]);
     const other = await move('CLAIM-2', { toStage: 'in-build', refuse: true });
     expect([other.status, other.body]).toEqual([400, { error: 'bad_request' }]);
-    expect(await stageOf('CLAIM-2')).toBe('ready');
+    expect(await stageOf('CLAIM-2')).toBe('planning');
   });
 
   test('a slice of several tickets: one confirmation answers the list and the gates together', async () => {
@@ -607,7 +610,7 @@ describe('the flow', () => {
     });
     expect(held.status).toBe(409);
     expect(held.body.error).toBe('comment_needed');
-    expect(await stageOf('CLAIM-30')).toBe('ready');
+    expect(await stageOf('CLAIM-30')).toBe('planning');
     const done = await move('CLAIM-30', {
       toStage: 'in-build',
       confirmMembers,
@@ -640,10 +643,10 @@ describe('never prevented', () => {
       'ready-conditions': {
         over: { modules: { specify: true }, board: { limits: { ready: null } } },
         key: 'CLAIM-20',
-        to: 'ready',
+        to: 'planning',
       },
       'column-limit': { over: {}, key: 'CLAIM-2', to: 'in-build' },
-      // The sample holds slices in Committed and Ready: one more coming in is asked.
+      // The sample holds a slice in Committed: one more coming in is asked.
       'committed-one-in-one-out': {
         over: { board: { limits: { ready: null, 'in-build': null } } },
         key: 'RENEW-4',
@@ -727,7 +730,7 @@ describe('never prevented', () => {
       'two-active-slices',
       'too-big',
     ]);
-    expect(await stageOf('CLAIM-2')).toBe('ready');
+    expect(await stageOf('CLAIM-2')).toBe('planning');
     // Answering only some of them asks again; answering all of them moves.
     const some = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
     expect(some.status).toBe(409);
@@ -875,9 +878,9 @@ describe('the walk points out what was moved in Jira itself', () => {
     ).toEqual(['column-limit', 'ready-conditions']);
     const limit = sitting.find((one) => one.key === 'CLAIM-2' && one.gate.id === 'column-limit');
     expect(limit.gate.reason).toMatch(
-      /^Ready holds \d+ of 1 slices( and defects)?: over the limit the team set\.$/,
+      /^Planning holds \d+ of 1 slices( and defects)?: over the limit the team set\.$/,
     );
-    expect(limit).toMatchObject({ stage: 'ready' });
+    expect(limit).toMatchObject({ stage: 'planning' });
     expect(JSON.stringify(board.gates)).not.toMatch(/Local Person/);
     // A slice moved there through Rangefinder with a comment is not pointed out for the gates it answered.
     const done = await move('CLAIM-20', {
@@ -937,13 +940,13 @@ describe('the walk goes by the stage and the time of a comment, not by its gate 
 
   test('a comment, then back out, then in again through Jira: the comment was for the earlier visit', async () => {
     const { get, move, live } = make({ modules: { specify: true }, board: { limits: { ready: null } } });
-    const done = await move('CLAIM-20', { toStage: 'ready', comment: WHY, gates: ['ready-conditions'] });
+    const done = await move('CLAIM-20', { toStage: 'planning', comment: WHY, gates: ['ready-conditions'] });
     expect(done.status).toBe(200);
     expect(await sittingOf(get, 'CLAIM-20')).toEqual([]);
     await inJira(live, 'CLAIM-20', 'backlog');
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await inJira(live, 'CLAIM-20', 'ready');
-    expect(await sittingOf(get, 'CLAIM-20')).toEqual(['ready-conditions@ready']);
+    await inJira(live, 'CLAIM-20', 'planning');
+    expect(await sittingOf(get, 'CLAIM-20')).toEqual(['ready-conditions@planning']);
   });
 
   test('a column over its limit names the slices that came in last, as many as it is over by, and not those there first', async () => {
@@ -1147,7 +1150,7 @@ describe('a deployment that sets no limits at all', () => {
     expect((await move('CLAIM-2', { toStage: 'in-build', rightSize: 'yes' })).status).toBe(200);
     // A task is moved into In testing, which takes it to its suggested limit of three. A task is not gated.
     expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
-    const asked = await move('CLAIM-3', { toStage: 'in-testing' });
+    const asked = await move('CLAIM-2', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates).toEqual([
       {
@@ -1156,15 +1159,15 @@ describe('a deployment that sets no limits at all', () => {
         reason: 'In testing already holds 3 of 3 tasks. That is the suggested limit.',
       },
     ]);
-    const done = await move('CLAIM-3', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });
+    const done = await move('CLAIM-2', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });
     expect(done.status).toBe(200);
-    expect((await live.deps().tracker.getSlice('CLAIM-3'))?.stage).toBe('in-testing');
+    expect((await live.deps().tracker.getSlice('CLAIM-2'))?.stage).toBe('in-testing');
   });
 
   test('a column whose limit is set to none has no gate on it', async () => {
     const { move } = make({ board: { limits: { 'in-testing': null } } });
     expect((await move('CLAIM-13', { toStage: 'in-testing' })).status).toBe(200);
-    expect((await move('CLAIM-3', { toStage: 'in-testing' })).status).toBe(200);
+    expect((await move('CLAIM-2', { toStage: 'in-testing' })).status).toBe(200);
   });
 });
 
@@ -1205,7 +1208,7 @@ describe('on for users without an expectation', () => {
           'Nobody has written down what this slice is expected to show once it is on, or when it will be looked at.',
       },
     ]);
-    expect(await stageOf('QUOTE-3')).toBe('ready-for-release');
+    expect(await stageOf('QUOTE-3')).toBe('proved');
     const done = await move('QUOTE-3', {
       toStage: 'released',
       comment: WHY,
@@ -1528,7 +1531,7 @@ describe('released without health signals', () => {
     const on = make(SPECIFY).live.deps().config;
     const off = make().live.deps().config;
     expect(gate?.guards(on, 'released')).toBe(true);
-    expect(gate?.guards(on, 'ready-for-release')).toBe(false);
+    expect(gate?.guards(on, 'proved')).toBe(false);
     expect(gate?.guards(on, 'closed')).toBe(false);
     expect(gate?.guards(off, 'released')).toBe(false);
     expect(Object.keys(gate ?? {}).sort()).toEqual(['appliesTo', 'broken', 'guards', 'id', 'name']);
@@ -1547,7 +1550,7 @@ describe('released without health signals', () => {
           'This slice has no specification, so no health signal is written: nobody has said what healthy looks like once it is released, or where to look.',
       },
     ]);
-    expect(await stageOf('QUOTE-3')).toBe('ready-for-release');
+    expect(await stageOf('QUOTE-3')).toBe('proved');
     const done = await move('QUOTE-3', { toStage: 'released', comment: WHY, gates: [ID] });
     expect(done.status).toBe(200);
     expect(await stageOf('QUOTE-3')).toBe('released');
@@ -1580,7 +1583,7 @@ describe('released without health signals', () => {
     const deps = live.deps();
     if (!deps.trackerMoves || !deps.configuredAccount) throw new Error('no moves');
     for (const key of ['CLAIM-15', 'CLAIM-16']) {
-      await deps.trackerMoves.moveToStage(key, { stage: 'ready-for-release' }, deps.configuredAccount);
+      await deps.trackerMoves.moveToStage(key, { stage: 'proved' }, deps.configuredAccount);
     }
     deps.tracker.forget?.();
     const spike = await move('CLAIM-15', { toStage: 'released' });
@@ -2008,7 +2011,7 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
     // The list and the comment without the answer: held, and the question is asked again.
     const held = await move('CLAIM-30', { ...confirmed, comment: WHY, gates: ['column-limit'] });
     expect([held.status, held.body.rightSize?.question]).toEqual([409, QUESTION]);
-    expect(await stageOf('CLAIM-30')).toBe('ready');
+    expect(await stageOf('CLAIM-30')).toBe('planning');
     const done = await move('CLAIM-30', {
       ...confirmed,
       comment: WHY,

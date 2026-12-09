@@ -1,6 +1,5 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
-  isNotStarted,
   MAX_SHAPED_READ,
   readyConditions,
   type ShapedAhead,
@@ -16,8 +15,8 @@ import { compareSliceKeys } from './slices.js';
 /*
  * The book: shaping far ahead is waste, so no more than two slices shaped and not started.
  *
- * A slice is shaped and not started when it has not reached In build and either sits in Ready
- * or, before Ready, meets every ready condition (it is shaped and specified). They are counted
+ * A slice is shaped and not started when it has not reached In build and either sits in Planning
+ * or, before Planning, meets every ready condition (it is shaped and specified). They are counted
  * for each team, and a team with more than `board.shapedLimit` is pointed out on the Upstream
  * board and in the walk of the board.
  *
@@ -30,7 +29,7 @@ const MAX_NAMED = 20;
 
 /**
  * Counted from the slices given (the slices in flight of the team shown, or of every team).
- * Slices in Ready are counted without reading anything. With `specify` (the module is on), the
+ * Slices in Planning are counted without reading anything. With `specify` (the module is on), the
  * notes of at most MAX_SHAPED_READ slices before Ready are read, nearest to Ready first; the
  * rest are counted in `notLookedAt`. A tracker that fails part way costs the rest of this
  * reading, never the board.
@@ -44,10 +43,11 @@ export async function shapedAhead(
   if (limit === null) return { limit: null, teams: [], notLookedAt: 0 };
   // Only slices: a spike or enabling work is not held to the ready conditions and is never "shaped".
   const own = slices.filter((slice) => workKind(slice) === 'slice');
-  const counted = own.filter((slice) => slice.stage === 'ready');
+  const counted = own.filter((slice) => slice.stage === 'planning');
   const before = options.specify
     ? own
-        .filter((slice) => isNotStarted(slice.stage))
+        // Before Planning: not started, or claimed and still being specified.
+        .filter((slice) => stageIndex(slice.stage) < stageIndex('planning'))
         .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key))
     : [];
   const looked = before.slice(0, MAX_SHAPED_READ);

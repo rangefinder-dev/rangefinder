@@ -72,7 +72,7 @@ describe('the upstream board: two sections', () => {
       ['Proposed', '1 feature, 1 request'],
       ['Selected', '1 of 2 features'],
       ['Sliced', '1 feature'],
-      ['Committed', '3 slices'],
+      ['Committed', '2 slices'],
     ]);
     expect(heads('Delivery')).toEqual([
       ['Claimed', '7 of 3 slices, over limit'],
@@ -92,7 +92,7 @@ describe('the upstream board: two sections', () => {
     await renderUpstream(wholeBoard());
     expect(
       screen.getByText(
-        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 3 committed, 7 claimed, 2 released in the last 14 days.',
+        '3 features in Discovery, 15 slices: 1 proposed, 2 sliced, 2 committed, 8 claimed, 2 released in the last 14 days.',
       ),
     ).toBeVisible();
     expect(screen.queryByText(/in flight/)).not.toBeInTheDocument();
@@ -197,17 +197,18 @@ describe('feature cards and slice cards', () => {
 });
 
 describe('Committed', () => {
-  it('is one numbered list in the order of rank, the top the next, and only the chip at ready says which stage', async () => {
+  it('is one numbered list in the order of rank, the top the next, and no chip says which stage', async () => {
     await renderUpstream(wholeBoard());
     const list = screen.getByRole('list', { name: 'Committed' });
     expect(list.tagName).toBe('OL');
-    // QUOTE-2 is ready (c), then CLAIM-20 (d), then CLAIM-21 (e): one list across features and teams.
-    expect(keysOf(list)).toEqual(['QUOTE-2', 'CLAIM-20', 'CLAIM-21']);
-    expect(within(list).getByText('Ready')).toBeVisible();
+    // CLAIM-20 (d), then CLAIM-21 (e): one list across features and teams. QUOTE-2 is at Planning,
+    // which is claimed, so it is in the Claimed row of its team and not here.
+    expect(keysOf(list)).toEqual(['CLAIM-20', 'CLAIM-21']);
+    expect(within(list).queryAllByText('Planning')).toHaveLength(0);
     expect(within(list).queryAllByText('Committed')).toHaveLength(0);
     // The first is marked Next, and the column says what the mark means.
     expect(within(list).getAllByText('Next')).toHaveLength(1);
-    expect(within(within(list).getByRole('link', { name: /^QUOTE-2 / })).getByText('Next')).toBeVisible();
+    expect(within(within(list).getByRole('link', { name: /^CLAIM-20 / })).getByText('Next')).toBeVisible();
     expect(
       screen.getByText(/Committed is worked in rank order\. The slice marked Next is first\./),
     ).toBeVisible();
@@ -228,7 +229,7 @@ describe('Committed', () => {
     await renderUpstream(board);
     const ordered = screen.getByRole('list', { name: 'Committed' });
     expect(ordered.tagName).toBe('OL');
-    expect(keysOf(ordered)).toEqual(['QUOTE-2', 'CLAIM-20', 'CLAIM-21']);
+    expect(keysOf(ordered)).toEqual(['CLAIM-20', 'CLAIM-21']);
     const apart = screen.getByRole('list', { name: 'Committed: no place in the order' });
     expect(apart.tagName).toBe('UL');
     expect(keysOf(apart)).toEqual(['CLAIM-30']);
@@ -243,18 +244,14 @@ describe('Committed', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ order: 'key' }));
     await renderUpstream(wholeBoard());
     expect(screen.queryByText('Next')).not.toBeInTheDocument();
-    expect(keysOf(screen.getByRole('list', { name: 'Committed' }))).toEqual([
-      'CLAIM-20',
-      'CLAIM-21',
-      'QUOTE-2',
-    ]);
+    expect(keysOf(screen.getByRole('list', { name: 'Committed' }))).toEqual(['CLAIM-20', 'CLAIM-21']);
     await userEvent.click(screen.getByRole('radio', { name: 'Rank' }));
     expect(screen.getByText('Next')).toBeVisible();
   });
 
   it('with the Next slice left out by the filter, nothing is marked and the line is not said', async () => {
     await renderUpstream(wholeBoard());
-    await filterBy('CLAIM-20');
+    await filterBy('CLAIM-21');
     expect(screen.queryByText('Next')).not.toBeInTheDocument();
     expect(screen.queryByText(/The slice marked Next is first/)).not.toBeInTheDocument();
   });
@@ -326,7 +323,10 @@ describe('Claimed, team by team', () => {
     const board = wholeBoard();
     board.cards.push(card('OPS-9', 'in-build', { team: null, featureKey: null, feature: null }));
     await renderUpstream(board);
-    expect(keysOf(within(row('sales')).getByRole('list', { name: 'Claimed: sales' }))).toEqual(['QUOTE-4']);
+    expect(keysOf(within(row('sales')).getByRole('list', { name: 'Claimed: sales' }))).toEqual([
+      'QUOTE-2',
+      'QUOTE-4',
+    ]);
     expect([...section('Delivery').querySelectorAll('.upstream-row h3')].map((h) => h.textContent)).toEqual([
       'claims',
       'sales',
@@ -465,11 +465,11 @@ describe('the upstream board', () => {
     const at = (name: string) => screen.getByRole('list', { name });
     expect(keysOf(at('Proposed: requests'))).toEqual(expect.arrayContaining(['OPS-7', 'RENEW-4']));
     expect(keysOf(at('Selected: requests'))).toEqual(['RENEW-3']);
-    expect(keysOf(at('Committed'))).toEqual(expect.arrayContaining(['CLAIM-20', 'QUOTE-2']));
+    expect(keysOf(at('Committed'))).toEqual(expect.arrayContaining(['CLAIM-20']));
     expect(keysOf(at('Closed: sales'))).toEqual(['QUOTE-7']);
   });
 
-  it('holds everything from in build to in release testing together in Claimed, in key order, each chip saying which', async () => {
+  it('holds everything from in build to deployed together in Claimed, in key order, each chip saying which', async () => {
     await renderUpstream(upstream());
     const claims = screen.getByRole('list', { name: 'Claimed: claims' });
     expect(keysOf(claims)).toEqual(['CLAIM-1', 'CLAIM-3', 'CLAIM-4', 'CLAIM-5', 'CLAIM-6', 'CLAIM-10']);
@@ -477,7 +477,7 @@ describe('the upstream board', () => {
       within(within(claims).getByRole('link', { name: /^CLAIM-1 / })).getByText('In build'),
     ).toBeVisible();
     expect(
-      within(within(claims).getByRole('link', { name: /^CLAIM-6 / })).getByText('In release testing'),
+      within(within(claims).getByRole('link', { name: /^CLAIM-6 / })).getByText('Deployed'),
     ).toBeVisible();
   });
 
@@ -497,7 +497,7 @@ describe('the upstream board', () => {
 
   it('shows ticket text as text, whatever is in it', async () => {
     const board = upstream();
-    board.cards.push(card('CLAIM-99', 'ready', { title: '<script>window.x = 1</script> Hostile' }));
+    board.cards.push(card('CLAIM-99', 'committed', { title: '<script>window.x = 1</script> Hostile' }));
     const { container } = await renderUpstream(board);
     expect(screen.getByText('<script>window.x = 1</script> Hostile')).toBeVisible();
     expect(container.querySelector('script')).toBeNull();
@@ -625,7 +625,10 @@ describe('the filter', () => {
 describe('the order of commitment', () => {
   it("says it is in the tracker's rank order, and how many slices have no rank to be ordered by", async () => {
     const board = rankedAll(wholeBoard());
-    board.cards.push(card('CLAIM-40', 'ready', { rank: null }), card('CLAIM-41', 'ready', { rank: null }));
+    board.cards.push(
+      card('CLAIM-40', 'committed', { rank: null }),
+      card('CLAIM-41', 'committed', { rank: null }),
+    );
     await renderUpstream(board);
     expect(
       screen.getByText("In the tracker's rank order. 2 slices have no rank and come last"),
@@ -720,7 +723,9 @@ describe('what the browser remembered', () => {
 describe('a very long cell on the upstream board', () => {
   const long = () => ({
     ...upstream(),
-    cards: Array.from({ length: 30 }, (_, i) => card(`CLAIM-${i + 1}`, 'ready', { title: `Slice ${i + 1}` })),
+    cards: Array.from({ length: 30 }, (_, i) =>
+      card(`CLAIM-${i + 1}`, 'committed', { title: `Slice ${i + 1}` }),
+    ),
   });
 
   it('shows the first twenty chips and a button for the rest, which is not remembered', async () => {

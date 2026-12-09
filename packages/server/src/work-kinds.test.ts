@@ -58,7 +58,7 @@ describe('a spike and enabling work on the boards', () => {
 
   test('on the Release board too: a spike that is ready for release says it is a spike', async () => {
     const { get, move } = make({ specify: false, limits: { ready: null, 'in-build': null } });
-    expect((await move('CLAIM-15', { toStage: 'ready-for-release' })).status).toBe(200);
+    expect((await move('CLAIM-15', { toStage: 'proved' })).status).toBe(200);
     const release = (await get('/api/release?team=*')).body;
     const kinds = Object.fromEntries(
       (release.slices as Array<{ key: string; kind?: string }>).flatMap((one) =>

@@ -743,7 +743,7 @@ function draftFor(slice: Slice, draft: Specification | null): Specification | nu
 }
 
 /**
- * For the walk of the board: the slices in Ready or later, and not yet done for the team, whose
+ * For the walk of the board: the slices in Planning or later, and not yet done for the team, whose
  * specification does not meet the ready conditions. It advises. Nothing is blocked or moved, and a
  * tracker that fails part way costs the rest of this reading, never the board.
  */
@@ -751,12 +751,12 @@ export async function boardSpecify(
   deps: Pick<Deps, 'tracker'>,
   slices: readonly Slice[],
 ): Promise<BoardSpecify> {
-  const ready = stageIndex('ready');
+  const ready = stageIndex('planning');
   const candidates = slices
     // Slices only: a spike or enabling work is not held to the ready conditions, and is not counted here.
     .filter((slice) => workKind(slice) === 'slice')
     .filter((slice) => stageIndex(slice.stage) >= ready && !isTeamDone(slice.stage))
-    // Nearest to Ready first: that is where finding out is cheapest.
+    // Nearest to Planning first: that is where finding out is cheapest.
     .sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage));
   const looked = candidates.slice(0, MAX_BOARD_SLICES_READ);
   const notReady: NotReadySlice[] = [];

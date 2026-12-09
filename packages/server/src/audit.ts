@@ -402,7 +402,7 @@ export interface AuditInput {
 export function findAuditFindings(input: AuditInput): AuditFinding[] {
   const { slices, tasksBySlice, featureByKey, pullsByKey, searched, thresholds, tasksUnseen } = input;
   const now = input.now.getTime();
-  const done = stageIndex('ready-for-release');
+  const done = stageIndex('proved');
   const findings: AuditFinding[] = [];
 
   const featureOf = (slice: Slice): AuditFinding['feature'] =>
@@ -555,7 +555,7 @@ export function findAuditFindings(input: AuditInput): AuditFinding[] {
       onSlice(
         'tasks_done_slice_open',
         slice,
-        `${tasks.length === 1 ? 'Its 1 task is' : `All ${tasks.length} tasks are`} at ready-for-release or beyond, and the slice is at ${slice.stage}.${found}`,
+        `${tasks.length === 1 ? 'Its 1 task is' : `All ${tasks.length} tasks are`} at proved or beyond, and the slice is at ${slice.stage}.${found}`,
       );
     }
 
@@ -680,7 +680,7 @@ export async function runAudit(
   // Should the tracker have to cut its list, the audit wants the work longest untouched.
   const flight = await readFlight(deps, options.team, 'oldest');
   const hidden = unseen(flight.problems);
-  const done = stageIndex('ready-for-release');
+  const done = stageIndex('proved');
   const tasksUnseen = (slice: Slice): boolean =>
     hidden.tasks === 'all' || (hidden.tasks?.has(slice.key) ?? false);
 
@@ -708,7 +708,7 @@ export async function runAudit(
     );
     if (settled.size > 0) {
       search.notes.push(
-        `${many(settled.size, 'slice was', 'slices were')} not searched for pull requests: with the slice and every task at ready-for-release or beyond, nothing about pull requests would be said.`,
+        `${many(settled.size, 'slice was', 'slices were')} not searched for pull requests: with the slice and every task at proved or beyond, nothing about pull requests would be said.`,
       );
     }
   }

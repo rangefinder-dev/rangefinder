@@ -30,6 +30,7 @@ import {
   SLICE_NAME_FORM,
   STAGES,
   type Stage,
+  sliceStage,
   stageWritten,
   type TrackerProblem,
   tallyDefects,
@@ -112,9 +113,9 @@ export interface DefectCounts {
   urgent: number;
   /** How many of `onBoard` the list names: fewer when the Team board's list was cut. */
   listed: number;
-  /** Past ready for release and not released: on the Release board. */
+  /** Past proved and not released: on the Release board. */
   pastBoard: number;
-  /** Every defect on the Release board, listed or not: those ready for release and those past it. */
+  /** Every defect on the Release board, listed or not: those at proved and those past it. */
   onReleaseBoard: number;
   /** How many of `onReleaseBoard` the list names: fewer when the Release board's list was cut. */
   releaseListed: number;
@@ -347,7 +348,7 @@ function checkConfig(parts: CheckParts): CheckSection {
   } else {
     // The limits in use: which of them nobody set, and the one column the book gives no number for.
     const names: Record<string, string> = {
-      ready: 'Ready',
+      ready: 'Planning',
       'in-build': 'In build',
       'in-testing': 'In testing',
     };
@@ -543,12 +544,12 @@ function trackerProblemFix(problem: TrackerProblem): string {
     case 'too_many_defects':
       // Four different cuts, and what cures one does nothing for another.
       if (problem.cut === 'release-listed')
-        return "This is the Release board's list, not the Team board's: it lists 200 defects at most in each of its two columns, ready for release and in release testing, the urgent ones first and then the most recently updated, and no setting raises that. Every one is still counted in the column's heading. To see them all, release the defects that have gone out, so that their status is one mapped to released. See docs/jira.md, \"Defects\".";
+        return "This is the Release board's list, not the Team board's: it lists 200 defects at most in each of its two columns, proved and deployed, the urgent ones first and then the most recently updated, and no setting raises that. Every one is still counted in the column's heading. To see them all, release the defects that have gone out, so that their status is one mapped to released. See docs/jira.md, \"Defects\".";
       if (problem.cut === 'scanned')
         return 'Rangefinder looks through 2,000 defects at most, those with the highest issue numbers, and no setting raises that. What is past them is neither shown nor counted, so the board\'s counts are short until fewer are open: release or close the defects that are done with, and give the abandoned ones a status named in tracker.ignoreStatuses, which takes them out of the search itself. See docs/jira.md, "Defects".';
       if (problem.cut === 'partial')
         return 'Jira was too slow for the whole list to be read in the time allowed, which is four times tracker.timeoutMs. Run the check again; if it repeats, raise tracker.timeoutMs, or have fewer defects open (released ones and those in tracker.ignoreStatuses are never read). See docs/jira.md, "Defects".';
-      return 'This is the Team board\'s list: only 200 are listed, those ready for release first, then the urgent ones and then the most recently updated, and no setting raises that; every one is still counted against the limits. To see them all, release or close the defects that are done with, or give the abandoned ones a status named in tracker.ignoreStatuses. See docs/jira.md, "Defects".';
+      return 'This is the Team board\'s list: only 200 are listed, those at proved first, then the urgent ones and then the most recently updated, and no setting raises that; every one is still counted against the limits. To see them all, release or close the defects that are done with, or give the abandoned ones a status named in tracker.ignoreStatuses. See docs/jira.md, "Defects".';
     case 'defects_unavailable':
       return 'Set tracker.defects.issueType to the issue type the site raises defects as on their own (Jira\'s is "Bug"; it must not be a sub-task type), or remove tracker.defects to leave defects unread. See docs/jira.md, "Defects".';
     case 'too_many_tasks':
@@ -706,7 +707,7 @@ async function checkDefects(
     const list = await before(deadline, tracker.listDefects(team === null ? {} : { owningTeam: team }));
     // Of every defect, listed or not: a tracker that cut its list says how many there were.
     const tally = list.tally ?? tallyDefects(list.defects);
-    const ready = tally.byStage.find((at) => at.stage === 'ready-for-release')?.count ?? 0;
+    const ready = tally.byStage.find((at) => at.stage === 'proved')?.count ?? 0;
     const counts: DefectCounts = {
       onBoard: tally.byStage.reduce((sum, at) => sum + at.count, 0),
       // Over every defect read, as the sentence says: one past the board is urgent too.
@@ -723,7 +724,7 @@ async function checkDefects(
         `: ${counts.urgent === 0 ? 'none' : counts.urgent} urgent.` +
         // Each board has a list of its own, so "listed" is said of each, and only where it was cut.
         `${counts.listed < counts.onBoard ? ` ${counts.listed} of the ${counts.onBoard} on the Team board are listed.` : ''}` +
-        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past ready for release, on the Release board.` : ''}` +
+        `${counts.pastBoard > 0 ? ` ${counts.pastBoard} ${counts.pastBoard === 1 ? 'is' : 'are'} past proved, on the Release board.` : ''}` +
         `${counts.releaseListed < counts.onReleaseBoard ? ` ${counts.releaseListed} of the ${counts.onReleaseBoard} on the Release board are listed.` : ''}`,
     );
     return { problems: list.problems, failures: [], counts };
@@ -741,6 +742,9 @@ async function checkDefects(
     return { problems: [], failures: [failure] };
   }
 }
+
+/** The stages of a task and a defect that a slice never stands at: Ready, In review and Handover. */
+const TASK_ONLY_STAGES: readonly Stage[] = ['ready', 'in-review', 'handover'];
 
 /** The upstream board's own stages: a workflow may have none of them, and a label may say one. */
 const OPTIONAL_STAGES = ['proposed', 'being-sliced', 'sliced', 'committed', 'closed'] as const;
@@ -766,7 +770,10 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
     const { statusMap, blockedStatuses, blockedStage, stageLabels } = config.tracker;
     const reached = new Set<string>(Object.values(statusMap));
-    if (blockedStatuses.length > 0) reached.add(blockedStage);
+    // A status mapped to Ready, In review or Handover says Planning, In build or In testing for a
+    // slice: those stages are reached too, so an older config is not asked for statuses it need not have.
+    for (const mapped of Object.values(statusMap)) reached.add(sliceStage(mapped));
+    if (blockedStatuses.length > 0) reached.add(sliceStage(blockedStage));
     // A stage a label can say is reached too: that is what tracker.stageLabels is for. But a label
     // only refines what a status says, so it reaches nothing unless a status can put a ticket where
     // the label applies: released, for closed; any stage before ready, for the other three.
@@ -779,10 +786,15 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     const got = (stage: Stage) => reached.has(stage) || (byLabel as readonly Stage[]).includes(stage);
     const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
     // A workflow that says "proposed" has no need of a plain backlog as well.
+    // Ready, In review and Handover are a task's and a defect's stages: a slice never stands at them.
+    // Specifying, Planning and Proved each have a line of their own below, as Sliced has.
+    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved'];
     const empty = STAGES.filter(
       (stage) =>
         !reached.has(stage) &&
         !(OPTIONAL_STAGES as readonly Stage[]).includes(stage) &&
+        !TASK_ONLY_STAGES.includes(stage) &&
+        !SLICE_FALLBACKS.includes(stage) &&
         !(stage === 'backlog' && got('proposed')),
     );
     lines.push(
@@ -798,6 +810,23 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     if (optional.length > 0) {
       lines.push(
         `Optional stages with no status or label: ${optional.map(stageWritten).join(', ')}. Nothing is shown at those stages; the Upstream board's Proposed and Committed columns still hold backlog and ready slices: docs/jira-setup.md.`,
+      );
+    }
+    // A Jira that cannot say specifying, planning or proved is not wrong either: the slice reads as the
+    // stage before it that the site can say, and what depends on the stage said is said here.
+    if (!reached.has('specifying')) {
+      lines.push(
+        'Specifying has no Jira status here, so a slice that is being specified reads as the stage before it that has a status or a label, and the Specifying column of the Team board stays empty: docs/jira-setup.md.',
+      );
+    }
+    if (!reached.has('planning')) {
+      lines.push(
+        'Planning has no Jira status here (nor Ready, which reads as Planning), so a slice that is being planned reads as the stage before it that has a status, the Planning column of the Team board and its limit stay empty, and the cycle time starts when work in build starts instead: docs/jira-setup.md.',
+      );
+    }
+    if (!reached.has('proved')) {
+      lines.push(
+        'Proved has no Jira status here (nor Ready for Release, which reads as Proved), so a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted: docs/jira-setup.md.',
       );
     }
     // A Jira that cannot say sliced is not wrong: the slice reads as the stage before it.
