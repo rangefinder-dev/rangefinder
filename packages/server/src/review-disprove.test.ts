@@ -63,8 +63,8 @@ function setup(review?: { disprove: { enabled?: boolean; cap?: number } }) {
   return { deps, app, prompts, run, comment };
 }
 
-test('the config says nothing of the review: the disproving pass is on, with its cap of ten', () => {
-  expect(loadConfig(DEMO).review).toEqual({ disprove: { enabled: true, cap: 10 } });
+test('the config says nothing of the review: the disproving pass is on, with its cap of ten, and no blocking checks are named', () => {
+  expect(loadConfig(DEMO).review).toEqual({ disprove: { enabled: true, cap: 10 }, blockingChecks: [] });
 });
 
 test('a run from the screen checks each finding: the one that stands says so, and a high one the check argued against stays a finding with the argument shown', async () => {

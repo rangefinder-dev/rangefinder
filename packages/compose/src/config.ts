@@ -48,6 +48,12 @@ export const ReviewConfigSchema = z.strictObject({
       cap: z.number().int().min(0).max(50).default(10),
     })
     .prefault({}),
+  /**
+   * The names of the checks the team has agreed block a merge (secrets, a serious known
+   * vulnerability, a confident defect). The review page says whether each passed. Everything else
+   * a code host reports is advice. Names are compared as whole names, whatever their case.
+   */
+  blockingChecks: z.array(z.string().min(1).max(100)).max(50).default([]),
 });
 
 /** Start-up configuration. Unknown keys are rejected so a typo never becomes a silent default. */

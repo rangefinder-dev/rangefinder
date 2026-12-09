@@ -67,6 +67,17 @@ const ReviewPageSchema = z.object({
     })
     .nullable()
     .default(null),
+  /** The five merge conditions, each yes, no or not known, with its evidence. Advice only. */
+  mergeConditions: z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string(),
+      }),
+    )
+    .default([]),
   review: z
     .object({
       /** False when the pull request has had commits since the review was left. */
@@ -325,6 +336,38 @@ function FindingCard({
   );
 }
 
+const ANSWER_WORD = { yes: 'Yes', no: 'No', 'not known': 'Not known' } as const;
+
+/**
+ * The book's five conditions for merging, as what is known: yes, no, or not known, each with the
+ * evidence. Advice only: it is a list to read, with nothing to press, and Rangefinder never merges,
+ * approves or blocks. "Not known" is said as such, and is never shown as a failure.
+ */
+function MergeConditions({ conditions }: { conditions: ReviewPageData['mergeConditions'] }) {
+  if (conditions.length === 0) return null;
+  return (
+    <section aria-label="Merge conditions">
+      <h2>Merge conditions</h2>
+      <p className="muted">
+        What is known of the book&apos;s five conditions for merging. This is advice: Rangefinder never
+        merges, approves or blocks, and the people on the pull request decide. Where a condition cannot be
+        known it says so.
+      </p>
+      <ul className="merge-conditions">
+        {conditions.map((condition) => (
+          <li key={condition.id}>
+            <strong>{condition.label}:</strong>{' '}
+            <span className={`merge-answer merge-answer-${condition.answer.replace(' ', '-')}`}>
+              {ANSWER_WORD[condition.answer]}
+            </span>
+            . <LinkedText text={condition.evidence} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** A cut list says what it does not show. */
 function AndMore({ count }: { count: number | undefined }) {
   if (!count || count <= 0) return null;
@@ -445,6 +488,8 @@ export function ReviewPage() {
           ))}
         </section>
       )}
+
+      <MergeConditions conditions={data.mergeConditions} />
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

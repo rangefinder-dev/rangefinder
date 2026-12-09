@@ -7,6 +7,9 @@ import {
   DisprovedFindingSchema,
   decide,
   MAX_DECISION_NOTE_CHARS,
+  MERGE_CONDITION_IDS,
+  type MergeCondition,
+  mergeConditions,
   RecordError,
   RecordedFindingSchema,
   type ReviewDecision,
@@ -55,6 +58,20 @@ export const ReviewPageResponseSchema = z.object({
     })
     .nullable()
     .default(null),
+  /**
+   * The book's five conditions for merging, each answered yes, no or not known, with its evidence.
+   * Advice only: nothing here merges, approves or blocks. Read afresh each time the page is read.
+   */
+  mergeConditions: z
+    .array(
+      z.object({
+        id: z.enum(MERGE_CONDITION_IDS),
+        label: z.string().max(200),
+        answer: z.enum(['yes', 'no', 'not known']),
+        evidence: z.string().max(1000),
+      }),
+    )
+    .default([]),
   /** Null when no review has been left on the pull request. */
   review: z
     .object({
@@ -172,6 +189,7 @@ function pageOf(
   pullRequest: PullRequest,
   record: ReviewRecord | null,
   routed: { route: ReviewRoute | null; notice: string | null } = { route: null, notice: null },
+  conditions: MergeCondition[] = [],
 ): ReviewPageResponse {
   return {
     pullRequest: {
@@ -185,6 +203,7 @@ function pageOf(
     canRunModel: deps.agent !== null,
     notices: routed.notice === null ? [] : [routed.notice],
     route: routed.route,
+    mergeConditions: conditions,
     review: record && {
       upToDate: record.headSha === pullRequest.headSha,
       sliceKey: record.sliceKey,
@@ -207,6 +226,32 @@ function pageOf(
   };
 }
 
+/**
+ * The five merge conditions for what is on the pull request now. The checks are read once, for the
+ * head commit; a code host that cannot say, or cannot be reached, leaves them not known. Reads
+ * only, and no word of the failure is repeated: an error could carry a credential.
+ */
+async function conditionsOf(
+  deps: Deps,
+  pullRequest: PullRequest,
+  record: ReviewRecord | null,
+  route: ReviewRoute | null,
+): Promise<MergeCondition[]> {
+  let checks: Awaited<ReturnType<NonNullable<Deps['sourceControl']>['listChecks'] & {}>> = null;
+  try {
+    checks = (await deps.sourceControl?.listChecks?.(pullRequest.repo, pullRequest.headSha)) ?? null;
+  } catch {
+    checks = null;
+  }
+  return mergeConditions({
+    record,
+    upToDate: record !== null && record.headSha === pullRequest.headSha,
+    route,
+    checks,
+    blockingChecks: deps.config.review.blockingChecks ?? [],
+  });
+}
+
 async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Promise<PullRequest> {
   const pullRequest = await sourceControlOf(deps).getPullRequest(repo, number);
   if (!pullRequest) throw new ReviewRequestError('pull_request_not_found', 404);
@@ -217,7 +262,15 @@ async function pullRequestOrFail(deps: Deps, { repo, number }: ReviewTarget): Pr
 export async function readReviewPage(deps: Deps, target: ReviewTarget): Promise<ReviewPageResponse> {
   const pullRequest = await pullRequestOrFail(deps, target);
   const stored = await storedReview(deps, target);
-  return pageOf(deps, pullRequest, stored?.record ?? null, await reviewRouteOf(deps, pullRequest));
+  const routed = await reviewRouteOf(deps, pullRequest);
+  const record = stored?.record ?? null;
+  return pageOf(
+    deps,
+    pullRequest,
+    record,
+    routed,
+    await conditionsOf(deps, pullRequest, record, routed.route),
+  );
 }
 
 /**
@@ -371,5 +424,12 @@ export async function decideOnFinding(
     `${target.repo}#${target.number}: finding "${brief((title ?? '').replace(/"/g, "'"), 80)}" ${DECIDED[request.decision ?? 'undone']}`,
     actor,
   );
-  return pageOf(deps, pullRequest, record, await reviewRouteOf(deps, pullRequest));
+  const routed = await reviewRouteOf(deps, pullRequest);
+  return pageOf(
+    deps,
+    pullRequest,
+    record,
+    routed,
+    await conditionsOf(deps, pullRequest, record, routed.route),
+  );
 }
