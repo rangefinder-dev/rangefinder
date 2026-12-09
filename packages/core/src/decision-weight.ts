@@ -45,7 +45,7 @@ export function decisionWeight(input: {
     join(
       why,
       'A flag or the next slice cannot undo this.',
-      lead ? `Technical lead consulted: ${lead}.` : 'Technical lead not named.',
+      lead ? `Technical lead named: ${lead}.` : 'Technical lead not named.',
     ),
     lead
       ? []

@@ -2065,6 +2065,7 @@ async function checkAdoption(parts: CheckParts, timeoutMs: number): Promise<Chec
             .map(([name]) => name),
     categories,
     slices: slicesRead.get(parts) ?? null,
+    oneTeam: config.defaultTeam !== null && config.defaultTeam !== undefined,
     darkMarker: config.modules.release === true ? releaseSettings(config).darkLabel : null,
     buildSignal,
     unsetLimits: BOARD_COLUMNS.filter(

@@ -72,3 +72,12 @@ test('a tester per team is checked only where the tracker states it', () => {
   expect(found?.line).toContain('claims');
   expect(byId({ ...WELL, testersMissing: [] }).tester?.state).toBe('ok');
 });
+
+test('a default team says why the share with no owning team is not known, and a build signal says only what is known', () => {
+  const found = byId({ ...WELL, slices: null, oneTeam: true });
+  expect(found['owning-team']?.state).toBe('unknown');
+  expect(found['owning-team']?.line).toContain('a default team is set');
+  expect(byId(WELL)['build-signal']?.line).toContain(
+    'Whether the host reports checks on it is not known here',
+  );
+});

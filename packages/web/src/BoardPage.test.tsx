@@ -564,7 +564,7 @@ describe('symptoms seen in your data', () => {
       },
       {
         id: 'unplanned-rising',
-        label: 'Unplanned work rising',
+        label: 'Defects raised rising',
         chapter: 23,
         state: 'n/a',
         says: 'n/a: the history is not read.',

@@ -21,7 +21,7 @@ test('check --symptoms lists the six rows with their chapters, plain, and says t
     'Slices in Planning with no examples',
     'Work that has stopped moving',
     'Defects with no team',
-    'Unplanned work rising',
+    'Defects raised rising',
     'Released with no Learn decision',
   ]) {
     expect(text).toContain(label);

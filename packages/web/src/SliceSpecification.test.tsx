@@ -359,7 +359,7 @@ describe('one act at a time', () => {
     expect(posts()[0]?.body.operation).toEqual({
       type: 'add-decision',
       what: 'Keep claims for seven years',
-      why: 'Audit rule. A flag or the next slice cannot undo this. Technical lead consulted: Priya Nair.',
+      why: 'Audit rule. A flag or the next slice cannot undo this. Technical lead named: Priya Nair.',
     });
   });
 

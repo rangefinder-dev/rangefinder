@@ -31,7 +31,7 @@ export const SYMPTOM_ROWS: ReadonlyArray<{
   { id: 'no-examples', label: 'Slices in Planning with no examples', chapter: 8 },
   { id: 'ageing', label: 'Work that has stopped moving', chapter: 16 },
   { id: 'defects-no-team', label: 'Defects with no team', chapter: 23 },
-  { id: 'unplanned-rising', label: 'Unplanned work rising', chapter: 23 },
+  { id: 'unplanned-rising', label: 'Defects raised rising', chapter: 23 },
   { id: 'learn-undecided', label: 'Released with no Learn decision', chapter: 15 },
 ];
 

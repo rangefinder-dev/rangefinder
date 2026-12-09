@@ -405,7 +405,8 @@ async function symptomsOf(
       noExamplesAtPlanning: read.slices.filter(
         (slice) => sliceStage(slice.stage) === 'planning' && slice.examples.length === 0,
       ).length,
-      ageing: read.summary.stuck.length,
+      // Slices only: a stale defect is on the Team board's list too, and is not a slice.
+      ageing: read.summary.stuck.filter((one) => one.defect === undefined).length,
       defectsWithNoTeam:
         read.defects.read && read.defects.teamsKnown
           ? read.defects.listed.filter((defect) => !defect.owningTeam).length

@@ -37,7 +37,7 @@ test('no names the technical lead in the why line', () => {
   const said = decisionWeight({ why: 'Stored for seven years.', undo: 'no', lead: ' Priya Nair ' });
   expect(said).toEqual({
     ok: true,
-    why: 'Stored for seven years. A flag or the next slice cannot undo this. Technical lead consulted: Priya Nair.',
+    why: 'Stored for seven years. A flag or the next slice cannot undo this. Technical lead named: Priya Nair.',
     advice: [],
   });
 });

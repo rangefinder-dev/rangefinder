@@ -2677,7 +2677,9 @@ test('the adoption section is advice only: each thing not yet in place says what
   expect(text).toMatch(/Not yet: No dark marker is configured/);
   expect(text).toMatch(/To fix: Switch the release module on/);
   expect(text).toMatch(/Not yet: No limit of the team's own is set for .*In review/);
-  expect(text).toMatch(/In place: Source control can say how the main line build went\./);
+  expect(text).toMatch(
+    /In place: Source control is configured with an adapter that can read the main line build\./,
+  );
 });
 
 test("the adoption section reads Jira's done category through the tracker, and says it is in place when it is", async () => {

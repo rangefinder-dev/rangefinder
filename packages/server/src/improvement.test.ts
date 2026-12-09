@@ -140,3 +140,22 @@ test('nothing is moved and nothing is written: the slices are as they were', asy
     'CLAIM-4',
   ]);
 });
+
+test('a slice whose history starts in Committed (it was created there) is dated from that start, not counted as not known', async () => {
+  const first = committed('CLAIM-5', '0|a', true, 12);
+  if (first.history) first.history.transitions = [{ stage: 'committed' as const, at: weeksAgo(12) }];
+  const { upstream } = setup({ improvementAgeWeeks: 6 }, [first]);
+  expect((await upstream()).improvement).toEqual({
+    topN: 3,
+    ageWeeks: 6,
+    waiting: [{ key: 'CLAIM-5', title: 'Slice CLAIM-5', position: 1, weeks: 12 }],
+    ageUnknown: 0,
+  });
+});
+
+test('each of /api/upstream and /api/board reads the history once for the improvement advice, and only when an age is agreed', async () => {
+  const on = setup({ improvementAgeWeeks: 6 }, ENTRIES);
+  await on.upstream();
+  await on.walk();
+  expect(on.calls.filter((name) => name === 'stageHistory')).toHaveLength(2);
+});

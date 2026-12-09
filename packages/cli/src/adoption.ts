@@ -22,6 +22,8 @@ export interface AdoptionInput {
   categories: ReadonlyMap<string, string> | null;
   /** The slices read, for the share with no owning team. Null: they could not be read. */
   slices: ReadonlyArray<{ owningTeam?: string | null | undefined }> | null;
+  /** True when the check read one team's slices only (a default team is set): the share with no team cannot be told from them. */
+  oneTeam?: boolean;
   /** The label that marks work merged and dark, where configured. */
   darkMarker: string | null;
   /** Whether source control can say how the main line's build went. */
@@ -84,7 +86,9 @@ export function adoptionItems(input: AdoptionInput): AdoptionItem[] {
     items.push({
       id: 'owning-team',
       state: 'unknown',
-      line: 'The share of tickets with no owning-team value could not be told: no slices were read.',
+      line: input.oneTeam
+        ? "The share of tickets with no owning-team value could not be told: a default team is set, so only that team's slices were read, and each of them has a team."
+        : 'The share of tickets with no owning-team value could not be told: no slices were read.',
       fix: null,
     });
   } else {
@@ -128,7 +132,7 @@ export function adoptionItems(input: AdoptionInput): AdoptionItem[] {
       ? {
           id: 'build-signal',
           state: 'ok',
-          line: 'Source control can say how the main line build went.',
+          line: 'Source control is configured with an adapter that can read the main line build. Whether the host reports checks on it is not known here.',
           fix: null,
         }
       : input.buildSignal === 'unknown'

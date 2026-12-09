@@ -33,8 +33,8 @@ export async function improvementOf(
           .map((move, index) => ({ move, index }))
           .filter((one) => one.move.stage === 'committed')
           .at(-1);
-        // Only a move into Committed is an entry: where a ticket was first seen says nothing of when it came.
-        if (at && at.index > 0) entered.set(item.key, at.move.at);
+        // Not a partial record (skipped above): its first step is where the ticket was created, so a slice created in Committed is dated from then.
+        if (at) entered.set(item.key, at.move.at);
       }
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
