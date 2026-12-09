@@ -5,6 +5,7 @@ import {
   isTeamDone,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
+  type ReleaseRecordsResponse,
   type ReleaseVersionsResponse,
   type SliceProofResponse,
   type User,
@@ -41,6 +42,7 @@ import {
   releaseHealthSignals,
   releaseOpenDefects,
 } from './release-pack.js';
+import { buildReleaseRecords } from './release-records.js';
 import { readFlightWithReleased } from './slices.js';
 
 /** The app's own: see ./app.ts. */
@@ -206,6 +208,32 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
     writing(ReleaseDecisionRequestSchema, (c, request) =>
       recordReleaseDecision(c.get('deps'), id(c), request, c.get('user')),
     ),
+  );
+
+  // Releases as issues of their own, with the slices they hold. Reads only.
+  app.get(
+    '/api/release-records',
+    answering<ReleaseRecordsResponse>(async (c) => {
+      const page = await buildReleaseRecords(c.get('deps'));
+      if (page === null) throw new ReleaseRequestError('release_not_found', 404);
+      return page;
+    }),
+  );
+  app.get(
+    '/api/release-records/:key',
+    answering<ReleaseRecordsResponse>(async (c) => {
+      const page = await buildReleaseRecords(c.get('deps'));
+      const one = page?.releases.find((release) => release.key === key(c).toUpperCase());
+      if (page === null || !one) throw new ReleaseRequestError('release_not_found', 404);
+      // One release's page: the same reading, with only that release in it, and what is said of it.
+      return {
+        ...page,
+        releases: [one],
+        said: page.said.filter(
+          (line) => line.includes(`(${one.key})`) || one.slices.some((slice) => line.startsWith(slice.key)),
+        ),
+      };
+    }),
   );
 
   registerLearnRoutes(app, on, options);

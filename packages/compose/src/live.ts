@@ -158,6 +158,7 @@ export function composeLive(
     trackerMoves: base.trackerMoves ?? null,
     configuredAccount: base.configuredAccount ?? null,
     releases: base.releases ?? null,
+    releaseRecords: base.releaseRecords ?? null,
     flags: base.flags ?? null,
   };
   let problem: string | null = null;

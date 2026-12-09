@@ -30,6 +30,7 @@ describe('the release settings', () => {
       proveIn: 'pre-production',
       owners: [],
       flags: { kind: 'recorded' },
+      deploymentMeaning: 'deployment',
     });
     // A flag switched on for testers in production first is proved there.
     expect(releaseSettings(config({ ...on, release: { flagLevel: 'targeted' } })).proveIn).toBe('production');
@@ -39,6 +40,14 @@ describe('the release settings', () => {
     expect(releaseSettings(config({ ...on, release: { environments: ['staging'] } })).proveIn).toBe(
       'staging',
     );
+  });
+
+  test('a fix version is a deployment unless the file says it still means a release', () => {
+    expect(releaseSettings(config(on)).deploymentMeaning).toBe('deployment');
+    expect(
+      releaseSettings(config({ ...on, release: { deploymentMeaning: 'release' } })).deploymentMeaning,
+    ).toBe('release');
+    expect(parse({ ...on, release: { deploymentMeaning: 'both' } }).success).toBe(false);
   });
 
   test('anything it does not know, or that could not be meant, is refused', () => {
