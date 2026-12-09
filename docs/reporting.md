@@ -120,7 +120,10 @@ Beside the cycle time are two spans and a stock, for a team and never a person: 
 A team that changed how it works does not want the old way in its new measures. Set `reporting.historyFrom` to the day it changed ([configuration.md](configuration.md)). It is one day, for every team, set in the file.
 
 - The weeks begin on the first Monday on or after the day, and never earlier than `reporting.weeks` allows.
-- A slice or defect whose clock began before the day is left out, and the page says how many; a stay in a stage that began before the day is not counted either.
+- A slice whose cycle-time clock began before the day is left out of cycle time and counted, and a stay in a stage that began before the day is not counted. The fortnight leaves out what was proved, and the stays that began, before the day.
+- Counts by week (throughput, defects raised, the unplanned share) are not cut at the day itself: they are counted over whole weeks, and the weeks begin on the first Monday on or after it. So up to six days between the day and that Monday are not counted.
+- The page and the report say: "History before DAY is ignored (reporting.historyFrom, set after a change to a team): weeks begin on the first Monday on or after it, a slice whose clock began earlier is left out of cycle time, and a forecast rests only on the weeks since."
+- Why it is in the main file only: the history read is what the module costs the tracker, so it is set where `reporting.weeks` is, in [configuration.md](configuration.md), and not among the settings an admin changes in the app ([settings.md](settings.md)).
 - With the day in the week now under way no whole week has passed since, so nothing is measured yet, and the page says that and reads no history.
 - The day is said on the page, in the report and in `rangefinder flow` ("History is counted from ..."). Left out, nothing changes from before.
 
@@ -141,6 +144,7 @@ A team's page shows only that team's slices and titles. Every bound is said wher
 For program prioritisation, under the fortnight. Committed is one list in one order. When a team claims a slice that has others ranked above it still waiting, those are "passed over". The page lists them from the claims in the history (a slice moving out of Committed to a team), with how many times each was passed over, the last time, and whether it is still waiting or was claimed later; and how long the slice at the top of Committed has waited unclaimed.
 
 - It is advice: Rangefinder does not reorder Committed, and says that if the same slices keep being passed over, the teams may no longer match the work, so move people, not the order.
+- A slice that was waiting when a claim was made but has no rank now cannot be compared: it is counted in a note and not listed.
 - Ranks are as they stand now, not as they stood at each claim, and the page says so.
 - Never per person: it counts claims by team and names no one. A team's page counts the slices other teams claimed and never names them.
 - Slices no team owns yet are not in a team's own history, so a team's page reads the history and the slices of every team once more; that is held with the rest and pinned by a test (see "What it costs").
@@ -166,7 +170,7 @@ For program prioritisation, under the fortnight. Committed is one list in one or
 
 ## Routing a defect, and defects against slices
 
-On the Team board ([board.md](board.md)), not here, but read from the same history: a defect with no owning team is offered a team where its title names a repo that exactly one team has tasks in, and the line "Defects in progress (N) exceed slices in progress (M)" is said as advice when they do. Neither is a measure.
+On the Team board ([board.md](board.md)), not here, but read from the same history: a defect with no owning team is offered a team, on the slice board only (the task view reads one team and could not tell), where its title names a repo that exactly one team has tasks in (a short plain word such as "core" counts only as owner/repo, e.g. acme/core), and the line "Defects in progress (N) exceed slices in progress (M)" is said as advice when they do. Neither is a measure.
 
 ### The forecast
 

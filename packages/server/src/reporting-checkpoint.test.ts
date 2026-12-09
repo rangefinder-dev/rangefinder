@@ -52,7 +52,7 @@ test('the checkpoint for a date six whole weeks back has figures for the six wee
   const body = await setup().checkpoint('?since=2026-10-12');
   expect(body.checkpoint?.first).toBe('2026-10-12');
   expect(body.checkpoint?.after.why).toBeNull();
-  expect(body.checkpoint?.after.figures?.throughput.total).toBeGreaterThanOrEqual(0);
+  expect(body.checkpoint?.after.figures?.throughput.total).toBe(12);
   expect(body.checkpoint?.questions).toHaveLength(4);
 });
 
@@ -121,4 +121,15 @@ test('a tracker with no history says so and gives no checkpoint', async () => {
   }).checkpoint('?since=2026-10-12');
   expect(body.checkpoint).toBeNull();
   expect(body.missing.join(' ')).toMatch(/gives no history/);
+});
+
+test('no wider history is read when it would begin where the page already reads from', async () => {
+  const widest: Record<string, number> = {};
+  await setup({ wrap: counting(widest), reporting: { weeks: 26 } }).checkpoint('?since=2026-04-06');
+  expect(widest.stageHistory).toBe(1);
+  const bounded: Record<string, number> = {};
+  await setup({ wrap: counting(bounded), reporting: { historyFrom: '2026-10-05' } }).checkpoint(
+    '?since=2026-08-03',
+  );
+  expect(bounded.stageHistory).toBe(1);
 });

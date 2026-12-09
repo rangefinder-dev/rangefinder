@@ -68,6 +68,26 @@ describe('the routing suggestion for a defect with no owning team', () => {
   });
 });
 
+describe('false positives', () => {
+  const plain = repoOwners(
+    [slice('S-1', 'claims')],
+    [task('S-1', 'acme/core'), task('S-1', 'acme/quote-service')],
+  );
+
+  it('does not take an ordinary word for a short repo name', () => {
+    expect(suggestTeam('Fix core logic', plain)).toBeNull();
+  });
+
+  it('still takes the full owner/repo form, even for a short name', () => {
+    expect(suggestTeam('Fix acme/core logic', plain)?.repo).toBe('acme/core');
+  });
+
+  it('finds a repo named inside a longer path', () => {
+    expect(suggestTeam('NPE in acme/quote-service/src/main.ts', plain)?.repo).toBe('acme/quote-service');
+    expect(suggestTeam('NPE in quote-service/src/main.ts', plain)?.repo).toBe('acme/quote-service');
+  });
+});
+
 describe('the defect-share advice', () => {
   it('says defects in progress exceed slices in progress, with both counts, when they do', () => {
     expect(defectShareAdvice({ defects: 3, slices: 2 })).toEqual({

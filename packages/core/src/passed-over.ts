@@ -153,6 +153,7 @@ export function passedOverView(input: PassedOverInput): PassedOver {
   // --- passed over: committed when another was claimed, and ranked above it ---
   const passed = new Map<string, { times: number; last: number }>();
   let noRank = 0;
+  const unrankedSkipped = new Set<string>();
   for (const claim of mine) {
     const claimed = rows.get(claim.key);
     if (claimed === undefined || (claimed.rank ?? null) === null) {
@@ -168,7 +169,11 @@ export function passedOverView(input: PassedOverInput): PassedOver {
       }
       if (standing === null || stageIndex(standing) !== committed) continue;
       const row = rows.get(item.key);
-      if (row === undefined || (row.rank ?? null) === null) continue;
+      if (row === undefined) continue;
+      if ((row.rank ?? null) === null) {
+        unrankedSkipped.add(item.key);
+        continue;
+      }
       if (compareRank(row.rank ?? null, claimed.rank ?? null) >= 0) continue;
       const held = passed.get(item.key);
       passed.set(item.key, { times: (held?.times ?? 0) + 1, last: Math.max(held?.last ?? 0, claim.at) });
@@ -180,6 +185,12 @@ export function passedOverView(input: PassedOverInput): PassedOver {
     );
   }
 
+  if (unrankedSkipped.size > 0) {
+    notes.push(
+      `${noun(unrankedSkipped.size, 'slice')} waiting when a claim was made ${unrankedSkipped.size === 1 ? 'has' : 'have'} no rank now, so ${unrankedSkipped.size === 1 ? 'it was' : 'they were'} not compared and may have been passed over.`,
+    );
+  }
+
   const owner = new Map(histories.map(({ item }) => [item.key, item.owningTeam]));
   let claimedByOthers = 0;
   const listed = [...passed.entries()].flatMap(([key, one]) => {
@@ -187,7 +198,7 @@ export function passedOverView(input: PassedOverInput): PassedOver {
     if (row === undefined) return [];
     const waits = row.stage === 'committed';
     const team = owner.get(key) ?? row.owningTeam;
-    if (!waits && input.team !== null && team !== input.team) {
+    if (input.team !== null && team !== null && team !== input.team) {
       // Another team's slice: a team's page never shows its title.
       claimedByOthers += 1;
       return [];

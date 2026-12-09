@@ -169,3 +169,10 @@ test('no advice when defects in progress do not exceed slices in progress, and n
   )('?team=claims');
   expect(task.defectShare).toBeUndefined();
 });
+
+test('on the task view, where only the viewed team is read, no team is offered: the one-team rule could not be told', async () => {
+  const data = seed([defect('D-1', 'Rider breaks quote-service totals', 'specifying', null)]);
+  data.tasks = [...(data.tasks ?? []), task('T-3', 'S-1', 'acme/quote-service')];
+  const body = await setup(data, 'task')('?team=claims');
+  expect(body.defects[0]?.suggestedTeam).toBeUndefined();
+});

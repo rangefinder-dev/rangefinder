@@ -235,4 +235,41 @@ describe('passed over', () => {
     expect(PassedOverSchema.safeParse(made).success).toBe(true);
     expect(PassedOverSchema.safeParse({ ...made, by: 'Ada' }).success).toBe(false);
   });
+
+  it("never lists a Committed slice another team owns on this team's page, and counts it", () => {
+    const other = row('A-1', 'committed', '0|a', 'sales');
+    const made = view(
+      [
+        history('A-1', 'sales', committedAll(NOW - 20 * DAY)),
+        history('B-1', 'claims', [
+          ['committed', NOW - 25 * DAY],
+          ['specifying', NOW - 10 * DAY],
+        ]),
+      ],
+      [other, B],
+      'claims',
+    );
+    expect(made.skipped).toEqual([]);
+    expect(made.claimedByOthers).toBe(1);
+    expect(JSON.stringify(made)).not.toContain('Title of A-1');
+  });
+
+  it('counts a slice that could not be compared for want of a rank, and says so', () => {
+    const noRank = row('A-1', 'specifying', null, 'claims');
+    const made = view(
+      [
+        history('A-1', 'claims', [
+          ['committed', NOW - 30 * DAY],
+          ['specifying', NOW - 2 * DAY],
+        ]),
+        history('B-1', 'claims', [
+          ['committed', NOW - 25 * DAY],
+          ['specifying', NOW - 10 * DAY],
+        ]),
+      ],
+      [noRank, B],
+      'claims',
+    );
+    expect(made.notes.join(' ')).toMatch(/1 slice.*no rank.*not compared/i);
+  });
 });

@@ -260,7 +260,9 @@ export async function buildBoardColumns(
   const ordered = urgentFirst(read.listed);
   // A defect no team owns is offered the one team whose slices have tasks in a repo its title names:
   // from the slices and tasks already read, so it costs the tracker nothing. Names a team, never a title.
-  const owners = repoOwners(whole.slices, whole.tasks);
+  // Only on the slice board, which reads every team's slices: on the task view the viewed team alone is
+  // read, and "only one team works in the repo" could not be told.
+  const owners = repoOwners(bySlice ? whole.slices : [], bySlice ? whole.tasks : []);
   const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => {
     const offer = defect.owningTeam === null ? suggestTeam(defect.title, owners) : null;
     return {

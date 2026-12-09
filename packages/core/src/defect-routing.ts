@@ -8,6 +8,8 @@ import { z } from 'zod';
 
 /** The shortest repo name, or last part of one, that can be told from an ordinary word. */
 const MIN_REPO_NAME = 4;
+/** A repo's last part with no mark in it (a plain word such as "core") is taken alone only from this length. */
+const MIN_LONE_NAME = 7;
 /** How much of a title is read for a repo name: tracker text is untrusted and of any length. */
 const MAX_TITLE_READ = 2000;
 
@@ -84,11 +86,21 @@ export function repoOwners(
  */
 export function suggestTeam(title: string, owners: RepoOwners): DefectSuggestion | null {
   const named = new Map<string, string>();
-  const seen = new Set(words(title));
+  // A word, and the parts of a path it begins: "acme/quote-service/src/x" holds "acme/quote-service".
+  const seen = new Set<string>();
+  for (const word of words(title)) {
+    seen.add(word);
+    const parts = word.split('/');
+    for (let end = 1; end < parts.length; end += 1) seen.add(parts.slice(0, end).join('/'));
+    for (const part of parts) seen.add(part);
+  }
   for (const [name, held] of owners) {
     const part = lastPart(name);
-    const long = (text: string): boolean => text.length >= MIN_REPO_NAME;
-    if ((long(name) && seen.has(name)) || (long(part) && seen.has(part))) named.set(name, held.repo);
+    // The last part alone must look like a name, not a word: it has a mark in it, or is long enough.
+    const nameLike =
+      part.length >= MIN_LONE_NAME || [...part].some((c) => c === '-' || c === '_' || c === '.');
+    const full = name.includes('/') && seen.has(name);
+    if (full || (part.length >= MIN_REPO_NAME && nameLike && seen.has(part))) named.set(name, held.repo);
   }
   if (named.size === 0) return null;
   const teams = new Set<string>();

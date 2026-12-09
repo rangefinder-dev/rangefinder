@@ -429,7 +429,15 @@ export class Reporting {
     const needed = first - 6 * 7 * DAY_MS;
     let history = base.history;
     let readSince = base.since;
-    if (base.history !== null && base.since.getTime() > needed && tracker.stageHistory) {
+    // Wider only where it would reach further back than the page's own window: the limit of weeks and
+    // `reporting.historyFrom` may already make the two the same.
+    const widest = historyWindow(base.now, MAX_HISTORY_WEEKS, base.historyFrom).since;
+    if (
+      base.history !== null &&
+      base.since.getTime() > needed &&
+      widest.getTime() < base.since.getTime() &&
+      tracker.stageHistory
+    ) {
       const wider = await this.#holds(tracker).checkpointHistory.get(team === null ? '*' : `=${team}`, () =>
         this.#checkpointHistory(deps, team),
       );
