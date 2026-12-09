@@ -345,9 +345,17 @@ const activeSlicesGate: SliceGate = {
     const team = at.team ?? at.slice.owningTeam ?? null;
     const { limit, suggested } = resolveSliceLimit(team, deps.config.board);
     if (limit === null) return null;
-    const active = (await reading.slices(at.team)).filter(
+    // A team is the same team whatever the case it is written in: the tracker's option and the
+    // setting need not agree on it.
+    const same = (name: string | null | undefined): boolean =>
+      (name ?? null) === null || team === null
+        ? (name ?? null) === team
+        : name?.trim().toLowerCase() === team.trim().toLowerCase();
+    // Every team's slices are read, and the claiming team's picked out here: the board's own
+    // team view matches the name as written, and the gate must not.
+    const active = (await reading.slices(null)).filter(
       (slice) =>
-        (slice.owningTeam ?? null) === team &&
+        same(slice.owningTeam) &&
         isActiveSlice(slice) &&
         usesSliceSlot(slice.stage) &&
         slice.key !== at.slice.key,

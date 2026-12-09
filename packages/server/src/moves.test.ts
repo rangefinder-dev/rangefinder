@@ -2963,6 +2963,23 @@ describe('claiming a slice', () => {
     expect(h.writes()).toEqual([]);
   });
 
+  test('a started slice that another team holds says which team, and does not say the tracker was not asked', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) {
+      issue.fields.status = { name: 'In Dev' };
+      issue.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    }
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error, done.body.taken?.team]).toEqual([409, 'not_claimable', 'sales']);
+    expect(done.body.message).toContain('sales');
+    expect(done.body.message).toContain('started');
+    expect(done.body.message).not.toContain('The tracker was not asked');
+    expect(h.writes()).toEqual([]);
+  });
+
   test('a team with nothing to see in it is not a claim', async () => {
     const h = claimHarness();
     await connect(h, ADA, ADA_TOKEN);

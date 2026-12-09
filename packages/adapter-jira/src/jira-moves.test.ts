@@ -1411,4 +1411,45 @@ describe('claiming a slice', () => {
     expect(writes()[0]?.body).toEqual({ fields: { [TEAM_FIELD]: { id: 'team-claims' } } });
     expect(jira.issue('CLAIM-2')?.fields.customfield_10077).toBe('Someone Earlier');
   });
+
+  test('a claim made again after the status failed does not say the owner in a second comment', async () => {
+    const { raw, jira } = unowned();
+    let broken = true;
+    jira.failWhen((call) => broken && call.path.endsWith('/transitions') && call.method === 'POST', 500);
+    const first = await refusal(
+      raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada),
+    );
+    expect(first.code).toBe('move_partial');
+    expect(jira.comments('CLAIM-2')).toHaveLength(1);
+    broken = false;
+    await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    expect(jira.comments('CLAIM-2')).toHaveLength(1);
+  });
+
+  test('a failure of any kind after the team was written is a partial claim', async () => {
+    const { raw, jira } = unowned();
+    jira.failWhen((call) => {
+      if (call.method === 'POST' && call.path.endsWith('/transitions')) throw new TypeError('socket hang up');
+      return false;
+    }, 500);
+    const error = await refusal(
+      raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada),
+    );
+    expect(error.code).toBe('move_partial');
+    expect(error.wrote).toBe(true);
+  });
+
+  test('a started slice that another team holds names that team', async () => {
+    const { raw, jira, writes } = unowned();
+    const issue = jira.issue('CLAIM-2');
+    if (!issue) throw new Error('no CLAIM-2');
+    issue.fields.status = { name: 'In Dev' };
+    issue.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    const error = await refusal(
+      raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada),
+    );
+    expect(error.code).toBe('not_claimable');
+    expect(error.taken?.team).toBe('sales');
+    expect(writes()).toEqual([]);
+  });
 });

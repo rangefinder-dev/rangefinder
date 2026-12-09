@@ -408,7 +408,10 @@ export class JiraMoves implements TrackerMoves {
       const kind = this.#movable(issue, site, url);
       if (to.claim) {
         if (kind !== 'slice') throw new MoveRefusedError('not_movable', { url });
-        this.#claimable(issue, site, url);
+        // Shown from several stories, a story already started is only passed over (a claim made
+        // again after part of it was made), so it is the group's own pass that asks whether each
+        // is claimable. Alone, the story is asked as it stands.
+        if (!this.#platforms) this.#claimable(issue, site, url);
         this.#claimCheck(issue, to.claim, url);
       }
       if (kind === 'slice') {
@@ -452,7 +455,7 @@ export class JiraMoves implements TrackerMoves {
       if (to.hold === true) throw new MoveRefusedError('comment_needed', { url });
       // Everything the writes and the reading back need is counted before the first write: the
       // bound on requests can refuse a move, but never leave one half made.
-      person.reserve(writesOf(plan) + 1 + (to.claim ? 4 : 0));
+      person.reserve(writesOf(plan) + 1 + (to.claim ? 6 : 0));
       let claimed: string[] = [];
       if (to.claim) {
         // Read again just before the writes: another team may have set the field since the first
@@ -466,8 +469,7 @@ export class JiraMoves implements TrackerMoves {
       try {
         written = await this.#apply(own, plan, person);
       } catch (error) {
-        const known = error instanceof MoveRefusedError || error instanceof PortUnavailableError;
-        if (claimed.length === 0 || !known || (error instanceof MoveRefusedError && error.wrote)) throw error;
+        if (claimed.length === 0 || (error instanceof MoveRefusedError && error.wrote)) throw error;
         throw new MoveRefusedError('move_partial', {
           url,
           why: whyOf(error),
@@ -515,12 +517,56 @@ export class JiraMoves implements TrackerMoves {
     }
   }
 
-  /** A claim is of a slice not yet started: one already claimed or in flight is not claimed again. */
+  /**
+   * A claim is of a slice not yet started: one already claimed or in flight is not claimed again.
+   * Where another team holds it, that team is named, because it is the answer to "whose is it".
+   */
   #claimable(issue: Issue, site: Site, url: string | null): void {
     const status = this.#statusStage(issue, site);
     if (status === undefined) throw new MoveRefusedError('unmapped_stage', { url });
     const stage = refineSliceStage(status, labelsOf(issue), this.#config.stageLabels);
-    if (!isNotStarted(stage)) throw new MoveRefusedError('not_claimable', { url });
+    if (isNotStarted(stage)) return;
+    const held = this.#teamOf(issue);
+    throw new MoveRefusedError('not_claimable', {
+      url,
+      ...(held === null ? {} : { taken: { team: oneLine(held, 200), by: null, at: null } }),
+    });
+  }
+
+  /**
+   * Whether this person has already said this owner in a comment of this issue (a claim being made
+   * again after part of it was): one bounded read of the newest comments, and who the person is.
+   * Only a comment by the signed-in account counts; what anyone else wrote says nothing.
+   */
+  async #ownerSaid(
+    own: string,
+    claim: { team: string; owner: string },
+    person: PersonCredential,
+    url: string | null,
+  ): Promise<boolean> {
+    const me = (await this.whoAmI(person)).accountId;
+    const answer = await this.#ask(
+      person,
+      'GET',
+      `/rest/api/3/issue/${encodeURIComponent(own)}/comment?orderBy=-created&maxResults=50`,
+    );
+    const list = parse(
+      z.object({
+        comments: z
+          .array(
+            z.object({
+              author: z.object({ accountId: z.string().optional() }).optional(),
+              body: z.unknown(),
+            }),
+          )
+          .default([]),
+      }),
+      this.#ok(answer, url).body,
+    );
+    const line = `Slice owner: ${oneLine(claim.owner, 200)}`;
+    return list.comments.some(
+      (one) => one.author?.accountId === me && JSON.stringify(one.body ?? '').includes(line),
+    );
   }
 
   /**
@@ -578,7 +624,7 @@ export class JiraMoves implements TrackerMoves {
         url,
       );
     }
-    if (!ownerField) {
+    if (!ownerField && !(await this.#ownerSaid(own, claim, person, url))) {
       try {
         await this.addComment(
           own,
@@ -586,9 +632,8 @@ export class JiraMoves implements TrackerMoves {
           person,
         );
       } catch (error) {
-        const known = error instanceof MoveRefusedError || error instanceof PortUnavailableError;
         // Nothing was written before it: an ordinary failure. After the team was set: part of a claim.
-        if (!known || written.length === 0) throw error;
+        if (written.length === 0) throw error;
         throw new MoveRefusedError('move_partial', {
           url,
           why: whyOf(error),
@@ -929,10 +974,6 @@ export class JiraMoves implements TrackerMoves {
         entry.status = this.#statusName(issue, site);
         entry.seen = fingerprint(issue);
         if (this.#movable(issue, site, url) !== 'slice') throw new MoveRefusedError('not_movable', { url });
-        if (to.claim) {
-          this.#claimable(issue, site, url);
-          this.#claimCheck(issue, to.claim, url);
-        }
         const statusStage = this.#statusStage(issue, site);
         if (statusStage === undefined) throw new MoveRefusedError('unmapped_stage', { url });
         entry.from = refineSliceStage(statusStage, labelsOf(issue), this.#config.stageLabels);
@@ -963,6 +1004,12 @@ export class JiraMoves implements TrackerMoves {
       entry.part = groupMemberPart(shown, entry.from, target);
       if (entry.part !== 'will_move') continue;
       try {
+        // Only a story that is to move is claimed: one already started (a retry after a part
+        // was claimed, or a story that was ahead) is passed over, as any move passes it over.
+        if (to.claim) {
+          this.#claimCheck(issue, to.claim, this.#browseUrl(entry.key));
+          this.#claimable(issue, site, this.#browseUrl(entry.key));
+        }
         entry.plan = await this.#prepare(
           entry.key,
           issue,
@@ -1059,7 +1106,7 @@ export class JiraMoves implements TrackerMoves {
     // For each ticket: reading it again, every write, and reading it back, counted before the first write.
     let needed = 0;
     for (const entry of movers)
-      if (entry.plan?.state === 'move') needed += writesOf(entry.plan) + 2 + (to.claim ? 3 : 0);
+      if (entry.plan?.state === 'move') needed += writesOf(entry.plan) + 2 + (to.claim ? 5 : 0);
     person.reserve(needed);
 
     const outcome = members.map(
@@ -1100,7 +1147,6 @@ export class JiraMoves implements TrackerMoves {
           written = await this.#apply(entry.key, entry.plan, person);
         } catch (error) {
           if (claimed.length === 0 || (error instanceof MoveRefusedError && error.wrote)) throw error;
-          if (!(error instanceof MoveRefusedError) && !(error instanceof PortUnavailableError)) throw error;
           throw new MoveRefusedError('move_partial', {
             why: whyOf(error),
             wrote: true,

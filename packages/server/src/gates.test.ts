@@ -214,21 +214,79 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
     expect(await stageOf('CLAIM-20')).toBe('specifying');
   });
 
-  test('the limit asked at a claim is the claiming team’s: one team at its limit asks, another at its limit is not asked about the first', async () => {
-    const board = { ...lifted, claimedLimit: { claims: 1, sales: 2 } };
-    const h = make({ board });
-    // Nobody owns CLAIM-20: whoever claims it is the team the claim is for.
-    const seeded = storeOf(h.live.deps().tracker)?.seed.slices.find((held) => held.key === 'CLAIM-20');
-    if (seeded) seeded.owningTeam = null;
-    // claims has slices in flight, so it is at its limit of 1.
-    const claims = await h.claim('CLAIM-20', { team: 'claims', rightSize: 'yes' });
-    expect(claims.status).toBe(409);
-    expect(claims.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
-    expect(claims.body.gates[0].reason).toMatch(REASON('claims', 1));
-    // Claimed for sales, the gate speaks of sales and never of claims (nor reads claims' limit).
-    const sales = await h.claim('CLAIM-20', { team: 'sales', rightSize: 'yes' });
-    expect(sales.body.error).not.toBe('owning_team_taken');
-    for (const gate of sales.body.gates ?? []) expect(gate.reason).not.toMatch(/claims/);
+  /**
+   * The slices of a claim, set by hand: CLAIM-20 to be claimed, and each team's slices in flight.
+   * Seeded in the store itself, so the sample's teams and counts are not what a test depends on.
+   */
+  const seedTeams = (
+    h: ReturnType<typeof make>,
+    claimedBy: string | null,
+    inFlight: Record<string, number>,
+  ) => {
+    const seed = storeOf(h.live.deps().tracker)?.seed;
+    const target = seed?.slices.find((held) => held.key === 'CLAIM-20');
+    const template = seed?.slices.find((held) => held.key === 'CLAIM-2');
+    if (!seed || !target || !template) throw new Error('the sample has no CLAIM-20 or CLAIM-2');
+    target.owningTeam = claimedBy;
+    seed.slices = [
+      target,
+      ...Object.entries(inFlight).flatMap(([team, many]) =>
+        Array.from({ length: many }, (_, index) => ({
+          ...template,
+          key: `HELD-${team.toUpperCase()}-${index}`,
+          stage: 'in-build' as const,
+          owningTeam: team,
+        })),
+      ),
+    ];
+  };
+
+  test('a team at its limit is asked at a claim, though the slice claimed has no team yet', async () => {
+    const h = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
+    // sales has one in flight (its limit is 1); claims has none. Nobody owns CLAIM-20.
+    seedTeams(h, null, { sales: 1 });
+    const asked = await h.claim('CLAIM-20', { team: 'sales', rightSize: 'yes' });
+    expect(asked.status).toBe(409);
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
+    expect(asked.body.gates[0].reason).toMatch(REASON('sales', 1));
+    // Claimed for claims, which has room, the same slice is not asked.
+    const roomy = await h.claim('CLAIM-20', { team: 'claims', rightSize: 'yes' });
+    expect(roomy.body.gates ?? []).toEqual([]);
+    expect(roomy.status).toBe(200);
+  });
+
+  test('a slice owned by one team and claimed for another counts the team it is claimed for', async () => {
+    const { live } = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
+    const deps = live.deps();
+    const slice = await deps.tracker.getSlice('CLAIM-20');
+    if (!slice) throw new Error('no CLAIM-20');
+    // The slice names claims (which has room); sales is claiming it, and is at its limit of 1.
+    const owned = { ...slice, owningTeam: 'claims', stage: 'committed' as const };
+    const inFlight = (team: string, key: string) => ({
+      ...slice,
+      key,
+      owningTeam: team,
+      stage: 'in-build' as const,
+    });
+    const reading: GateReading = {
+      board: async () => {
+        throw new Error('the board is not read by this gate');
+      },
+      slices: async () => [inFlight('sales', 'HELD-1')],
+    };
+    const claim = { slice: owned, stage: 'specifying' as const, team: 'sales', sitting: false };
+    const asked = await brokenGates(deps, claim, reading);
+    expect(asked.map((held) => held.id)).toEqual(['two-active-slices']);
+    expect(asked[0]?.reason).toMatch(REASON('sales', 1));
+    // Claimed for claims, which has none in flight, the same slice is not asked.
+    expect(await brokenGates(deps, { ...claim, team: 'claims' }, reading)).toEqual([]);
+  });
+
+  test('a team written in another case is the same team when its slices are counted', async () => {
+    const h = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
+    seedTeams(h, null, { Sales: 1 });
+    const asked = await h.claim('CLAIM-20', { team: 'sales', rightSize: 'yes' });
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
   });
 
   test('the retired activeSlicesLimit and the one number sliceLimit are read too, and a team’s own entry wins', async () => {
@@ -243,13 +301,12 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
   });
 
   test('a team under its limit is asked nothing, and with the limit lifted (null) nobody is', async () => {
-    // Nobody at all is at 2: a claim for a team with room is not asked.
-    const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2 }, sliceLimit: { sales: 2 } } });
-    const seeded = storeOf(roomy.live.deps().tracker)?.seed.slices.find((held) => held.key === 'CLAIM-20');
-    if (seeded) seeded.owningTeam = null;
-    const one = await roomy.claim('CLAIM-20', { team: 'nobody-here', rightSize: 'yes' });
-    expect(one.body.error).not.toBe('owning_team_taken');
-    for (const gate of one.body.gates ?? []) expect(gate.id).not.toBe('two-active-slices');
+    const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 2 } } });
+    seedTeams(roomy, null, { sales: 1, claims: 2 });
+    // sales has one of two; claims is full but is not the team claiming.
+    const one = await roomy.claim('CLAIM-20', { team: 'sales', rightSize: 'yes' });
+    expect(one.status).toBe(200);
+    expect(one.body.gates ?? []).toEqual([]);
     const off = make({ board: { ...lifted, sliceLimit: null, claimedLimit: {} } });
     const asked = await off.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
     expect((asked.body.gates ?? []).map((held: Body) => held.id)).not.toContain('two-active-slices');

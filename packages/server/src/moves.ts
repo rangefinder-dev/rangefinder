@@ -1302,7 +1302,10 @@ export class Moves {
           ...(error.taken
             ? {
                 taken: error.taken,
-                message: `${error.taken.team} has already claimed this slice in Jira, so it was not written over. Nothing was changed. The tracker was not asked who set it or when.`,
+                message:
+                  error.code === 'not_claimable'
+                    ? `${error.taken.team} holds this slice and it has been started, so it cannot be claimed. Nothing was changed.`
+                    : `${error.taken.team} has already claimed this slice in Jira, so it was not written over. Nothing was changed. The tracker was not asked who set it or when.`,
               }
             : {}),
           changed: error.wrote,

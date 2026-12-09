@@ -80,8 +80,14 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     const ticket = found.kind === 'slice' ? this.#seed.slices.find((held) => held.key === key) : undefined;
     if (to.claim) {
       if (!ticket) throw new MoveRefusedError('not_movable');
-      if (!isNotStarted(ticket.stage)) throw new MoveRefusedError('not_claimable');
       const held = ticket.owningTeam;
+      if (!isNotStarted(ticket.stage)) {
+        // A started slice cannot be claimed; where a team holds it, that team is named.
+        throw new MoveRefusedError(
+          'not_claimable',
+          held ? { taken: { team: held, by: null, at: null } } : {},
+        );
+      }
       if (held && held.toLowerCase() !== to.claim.team.toLowerCase()) {
         throw new MoveRefusedError('owning_team_taken', { taken: { team: held, by: null, at: null } });
       }
