@@ -38,6 +38,8 @@ A slice has twelve stages, five of them optional and the upstream board's own. E
 
 **Tasks and defects** are not slices, and their workflow has two more stages that a slice does not have: `in-review` (the change is waiting for, or in, review) and `handover` (deployed to the test environment; the engineer walks the tester through it). They also use `planning`, `in-build`, `in-testing`, `proved` and `deployed`, with the same meanings. A task or defect at `proved` is done for the team. A slice is never in review or handover: map those two for the sub-task and bug workflows, and a story that a workflow still puts there reads as In build (review) or In testing (handover).
 
+**Deployed and the Upstream board.** The Upstream board has a Deployed column, between Claimed and Released: a slice whose every part is in production, dark, waiting to be switched on. It draws a slice there only when a Jira status is mapped to `deployed`. With none mapped, a slice whose parts are all in production reads as Proved, so the board draws it in Claimed, and `rangefinder check` says so. Map a status to `deployed` (a status such as "Deployed", "In production, dark") to have the column.
+
 **Done from Proved on.** Proved, Deployed, Released and Closed are in Jira's **Done** category. Everything from Specifying to In testing is **In progress**. Proved is the team's done; the rest of the Done statuses are the release owner's.
 
 **The old ids still read, and are not a mode.** A config written for the earlier stages needs no change to keep working. They are aliases, read one way only:
