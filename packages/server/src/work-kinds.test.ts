@@ -53,7 +53,8 @@ describe('a spike and enabling work on the boards', () => {
     const upstream = UpstreamResponseSchema.parse((await get('/api/upstream?team=*')).body);
     expect(kinds(upstream.cards)).toEqual({ 'CLAIM-15': 'spike', 'CLAIM-16': 'enabling' });
     const board = BoardColumnsResponseSchema.parse((await get('/api/board/columns?team=*')).body);
-    expect(kinds(board.cards)).toEqual({ 'CLAIM-15': 'spike', 'CLAIM-16': 'enabling' });
+    // The slice board shows work from Committed on: the enabling work is not there yet, and is not hidden, it is on the Upstream board.
+    expect(kinds(board.cards)).toEqual({ 'CLAIM-15': 'spike' });
   });
 
   test('on the Release board too: a spike that is ready for release says it is a spike', async () => {

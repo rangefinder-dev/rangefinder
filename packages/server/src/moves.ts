@@ -19,6 +19,7 @@ import {
   GroupPlanSchema,
   gateCommentLine,
   healthNotAskedLine,
+  isNotStarted,
   MAX_BROKEN_GATES,
   MAX_GATE_COMMENT,
   MOVE_PHRASES,
@@ -58,6 +59,7 @@ import {
   gatesGuarding,
   healthExemption,
   incidentGatesGuarding,
+  isClaimStage,
   readyExemption,
 } from './gates.js';
 import { ITEM_KEY } from './incidents.js';
@@ -684,7 +686,7 @@ export class Moves {
     read: boolean;
     /** What was not asked of a spike or enabling work, as the line its gate log gets and what that line is about. */
     notAsked?: { line: string; about: string } | null;
-    /** True when what is moved is a slice (not a spike, not enabling work) going into In build, or is taken for one. */
+    /** True when what is moved is a slice (not a spike, not enabling work) being claimed, or is taken for one. */
     rightSize?: boolean;
   }> {
     const guarding = gatesGuarding(deps.config, stage);
@@ -741,7 +743,7 @@ export class Moves {
       if (kind === 'incident') return { read: false, gates: unchecked(ofIncidents, why) };
       return {
         read: false,
-        rightSize: stage === 'in-build',
+        rightSize: isClaimStage(stage),
         gates: [...unchecked(guarding, why), ...(kind === 'unknown' ? unchecked(ofIncidents, why) : [])],
       };
     }
@@ -775,7 +777,9 @@ export class Moves {
       return {
         gates,
         read: true,
-        rightSize: stage === 'in-build' && workKind(slice) === 'slice',
+        rightSize:
+          workKind(slice) === 'slice' &&
+          (stage === 'in-build' || (isClaimStage(stage) && isNotStarted(slice.stage))),
         notAsked: ready
           ? { line: readyNotAskedLine(ready), about: 'the ready conditions' }
           : health
@@ -795,7 +799,7 @@ export class Moves {
       return {
         read: true,
         // What it is could not be read: it may be a slice, so the size question is asked too.
-        rightSize: stage === 'in-build',
+        rightSize: isClaimStage(stage),
         // Known to be a slice: its own gates. Not known at all: every gate that could apply to
         // any kind, a slice's and an incident's, and each is to be answered.
         gates: [...unchecked(guarding, why), ...(slice === undefined ? unchecked(ofIncidents, why) : [])],

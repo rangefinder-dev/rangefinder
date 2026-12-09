@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { BoardColumnsResponseSchema, type Slice, type Stage } from '@rangefinder-dev/core';
+import { BoardColumnsResponseSchema, type Slice, type Stage, usesSliceSlot } from '@rangefinder-dev/core';
 import { structuredNoteText, type Tracker } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
@@ -60,30 +60,35 @@ function setup(
   const app = createApp(deps, { logError: () => undefined });
   const slices = async () => (await deps.tracker.listSlices({})).slices;
   const inBuild = async (team: string) =>
-    (await slices()).filter((s) => s.owningTeam === team && s.stage === 'in-build' && s.kind === undefined);
+    (await slices()).filter((s) => s.owningTeam === team && usesSliceSlot(s.stage) && s.kind === undefined);
   const moving = async (key: string, team: string | null = null) => {
     const slice = (await slices()).find((one) => one.key === key);
     if (!slice) throw new Error(`no slice ${key}`);
-    return brokenGates(deps, { slice, stage: 'in-build', team, sitting: false });
+    return brokenGates(deps, { slice, stage: 'specifying', team, sitting: false });
   };
   return { deps, app, slices, inBuild, moving };
 }
 
-test('the number is a setting of the board in the file: two by default, the book’s; null turns the advice and the gate off', () => {
-  expect(BoardSummaryConfigSchema.parse({}).activeSlicesLimit).toBe(2);
+test('the slice limit is a setting of the board in the file: two, the book’s suggestion, until set; null turns the advice and the gate off; the retired name is still read', () => {
+  expect(BoardSummaryConfigSchema.parse({}).sliceLimit).toBeUndefined();
+  expect(BoardSummaryConfigSchema.parse({}).activeSlicesLimit).toBeUndefined();
+  expect(BoardSummaryConfigSchema.parse({ sliceLimit: null }).sliceLimit).toBeNull();
+  expect(BoardSummaryConfigSchema.parse({ sliceLimit: 1 }).sliceLimit).toBe(1);
+  expect(BoardSummaryConfigSchema.parse({ sliceLimit: { claims: 1 } }).sliceLimit).toEqual({ claims: 1 });
+  expect(BoardSummaryConfigSchema.safeParse({ sliceLimit: 0 }).success).toBe(false);
   expect(BoardSummaryConfigSchema.parse({ activeSlicesLimit: null }).activeSlicesLimit).toBeNull();
   expect(BoardSummaryConfigSchema.parse({ activeSlicesLimit: 1 }).activeSlicesLimit).toBe(1);
   expect(BoardSummaryConfigSchema.safeParse({ activeSlicesLimit: 0 }).success).toBe(false);
 });
 
-test('the registry holds the two new gates, by their ids, each guarding the move into In build', () => {
+test('the registry holds the same gates by the same ids, now guarding the claim into Specifying', () => {
   const { deps } = setup();
   expect(GATES.map((gate) => gate.id)).toEqual([
     'ready-conditions',
     'column-limit',
     // Into Committed.
     'committed-one-in-one-out',
-    // Into In build, after the limit of the column it is moving into.
+    // At the claim, from Committed into Specifying.
     'two-active-slices',
     'too-big',
     // To Released, and on from there.
@@ -95,66 +100,69 @@ test('the registry holds the two new gates, by their ids, each guarding the move
     // A hand-off to an agent: not a move, so no stage guards it.
     'handoff-unready',
   ]);
-  const guarding = gatesGuarding(deps.config, 'in-build').map((gate) => gate.id);
+  const guarding = gatesGuarding(deps.config, 'specifying').map((gate) => gate.id);
   expect(guarding).toContain('two-active-slices');
   expect(guarding).toContain('too-big');
   expect(gatesGuarding(deps.config, 'planning').map((gate) => gate.id)).not.toContain('too-big');
+  expect(gatesGuarding(deps.config, 'ready').map((gate) => gate.id)).not.toContain('two-active-slices');
   expect(gatesThere(deps.config).map((gate) => gate.name)).toEqual(
-    expect.arrayContaining(['More than two active slices', 'Too big to start']),
+    expect.arrayContaining(['More slices than the slice limit', 'Too big to start']),
   );
   const off = setup({ board: { activeSlicesLimit: null } });
-  const there = gatesGuarding(off.deps.config, 'in-build').map((gate) => gate.id);
+  const there = gatesGuarding(off.deps.config, 'specifying').map((gate) => gate.id);
   expect(there).not.toContain('two-active-slices');
   expect(there).toContain('too-big');
 });
 
-test('two-active-slices: a move into In build when the team already has two slices in build asks for a comment, and says why', async () => {
+test('two-active-slices: a claim when the team already has as many slices from Specifying to In testing as its limit asks for a comment, and says why', async () => {
   // Every limit of a column lifted, so that only the gate under test speaks.
   const board = { limits: { ready: null, 'in-build': null, 'in-testing': null } };
   const probe = setup({ board });
-  const all = await probe.slices();
-  const claims = all.filter((s) => s.owningTeam === 'claims' && s.kind === undefined);
-  const [a, b, c] = claims.filter(
-    (s) => s.stage !== 'in-build' && s.stage !== 'released' && s.stage !== 'closed',
+  const claims = (await probe.slices()).filter(
+    (s) =>
+      s.owningTeam === 'claims' && s.kind === undefined && s.stage !== 'released' && s.stage !== 'closed',
   );
-  if (!a || !b || !c) throw new Error('the sample has three slices of claims outside In build');
-  const building = Object.fromEntries(
-    claims.filter((s) => s.stage === 'in-build').map((s) => [s.key, 'in-review' as Stage]),
-  );
-  // One slice in build: a second may start with nothing asked.
+  const [a, b, c] = claims;
+  if (!a || !b || !c) throw new Error('the sample has three slices of claims');
+  // Every other slice that holds a slot gives it back (Proved), so that only a, b and c are counted.
+  const rest = Object.fromEntries(claims.map((s) => [s.key, 'proved' as Stage]));
   const one = setup({
     board,
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'planning', [c.key]: 'planning' },
+    stages: { ...rest, [a.key]: 'in-build', [b.key]: 'committed', [c.key]: 'committed' },
   });
   expect(await one.inBuild('claims')).toHaveLength(1);
-  expect(await one.moving(b.key)).toEqual([]);
-  // Two in build: the third is asked.
+  // One slice holds a slot: a second may be claimed with nothing asked.
+  expect(await one.moving(b.key, 'claims')).toEqual([]);
   const two = setup({
     board,
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'planning' },
+    stages: { ...rest, [a.key]: 'specifying', [b.key]: 'in-testing', [c.key]: 'committed' },
   });
-  expect(await two.moving(c.key)).toEqual([
+  expect(await two.moving(c.key, 'claims')).toEqual([
     {
       id: 'two-active-slices',
-      name: 'More than two active slices',
+      name: 'More slices than the slice limit',
       reason:
-        'The team claims already has 2 slices in build. A team has one or two active slices: this would be a third.',
+        'The team claims already has 2 slices from Specifying to In testing. The suggested slice limit is 2: this would be one more.',
     },
   ]);
-  // A slice already in build is not counted against itself.
-  expect(await two.moving(b.key)).toEqual([]);
+  // A slice at Proved has given its slot back: the claim is not asked.
+  const proved = setup({
+    board,
+    stages: { ...rest, [a.key]: 'specifying', [b.key]: 'proved', [c.key]: 'committed' },
+  });
+  expect(await proved.moving(c.key, 'claims')).toEqual([]);
   // The limit is the setting's; null asks nothing.
   const off = setup({
-    board: { ...board, activeSlicesLimit: null },
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'in-build', [c.key]: 'planning' },
+    board: { ...board, sliceLimit: null },
+    stages: { ...rest, [a.key]: 'specifying', [b.key]: 'in-testing', [c.key]: 'committed' },
   });
-  expect(await off.moving(c.key)).toEqual([]);
+  expect(await off.moving(c.key, 'claims')).toEqual([]);
   const strict = setup({
-    board: { ...board, activeSlicesLimit: 1 },
-    stages: { ...building, [a.key]: 'in-build', [b.key]: 'planning', [c.key]: 'planning' },
+    board: { ...board, sliceLimit: 1 },
+    stages: { ...rest, [a.key]: 'in-build', [b.key]: 'committed', [c.key]: 'committed' },
   });
-  expect((await strict.moving(b.key))[0]?.reason).toBe(
-    'The team claims already has 1 slice in build. The team’s limit is 1 active slice: this would be one more.',
+  expect((await strict.moving(b.key, 'claims'))[0]?.reason).toBe(
+    'The team claims already has 1 slice from Specifying to In testing. The team’s slice limit is 1: this would be one more.',
   );
 });
 
@@ -177,7 +185,7 @@ test('too-big: a slice marked too big moving into In build asks for a comment; o
   expect(await none.moving(a.key)).toEqual([]);
 });
 
-test('the Team board and the walk point out a team with more than two slices in build; with the setting null they say nothing', async () => {
+test('the Team board and the walk point out a team with more slices from Specifying to In testing than its limit; with the limit null they say nothing', async () => {
   const probe = setup();
   const claims = (await probe.slices()).filter(
     (s) =>
@@ -196,7 +204,7 @@ test('the Team board and the walk point out a team with more than two slices in 
   expect(walk.activeSlices).toEqual(board.activeSlices);
   // Nobody is named: the count is of the team's system.
   expect(JSON.stringify(board.activeSlices)).not.toMatch(/assignee|Priya|Ana/);
-  const off = setup({ stages, board: { activeSlicesLimit: null } });
+  const off = setup({ stages, board: { sliceLimit: null } });
   const quiet = BoardColumnsResponseSchema.parse(await (await off.app.request('/api/board/columns')).json());
   expect(quiet.activeSlices).toBeUndefined();
   expect(

@@ -30,6 +30,16 @@ export const SUGGESTED_LIMITS: Readonly<Record<BoardColumn, number | null>> = {
   'in-testing': 3,
 };
 
+/**
+ * The numbers the book suggested before the slice limit: Planning 6, In build 4, In testing 3. No
+ * longer suggested, still read: a config written whole with them is a config in use, and keeps them.
+ */
+const RETIRED_SUGGESTED_LIMITS: Readonly<Partial<Record<BoardColumn, number>>> = {
+  ready: 6,
+  'in-build': 4,
+  'in-testing': 3,
+};
+
 /** The board's settings as a config file may give them. */
 export const BoardSummaryFileSchema = z.strictObject({
   /**
@@ -47,7 +57,7 @@ export const BoardSummaryFileSchema = z.strictObject({
     .default({}),
   /** A slice not updated for this many days or more is pointed out as stuck. */
   staleAfterDays: z.number().int().min(1).max(365).default(3),
-  /** What a limit counts. The team board holds the tasks of slices in build, so tasks by default. */
+  /** What a limit counts. Slices by default, as the book draws the Team board; `task` brings back the older view of tasks, off unless asked for. */
   countBy: z.enum(['task', 'slice']).default('task'),
   /**
    * How long a released slice stays on the boards that show released work (upstream and release).
@@ -90,7 +100,22 @@ export const BoardSummaryFileSchema = z.strictObject({
    * In build that would make one more asks for a comment (the gate `two-active-slices`): it never
    * prevents anything. Null turns both the advice and the gate off. Only ever set in the file.
    */
-  activeSlicesLimit: z.number().int().min(1).max(1000).nullable().default(DEFAULT_ACTIVE_SLICES_LIMIT),
+  activeSlicesLimit: z.number().int().min(1).max(1000).nullable().optional(),
+  /**
+   * The slice limit: the most slices a team may have from Specifying to In testing at once (Proved
+   * frees the slot). One number for every team, or a number for each team named, one or two. Left
+   * out, the book's two is in use and the board says it is a suggestion. Null: no limit. It advises
+   * and asks for a comment at the claim; it never prevents. `claimedLimit` is read as a team's own
+   * entry, and `activeSlicesLimit` as the number for every team, as both were the limit before.
+   */
+  sliceLimit: z
+    .union([
+      z.number().int().min(1).max(1000).nullable(),
+      z
+        .record(z.string().min(1).max(100), z.number().int().min(1).max(1000))
+        .refine((given) => Object.keys(given).length <= 100, 'names at most 100 teams'),
+    ])
+    .optional(),
   /**
    * Right-sizing at the pull: when a person moves a slice into In build through Rangefinder they
    * are asked one question, "Is this small enough to finish in a few days?". No number is
@@ -160,7 +185,11 @@ export const BoardSummaryConfigSchema = BoardSummaryFileSchema.transform((read, 
   const whole =
     BOARD_COLUMNS.every(set) &&
     named.size === given.length &&
-    given.every((column) => SUGGESTED_LIMITS[column] !== null && limits[column] === SUGGESTED_LIMITS[column]);
+    given.every(
+      (column) =>
+        (SUGGESTED_LIMITS[column] !== null && limits[column] === SUGGESTED_LIMITS[column]) ||
+        limits[column] === RETIRED_SUGGESTED_LIMITS[column],
+    );
   const exact =
     named.size === given.length && named.size === worked.length && worked.every((c) => named.has(c));
   if (!whole && !exact) {

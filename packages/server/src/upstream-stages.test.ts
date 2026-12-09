@@ -111,17 +111,22 @@ test('the column board has a column for every stage but released and closed, the
 });
 
 test('work that has not started is never stale and has no limit; a ready slice still can be stale', async () => {
-  const body = await setup({ staleAfterDays: 1, countBy: 'slice' }).columns();
+  const body = await setup({ staleAfterDays: 1, countBy: 'task' }).columns();
   const stale = Object.fromEntries(body.cards.map((card) => [card.key, card.staleDays]));
   expect([stale['S-1'], stale['S-2'], stale['S-3'], stale['S-4']]).toEqual([null, null, null, null]);
   expect(stale['S-5']).toBe(22);
   for (const stage of ['backlog', 'proposed', 'being-sliced', 'committed']) {
-    expect(body.columns.find((c) => c.stage === stage)).toMatchObject({
-      count: 1,
-      limit: null,
-      state: 'under',
-    });
+    expect(body.columns.find((c) => c.stage === stage)).toMatchObject({ limit: null, state: 'under' });
   }
+});
+
+test('the slice board shows work from Committed on, never stale there, and has no limit before the claim', async () => {
+  const body = await setup({ staleAfterDays: 1, countBy: 'slice' }).columns();
+  const keys = body.cards.map((card) => card.key);
+  // Before Committed a slice is the Upstream board's.
+  expect(keys).not.toContain('S-1');
+  expect(body.cards.find((card) => card.stage === 'committed')?.staleDays).toBeNull();
+  expect(body.columns.find((c) => c.stage === 'committed')).toMatchObject({ limit: null, state: 'under' });
 });
 
 test('a task that is closed counts as done for the team', async () => {

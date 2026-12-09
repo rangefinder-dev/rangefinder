@@ -8,6 +8,8 @@ import {
   type BoardColumnsResponse,
   type BoardDefect,
   type BoardTask,
+  cardChangesWords,
+  compareRank,
   countAgainstLimits,
   isNotStarted,
   isReleased,
@@ -17,12 +19,17 @@ import {
   MAX_BOARD_TASKS,
   MAX_CARD_BLOCKERS,
   MAX_CARD_TASKS,
+  resolveSliceLimit,
   type Slice,
   STAGES,
   type Stage,
+  sliceChangesOf,
+  sliceColumnOf,
   sliceProgress,
   stageIndex,
   type Task,
+  TEAM_BOARD_COLUMNS,
+  usesSliceSlot,
 } from '@rangefinder-dev/core';
 import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
 import { type Movable, sliceMovable, taskMovable } from './movable.js';
@@ -111,6 +118,30 @@ export function staleDays(
   return days >= staleAfterDays ? days : null;
 }
 
+/**
+ * What one team's slice board is made from: the slices it owns, and those at Committed that no team
+ * owns yet. Nothing of another team's is kept, so no other team's title can reach the page.
+ */
+function ownFlight(flight: FlightData, team: string): FlightData {
+  const slices = flight.slices.filter(
+    (slice) => slice.owningTeam === team || (slice.owningTeam === null && slice.stage === 'committed'),
+  );
+  const keys = new Set(slices.map((slice) => slice.key));
+  return {
+    ...flight,
+    slices,
+    tasks: flight.tasks.filter((task) => keys.has(task.sliceKey)),
+    tasksBySlice: new Map([...flight.tasksBySlice].filter(([key]) => keys.has(key))),
+  };
+}
+
+/** How many slices another team has claimed and so are not on this team's Committed list. */
+function claimedElsewhere(slices: readonly Slice[], team: string): number {
+  return slices.filter(
+    (slice) => slice.stage === 'committed' && slice.owningTeam !== null && slice.owningTeam !== team,
+  ).length;
+}
+
 export const featureOf = (slice: Slice, flight: FlightData) =>
   (slice.featureKey && flight.featureByKey.get(slice.featureKey)) || null;
 
@@ -127,10 +158,16 @@ export async function buildBoardColumns(
   } = {},
 ): Promise<BoardColumnsResponse> {
   // Side by side: the defects are one more search, and need not wait for the slices and their tasks.
-  const [flight, read] = await Promise.all([
-    readFlight({ tracker }, team),
+  const bySlice = config.board.countBy === 'slice';
+  // The slice board reads every team's slices in the one request it always made, because the
+  // Committed list is shared: a slice nobody has claimed is on every team's list. What another
+  // team owns is dropped here, before anything is sent, and only counted.
+  const [whole, read] = await Promise.all([
+    readFlight({ tracker }, bySlice ? null : team),
     readBoardDefects(tracker, team, options),
   ]);
+  const flight = bySlice && team !== null ? ownFlight(whole, team) : whole;
+  const claimedByOthers = bySlice && team !== null ? claimedElsewhere(whole.slices, team) : 0;
   options.onSlices?.(flight.slices);
   const now = clock.now();
   const { limits, staleAfterDays, countBy, suggestedLimits } = config.board;
@@ -144,7 +181,7 @@ export async function buildBoardColumns(
   });
   // Of every defect at the stage, listed or not and counted or not: the page's "urgent" is from here.
   const urgentAt = new Map(read.byStage.map((at) => [at.stage, Math.min(at.urgent, at.count)]));
-  const columns: BoardColumn[] = COLUMN_STAGES.map((stage) => {
+  const columns: BoardColumn[] = (bySlice ? TEAM_BOARD_COLUMNS : COLUMN_STAGES).map((stage) => {
     const { count, defects, defectsNotCounted } = countAt(stage);
     // Only the columns a team works in can be limited; work that has not started, proved and
     // deployed work never are.
@@ -171,7 +208,7 @@ export async function buildBoardColumns(
   // The whole answer is bounded, not only each card: the slices nearest to done list their tasks
   // first, then by key, and a slice the bound reaches has the rest of its tasks counted, not listed.
   const nearestDoneFirst = flight.slices
-    .filter((slice) => !isReleased(slice.stage))
+    .filter((slice) => !isReleased(slice.stage) && (!bySlice || sliceColumnOf(slice.stage) !== null))
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage) || compareSliceKeys(a.key, b.key));
   let room = MAX_BOARD_TASKS;
   const leftOut = { tasks: 0, slices: 0 };
@@ -198,9 +235,23 @@ export async function buildBoardColumns(
       ...sliceMovable({ config }, slice),
       // A spike or enabling work says so; a slice says nothing.
       ...(slice.kind ? { kind: slice.kind } : {}),
+      ...(bySlice ? { changes: cardChangesWords(sliceChangesOf(tasks)), owningTeam: slice.owningTeam } : {}),
     };
   });
-  cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
+  if (bySlice) {
+    const rankOf = new Map(flight.slices.map((slice) => [slice.key, slice.rank ?? null]));
+    const columnIndex = (stage: Stage) =>
+      TEAM_BOARD_COLUMNS.indexOf((sliceColumnOf(stage) ?? 'proved') as never);
+    cards.sort(
+      (a, b) =>
+        columnIndex(a.stage) - columnIndex(b.stage) ||
+        // Committed is one list in one order on every team: by rank, then by key.
+        compareRank(rankOf.get(a.key) ?? null, rankOf.get(b.key) ?? null) ||
+        compareSliceKeys(a.key, b.key),
+    );
+  } else {
+    cards.sort((a, b) => stageIndex(a.stage) - stageIndex(b.stage) || compareSliceKeys(a.key, b.key));
+  }
 
   const ordered = urgentFirst(read.listed);
   const defects: BoardDefect[] = ordered.slice(0, MAX_BOARD_DEFECTS).map((defect) => ({
@@ -227,7 +278,9 @@ export async function buildBoardColumns(
     });
   }
 
-  const active = activeSlices(flight.slices, config.board.activeSlicesLimit);
+  const active = activeSlices(flight.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
+  const slot = resolveSliceLimit(team, config.board);
+  const used = flight.slices.filter((slice) => usesSliceSlot(slice.stage)).length;
   return {
     asOf: now.toISOString(),
     countBy,
@@ -240,6 +293,12 @@ export async function buildBoardColumns(
     // A team with more slices in build than the limit is pointed out: counted from the slices
     // this answer was made from, so nothing more is read.
     ...(active ? { activeSlices: active } : {}),
+    ...(bySlice
+      ? {
+          sliceLimit: { limit: slot.limit, used, suggested: slot.suggested },
+          committed: { ranked: flight.slices.some((slice) => slice.rank != null), claimedByOthers },
+        }
+      : {}),
     problems,
   };
 }

@@ -1,6 +1,7 @@
 import type { TrackerProblem } from './contract.js';
 import type { Defect } from './defect.js';
 import { isReleased, limitColumn, STAGES, type Stage, stageIndex } from './stage.js';
+import { defectColumnOf, sliceColumnOf } from './team-board.js';
 
 /**
  * Whether a defect at this stage is on the Team board, backlog included. Past proved it
@@ -106,9 +107,16 @@ export interface StageCount {
  * route it, and is not counted: it is not that team's work yet, and every team is shown the same one.
  */
 export function countAgainstLimits(input: LimitCountInput): (stage: Stage) => StageCount {
+  // The Team board counts slices and defects in the six columns the book draws; the task view keeps
+  // the older columns. Either way a column is named by the stage whose limit it holds.
+  const bySlice = input.countBy === 'slice';
+  const columnOfWork = (stage: Stage): Stage | null => (bySlice ? sliceColumnOf(stage) : limitColumn(stage));
+  const columnOfDefect = (stage: Stage): Stage | null =>
+    bySlice ? defectColumnOf(stage) : limitColumn(stage);
   const work = new Map<Stage, number>();
-  for (const item of input.countBy === 'task' ? input.tasks : input.slices) {
-    const column = limitColumn(item.stage);
+  for (const item of bySlice ? input.slices : input.tasks) {
+    const column = columnOfWork(item.stage);
+    if (column === null) continue;
     work.set(column, (work.get(column) ?? 0) + 1);
   }
   const leaveOutUnrouted =
@@ -116,13 +124,14 @@ export function countAgainstLimits(input: LimitCountInput): (stage: Stage) => St
   const defects = new Map<Stage, { counted: number; not: number }>();
   for (const at of input.defects?.byStage ?? []) {
     const not = leaveOutUnrouted ? Math.min(at.noTeam, at.count) : 0;
-    const column = limitColumn(at.stage);
+    const column = columnOfDefect(at.stage);
+    if (column === null) continue;
     const held = defects.get(column) ?? { counted: 0, not: 0 };
     defects.set(column, { counted: held.counted + at.count - not, not: held.not + not });
   }
   return (stage) => {
     // Asked at Planning, it answers for the column Planning is counted in.
-    const column = limitColumn(stage);
+    const column = bySlice ? stage : limitColumn(stage);
     const here = defects.get(column) ?? { counted: 0, not: 0 };
     return {
       count: (work.get(column) ?? 0) + here.counted,

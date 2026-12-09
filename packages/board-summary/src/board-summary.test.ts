@@ -51,8 +51,6 @@ describe('config', () => {
       // Not set: the book's two features in Selected is a suggestion, and the board says so.
       selectedLimit: null,
       shapedLimit: 2,
-      // The book's "a team has one or two active slices".
-      activeSlicesLimit: 2,
       // Right-sizing at the pull: the one question, asked where moves are on.
       askRightSize: true,
       // The book's form for a slice's name, as a template.

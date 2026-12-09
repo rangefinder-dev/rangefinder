@@ -310,7 +310,15 @@ test('a column counts what the board config counts, against its limit, and says 
     limit: 1,
     state: 'over',
   });
-  expect(of('handover', slices)?.count).toBe(1);
+  // The slice board has the six columns the book draws, and no In review or Handover.
+  expect(slices.columns.map((column) => column.stage)).toEqual([
+    'committed',
+    'specifying',
+    'ready',
+    'in-build',
+    'in-testing',
+    'proved',
+  ]);
 });
 
 test("a card is stale by the board's own threshold, in whole days, and never in backlog or when done for the team", async () => {
@@ -332,12 +340,13 @@ test('a slice in release testing has a card, and is never called stale', async (
 });
 
 test('in release testing is a column with no limit, whatever the board counts', async () => {
-  for (const countBy of ['task', 'slice']) {
-    const body = await setup({ board: { countBy } }).columns();
-    expect(body.columns.find((c) => c.stage === 'deployed')).toMatchObject({
-      limit: null,
-      state: 'under',
-    });
+  const body = await setup({ board: { countBy: 'task' } }).columns();
+  expect(body.columns.find((c) => c.stage === 'deployed')).toMatchObject({ limit: null, state: 'under' });
+  // The slice board hides a slice once it is deployed: it has no such column, and no limit anywhere in it.
+  const sliced = await setup({ board: { countBy: 'slice' } }).columns();
+  expect(sliced.columns.some((c) => c.stage === 'deployed')).toBe(false);
+  for (const stage of ['committed', 'specifying', 'proved']) {
+    expect(sliced.columns.find((c) => c.stage === stage)).toMatchObject({ limit: null, state: 'under' });
   }
 });
 
@@ -961,11 +970,17 @@ test('a column counts its defects once each, with the tasks or the slices the li
     const body = await setup({ seed: withDefects(...defects), board }).columns();
     const counted = countsOf(body);
     expect(counted['in-build']).toEqual([(plain['in-build']?.[0] ?? 0) + 2, 2]);
-    expect(counted.ready).toEqual([(plain.ready?.[0] ?? 0) + 1, 1]);
-    expect(counted.handover).toEqual(plain.handover);
-    const inBuild = body.columns.find((c) => c.stage === 'in-build');
-    // Two tasks or two slices in build, and two defects: at a limit of four.
-    expect(inBuild).toMatchObject({ count: 4, defects: 2, limit: 4, state: 'at' });
+    if (countBy === 'task') {
+      expect(counted.ready).toEqual([(plain.ready?.[0] ?? 0) + 1, 1]);
+      expect(counted.handover).toEqual(plain.handover);
+      const inBuild = body.columns.find((c) => c.stage === 'in-build');
+      // Two tasks in build, and two defects: at a limit of four.
+      expect(inBuild).toMatchObject({ count: 4, defects: 2, limit: 4, state: 'at' });
+    } else {
+      // A defect to do or ready is in Specifying on the slice board, and Planning is left as it was.
+      expect(counted.ready).toEqual(plain.ready);
+      expect(counted.specifying).toEqual([(plain.specifying?.[0] ?? 0) + 1, 1]);
+    }
   }
 });
 
@@ -1525,10 +1540,13 @@ test('the morning summary counts each column exactly as the Team board does, for
   );
   for (const countBy of ['task', 'slice'] as const) {
     for (const query of ['', '?team=claims', '?team=sales']) {
-      const { app, columns } = setup({ seed: seeded, board: { countBy, limits: { 'in-build': 3 } } });
+      const { app, columns } = setup({
+        seed: seeded,
+        board: { countBy, limits: { ready: 6, 'in-build': 3, 'in-testing': 3 } },
+      });
       const board = await columns(query);
       const summary = (await walk(app, query)).summary;
-      expect(summary.columns.length).toBe(5);
+      expect(summary.columns.length).toBe(countBy === 'task' ? 5 : 3);
       for (const column of summary.columns) {
         const onBoard = board.columns.find((c) => c.stage === column.stage);
         expect([
@@ -1591,4 +1609,18 @@ test('the morning summary passes on what the tracker says about its defects', as
     }),
   });
   expect((await walk(createApp(deps, quiet))).problems).toEqual([hidden]);
+});
+
+test('the slice board: a card says its changes in plain words, the team’s slice limit is said, and no other team’s slice is listed', async () => {
+  const body = await setup({ board: { countBy: 'slice' } }).columns('?team=claims');
+  expect(body.countBy).toBe('slice');
+  const card = body.cards.find((c) => c.stage === 'in-build');
+  expect(card?.changes).toMatch(/^(No changes yet|\d+ changes?: )/);
+  // The suggestion is in use until the team sets its own, and says so.
+  expect(body.sliceLimit).toMatchObject({ limit: 2, suggested: true });
+  expect(body.sliceLimit?.used).toBeGreaterThanOrEqual(1);
+  // A slice another team owns is never listed on this team's page: it is counted, not named.
+  expect(body.cards.every((c) => c.owningTeam === 'claims' || c.owningTeam === null)).toBe(true);
+  const own = await setup({ board: { countBy: 'slice', sliceLimit: { claims: 1 } } }).columns('?team=claims');
+  expect(own.sliceLimit).toMatchObject({ limit: 1, suggested: false });
 });

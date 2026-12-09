@@ -102,7 +102,7 @@ const fileConfig = (over: Record<string, unknown> = {}): RangefinderConfig =>
 /** The gates that guard a slice's move into In build where a limit is set, in the registry's order. */
 const IN_BUILD_GATES = [
   ['column-limit', 'Column limit'],
-  ['two-active-slices', 'More than two active slices'],
+  ['two-active-slices', 'More slices than the slice limit'],
   ['too-big', 'Too big to start'],
 ] as const;
 /** What a move is answered with when nothing could be read for its gates: each asks all the same. */
@@ -2704,7 +2704,7 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
 
 describe('right-sizing at the pull, on the default (board.askRightSize left out), through Jira', () => {
   const WHY = 'Agreed at the stand-up: the fix cannot wait.';
-  const QUESTION = 'Is this small enough to finish in a few days?';
+  const QUESTION = 'Can this get from planning to proved in a week or two?';
   // No askRightSize here: the default is on.
   const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
   const ROOMY = {

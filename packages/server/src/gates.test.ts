@@ -117,13 +117,13 @@ describe('into a column at or over its limit', () => {
   });
 
   test('a limit nobody set is called the suggested limit', async () => {
-    // No limit given for Ready: the book's suggestion of six is in force. OPS-7 has no team, so
-    // it is held against the count for every team together, and six are in Ready.
+    // No limit given for In testing: the book's suggestion is in force. OPS-7 has no team, so it
+    // is held against the count for every team together, and three are in testing.
     const { move } = make({ board: { countBy: 'slice' }, tracker: { groupedSlice: true } });
-    const asked = await move('OPS-7', { toStage: 'ready' });
+    const asked = await move('OPS-7', { toStage: 'in-testing' });
     expect(asked.status).toBe(409);
     expect(asked.body.gates[0].reason).toMatch(
-      /^Ready already holds 6 of 6 slices( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds 3 of 3 slices( and defects)?\. That is the suggested limit\.$/,
     );
   });
 
@@ -180,63 +180,66 @@ describe('into a column at or over its limit', () => {
   });
 });
 
-describe('Claimed, per team', () => {
-  // The column limits lifted: only the team's own limit on Claimed speaks.
+describe('the slice limit, per team: claimedLimit is read as a team’s own limit', () => {
+  // The column limits lifted: only the team's own slice limit speaks.
   const lifted = { countBy: 'slice', limits: { ready: null, 'in-build': null } };
+  const REASON = (team: string, limit: number) =>
+    new RegExp(
+      `^The team ${team} already has \\d+ slices? from Specifying to In testing\\. The team’s slice limit is ${limit}: this would be one more\\.$`,
+    );
 
-  test('a slice moved into Claimed by a team already at its limit is asked, and the reason names the team and its limit', async () => {
+  test('a slice claimed by a team already at its limit is asked, and the reason names the team and its limit; a comment lets it go ahead', async () => {
     const { move, stageOf } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
     // CLAIM-20 is Committed: it has not been claimed, and the move would claim it.
-    const asked = await move('CLAIM-20', { toStage: 'planning' });
+    const asked = await move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
     expect(asked.status).toBe(409);
-    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
-    expect(asked.body.gates[0].reason).toBe(
-      'Claimed: the team claims has claimed 5 of its limit of 2 slices. Something leaves before something new starts.',
-    );
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
+    expect(asked.body.gates[0].reason).toMatch(REASON('claims', 2));
     expect(await stageOf('CLAIM-20')).toBe('committed');
-    const done = await move('CLAIM-20', { toStage: 'planning', comment: WHY, gates: ['column-limit'] });
+    const done = await move('CLAIM-20', {
+      toStage: 'specifying',
+      rightSize: 'yes',
+      comment: WHY,
+      gates: ['two-active-slices'],
+    });
     expect(done.status).toBe(200);
+    expect(await stageOf('CLAIM-20')).toBe('specifying');
   });
 
-  test('a team under its limit is asked nothing, and another team’s limit is not this team’s', async () => {
-    const roomy = make({ board: { ...lifted, claimedLimit: { claims: 2, sales: 1 } } });
-    // The sales team holds more claimed slices than its limit of one: a sliced slice of sales is asked for the
-    // sales limit, and the claims limit is not read for it.
-    const asked = await roomy.move('ADDON-1', { toStage: 'planning' });
-    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
-    expect(asked.body.gates[0].reason).toContain('the team sales');
-    const none = make({ board: { ...lifted, claimedLimit: { sales: 1 } } });
-    // A team with no limit of its own is asked nothing of Claimed.
-    expect((await none.move('CLAIM-20', { toStage: 'planning' })).status).toBe(200);
+  test('the retired activeSlicesLimit and the one number sliceLimit are read too, and a team’s own entry wins', async () => {
+    const retired = make({ board: { ...lifted, activeSlicesLimit: 1 } });
+    const asked = await retired.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
+    expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
+    expect(asked.body.gates[0].reason).toMatch(REASON('claims', 1));
+    const own = make({ board: { ...lifted, sliceLimit: 1, claimedLimit: { claims: 2 } } });
+    expect(
+      (await own.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' })).body.gates[0].reason,
+    ).toMatch(REASON('claims', 2));
   });
 
-  test('a slice moved from one Claimed stage to another adds nothing, and is not asked', async () => {
+  test('a move between stages after the claim adds nothing, and is not asked', async () => {
     const { move } = make({ board: { ...lifted, claimedLimit: { claims: 1 } } });
-    expect((await move('CLAIM-2', { toStage: 'specifying' })).status).toBe(200);
+    expect((await move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
   });
 
-  test('a slice found sitting in Claimed is asked only when its team holds more than its limit', async () => {
+  test('a slice found sitting in a column is never asked the slice limit: the advice points the team out', async () => {
     const { live } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
     const deps = live.deps();
     const slice = await deps.tracker.getSlice('CLAIM-1');
     if (!slice) throw new Error('no CLAIM-1');
-    const reading = (count: number): GateReading => ({
+    const reading: GateReading = {
       board: async () => {
         throw new Error('not read');
       },
       slices: async () =>
-        Array.from({ length: count }, (_, i) => ({
+        Array.from({ length: 3 }, (_, i) => ({
           ...slice,
           key: `CLAIM-${100 + i}`,
           stage: 'in-build' as const,
         })),
-    });
-    const at = { slice, stage: 'in-build' as const, team: null, sitting: true };
-    expect(await brokenGates(deps, at, reading(2))).toEqual([]);
-    const over = await brokenGates(deps, at, reading(3));
-    expect(over.map((held) => held.reason)).toEqual([
-      'Claimed: the team claims has claimed 3 of its limit of 2 slices. Something leaves before something new starts.',
-    ]);
+    };
+    const at = { slice, stage: 'specifying' as const, team: null, sitting: true };
+    expect(await brokenGates(deps, at, reading)).toEqual([]);
   });
 });
 
@@ -718,18 +721,22 @@ describe('never prevented', () => {
         key: 'QUOTE-6',
         to: 'closed',
       },
-      // The sample has one slice in build: with the team's number set to one, a second is asked.
+      // The team holds slices from Specifying on: with its number set to one, claiming another is asked.
       'two-active-slices': {
-        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: 1 } },
-        key: 'CLAIM-2',
-        to: 'in-build',
+        over: {
+          board: { limits: { ready: null, 'in-build': null }, sliceLimit: 1, askRightSize: false },
+        },
+        key: 'CLAIM-20',
+        to: 'specifying',
       },
       'too-big': {
-        over: { board: { limits: { ready: null, 'in-build': null }, activeSlicesLimit: null } },
-        key: 'CLAIM-2',
-        to: 'in-build',
+        over: {
+          board: { limits: { ready: null, 'in-build': null }, sliceLimit: null, askRightSize: false },
+        },
+        key: 'CLAIM-20',
+        to: 'specifying',
         first: async (app) => {
-          const res = await app.request('/api/slices/CLAIM-2/card', {
+          const res = await app.request('/api/slices/CLAIM-20/card', {
             method: 'POST',
             headers: JSON_HEADERS,
             body: JSON.stringify({ size: 'too-big' }),
@@ -768,38 +775,39 @@ describe('never prevented', () => {
     }
   });
 
-  test('a move into In build that breaks every gate there names them all in one ask, in the registry’s order, and one comment answers them', async () => {
-    // In build is full (limit one, one slice in it), the team's number of active slices is one,
-    // and the slice is marked too big: the column limit and the two gates of slicing, together.
-    const { move, stageOf, app, log } = make({ board: { ...FULL_BUILD, activeSlicesLimit: 1 } });
-    const card = await app.request('/api/slices/CLAIM-2/card', {
+  test('a claim that breaks every gate there names them all in one ask, in the registry’s order, and one comment answers them', async () => {
+    // The team's slice limit is one and the slice is marked too big: the two gates of the claim, together.
+    const { move, stageOf, app, log } = make({
+      board: { ...FULL_BUILD, sliceLimit: 1, askRightSize: false },
+    });
+    const card = await app.request('/api/slices/CLAIM-20/card', {
       method: 'POST',
       headers: JSON_HEADERS,
       body: JSON.stringify({ size: 'too-big' }),
     });
     expect(card.status).toBe(200);
-    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    const asked = await move('CLAIM-20', { toStage: 'specifying' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
-    // Only the gates of this stage: none of those that guard Ready, Released or Closed.
-    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual([
-      'column-limit',
-      'two-active-slices',
-      'too-big',
-    ]);
-    expect(await stageOf('CLAIM-2')).toBe('planning');
+    // Only the gates of this stage: none of those that guard Planning, Released or Closed.
+    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['two-active-slices', 'too-big']);
+    expect(await stageOf('CLAIM-20')).toBe('committed');
     // Answering only some of them asks again; answering all of them moves.
-    const some = await move('CLAIM-2', { toStage: 'in-build', comment: WHY, gates: ['column-limit'] });
-    expect(some.status).toBe(409);
-    const done = await move('CLAIM-2', {
-      toStage: 'in-build',
+    const some = await move('CLAIM-20', {
+      toStage: 'specifying',
       comment: WHY,
-      gates: ['column-limit', 'two-active-slices', 'too-big'],
+      gates: ['two-active-slices'],
+    });
+    expect(some.status).toBe(409);
+    const done = await move('CLAIM-20', {
+      toStage: 'specifying',
+      comment: WHY,
+      gates: ['two-active-slices', 'too-big'],
     });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-2')).toBe('in-build');
-    const lines = (await log('CLAIM-2')).map((entry) => entry.what);
-    for (const id of ['column-limit', 'two-active-slices', 'too-big'])
-      expect(lines.some((line) => line.startsWith(`Gate comment [${id}] on the move to In build`))).toBe(
+    expect(await stageOf('CLAIM-20')).toBe('specifying');
+    const lines = (await log('CLAIM-20')).map((entry) => entry.what);
+    for (const id of ['two-active-slices', 'too-big'])
+      expect(lines.some((line) => line.startsWith(`Gate comment [${id}] on the move to Specifying`))).toBe(
         true,
       );
   });
@@ -1075,7 +1083,7 @@ describe('the report', () => {
       { id: 'ready-conditions', name: 'Ready conditions' },
       { id: 'column-limit', name: 'Column limit' },
       { id: 'committed-one-in-one-out', name: 'One in, one out on Committed' },
-      { id: 'two-active-slices', name: 'More than two active slices' },
+      { id: 'two-active-slices', name: 'More slices than the slice limit' },
       { id: 'too-big', name: 'Too big to start' },
       { id: 'health-signals-before-release', name: 'Released without health signals' },
     ]);
@@ -1933,7 +1941,7 @@ describe('a gate comment at a flag step is kept whole, in a note of its own kind
   });
 });
 
-describe('right-sizing at the pull: one question when a slice is moved into In build', () => {
+describe('right-sizing at the pull: one question when a slice is claimed into Specifying', () => {
   // In build has room, and no other gate is broken: the question is all that is asked.
   const ROOMY = {
     countBy: 'slice',
@@ -1941,12 +1949,12 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
     limits: { ready: null, 'in-build': null },
     activeSlicesLimit: null,
   };
-  const QUESTION = 'Is this small enough to finish in a few days?';
+  const QUESTION = 'Can this get from planning to proved in a week or two?';
   const LINE = (answer: string) => `Right size at the pull: "${QUESTION}" answered ${answer}.`;
 
   test('without an answer nothing is moved: the answer asks the question, with any other gate in the same answer', async () => {
     const { move, stageOf, log } = make({ board: ROOMY });
-    const asked = await move('CLAIM-2', { toStage: 'in-build' });
+    const asked = await move('CLAIM-20', { toStage: 'specifying' });
     expect(asked.status).toBe(409);
     expect(asked.body.error).toBe('comment_needed');
     expect(asked.body.rightSize).toEqual({
@@ -1955,21 +1963,21 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
         'If it is not, mark the slice card too big on the slice’s page, so that it is sliced again before it is started.',
     });
     expect(asked.body.gates).toEqual([]);
-    expect(await stageOf('CLAIM-2')).not.toBe('in-build');
-    expect((await log('CLAIM-2')).map((entry) => entry.what).join('\n')).not.toMatch(/Right size/);
+    expect(await stageOf('CLAIM-20')).not.toBe('specifying');
+    expect((await log('CLAIM-20')).map((entry) => entry.what).join('\n')).not.toMatch(/Right size/);
     // With another gate broken (the column is full): one answer carries both.
     const full = make({ board: { ...FULL_BUILD, askRightSize: true } });
-    const both = await full.move('CLAIM-2', { toStage: 'in-build' });
+    const both = await full.move('CLAIM-20', { toStage: 'specifying' });
     expect(both.body.rightSize?.question).toBe(QUESTION);
-    expect(both.body.gates.map((gate: Body) => gate.id)).toContain('column-limit');
+    expect(both.body.gates.map((gate: Body) => gate.id)).toContain('two-active-slices');
   });
 
   test('"yes" moves, with no comment asked; the answer is kept as one line of the slice’s gate log, by the person, and no number is recorded', async () => {
     const { move, stageOf, log } = make({ board: ROOMY });
-    const moved = await move('CLAIM-2', { toStage: 'in-build', rightSize: 'yes' });
+    const moved = await move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
     expect(moved.status).toBe(200);
-    expect(await stageOf('CLAIM-2')).toBe('in-build');
-    const entries = await log('CLAIM-2');
+    expect(await stageOf('CLAIM-20')).toBe('specifying');
+    const entries = await log('CLAIM-20');
     const line = entries.find((entry) => entry.what === LINE('yes'));
     // Written with the connection the move itself was made with (here the sample's own account), as every line of a move is.
     expect(line?.by).toBe('the sample data');
@@ -1982,54 +1990,56 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
     '"%s" behaves as the too-big gate does: it asks for the comment and never prevents, and offers to mark the card too big',
     async (answer) => {
       const { move, stageOf, log } = make({ board: ROOMY });
-      const asked = await move('CLAIM-2', { toStage: 'in-build', rightSize: answer });
+      const asked = await move('CLAIM-20', { toStage: 'specifying', rightSize: answer });
       expect(asked.status).toBe(409);
       expect(asked.body.error).toBe('comment_needed');
       expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['too-big']);
       expect(asked.body.gates[0].reason).toBe(
         `You answered "${answer === 'no' ? 'no' : 'not sure'}" to "${QUESTION}" A slice that is too big is sliced again before it is started.`,
       );
-      expect(await stageOf('CLAIM-2')).not.toBe('in-build');
+      expect(await stageOf('CLAIM-20')).not.toBe('specifying');
       // A comment nobody can see does not count, as for any gate.
       expect(
         (
-          await move('CLAIM-2', {
-            toStage: 'in-build',
+          await move('CLAIM-20', {
+            toStage: 'specifying',
             rightSize: answer,
             comment: ' \u200b ',
             gates: ['too-big'],
           })
         ).status,
       ).toBe(409);
-      const moved = await move('CLAIM-2', {
-        toStage: 'in-build',
+      const moved = await move('CLAIM-20', {
+        toStage: 'specifying',
         rightSize: answer,
         comment: WHY,
         gates: ['too-big'],
       });
       expect(moved.status).toBe(200);
-      expect(await stageOf('CLAIM-2')).toBe('in-build');
+      expect(await stageOf('CLAIM-20')).toBe('specifying');
       expect(moved.body.beside ?? []).toContain(
         'If it is too big, mark the slice card too big on the slice’s page, so that it is sliced again.',
       );
-      const what = (await log('CLAIM-2')).map((entry) => entry.what);
+      const what = (await log('CLAIM-20')).map((entry) => entry.what);
       expect(what).toContain(LINE(answer === 'no' ? 'no' : 'not sure'));
-      expect(what.some((one) => one.startsWith('Gate comment [too-big] on the move to In build'))).toBe(true);
+      expect(what.some((one) => one.startsWith('Gate comment [too-big] on the move to Specifying'))).toBe(
+        true,
+      );
     },
   );
 
   test('it is asked of a slice only, only into In build, and not where the file switches it off', async () => {
     const off = make({ board: { ...ROOMY, askRightSize: false } });
-    expect((await off.move('CLAIM-2', { toStage: 'in-build' })).status).toBe(200);
+    expect((await off.move('CLAIM-20', { toStage: 'specifying' })).status).toBe(200);
     const on = make({ board: ROOMY });
     // Another stage: nothing is asked.
-    const elsewhere = await on.move('CLAIM-2', { toStage: 'ready' });
+    const elsewhere = await on.move('CLAIM-20', { toStage: 'ready' });
     expect(elsewhere.body.rightSize).toBeUndefined();
     // A spike is not a slice to be sized.
     const deps = on.live.deps();
     const spike = (await deps.tracker.listSlices({})).slices.find((slice) => slice.kind === 'spike');
     if (!spike) throw new Error('the sample has a spike');
-    const moved = await on.move(spike.key, { toStage: 'in-build' });
+    const moved = await on.move(spike.key, { toStage: 'specifying' });
     expect(moved.body.rightSize).toBeUndefined();
   });
 
@@ -2038,44 +2048,31 @@ describe('right-sizing at the pull: one question when a slice is moved into In b
       board: { ...FULL_BUILD, askRightSize: true },
       tracker: { moves: { enabled: true, useConfiguredAccount: true, perMinute: 4 } },
     });
-    for (let i = 0; i < 20; i += 1) await move('CLAIM-2', { toStage: 'in-build' });
-    const held = await move('CLAIM-2', { toStage: 'in-build' });
+    for (let i = 0; i < 20; i += 1) await move('CLAIM-20', { toStage: 'specifying' });
+    const held = await move('CLAIM-20', { toStage: 'specifying' });
     expect([held.status, held.body.error]).toEqual([409, 'comment_needed']);
     expect(held.body.gates[0].reason).toMatch(/could not be checked just now\.$/);
     expect(held.body.rightSize?.question).toBe(QUESTION);
-    const done = await move('CLAIM-2', {
-      toStage: 'in-build',
+    const done = await move('CLAIM-20', {
+      toStage: 'specifying',
       rightSize: 'yes',
       comment: WHY,
       gates: held.body.gates.map((gate: Body) => gate.id),
     });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-2')).toBe('in-build');
+    expect(await stageOf('CLAIM-20')).toBe('specifying');
   });
 
-  test('a slice of several tickets, on the default: the list, the gate and the question come in one answer, and one request answers all three', async () => {
-    const { move, stageOf, log } = make({
+  test('a slice of several tickets that has started is asked the list and no question: the question is of the claim, and it is no claim', async () => {
+    const { move, stageOf } = make({
       board: { ...FULL_BUILD, askRightSize: true },
       tracker: { groupedSlice: true },
     });
-    const asked = await move('CLAIM-30', { toStage: 'in-build' });
+    // CLAIM-30 is in Planning: moving it to Specifying claims nothing.
+    const asked = await move('CLAIM-30', { toStage: 'specifying' });
     expect(asked.body.error).toBe('confirm_group');
-    expect(asked.body.gates.map((gate: Body) => gate.id)).toEqual(['column-limit']);
-    expect(asked.body.rightSize?.question).toBe(QUESTION);
-    const confirmMembers = asked.body.members.map((member: Body) => member.key);
-    const confirmed = { toStage: 'in-build', confirmMembers, confirmPlan: asked.body.plan };
-    // The list and the comment without the answer: held, and the question is asked again.
-    const held = await move('CLAIM-30', { ...confirmed, comment: WHY, gates: ['column-limit'] });
-    expect([held.status, held.body.rightSize?.question]).toEqual([409, QUESTION]);
+    expect(asked.body.rightSize).toBeUndefined();
+    expect(asked.body.gates).toEqual([]);
     expect(await stageOf('CLAIM-30')).toBe('planning');
-    const done = await move('CLAIM-30', {
-      ...confirmed,
-      comment: WHY,
-      gates: ['column-limit'],
-      rightSize: 'yes',
-    });
-    expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-30')).toBe('in-build');
-    expect((await log('CLAIM-30')).map((entry) => entry.what)).toContain(LINE('yes'));
   });
 });

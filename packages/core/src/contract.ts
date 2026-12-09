@@ -355,6 +355,13 @@ export const BoardCardSchema = z.object({
    * plain marker. It counts against a column's limit like any work.
    */
   kind: z.enum(['spike', 'enabling']).optional(),
+  /**
+   * Said by the slice board: how many of the slice's changes are merged, waiting for review and
+   * being built, in plain words, read from its tasks. No reviewer is named: no login is read here.
+   */
+  changes: z.string().max(200).optional(),
+  /** The team that owns the slice. Null: no team has claimed it. Said by the slice board only. */
+  owningTeam: z.string().min(1).nullable().optional(),
 });
 export type BoardCard = z.infer<typeof BoardCardSchema>;
 
@@ -600,6 +607,27 @@ export const BoardColumnsResponseSchema = z.object({
    */
   topRow: BoardTopRowSchema.optional(),
   activeSlices: ActiveSlicesSchema.optional(),
+  /**
+   * Said by the slice board: the team's slice limit, how many of its slices are from Specifying to
+   * In testing, and where the limit came from. `suggested` is true when nobody set it.
+   */
+  sliceLimit: z
+    .object({
+      limit: z.number().int().min(1).nullable(),
+      used: z.number().int().min(0),
+      suggested: z.boolean(),
+    })
+    .optional(),
+  /**
+   * Said by the slice board: the Committed list is in one shared rank order, and how many slices
+   * another team has claimed are not shown on this page.
+   */
+  committed: z
+    .object({
+      ranked: z.boolean(),
+      claimedByOthers: z.number().int().min(0),
+    })
+    .optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type BoardColumnsResponse = z.infer<typeof BoardColumnsResponseSchema>;

@@ -261,7 +261,13 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       : {}),
   });
 
-  const columns: ColumnSummary[] = BOARD_COLUMNS.map((stage) => {
+  // The slice board has no In review or Handover column: a slice there is read as In build or In
+  // testing, and the walk follows the board it is walking.
+  const walked =
+    config.countBy === 'slice'
+      ? BOARD_COLUMNS.filter((column) => column !== 'in-review' && column !== 'handover')
+      : BOARD_COLUMNS;
+  const columns: ColumnSummary[] = walked.map((stage) => {
     const at = countAt(stage);
     const limit = config.limits[stage];
     const state = limit === null || at.count < limit ? 'under' : at.count === limit ? 'at' : 'over';

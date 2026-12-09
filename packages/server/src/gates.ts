@@ -3,14 +3,13 @@ import {
   type BoardColumnsResponse,
   type BoardGates,
   type BrokenGate,
-  DEFAULT_ACTIVE_SLICES_LIMIT,
   type GateCommentsResponse,
   type GateEntry,
   gateCommentsByWeek,
   type Incident,
   isActiveSlice,
-  isClaimed,
   isFlagStepComment,
+  isNotStarted,
   isReleaseDecisionComment,
   isReleased,
   limitColumn,
@@ -19,6 +18,7 @@ import {
   notReadyWords,
   readGateComment,
   readyConditions,
+  resolveSliceLimit,
   type SittingGate,
   type Slice,
   type Stage,
@@ -26,6 +26,7 @@ import {
   stageIndex,
   stageSaid,
   type Task,
+  usesSliceSlot,
   workKind,
 } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
@@ -184,45 +185,17 @@ export function readyExemption(
   return kind === 'slice' ? null : kind;
 }
 
-/** Into a column at or over its limit: the limit in force, set or suggested, counted as the board counts. */
+/** Into a column at or over its limit: the limit in force, set or suggested, counted as the board counts it. */
 const columnLimitGate: SliceGate = {
   id: 'column-limit',
   name: 'Column limit',
   appliesTo: ['slice', 'spike', 'enabling'],
   guards: (config, stage) =>
-    ((config.board.limits as Partial<Record<Stage, number | null>>)[limitColumn(stage)] ?? null) !== null ||
-    (isClaimed(stage) && Object.keys(config.board.claimedLimit).length > 0),
-  broken: async (deps, at, reading) => {
-    const own = await columnBroken(deps, at, reading);
-    const claimed = await claimedBroken(deps, at, reading);
-    return [own, claimed].filter((reason): reason is string => reason !== null).join(' ') || null;
-  },
+    ((config.board.limits as Partial<Record<Stage, number | null>>)[limitColumn(stage)] ?? null) !== null,
+  // The limit on Claimed that this gate once read is now the slice limit, asked at the claim by
+  // `two-active-slices`: this gate asks of a column's limit alone.
+  broken: (deps, at, reading) => columnBroken(deps, at, reading),
 };
-
-/**
- * Claimed, team by team (the book's third control): the team's own limit of one or two slices
- * claimed. A slice moved into Claimed from outside it by a team at its limit is asked, and so is
- * one found sitting there when its team holds more than its limit. A move between Claimed stages
- * adds nothing. A team with no limit of its own is asked nothing, and no other team's limit is
- * read for it.
- */
-async function claimedBroken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null> {
-  const team = at.slice.owningTeam ?? null;
-  if (team === null || !isClaimed(at.stage)) return null;
-  const limit = deps.config.board.claimedLimit[team];
-  if (limit === undefined) return null;
-  if (!at.sitting && isClaimed(at.slice.stage)) return null;
-  const count = (await reading.slices(at.team)).filter(
-    (slice) =>
-      (slice.owningTeam ?? null) === team &&
-      isClaimed(slice.stage) &&
-      (at.sitting || slice.key !== at.slice.key),
-  ).length;
-  const over = at.sitting ? count > limit : count >= limit;
-  return over
-    ? `Claimed: the team ${team} has claimed ${count} of its limit of ${limit} ${limit === 1 ? 'slice' : 'slices'}. Something leaves before something new starts.`
-    : null;
-}
 
 /** The column's own limit, set or suggested, where one is set for the stage in the file. */
 async function columnBroken(deps: GateDeps, at: GateCase, reading: GateReading): Promise<string | null> {
@@ -341,37 +314,56 @@ const learnDecisionGate: SliceGate = {
 };
 
 /**
- * More than two active slices: a move into In build when the slice's team already has as many
- * slices in build as `board.activeSlicesLimit` (two, the book's number, unless set). Counted as
- * the Team board counts active slices: slices in build, never a spike or enabling work, and never
- * the slice that is moving. Null turns the gate off with the advice.
+ * The stages the claim questions are asked at: Specifying, where a claim lands, and In build, where
+ * a tracker that has no Specifying status takes it straight. Whether a move is a claim at all is
+ * the slice's own: one that has already started is moving on, and the slice limit is not asked of it.
+ */
+export const isClaimStage = (stage: Stage): boolean => stage === 'specifying' || stage === 'in-build';
+
+/**
+ * The slice limit, asked at the claim: a slice that has not started and is claimed (moved into
+ * Specifying, or past it) by a team that already has as many slices from Specifying to In testing as
+ * its slice limit. The book's number is two, a suggestion until a team sets its own (`board.sliceLimit`,
+ * or `board.claimedLimit` for one team, or the retired `board.activeSlicesLimit`). Counted as the Team
+ * board counts them: never a spike or enabling work, and never the slice that is moving. A slice at
+ * Proved has given its slot back.
  *
- * It asks at the move. A slice found sitting in build is not asked by this gate: which of a
- * team's slices came in last is not what it knows, and the team over its number is pointed out
- * by the advice on the Team board and in the walk.
+ * It asks at the claim and says an exception is for a person to explain. A slice found sitting in
+ * a column is not asked: which of a team's slices came in last is not what it knows, and a team
+ * over its number is pointed out by the advice on the Team board and in the walk.
  */
 const activeSlicesGate: SliceGate = {
   id: 'two-active-slices',
-  name: 'More than two active slices',
+  name: 'More slices than the slice limit',
   appliesTo: ['slice'],
-  guards: (config, stage) => config.board.activeSlicesLimit !== null && stage === 'in-build',
+  guards: (config, stage) => isClaimStage(stage) && sliceLimitsExist(config),
   broken: async (deps, at, reading) => {
-    const limit = deps.config.board.activeSlicesLimit;
-    if (limit === null || at.sitting || workKind(at.slice) !== 'slice') return null;
-    const team = at.slice.owningTeam ?? null;
-    // The slices of the board already read for this move (the team shown, or every team): the
-    // slice's own team's are picked out of them, so nothing more is asked of the tracker.
+    if (at.sitting || workKind(at.slice) !== 'slice' || !isNotStarted(at.slice.stage)) return null;
+    // The claiming team's own: the team the move is made for, else the one the slice names.
+    const team = at.team ?? at.slice.owningTeam ?? null;
+    const { limit, suggested } = resolveSliceLimit(team, deps.config.board);
+    if (limit === null) return null;
     const active = (await reading.slices(at.team)).filter(
-      (slice) => (slice.owningTeam ?? null) === team && isActiveSlice(slice) && slice.key !== at.slice.key,
+      (slice) =>
+        (slice.owningTeam ?? null) === team &&
+        isActiveSlice(slice) &&
+        usesSliceSlot(slice.stage) &&
+        slice.key !== at.slice.key,
     ).length;
     if (active < limit) return null;
     const who = team === null ? 'Slices with no team already have' : `The team ${team} already has`;
-    const held = `${active} ${active === 1 ? 'slice' : 'slices'} in build`;
-    return limit === DEFAULT_ACTIVE_SLICES_LIMIT
-      ? `${who} ${held}. A team has one or two active slices: this would be a third.`
-      : `${who} ${held}. The team’s limit is ${limit} active ${limit === 1 ? 'slice' : 'slices'}: this would be one more.`;
+    const held = `${active} ${active === 1 ? 'slice' : 'slices'} from Specifying to In testing`;
+    return `${who} ${held}. ${suggested ? 'The suggested' : 'The team’s'} slice limit is ${limit}: this would be one more.`;
   },
 };
+
+/** Whether any slice limit is in force by the settings alone: the suggestion is, unless every one is lifted. */
+function sliceLimitsExist(config: Deps['config']): boolean {
+  const { sliceLimit, claimedLimit } = config.board;
+  if (Object.keys(claimedLimit).length > 0) return true;
+  if (typeof sliceLimit === 'object' && sliceLimit !== null) return true;
+  return resolveSliceLimit(null, config.board).limit !== null;
+}
 
 /**
  * Too big to start: a slice marked too big on its slice card, moving into In build. The book: a
@@ -381,7 +373,7 @@ const tooBigGate: SliceGate = {
   id: 'too-big',
   name: 'Too big to start',
   appliesTo: ['slice'],
-  guards: (_config, stage) => stage === 'in-build',
+  guards: (_config, stage) => isClaimStage(stage),
   broken: async (deps, at) => {
     if (workKind(at.slice) !== 'slice') return null;
     const kept = await readSliceCardNote(deps, at.slice.key);
@@ -557,8 +549,8 @@ const gatesOfSlices = (config: Deps['config']): SliceGate[] =>
   SLICE_GATES.filter(
     (gate) =>
       (!OF_RELEASE.has(gate.id) || config.modules.release === true) &&
-      // With `board.activeSlicesLimit` null the advice and the gate are both off: it is not there.
-      (gate.id !== activeSlicesGate.id || config.board.activeSlicesLimit !== null) &&
+      // With every slice limit lifted the advice and the gate are both off: it is not there.
+      (gate.id !== activeSlicesGate.id || sliceLimitsExist(config)) &&
       // Health signals are a part of the specification: with Specify off the gate does not exist.
       (gate.id !== healthSignalsGate.id || config.modules.specify === true),
   );

@@ -449,7 +449,7 @@ export const CONNECTION_REFUSALS = {
 export type ConnectionRefusal = keyof typeof CONNECTION_REFUSALS;
 
 /** Right-sizing at the pull: the question, the answers, and the words that go with them. */
-export const RIGHT_SIZE_QUESTION = 'Is this small enough to finish in a few days?';
+export const RIGHT_SIZE_QUESTION = 'Can this get from planning to proved in a week or two?';
 export const RightSizeAnswerSchema = z.enum(['yes', 'no', 'not-sure']);
 export type RightSizeAnswer = z.infer<typeof RightSizeAnswerSchema>;
 export const RIGHT_SIZE_WORDS: Record<RightSizeAnswer, string> = {

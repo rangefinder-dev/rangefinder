@@ -158,35 +158,43 @@ test('config says how Claimed is limited: per team, or by the one total of board
   );
 });
 
-test('config says the number of active slices and the name form, what each does, and when it is switched off', async () => {
+test('config says the slice limit and the name form, what each does, and when it is switched off', async () => {
   const lines = section(await checkSetup(parts(config())), 'config').lines;
   expect(lines).toContain(
-    'Active slices: a team with more than 2 slices in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit; 2 is the book\u2019s number). Nothing is refused.',
+    'Slice limit: a team with more than 2 slices claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (not set: 2 is the book\u2019s suggestion, set board.sliceLimit to change it). Nothing is refused.',
   );
   expect(lines).toContain(
     'Name form: slices not named "Feature, slice N: outcome" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
   );
   const off = section(
-    await checkSetup(parts(config({ board: { activeSlicesLimit: null, sliceNameForm: null } }))),
+    await checkSetup(parts(config({ board: { sliceLimit: null, sliceNameForm: null } }))),
     'config',
   ).lines;
   expect(off).toContain(
-    'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.',
+    'Note: the slice limit is off (null), so slices are not counted against a limit, and the gate two-active-slices is not there.',
   );
   expect(off).toContain(
     'Note: board.sliceNameForm is null, so the names of slices are not held to a form and nothing is said of them.',
   );
   const own = section(
-    await checkSetup(
-      parts(config({ board: { activeSlicesLimit: 1, sliceNameForm: '{feature} / {outcome}' } })),
-    ),
+    await checkSetup(parts(config({ board: { sliceLimit: 1, sliceNameForm: '{feature} / {outcome}' } }))),
     'config',
   ).lines;
   expect(own).toContain(
-    'Active slices: a team with more than 1 slice in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit). Nothing is refused.',
+    'Slice limit: a team with more than 1 slice claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (board.sliceLimit). Nothing is refused.',
   );
   expect(own).toContain(
     'Name form: slices whose title does not follow the template "{feature} / {outcome}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+  );
+});
+
+test('the retired board.activeSlicesLimit is still read, and check says it is retired', async () => {
+  const lines = section(await checkSetup(parts(config({ board: { activeSlicesLimit: 1 } }))), 'config').lines;
+  expect(lines).toContain(
+    'Note: board.activeSlicesLimit is retired, and still read as the slice limit (1). Use board.sliceLimit instead; a team\u2019s own limit is board.claimedLimit.',
+  );
+  expect(lines.some((line) => line.startsWith('Slice limit: a team with more than 1 slice claimed'))).toBe(
+    true,
   );
 });
 
