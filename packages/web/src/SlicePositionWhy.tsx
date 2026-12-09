@@ -3,6 +3,7 @@ import {
   type PositionWhyResponse,
   PositionWhyResponseSchema,
   PositionWhyWithCardSchema,
+  type SliceAuthority,
   type SliceCardResponse,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -35,7 +36,9 @@ async function request(
   path: string,
   body?: unknown,
   withCard = false,
-): Promise<PositionWhyResponse & { card?: SliceCardResponse | undefined }> {
+): Promise<
+  PositionWhyResponse & { card?: SliceCardResponse | undefined; authority?: SliceAuthority | undefined }
+> {
   let response: Response;
   try {
     response = await fetch(path, {
@@ -77,6 +80,7 @@ export function SlicePositionWhy({
   sliceKey,
   onRecorded,
   onCard,
+  onAuthority,
 }: {
   sliceKey: string;
   /** Told when a why was kept, so that the gate log on the page reads again. */
@@ -86,11 +90,15 @@ export function SlicePositionWhy({
    * read together) and handed over when it arrives.
    */
   onCard?: (card: SliceCardResponse) => void;
+  /** Told of the slice's authority note, which arrives in the same request as the card. */
+  onAuthority?: (authority: SliceAuthority) => void;
 }) {
   const path = `/api/slices/${encodeURIComponent(sliceKey)}/position-why`;
   const withCard = onCard !== undefined;
   const handCard = useRef(onCard);
   handCard.current = onCard;
+  const handAuthority = useRef(onAuthority);
+  handAuthority.current = onAuthority;
   const load = useCallback(async () => {
     if (!withCard) return request(path);
     const answer = await request(`${path}?with=card`, undefined, true);
@@ -116,6 +124,11 @@ export function SlicePositionWhy({
   useEffect(() => {
     if (arrived) handCard.current?.(arrived);
   }, [arrived]);
+  const authorityArrived =
+    state.status === 'loaded' ? (state.data as { authority?: SliceAuthority }).authority : undefined;
+  useEffect(() => {
+    if (authorityArrived) handAuthority.current?.(authorityArrived);
+  }, [authorityArrived]);
 
   // Nothing until the answer is in; and a section that cannot be read says nothing at all: the
   // rest of the slice's page stands without it.

@@ -81,6 +81,7 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
@@ -575,7 +576,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       logError(error);
       return undefined;
     });
-    return c.json<PositionWhyWithCard>({ ...why, ...(card ? { card } : {}) });
+    // The authority note is on the same ticket: read from the same listing, never in the way either.
+    const authority = await readAuthority(once, c.req.param('key')).catch((error: unknown) => {
+      logError(error);
+      return undefined;
+    });
+    return c.json<PositionWhyWithCard>({
+      ...why,
+      ...(card ? { card } : {}),
+      ...(authority ? { authority } : {}),
+    });
   });
   app.post('/api/slices/:key/position-why', async (c) => {
     if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);

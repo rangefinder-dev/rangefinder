@@ -48,6 +48,44 @@ describe('the slice card on the slice’s page', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
   });
 
+  it('shows the authority agreed at commitment from the same request, for a committed slice, with no request of its own', async () => {
+    const fetchMock = mockFetch();
+    const authority = {
+      canWrite: true,
+      note: {
+        version: 1,
+        sliceKey: 'CLAIM-1',
+        ownerSettles: 'Wording.',
+        goesUp: 'Payout rules.',
+        decider: 'Raj Patel',
+        by: 'Ana Lima',
+        at: '2026-12-09T09:00:00.000Z',
+      },
+      advice: [],
+      notices: [],
+    };
+    fetchMock.mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.endsWith('/gate-log')) return jsonResponse(200, { entries: [] });
+      if (path.includes('/position-why')) return jsonResponse(200, { ...whyWithCard, authority });
+      if (path.endsWith('/pull-requests'))
+        return jsonResponse(200, { configured: false, pullRequests: [], notes: [] });
+      return jsonResponse(200, sliceDetail);
+    });
+    render(
+      <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+        <Routes>
+          <Route path="/slices/:key" element={<SlicePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { level: 2, name: 'Authority at commitment' })).toBeVisible();
+    expect(screen.getByText('Raj Patel')).toBeVisible();
+    const asked = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(asked.filter((path) => path.endsWith('/authority'))).toEqual([]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+  });
+
   it('links to the page of the slice’s feature, where its slices, its rough count and how it was funded are', async () => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (url) =>

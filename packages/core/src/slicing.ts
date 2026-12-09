@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SliceAuthoritySchema } from './authority.js';
 import {
   FORECAST_HORIZON_WEEKS,
   FORECAST_SEED,
@@ -327,6 +328,8 @@ export type SliceCardsResponse = z.infer<typeof SliceCardsResponseSchema>;
  */
 export const PositionWhyWithCardSchema = PositionWhyResponseSchema.extend({
   card: SliceCardResponseSchema.optional(),
+  /** The slice's authority note, read from the same listing of the ticket's comments. */
+  authority: SliceAuthoritySchema.optional(),
 });
 export type PositionWhyWithCard = z.infer<typeof PositionWhyWithCardSchema>;
 

@@ -1,6 +1,7 @@
 /** Browser-safe part of core: schemas and types only, no Node APIs. */
 export * from './accessibility.js';
 export * from './active-slices.js';
+export * from './authority.js';
 export * from './claimed.js';
 export * from './contract.js';
 export * from './copy-prompts.js';
