@@ -6,7 +6,6 @@ import {
   MAX_UPSTREAM_CARDS,
   nameIsOff,
   placeFeatureCards,
-  type Stage,
   selectedState,
   sliceProgress,
   slicesNamedOff,
@@ -18,7 +17,6 @@ import {
 } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { sliceMovable, withoutStories } from './movable.js';
-import { shapedAhead, shapedOver } from './shaped-ahead.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 import { titlePlatforms } from './slicing.js';
 
@@ -147,14 +145,8 @@ export async function buildUpstream(
     team,
   );
 
-  // Slices shaped and not started, said here only where it costs no reading: with the Specify
-  // module off they are the slices sitting in Ready, which this answer already holds. With it on,
-  // the notes of slices before Ready would have to be read, and this board reads none: the page
-  // asks beside it (`GET /api/shaped-ahead`).
-  const shaped =
-    config.modules.specify === true
-      ? undefined
-      : shapedOver(await shapedAhead({ tracker, config }, flight.slices, { specify: false }));
+  // Slices shaped and not started are committed slices that meet every ready condition, which
+  // takes their notes, and this board reads none: the page asks beside it (`GET /api/shaped-ahead`).
 
   return {
     asOf: now.toISOString(),
@@ -166,7 +158,6 @@ export async function buildUpstream(
     featuresNotShown: { cut: placed.cut, unplaced: placed.unplaced },
     selected: selectedState(placed.selected, selectedLimit),
     claimed,
-    ...(shaped ? { shaped } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
     problems,
   };

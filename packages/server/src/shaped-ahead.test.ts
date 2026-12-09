@@ -1,12 +1,15 @@
+import { InMemoryTracker, InMemoryTrackerWriter, type TrackerSeed } from '@rangefinder-dev/adapter-memory';
 import { compose, type Deps, RangefinderConfigSchema } from '@rangefinder-dev/compose';
-import { ShapedAheadSchema, UpstreamResponseSchema, type User } from '@rangefinder-dev/core';
+import { ShapedAheadSchema, type Slice, type User } from '@rangefinder-dev/core';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { BoardResponseSchema } from './board.js';
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
-function setup(over: { specify?: boolean; shapedLimit?: number | null; boardSummary?: boolean } = {}) {
+function setup(
+  over: { specify?: boolean; shapedLimit?: number | null; boardSummary?: boolean; seed?: TrackerSeed } = {},
+) {
   const config = RangefinderConfigSchema.parse({
     modules: {
       plan: false,
@@ -20,6 +23,11 @@ function setup(over: { specify?: boolean; shapedLimit?: number | null; boardSumm
     ...(over.shapedLimit === undefined ? {} : { board: { shapedLimit: over.shapedLimit } }),
   });
   const deps: Deps = compose(config);
+  if (over.seed) {
+    const memory = new InMemoryTracker(over.seed);
+    deps.tracker = memory;
+    deps.trackerWriter = new InMemoryTrackerWriter(memory);
+  }
   deps.identity = {
     identify: async (): Promise<User | null> => ({ id: 'u', name: 'Ana Lima', email: 'a@example.test' }),
   };
@@ -49,45 +57,77 @@ function setup(over: { specify?: boolean; shapedLimit?: number | null; boardSumm
   return { deps, app, shaped, walk, post, read };
 }
 
+/** Specified and shaped: every ready condition met, through the same routes the app uses. */
+async function makeReady(
+  app: ReturnType<typeof setup>['app'],
+  post: ReturnType<typeof setup>['post'],
+  key: string,
+) {
+  const spec = `/api/slices/${key}/specify`;
+  for (const operation of [
+    { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
+    { type: 'add-example', title: 'One', given: 'a claim', when: 'it is sent', then: 'it is listed' },
+    { type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice first.' },
+    { type: 'end-session' },
+    { type: 'declare-scenarios' },
+  ]) {
+    const got = await app.request(spec);
+    if (got.status !== 200) throw new Error(`${spec} ${got.status} ${await got.text()}`);
+    const { revision } = (await got.json()) as { revision: string | null };
+    const made = await post(spec, { revision, operation });
+    if (made.status !== 200) throw new Error(`${key} ${operation.type} ${made.status} ${await made.text()}`);
+  }
+  await post(`/api/slices/${key}/shape`, {
+    type: 'set-link',
+    what: 'design',
+    url: 'https://design.example/x',
+  });
+  await post(`/api/slices/${key}/shape`, {
+    type: 'none-needed',
+    what: 'solution-design',
+    why: 'Nothing new.',
+  });
+}
+
+const seeded = (key: string, stage: Slice['stage'], rank: string): Slice => ({
+  key,
+  title: `Slice ${key}`,
+  featureKey: null,
+  stage,
+  intent: '',
+  intentBlocks: [],
+  examples: [],
+  owningTeam: 'claims',
+  updatedAt: '2026-11-24T00:00:00.000Z',
+  blockers: [],
+  url: null,
+  rank,
+  grouped: null,
+});
+
 describe('slices shaped and not started', () => {
-  test('are counted for each team: those sitting in Ready, and with no limit broken nothing is pointed out', async () => {
-    const { shaped, walk } = setup();
-    expect(await shaped()).toEqual({
-      limit: 2,
-      teams: [
-        { team: 'claims', count: 1, keys: ['CLAIM-2'], over: false },
-        { team: 'sales', count: 2, keys: ['QUOTE-2', 'RENEW-1'], over: false },
-      ],
-      notLookedAt: 0,
-    });
-    // The book's number is two: two is at it, not over it, so the walk says nothing.
+  test('are the committed slices that meet every ready condition: with Specify off nothing is known to be shaped, so nothing is counted or read', async () => {
+    const { shaped, walk, read } = setup();
+    expect(await shaped()).toEqual({ limit: 2, teams: [], notLookedAt: 0 });
     expect(await walk()).not.toHaveProperty('shaped');
+    expect(read.notes).toBe(0);
   });
 
-  test('more than the limit is pointed out in the walk of the board, by team, with the slices named; it advises and is no gate', async () => {
-    const { shaped, walk } = setup({ shapedLimit: 1 });
-    expect((await shaped()).teams.map((one) => [one.team, one.over])).toEqual([
-      ['claims', false],
-      ['sales', true],
-    ]);
-    expect((await walk()).shaped).toEqual({
-      limit: 1,
-      teams: [{ team: 'sales', count: 2, keys: ['QUOTE-2', 'RENEW-1'], over: true }],
-      notLookedAt: 0,
-    });
-    // For one team the count is that team's alone.
-    expect((await walk('claims')).shaped).toBeUndefined();
-    expect((await shaped('sales')).teams).toEqual([
-      { team: 'sales', count: 2, keys: ['QUOTE-2', 'RENEW-1'], over: true },
-    ]);
-  });
-
-  test('a slice before Ready that meets every ready condition is shaped, and counts; one in build or later never does', async () => {
+  test('a slice already claimed never counts, ready or not: only committed slices wait to be started', async () => {
     const { shaped, post, app } = setup({ specify: true });
-    expect((await shaped('claims')).teams).toEqual([
-      { team: 'claims', count: 1, keys: ['CLAIM-2'], over: false },
-    ]);
+    // The sample has slices in Planning (claimed, in the book's words). None of them is counted.
+    expect((await shaped('*')).teams).toEqual([]);
     // CLAIM-20 is Committed. It is specified and shaped, and still not started.
+    await makeReady(app, post, 'CLAIM-20');
+    expect((await shaped('claims')).teams).toEqual([
+      { team: 'claims', count: 1, keys: ['CLAIM-20'], over: false },
+    ]);
+    // CLAIM-1 is in build, with a shape: started, so it is not among them.
+    expect((await shaped('*')).teams.flatMap((one) => one.keys)).not.toContain('CLAIM-1');
+  });
+
+  test('a committed slice that is specified and not yet shaped is not counted', async () => {
+    const { shaped, app, post } = setup({ specify: true });
     const spec = '/api/slices/CLAIM-20/specify';
     for (const operation of [
       { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
@@ -99,51 +139,47 @@ describe('slices shaped and not started', () => {
       const { revision } = (await (await app.request(spec)).json()) as { revision: string | null };
       expect((await post(spec, { revision, operation })).status).toBe(200);
     }
-    // Specified and not yet shaped: not counted.
-    expect((await shaped('claims')).teams[0]?.keys).toEqual(['CLAIM-2']);
-    await post('/api/slices/CLAIM-20/shape', {
-      type: 'set-link',
-      what: 'design',
-      url: 'https://design.example/c20',
-    });
-    await post('/api/slices/CLAIM-20/shape', {
-      type: 'none-needed',
-      what: 'solution-design',
-      why: 'Nothing new.',
-    });
-    expect((await shaped('claims')).teams).toEqual([
-      { team: 'claims', count: 2, keys: ['CLAIM-2', 'CLAIM-20'], over: false },
+    expect((await shaped('claims')).teams).toEqual([]);
+  });
+
+  test('a claimed slice still in Specifying that meets every ready condition is not counted: the owner has not said it should be', async () => {
+    const seed: TrackerSeed = {
+      features: [],
+      slices: [
+        seeded('S-1', 'committed', 'a'),
+        seeded('S-2', 'committed', 'b'),
+        seeded('S-3', 'specifying', 'c'),
+      ],
+      tasks: [],
+    };
+    const { shaped, walk, post, app } = setup({ specify: true, shapedLimit: 1, seed });
+    for (const key of ['S-1', 'S-2', 'S-3']) await makeReady(app, post, key);
+    const held = await shaped('claims');
+    expect(held.teams).toEqual([{ team: 'claims', count: 2, keys: ['S-1', 'S-2'], over: true }]);
+    expect((await walk('claims')).shaped).toEqual(held);
+    // The limit is the book's two: at it, not over it.
+    const at = setup({ specify: true, seed });
+    for (const key of ['S-1', 'S-2']) await makeReady(at.app, at.post, key);
+    expect((await at.shaped('claims')).teams).toEqual([
+      { team: 'claims', count: 2, keys: ['S-1', 'S-2'], over: false },
     ]);
-    // CLAIM-1 is in build, with a shape: started, so it is not among them.
-    expect((await shaped('*')).teams.flatMap((one) => one.keys)).not.toContain('CLAIM-1');
+    expect(await at.walk('claims')).not.toHaveProperty('shaped');
   });
 
   test('with the limit set to null the advice is off: nothing is counted and no note is read', async () => {
     const { shaped, read } = setup({ specify: true, shapedLimit: null });
     expect(await shaped()).toEqual({ limit: null, teams: [], notLookedAt: 0 });
     expect(read.notes).toBe(0);
-    // With the limit in force and the module on, the same question reads the notes of slices before Ready.
+    // With the limit in force and the module on, the same question reads the notes of committed slices.
     const on = setup({ specify: true });
     await on.shaped();
     expect(on.read.notes).toBeGreaterThan(0);
   });
 
-  test('the Upstream board says it in its own answer where that costs no reading: with Specify off, when a team is over', async () => {
+  test('the Upstream board reads no note for it, with Specify on or off: the page asks beside it', async () => {
     const off = setup({ shapedLimit: 1 });
-    const upstream = UpstreamResponseSchema.parse(
-      await (await off.app.request('/api/upstream?team=*')).json(),
-    );
-    expect(upstream.shaped).toEqual({
-      limit: 1,
-      teams: [{ team: 'sales', count: 2, keys: ['QUOTE-2', 'RENEW-1'], over: true }],
-      notLookedAt: 0,
-    });
+    expect(await (await off.app.request('/api/upstream?team=*')).json()).not.toHaveProperty('shaped');
     expect(off.read.notes).toBe(0);
-    // Nobody over: the answer is exactly what it was.
-    const calm = setup();
-    expect(await (await calm.app.request('/api/upstream?team=*')).json()).not.toHaveProperty('shaped');
-    // With Specify on it would take the notes of slices before Ready, and the board reads none:
-    // the page asks beside it instead.
     const on = setup({ specify: true, shapedLimit: 1 });
     expect(await (await on.app.request('/api/upstream?team=*')).json()).not.toHaveProperty('shaped');
     expect(on.read.notes).toBe(0);
