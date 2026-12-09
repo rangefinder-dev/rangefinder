@@ -254,3 +254,20 @@ test('a pack line has hiding and reordering characters taken out, and still cann
   expect(prompt).not.toMatch(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/);
   expect(prompt.split('\n').filter((l) => l === '<<<END DATA hand-off>>>')).toHaveLength(1);
 });
+
+test('the flag removal prompt asks for separate tasks: one for each repository, each its own pull request, and the configuration last', () => {
+  const { prose } = parts(
+    flagRemovalPrompt({ slice: 'CLAIM-1', flagName: 'claims.photo-upload' }),
+    'flag-removal',
+  );
+  expect(prose).toContain(
+    'Then make each of these a separate task, one for each repository, each in a pull request of its own that can be reviewed and deployed by itself:',
+  );
+  expect(prose).toContain('Nothing else goes in a flag removal: no other change, and no tidy-up.');
+  // The flag leaves the configuration as its own last task, after every repository has deployed without the check.
+  expect(prose).toContain(
+    'Last, as a separate task of its own: remove the flag from configuration, only after every repository has deployed without the check.',
+  );
+  // It is no longer one of the bullets of the repository tasks.
+  expect(prose).not.toMatch(/^- remove the flag from configuration/m);
+});

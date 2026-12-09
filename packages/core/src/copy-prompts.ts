@@ -50,7 +50,7 @@ const listed = (lines: readonly string[], none: string, max = 30): string =>
         ...(lines.length > max ? [`(and ${lines.length - max} more, not listed)`] : []),
       ].join('\n');
 
-/** Removing a flag, once the slice is established: one task for each repository. */
+/** Removing a flag, once the slice is established: a separate task for each repository, and the configuration last. */
 export function flagRemovalPrompt(input: { slice: string; flagName: string | null }): string {
   const flag = input.flagName
     ? one(input.flagName, 200)
@@ -62,11 +62,14 @@ export function flagRemovalPrompt(input: { slice: string; flagName: string | nul
     '',
     'First list every place the flag is read, in every repository, and every test that sets it. Show me the list before changing anything.',
     '',
-    'Then, as one task for each repository:',
+    'Then make each of these a separate task, one for each repository, each in a pull request of its own that can be reviewed and deployed by itself:',
     '- remove the check and keep the path taken when the flag is on',
     '- delete the old path and any code only it used',
     '- remove the tests for the off path, and keep the rest passing unchanged',
-    '- remove the flag from configuration',
+    '',
+    'Nothing else goes in a flag removal: no other change, and no tidy-up.',
+    '',
+    'Last, as a separate task of its own: remove the flag from configuration, only after every repository has deployed without the check.',
     '',
     'Behaviour with the flag on must not change. If removing the old path would change anything else, stop and say what.',
     '',

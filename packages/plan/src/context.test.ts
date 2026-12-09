@@ -174,7 +174,12 @@ test('with no whys the pack is byte for byte what it was before whys existed', a
   // Brought into line with the book's prompt for asking for the plan before the code (D1): two
   // lines added and three reworded, and nothing else. With the two taken out and the three put
   // back as they were, the pack is still that pack.
-  const BOOK_LINES = ['- The slice has one flag, with one name, ', '- It is short: about a page. '];
+  const BOOK_LINES = [
+    '- The slice has one flag, with one name, ',
+    '- It is short: about a page. ',
+    '- Where tasks in different repos meet, ',
+    '- Write the test first: ',
+  ];
   const BOOK_REWORDED: Array<[string, string]> = [
     [
       '- It is split into tasks that can each be reviewed and deployed on their own, dark, behind one flag, listed in the order you would do them.',
@@ -214,6 +219,16 @@ test('the pack says the tiers are suggestions, that a person sets them, and that
   const pack = packOf();
   expect(pack).toContain(
     '- The tiers you give are suggestions: a person sets the tier from the written guidance the engineering lead owns, and a tier a person sets wins. A change to standing guidance (the instruction files agents read, the rules a team works to) is always high, whatever you suggest.',
+  );
+});
+
+test('the pack asks for contract tests where repos meet, and for the test first, each change in a commit of its own', () => {
+  const pack = packOf();
+  expect(pack).toContain(
+    '- Where tasks in different repos meet, name the interface under "interfaces" and give each side a contract test against it, written first. A task says which contract test it writes or runs, so that the repos can proceed apart and still fit together.',
+  );
+  expect(pack).toContain(
+    '- Write the test first: each task that builds behaviour says which test is written before the code, and the test is a commit of its own, before the code. A tidy-up or a rename goes in a commit of its own, apart from the change it was made beside.',
   );
 });
 
