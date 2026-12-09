@@ -1271,3 +1271,23 @@ describe('due for review says what it could not read', () => {
     expect(within(region).getByText('Nothing that could be read is due for review.')).toBeVisible();
   });
 });
+
+describe('improvement work that has waited near the top', () => {
+  it('is named on the Upstream board with its weeks and the agreed rule', async () => {
+    await renderUpstream({
+      ...upstream(),
+      improvement: {
+        topN: 3,
+        ageWeeks: 6,
+        waiting: [{ key: 'CLAIM-9', title: 'Upgrade the claims library', position: 2, weeks: 9 }],
+        ageUnknown: 0,
+      },
+    });
+    expect(screen.getByText(/Upgrade the claims library is improvement work/)).toBeVisible();
+    expect(screen.getByText(/for 9 weeks, longer than the 6 weeks your team agreed/)).toBeVisible();
+  });
+  it('says nothing when it is not set', async () => {
+    await renderUpstream();
+    expect(screen.queryByText(/is improvement work/)).toBeNull();
+  });
+});

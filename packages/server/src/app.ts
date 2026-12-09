@@ -83,6 +83,7 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
@@ -577,7 +578,16 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       logError(error);
       return undefined;
     });
-    return c.json<PositionWhyWithCard>({ ...why, ...(card ? { card } : {}) });
+    // The authority note is on the same ticket: read from the same listing, never in the way either.
+    const authority = await readAuthority(once, c.req.param('key')).catch((error: unknown) => {
+      logError(error);
+      return undefined;
+    });
+    return c.json<PositionWhyWithCard>({
+      ...why,
+      ...(card ? { card } : {}),
+      ...(authority ? { authority } : {}),
+    });
   });
   app.post('/api/slices/:key/position-why', async (c) => {
     if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
@@ -643,6 +653,19 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         // With Operate on, the walk also lists the incidents closed lately that left nothing
         // recorded. With it off nothing is read of them and nothing is said.
         ...(config.modules.operate === true ? { incidents: (team) => boardIncidents(deps, team) } : {}),
+        // What the data shows of the book's symptoms, from what the walk has read. The one row that
+        // needs the history asks the reporting module's own held reading, and only where it is on.
+        symptoms: {
+          ...(reporting
+            ? {
+                unplanned: async () => {
+                  const read = await reporting.flow(deps, chooseTeam(config, c.req.query('team')));
+                  const trend = read.flow?.trends.find((one) => one.id === 'defects-raised');
+                  return trend && trend.word !== 'n/a' ? trend.word : 'n/a';
+                },
+              }
+            : {}),
+        },
       }),
     );
   });
@@ -1064,6 +1087,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+  // Accessibility examples for a slice whose shape links a design: offers only, nothing is kept.
+  app.post('/api/slices/:key/specify/accessibility', async (c) =>
+    c.json(await specifying.accessibilityExamples(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
 
   // --- offers for slicing: candidate slices for a feature, a summary of a pasted request, and
   // its overlap with what exists. See ./slicing-offers.ts. Part of Specify, like a gathering:

@@ -638,6 +638,33 @@ test('guidance is labelled by the repo name the config gives, not by the folder 
   expect(said.notices.join(' ')).toContain('insurer/claims-service has no .rangefinder guidance');
 });
 
+test('the pack says when the standing guidance names no accessibility level, once, as a notice; a named level in any file stops it', async () => {
+  const said = async (checkouts: Record<string, string>) =>
+    PlanContextResponseSchema.parse(
+      await (await setup({ checkouts }).app.request('/api/slices/CLAIM-2/context')).json(),
+    ).notices.filter((notice) => notice.includes('accessibility level'));
+  const none = await said({ 'insurer/claims-service': checkout('Reuse the photo picker.') });
+  expect(none).toHaveLength(1);
+  expect(none[0]).toContain('WCAG');
+  // Two repos with no level still say it once.
+  expect(
+    await said({
+      'insurer/claims-service': checkout(),
+      'insurer/ios-app': checkout('We value accessibility.'),
+    }),
+  ).toHaveLength(1);
+  // One file naming a level is enough.
+  expect(
+    await said({
+      'insurer/claims-service': checkout(),
+      'insurer/ios-app': checkout('Meet WCAG 2.2 AA everywhere.'),
+    }),
+  ).toEqual([]);
+  // No guidance files at all: the notice that there is none is the one that matters, not this.
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), 'rf-bare-')));
+  expect(await said({ 'insurer/claims-service': bare })).toEqual([]);
+});
+
 test('the prompt claims no more than is known: it asks the agent to keep to the repos, and does not say it cannot leave them', async () => {
   const { draft, calls } = setup();
   await draft('CLAIM-1');

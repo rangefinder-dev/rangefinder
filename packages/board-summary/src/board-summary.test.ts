@@ -62,6 +62,8 @@ describe('config', () => {
       // Not set: the book's two features in Selected is a suggestion, and the board says so.
       selectedLimit: null,
       shapedLimit: 2,
+      improvementTopN: 3,
+      improvementAgeWeeks: null,
       // Right-sizing at the pull: the one question, asked where moves are on.
       askRightSize: true,
       // The book's form for a slice's name, as a template.

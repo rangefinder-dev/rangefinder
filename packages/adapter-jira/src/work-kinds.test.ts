@@ -140,3 +140,57 @@ describe('recognised by an issue type', () => {
     expect([kindOf['CLAIM-2'], kindOf['CLAIM-3'], kindOf['CLAIM-1']]).toEqual(['spike', 'enabling', 'slice']);
   });
 });
+
+describe('improvement work, recognised beside the spike and enabling work', () => {
+  const improved = async (tracker: JiraTracker) =>
+    (await tracker.listSlices({})).slices.flatMap((slice) => (slice.improvement ? [slice.key] : []));
+
+  test('names an issue type or a label; left out, nothing is recognised, and the other kinds still read as they did', () => {
+    expect(config({ workKinds: { spike: { label: 'spike' } } }).workKinds).toEqual({
+      spike: { label: 'spike' },
+    });
+    expect(config({ workKinds: { improvement: { label: 'improvement' } } }).workKinds).toEqual({
+      improvement: { label: 'improvement' },
+    });
+    expect(() => config({ workKinds: { improvement: {} } })).toThrow(/an issue type or a label/);
+    expect(() => config({ workKinds: { improvement: { issueType: 'Story' } } })).toThrow(
+      /also tracker\.issueTypes\.slice/,
+    );
+  });
+
+  test('a story carrying the label is still a slice, marked as improvement work, and no kind is set on it', async () => {
+    const { tracker, label, kinds } = make({ workKinds: { improvement: { label: 'Improvement' } } });
+    label('CLAIM-2', 'improvement');
+    expect(await improved(tracker)).toEqual(['CLAIM-2']);
+    expect((await tracker.getSlice('CLAIM-2'))?.improvement).toBe(true);
+    expect((await tracker.getSlice('CLAIM-2'))?.kind).toBeUndefined();
+    expect(await kinds()).toEqual({});
+    expect(await tracker.getSlice('CLAIM-1')).not.toHaveProperty('improvement');
+  });
+
+  test('without the setting the same label means nothing', async () => {
+    const { tracker, label } = make();
+    label('CLAIM-2', 'improvement');
+    expect(await improved(tracker)).toEqual([]);
+  });
+
+  test('a spike that is also labelled improvement is both: a spike, and improvement work', async () => {
+    const { tracker, label } = make({
+      workKinds: { spike: { label: 'spike' }, improvement: { label: 'improvement' } },
+    });
+    label('CLAIM-2', 'spike');
+    label('CLAIM-2', 'improvement');
+    const slice = await tracker.getSlice('CLAIM-2');
+    expect([slice?.kind, slice?.improvement]).toEqual(['spike', true]);
+  });
+
+  test('by issue type, the search names the type, as it does for a spike', async () => {
+    const { jira, tracker, retype } = make({ workKinds: { improvement: { issueType: 'Improvement' } } });
+    retype('CLAIM-2', 'Improvement');
+    expect(await improved(tracker)).toEqual(['CLAIM-2']);
+    const searches = jira.calls
+      .filter((call) => call.path.startsWith('/rest/api/3/search'))
+      .map((call) => String((call.body as { jql?: string } | null)?.jql ?? ''));
+    expect(searches.some((jql) => jql.includes('issuetype IN ("Story", "Improvement")'))).toBe(true);
+  });
+});

@@ -1,6 +1,7 @@
 import {
   asLine,
   compareRank,
+  improvementWords,
   isReleased,
   MAX_POSITION_WHYS_READ,
   MAX_SHAPES_READ,
@@ -968,6 +969,8 @@ function Board({ board }: { board: UpstreamResponse }) {
           </label>
         </p>
       )}
+      {/* Improvement work that has waited near the top past the weeks agreed. Advice: nothing is moved. */}
+      {board.improvement && <ImprovementLines improvement={board.improvement} />}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
       {/* For the replenishment meeting: what to claim from Committed next, and how many slice slots are free. Read-only. */}
@@ -1228,5 +1231,25 @@ export function UpstreamPage() {
           <Board board={state.data} />
         ))}
     </section>
+  );
+}
+
+function ImprovementLines({ improvement }: { improvement: NonNullable<UpstreamResponse['improvement']> }) {
+  if (improvement.waiting.length === 0 && improvement.ageUnknown === 0) return null;
+  return (
+    <div className="board-lede">
+      {improvement.waiting.map((line) => (
+        <p key={line.key}>
+          <strong>{line.key}</strong> {improvementWords(line, improvement)}
+        </p>
+      ))}
+      {improvement.ageUnknown > 0 && (
+        <p>
+          {improvement.ageUnknown} improvement {improvement.ageUnknown === 1 ? 'slice' : 'slices'} near the
+          top could not be dated from the tracker's history, so how long{' '}
+          {improvement.ageUnknown === 1 ? 'it has' : 'they have'} waited is not known.
+        </p>
+      )}
+    </div>
   );
 }

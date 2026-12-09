@@ -1,5 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  AUTHORITY_MARKER,
   compareRank,
   type Feature,
   type FeatureSlicingResponse,
@@ -102,7 +103,7 @@ export const readSliceCardNote = (
  * request ask. For one read-only request: it must never outlive a write.
  */
 export function withCardNotesOnce<D extends Pick<Deps, 'tracker'>>(deps: D): D {
-  const once = notesOnce(deps.tracker, [POSITION_WHY_MARKER, SLICE_CARD_MARKER]);
+  const once = notesOnce(deps.tracker, [POSITION_WHY_MARKER, SLICE_CARD_MARKER, AUTHORITY_MARKER]);
   const slices = new Map<string, ReturnType<Deps['tracker']['getSlice']>>();
   const tracker = new Proxy(deps.tracker, {
     get(target, property) {

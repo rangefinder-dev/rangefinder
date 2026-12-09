@@ -14,6 +14,8 @@ import { parseAnswer as parse } from './http.js';
  */
 export interface JiraNames {
   statuses: ReadonlyMap<string, string>;
+  /** Jira's own category of each status (new, indeterminate, done), by id, where the site says it. */
+  categories: ReadonlyMap<string, string>;
   types: ReadonlyMap<string, string>;
   priorities: ReadonlyMap<string, string>;
 }
@@ -26,19 +28,24 @@ const MAX_NAME = 255;
 
 const ListSchema = z.array(z.unknown());
 const NamedSchema = z.object({ id: z.string().regex(JIRA_ID), name: z.string().min(1).max(MAX_NAME) });
+const CategorySchema = z.object({ statusCategory: z.object({ key: z.string().min(1).max(40) }) });
 const TypeSchema = NamedSchema.extend({ statuses: z.array(z.unknown()).default([]) });
 
 /** What `GET /rest/api/3/project/{key}/statuses` and `GET /rest/api/3/priority` said, as maps by id. */
 export function readNames(projectStatuses: unknown, priorities: unknown): JiraNames {
   const statuses = new Map<string, string>();
   const types = new Map<string, string>();
+  const categories = new Map<string, string>();
   for (const entry of parse(ListSchema, projectStatuses).slice(0, MAX_LISTED)) {
     const type = TypeSchema.safeParse(entry);
     if (!type.success) continue;
     types.set(type.data.id, type.data.name.trim());
     for (const held of type.data.statuses.slice(0, MAX_LISTED)) {
       const status = NamedSchema.safeParse(held);
-      if (status.success) statuses.set(status.data.id, status.data.name.trim());
+      if (!status.success) continue;
+      statuses.set(status.data.id, status.data.name.trim());
+      const category = CategorySchema.safeParse(held);
+      if (category.success) categories.set(status.data.id, category.data.statusCategory.key.toLowerCase());
     }
   }
   const named = new Map<string, string>();
@@ -46,5 +53,5 @@ export function readNames(projectStatuses: unknown, priorities: unknown): JiraNa
     const priority = NamedSchema.safeParse(entry);
     if (priority.success) named.set(priority.data.id, priority.data.name.trim());
   }
-  return { statuses, types, priorities: named };
+  return { statuses, categories, types, priorities: named };
 }

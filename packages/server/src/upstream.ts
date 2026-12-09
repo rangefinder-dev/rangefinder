@@ -16,6 +16,7 @@ import {
   type UpstreamResponse,
 } from '@rangefinder-dev/core';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
+import { improvementOf } from './improvement.js';
 import { sliceMovable, withoutStories } from './movable.js';
 import { compareSliceKeys, readFlightWithReleased } from './slices.js';
 import { titlePlatforms } from './slicing.js';
@@ -145,6 +146,8 @@ export async function buildUpstream(
     team,
   );
 
+  const improvement = await improvementOf({ tracker, config, clock }, flight.slices, team);
+
   // Slices shaped and not started are committed slices that meet every ready condition, which
   // takes their notes, and this board reads none: the page asks beside it (`GET /api/shaped-ahead`).
 
@@ -159,6 +162,7 @@ export async function buildUpstream(
     selected: selectedState(placed.selected, selectedLimit),
     claimed,
     ...(names !== null && names.count > 0 ? { names } : {}),
+    ...(improvement ? { improvement } : {}),
     problems,
   };
 }

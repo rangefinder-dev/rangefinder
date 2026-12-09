@@ -193,6 +193,8 @@ export interface FakeAccount {
    * sent other words for the same things, with the same ids.
    */
   speaks?: Record<string, string>;
+  /** Jira's category for a status, by its name: new, indeterminate or done. A status not named has none given. */
+  statusCategories?: Record<string, string>;
 }
 
 /** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
@@ -689,7 +691,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           name: said(type),
           subtask: type === 'Sub-task',
           self: 'https://elsewhere.example/type',
-          statuses: statuses.map((name) => ({ id: statusId(name), name: said(name) })),
+          statuses: statuses.map((name) => ({
+            id: statusId(name),
+            name: said(name),
+            ...(options.statusCategories?.[name]
+              ? { statusCategory: { key: options.statusCategories[name] } }
+              : {}),
+          })),
         })),
       );
     }

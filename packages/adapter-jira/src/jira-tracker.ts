@@ -63,6 +63,7 @@ import {
 import { z } from 'zod';
 import { adfToText } from './adf.js';
 import {
+  isImprovement,
   isSliceIssueType,
   type JiraCredentials,
   type JiraTrackerConfig,
@@ -1458,6 +1459,21 @@ export class JiraTracker implements Tracker {
    * kept for a few minutes; a reading that failed is not kept. A site's statuses change rarely,
    * and one that is new is simply not yet a status anything can be moved to.
    */
+  /**
+   * Which category Jira puts each of the project's statuses in (`new`, `indeterminate` or `done`),
+   * by the status's name as the site shows it. A status the site gives no category is left out.
+   * Read-only, and one reading of the statuses shared with `names()`.
+   */
+  async statusCategories(): Promise<ReadonlyMap<string, string>> {
+    const names = await this.names();
+    const out = new Map<string, string>();
+    for (const [id, name] of names.statuses) {
+      const category = names.categories.get(id);
+      if (category !== undefined) out.set(name, category);
+    }
+    return out;
+  }
+
   names(): Promise<JiraNames> {
     const held = this.#names;
     if (held && (held.until === null || this.#now() < held.until)) return held.reading;
@@ -2661,6 +2677,7 @@ export class JiraTracker implements Tracker {
   ): Slice | null {
     if (!stage) return null;
     const kind = workKindOf(this.#config, typeName(issue), issue.fields.labels);
+    const improvement = isImprovement(this.#config, typeName(issue), issue.fields.labels);
     const { intent, examples } = splitDescription(issue.key, adfToText(issue.fields.description));
     return {
       key: issue.key,
@@ -2678,6 +2695,8 @@ export class JiraTracker implements Tracker {
       grouped: null,
       // A spike or enabling work, where the config says how one is recognised; a slice says nothing.
       ...(kind ? { kind } : {}),
+      // Improvement work is still a slice: it says so beside its kind, never in place of it.
+      ...(improvement ? { improvement: true as const } : {}),
     };
   }
 

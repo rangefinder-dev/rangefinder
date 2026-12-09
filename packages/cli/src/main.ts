@@ -54,6 +54,7 @@ import { flowCommand, reportCommand } from './reporting-commands.js';
 import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
+import { symptomsCommand } from './symptoms-command.js';
 
 export interface Io {
   out(line: string): void;
@@ -158,6 +159,8 @@ Options:
   --markdown         With "roadmap": print it as Markdown, as the app's "Copy as Markdown" does
   --send             With "board": post the summary through the configured notifier
   --agent            With "check": send the agent one small prompt. Costs a little money and time
+  --symptoms         With "check": list the symptoms from the book that your data shows, each with its
+                     chapter, and nothing else. Read-only; asks no model
   --color, --no-color  With "check": colour the report, or do not, whatever the terminal and the
                      environment say. Otherwise: coloured for a terminal, plain when piped,
                      and NO_COLOR, FORCE_COLOR and TERM=dumb are honoured
@@ -378,6 +381,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (command === 'check') {
       if (rest.length > 0) return usage('check takes no arguments.');
       if (values.color && values['no-color']) return usage('Give --color or --no-color, not both.');
+      // The walk's own symptoms, alone: nothing of the setup is tried.
+      if (values.symptoms)
+        return emit(await symptomsCommand(demoDeps(), { team: values.team, json: values.json }));
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
       const path = given ?? DEMO_CONFIG;
       let report: CheckReport;
@@ -667,6 +673,7 @@ function parse(argv: string[]) {
       send: { type: 'boolean', default: false },
       markdown: { type: 'boolean', default: false },
       agent: { type: 'boolean', default: false },
+      symptoms: { type: 'boolean', default: false },
       publish: { type: 'boolean', default: false },
       record: { type: 'boolean', default: false },
       apply: { type: 'boolean', default: false },

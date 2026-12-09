@@ -15,19 +15,25 @@ Each statement is answered from 1 (strongly disagree) to 5 (strongly agree).
 4. The work I pick up is small enough to finish in a few days.
 5. When I start a piece of work, I know what "working" means for it.
 6. Work rarely turns out to be bigger than it looked.
+7. Tickets are clear enough to start.
 
 **Rituals**
 
-7. Our stand-up ends with a decision or a changed plan more often than not.
-8. Our stand-up is about the work, not about what each person did.
-9. Reviews are spent on the parts of a change that carry risk.
+8. Our stand-up ends with a decision or a changed plan more often than not.
+9. Our stand-up is about the work, not about what each person did.
+10. Reviews are spent on the parts of a change that carry risk.
 
 **Progress**
 
-10. I can see the team making progress week to week.
-11. When something is stuck, we find out within a day or two.
+11. I can see the team making progress week to week.
+12. When something is stuck, we find out within a day or two.
+
+**Getting it out**
+
+13. Assembling a deployment is quick.
 
 **In your own words**
 
-12. What wasted the most of your time in the last two weeks?
-13. (Second round only) What, if anything, has changed about how the work feels?
+14. What wasted the most of your time in the last two weeks?
+15. Is anything worse than before? Say what, even if it seems small. (Second round only)
+16. (Second round only) What, if anything, has changed about how the work feels?

@@ -123,6 +123,15 @@ With `tracker.platformStories` ([jira.md](jira.md), "Notes on a slice shown from
 
 Everything can still be drafted, checked and copied, and the page says that it cannot be kept. Each act is applied to a draft held in that tab only (`POST /api/slices/:key/specify/try`, which writes nothing); the ready conditions are worked out for the draft; "Copy the draft as text" puts it on the clipboard.
 
+## Smaller things the book asks for
+
+All advice. None stops a move, changes the ready conditions or changes the shape of anything already kept.
+
+- **"Can a flag or the next slice undo this?"** An optional question on a decision (and on the answer to an open question). Left alone, nothing changes. Answered No, the form shows the four kinds of decision that cannot be undone (stored data, a contract or interface other teams depend on, an external integration that cannot be unsent, a regulatory commitment), and asks for the technical lead's name in the why text: a sentence is added to the why line, which stays one line of at most the usual length, and a line that would be too long is refused rather than cut. A decision is still the same line it always was.
+- **Accessibility examples.** On a slice with a linked design, the page offers "Accessibility examples": the agent is asked for examples about keyboard use, screen readers and the like, as offers a person accepts one at a time, like the others. They need the same agent as a gather, and they have no source passage, which the offer says. With the Specify module on, `rangefinder check` says when a repository's standing guidance names no accessibility level at all, the plan check says so on a pack, and the page says when a linked design has no example that mentions an assistive tool (a screen reader, a keyboard, voice control). There is no ready condition for it.
+- **How long an open question has waited.** Each open question shows its age in days, from the day it was raised, as of the time the page was read. With `specify.questionWaitDays` set, those older than it are pointed out. It is off (`null`) unless set. No person is named.
+- **Authority at commitment** (chapter 18). When a slice is committed, one note of its own kind (`authority`) on the ticket says in a sentence what the slice owner settles alone, what goes up, and, where the owner is a proxy, who the real decider is. A signed-in person writes it from the slice's page; the slice owner is the one the claim already records, so the note holds none of its own. Earlier versions are kept (the last five). It is shown on the slice card from Committed onwards, and is read once with the other notes of a request. With `specify.authorityAtCommitment: true`, a slice from Committed to Proved with no such note is pointed out, and with it off (the default) nothing is said. Nothing waits on the note.
+
 ## Gather from sources
 
 "Gather from sources" asks the configured `agent` to read what you give it and draft four things:

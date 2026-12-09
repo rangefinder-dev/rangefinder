@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ActiveSlicesSchema } from './active-slices.js';
 import { MAX_DEFECT_RELEASE_NAME, MAX_DEFECT_RELEASES, MAX_PRIORITY_NAME } from './defect.js';
 import { DefectShareSchema, DefectSuggestionSchema } from './defect-routing.js';
+import { ImprovementWaitingSchema } from './improvement.js';
 import { GROUP_MOVE_CAP } from './moves.js';
 import { PlanFindingSchema, PlanSchema, ReviewRouteSchema, RiskTierSchema } from './plan.js';
 import { RankSchema } from './rank.js';
@@ -791,6 +792,12 @@ export const UpstreamResponseSchema = z.object({
    * many, counted before any cut, and the first few. Advice.
    */
   names: SliceNamesSchema.optional(),
+  /**
+   * Present only where `board.improvementAgeWeeks` is set: the improvement slices near the top of
+   * Committed that have waited longer than that, and how many whose wait is not known. Advice: the
+   * rule the team agreed puts them at the top, and nothing here moves one.
+   */
+  improvement: ImprovementWaitingSchema.optional(),
   problems: z.array(TrackerProblemSchema),
 });
 export type UpstreamResponse = z.infer<typeof UpstreamResponseSchema>;

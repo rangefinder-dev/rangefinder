@@ -1,5 +1,6 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
+  AuthorityActSchema,
   type ErrorResponse,
   type FeatureSlicingResponse,
   FundRequestSchema,
@@ -12,6 +13,7 @@ import {
 } from '@rangefinder-dev/core';
 import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
+import { AuthorityError, readAuthority, recordAuthority } from './authority.js';
 import type { Reporting } from './reporting.js';
 import {
   readFeatureSlicing,
@@ -79,6 +81,39 @@ export function registerSlicingRoutes(app: Hono<Env>, options: SlicingRouteOptio
       writeSliceCard(c.get('deps'), key(c), request, c.get('user'), options.reporting),
     ),
   );
+  // Authority agreed at commitment: a small note of its own kind on the slice's ticket. Advice only.
+  const authority =
+    <T>(run: (c: Context<Env>) => Promise<T>) =>
+    async (c: Context<Env>) => {
+      try {
+        return await run(c);
+      } catch (error) {
+        if (!(error instanceof AuthorityError)) throw error;
+        const status =
+          error.code === 'slice_not_found'
+            ? 404
+            : error.code === 'refused'
+              ? 400
+              : error.code === 'not_kept'
+                ? 502
+                : 409;
+        return c.json({ error: error.code, ...(error.reason ? { reason: error.reason } : {}) }, status);
+      }
+    };
+  app.get(
+    '/api/slices/:key/authority',
+    authority(async (c) => c.json(await readAuthority(c.get('deps'), key(c)))),
+  );
+  app.post('/api/slices/:key/authority', async (c) => {
+    if (options.fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await options.jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = AuthorityActSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return authority(async (inner) =>
+      inner.json(await recordAuthority(inner.get('deps'), key(inner), request.data, inner.get('user'))),
+    )(c);
+  });
   // A feature's rough count of slices: a note on the feature's own ticket.
   app.get(
     '/api/features/:key/slicing',

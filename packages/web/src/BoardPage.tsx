@@ -9,10 +9,13 @@ import {
   type BoardLinkChecks,
   BoardLinkChecksSchema,
   BoardSpecifySchema,
+  ImprovementWaitingSchema,
+  improvementWords,
   linkedSaid,
   ShapedAheadSchema,
   SliceNamesSchema,
   StageSchema,
+  SymptomsSchema,
   shapedAheadWords,
   sliceNamesWords,
   TrackerProblemSchema,
@@ -120,6 +123,10 @@ const BoardResponseSchema = z.object({
   activeSlices: ActiveSlicesSchema.optional(),
   /** Only when some slice in flight is not named in the form: how many, and the first few. */
   names: SliceNamesSchema.optional(),
+  /** Only when an age is agreed: improvement work that has waited near the top longer than it. */
+  improvement: ImprovementWaitingSchema.optional(),
+  /** What the data shows of the book's symptoms, each with its chapter. Read-only. */
+  symptoms: SymptomsSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
 type Column = BoardResponse['summary']['columns'][number];
@@ -517,6 +524,8 @@ function Board({
   learn,
   incidents,
   names,
+  improvement,
+  symptoms,
   activeSlices,
   level,
 }: BoardResponse & { level: Level }) {
@@ -581,6 +590,22 @@ function Board({
       {shaped && <ShapedAhead shaped={shaped} level={level} />}
       {links && <LinksNotChecked links={links} level={level} />}
       {activeSlices && <ActiveSlicesOver active={activeSlices} level={level} />}
+      {improvement && (improvement.waiting.length > 0 || improvement.ageUnknown > 0) && (
+        <section>
+          <Heading level={level}>Improvement work waiting</Heading>
+          {improvement.waiting.map((line) => (
+            <p key={line.key}>
+              <strong>{line.key}</strong> {improvementWords(line, improvement)}
+            </p>
+          ))}
+          {improvement.ageUnknown > 0 && (
+            <p>
+              {improvement.ageUnknown} improvement {improvement.ageUnknown === 1 ? 'slice' : 'slices'} near
+              the top could not be dated from the tracker's history.
+            </p>
+          )}
+        </section>
+      )}
       {names && names.count > 0 && <NamedOff names={names} level={level} />}
       {specify && <NotReady specify={specify} level={level} />}
       {gates && <PastGates gates={gates} level={level} />}
@@ -662,6 +687,20 @@ function Board({
           "Updated" is the tracker's last change of any kind, so a comment can make a slice look fresh.
         </p>
       </section>
+
+      {symptoms && (
+        <section>
+          <Heading level={level}>Symptoms seen in your data</Heading>
+          <ul className="plain-list">
+            {symptoms.rows.map((row) => (
+              <li key={row.id}>
+                <strong>{row.label}</strong> (chapter {row.chapter}): {row.says}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">{symptoms.note}</p>
+        </section>
+      )}
 
       {summary.statusDisagrees !== undefined && (
         <section>

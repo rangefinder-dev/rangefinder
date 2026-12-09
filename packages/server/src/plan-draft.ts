@@ -6,6 +6,8 @@ import {
   brief,
   dataIdentifiersOf,
   MAX_PLAN_TEXT_CHARS,
+  NO_ACCESSIBILITY_LEVEL,
+  namesAccessibilityLevel,
   type PlanContextResponse,
   type PlanDraftAvailability,
   type PlanDraftResponse,
@@ -382,6 +384,11 @@ export async function readContextPack(deps: Deps, sliceKey: string): Promise<Pla
   }
   const guidance = await readGuidance(checkouts);
   notices.push(...guidance.problems);
+  // Said once, and only where some guidance was read: with none, the notice that there is none is
+  // the one that matters. Advice: the pack is given whatever it says.
+  if (guidance.files.length > 0 && !guidance.files.some((file) => namesAccessibilityLevel(file.text))) {
+    notices.push(NO_ACCESSIBILITY_LEVEL);
+  }
   const text = buildContextPack({
     slice,
     feature,

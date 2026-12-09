@@ -2,10 +2,15 @@ import {
   changesWords,
   type DraftedRef,
   decisionLacksReason,
+  decisionWeight,
   GATHER_BOUNDS,
+  IRREVERSIBLE_KINDS,
+  questionAgeWords,
   type ReadyCondition,
   type SpecExample,
   type Specification,
+  type SpecifyAccessibilityResponse,
+  SpecifyAccessibilityResponseSchema,
   type SpecifyGatherResponse,
   SpecifyGatherResponseSchema,
   type SpecifyPageResponse,
@@ -89,7 +94,11 @@ const SAY_WHY =
   'Say why: the rule, the risk, the cost or the number the decision serves. A decision recorded without a reason is shown as having none.';
 const CHANGED = 'The specification has changed since you opened it. Read it again before you change it.';
 
+/** A refusal made on this page before anything is sent: what it says is what the person is shown. */
+class FormRefused extends Error {}
+
 function explain(error: unknown): string {
+  if (error instanceof FormRefused) return error.message;
   if (!(error instanceof ApiError)) return 'Something went wrong';
   if (error.code === 'specification_changed') return CHANGED;
   if (error.code === 'grouping_changed') {
@@ -267,6 +276,12 @@ interface Field {
   long?: boolean;
   required?: boolean;
   initial?: string;
+  /** A choice from a short list, shown in place of a text box. */
+  options?: { value: string; label: string }[];
+  /** Shown only while another field holds a given value. A hidden field is never sent. */
+  showWhen?: { field: string; equals: string };
+  /** Words under the field, from what the form holds now. */
+  after?: (values: Record<string, string>) => ReactNode;
 }
 
 /** Yes or No, with neither chosen until the person chooses. */
@@ -295,6 +310,50 @@ function YesNo({
 }
 
 const CHANGES_BUILD = 'Would its answer change what gets built?';
+
+const undoOf = (value: string): 'not-asked' | 'yes' | 'no' =>
+  value === 'yes' || value === 'no' ? value : 'not-asked';
+
+/**
+ * The optional question asked when a decision is recorded (the book's chapter 8): could a flag or
+ * the next slice undo it? On No the four kinds that cannot be undone are shown, and the technical
+ * lead's name is asked for. It is advice: nothing is refused for the answer, and it goes on the
+ * why line, so a decision keeps the shape it always had.
+ */
+const undoFields: Field[] = [
+  {
+    name: 'undo',
+    label: 'Can a flag or the next slice undo this? (optional)',
+    initial: 'not-asked',
+    options: [
+      { value: 'not-asked', label: 'Not asked' },
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ],
+    after: (values) =>
+      values.undo === 'no' ? (
+        <>
+          <p className="muted">
+            Decisions that a flag or the next slice cannot take back are of these kinds:
+          </p>
+          <ul className="muted">
+            {IRREVERSIBLE_KINDS.map((kind) => (
+              <li key={kind}>{kind}</li>
+            ))}
+          </ul>
+        </>
+      ) : null,
+  },
+  {
+    name: 'lead',
+    label: 'Technical lead’s name',
+    showWhen: { field: 'undo', equals: 'no' },
+    after: (values) => {
+      const said = decisionWeight({ why: '', undo: 'no', lead: values.lead ?? '' });
+      return said.ok && said.advice.length > 0 ? <p className="muted">{said.advice.join(' ')}</p> : null;
+    },
+  },
+];
 
 /**
  * A small form: labelled fields, one button that acts and one that cancels. Nothing is done as a
@@ -335,10 +394,13 @@ function SmallForm({
     setValues(next);
     onType?.(next);
   };
+  const shown = (field: Field) => !field.showWhen || values[field.showWhen.field] === field.showWhen.equals;
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const missing = fields.find((field) => field.required && oneLine(values[field.name] ?? '') === '');
+    const missing = fields.find(
+      (field) => shown(field) && field.required && oneLine(values[field.name] ?? '') === '',
+    );
     if (missing) {
       setFailure(`${missing.label} is needed.`);
       return;
@@ -351,7 +413,9 @@ function SmallForm({
     setFailure(null);
     try {
       await onSubmit(
-        Object.fromEntries(fields.map((field) => [field.name, oneLine(values[field.name] ?? '')])),
+        Object.fromEntries(
+          fields.map((field) => [field.name, shown(field) ? oneLine(values[field.name] ?? '') : '']),
+        ),
         chosen === true,
       );
     } catch (error) {
@@ -362,10 +426,22 @@ function SmallForm({
   return (
     <form className="decision spec-form" onSubmit={send}>
       {lead}
-      {fields.map((field) => (
+      {fields.filter(shown).map((field) => (
         <div key={field.name}>
           <label htmlFor={`${id}-${field.name}`}>{field.label}</label>
-          {field.long ? (
+          {field.options ? (
+            <select
+              id={`${id}-${field.name}`}
+              value={values[field.name] ?? ''}
+              onChange={(event) => type(field.name, event.target.value)}
+            >
+              {field.options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          ) : field.long ? (
             <textarea
               id={`${id}-${field.name}`}
               rows={2}
@@ -381,6 +457,7 @@ function SmallForm({
               onChange={(event) => type(field.name, event.target.value)}
             />
           )}
+          {field.after?.(values)}
         </div>
       ))}
       {choice && <YesNo legend={choice.legend} name={`${id}-choice`} value={chosen} onChoose={setChosen} />}
@@ -569,6 +646,25 @@ function Cited({
       {!found && '. These words were not found in that source: check it before you accept.'}
     </p>
   );
+}
+
+/**
+ * Accessibility examples have no source: they are shown among the offers of a gathering that
+ * names none, with an empty passage, which the offer says in words.
+ */
+function accessibilityAsGathering(made: SpecifyAccessibilityResponse): SpecifyGatherResponse {
+  return {
+    gather: made.gather,
+    draftedBy: made.draftedBy,
+    sources: [],
+    examples: made.examples.map((one) => ({ ...one, source: 1, passage: '', verbatim: true })),
+    decisions: [],
+    decisionsNotFound: [],
+    undecided: [],
+    challenges: [],
+    notices: made.notices,
+    leftToday: made.leftToday,
+  };
 }
 
 function offersOf(result: SpecifyGatherResponse): Offer[] {
@@ -801,6 +897,34 @@ function SpecificationSection({
     if (await press(operation)) dropOffer(offer);
   };
 
+  /**
+   * Asks for one or two accessibility examples for a slice with a linked design. Offers only: they
+   * are shown among the others and accepted one at a time, each as an example of the person's own.
+   */
+  const offerAccessibility = async () => {
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const made = await request(`${base}/accessibility`, SpecifyAccessibilityResponseSchema, {});
+      const result = accessibilityAsGathering(made);
+      held.choices = {};
+      setChoicesState({});
+      setGathered({ result, offers: offersOf(result) });
+      requestAnimationFrame(() => offersHeading.current?.focus());
+    } catch (error) {
+      setFailure(explain(error));
+    } finally {
+      acting.current = false;
+      setBusy(false);
+    }
+  };
+
+  const ageOf = (id: string): string | null => {
+    const age = data?.questionAges.find((one) => one.id === id);
+    return age ? questionAgeWords(age, data?.questionWaitDays ?? null) : null;
+  };
   const openQuestions = spec?.openQuestions.filter((question) => question.state === 'open') ?? [];
   const met = data?.conditions.filter((condition) => condition.met).length ?? 0;
   /** The one act on a line's reason: say why where there is none, change it where there is one. */
@@ -943,6 +1067,13 @@ function SpecificationSection({
               ))}
             </ul>
           )}
+          {data.advice.length > 0 && (
+            <ul aria-label="Worth a second look" className="muted">
+              {data.advice.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
           {failure && (
             <p role="alert" className="notice notice-error">
               {failure}
@@ -1080,6 +1211,9 @@ function SpecificationSection({
           {openQuestions.length > 0 && (
             <>
               <h3>Open questions</h3>
+              {data.readAt && data.questionAges.length > 0 && (
+                <p className="muted">Ages as of {data.readAt.slice(0, 16).replace('T', ' ')} UTC.</p>
+              )}
               <ul aria-label="Open questions" className="spec-list">
                 {openQuestions.map((question) => (
                   <li key={question.id}>
@@ -1090,6 +1224,7 @@ function SpecificationSection({
                       {question.changesBuild ? 'would' : 'would not'} change what gets built.
                       {question.drafted &&
                         ` Raised by ${question.drafted.draftedBy}; accepted by ${question.by}.`}
+                      {ageOf(question.id) && ` (${ageOf(question.id)}).`}
                     </span>{' '}
                     <button
                       type="button"
@@ -1215,6 +1350,11 @@ function SpecificationSection({
             {data.gather.available && (
               <button type="button" className="button" onClick={() => openForm({ form: 'gather' })}>
                 Gather from sources
+              </button>
+            )}{' '}
+            {data.gather.available && data.accessibilityOffer && (
+              <button type="button" className="button" onClick={() => void offerAccessibility()}>
+                Accessibility examples
               </button>
             )}
           </p>
@@ -1399,6 +1539,7 @@ function SpecificationSection({
                   long: true,
                   initial: open.form === 'decision' ? (open.offer?.item.why ?? '') : '',
                 },
+                ...undoFields,
               ]}
               submit={
                 open.form === 'decision' && open.offer
@@ -1406,14 +1547,21 @@ function SpecificationSection({
                   : 'Record the decision'
               }
               onCancel={closeForm}
-              onSubmit={async ({ what = '', why = '' }) => {
-                if (open.form === 'answer') await act({ type: 'answer-question', id: open.id, what, why });
+              onSubmit={async ({ what = '', why = '', undo = '', lead = '' }) => {
+                const weighed = decisionWeight({
+                  why,
+                  undo: undoOf(undo),
+                  lead,
+                });
+                if (!weighed.ok) throw new FormRefused(weighed.reason);
+                if (open.form === 'answer')
+                  await act({ type: 'answer-question', id: open.id, what, why: weighed.why });
                 else {
                   const offer = open.offer;
                   await act({
                     type: 'add-decision',
                     what,
-                    why,
+                    why: weighed.why,
                     ...(offer ? draftedOf(offer) : {}),
                     ...(open.replaces ? { replaces: open.replaces.id } : {}),
                   });
@@ -1512,11 +1660,18 @@ function SpecificationSection({
                         <dt>Then</dt>
                         <dd>{offer.item.then}</dd>
                       </dl>
-                      <Cited
-                        sources={gathered.result.sources}
-                        item={offer.item}
-                        found={offer.item.verbatim}
-                      />
+                      {offer.item.passage === '' ? (
+                        <p className="muted spec-cited">
+                          Drafted from the slice and the label of its design, not from a source. Check it with
+                          assistive tools before you rely on it.
+                        </p>
+                      ) : (
+                        <Cited
+                          sources={gathered.result.sources}
+                          item={offer.item}
+                          found={offer.item.verbatim}
+                        />
+                      )}
                       {offerButtons(offer, () => openForm({ form: 'example', offer }))}
                     </li>
                   ))}

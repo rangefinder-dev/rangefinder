@@ -334,6 +334,186 @@ describe('one act at a time', () => {
     });
   });
 
+  it('asks, optionally, whether a flag or the next slice can undo a decision; on No it names the four kinds and asks for the technical lead, and the answer goes on the why line', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    // Nothing is chosen for the person, and nothing about it is shown until they say No.
+    const asked = screen.getByLabelText('Can a flag or the next slice undo this? (optional)');
+    expect(asked).toHaveValue('not-asked');
+    expect(screen.queryByLabelText('Technical lead’s name')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Keep claims for seven years');
+    await userEvent.type(screen.getByLabelText('Why'), 'Audit rule');
+    await userEvent.selectOptions(asked, 'no');
+    for (const kind of [
+      'stored data',
+      'a contract or interface other teams depend on',
+      'an external integration that cannot be unsent',
+      'a regulatory commitment',
+    ]) {
+      expect(screen.getByText(kind)).toBeInTheDocument();
+    }
+    await userEvent.type(screen.getByLabelText('Technical lead’s name'), 'Priya Nair');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Keep claims for seven years',
+      why: 'Audit rule. A flag or the next slice cannot undo this. Technical lead named: Priya Nair.',
+    });
+  });
+
+  it('a decision recorded without answering that question is sent exactly as before', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Cap at 500');
+    await userEvent.type(screen.getByLabelText('Why'), 'Pilot risk');
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Cap at 500',
+      why: 'Pilot risk',
+    });
+  });
+
+  it('No without a lead named is advised, and still recorded', async () => {
+    const { posts } = start(() => jsonResponse(200, pageOf()));
+    await section();
+    await userEvent.click(screen.getByRole('button', { name: 'Record a decision' }));
+    await userEvent.type(screen.getByLabelText('What was decided'), 'Send the letter');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Can a flag or the next slice undo this? (optional)'),
+      'no',
+    );
+    expect(screen.getByText(/gives it a day and the technical lead/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Record the decision' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body.operation).toEqual({
+      type: 'add-decision',
+      what: 'Send the letter',
+      why: 'A flag or the next slice cannot undo this. Technical lead not named.',
+    });
+  });
+
+  describe('how long a question has waited', () => {
+    it('shows the days since each open question was raised, and as of when', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({
+            questionAges: [{ id: 'Q1', days: 9, overLimit: false }],
+            readAt: '2026-12-10T09:00:00.000Z',
+          }),
+        ),
+      );
+      await section();
+      const item = within(screen.getByRole('list', { name: 'Open questions' })).getAllByRole('listitem')[0];
+      expect(item).toHaveTextContent('raised 9 days ago');
+      expect(item).not.toHaveTextContent('longer than');
+      expect(screen.getByText(/Ages as of 2026-12-10 09:00 UTC/)).toBeInTheDocument();
+    });
+
+    it('points out one past the limit the team set, and says whose limit it is', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({
+            questionWaitDays: 7,
+            questionAges: [{ id: 'Q1', days: 9, overLimit: true }],
+            readAt: '2026-12-10T09:00:00.000Z',
+          }),
+        ),
+      );
+      await section();
+      expect(screen.getByRole('list', { name: 'Open questions' })).toHaveTextContent(
+        'raised 9 days ago, longer than the 7 days this team set for a question to wait',
+      );
+    });
+
+    it('shows no age where the page has none to give (a page read before ages existed)', async () => {
+      start(() => jsonResponse(200, pageOf()));
+      await section();
+      expect(screen.getByRole('list', { name: 'Open questions' })).not.toHaveTextContent('raised');
+    });
+  });
+
+  describe('accessibility examples', () => {
+    const offerBody = {
+      gather: 'b'.repeat(32),
+      draftedBy: 'some-model',
+      examples: [
+        {
+          id: 'e0',
+          title: 'Screen reader',
+          given: 'a person using a screen reader',
+          when: 'they add a photo',
+          then: 'it says the photo was added',
+        },
+        {
+          id: 'e1',
+          title: 'Keyboard',
+          given: 'a person using only the keyboard',
+          when: 'they reach the photo button',
+          then: 'it can be pressed with Enter',
+        },
+      ],
+      notices: [],
+      leftToday: null,
+    };
+
+    it('is not offered for a slice with no linked design, and no advice is shown', async () => {
+      start(() => jsonResponse(200, pageOf({ gather: gatherOn })));
+      await section();
+      expect(screen.queryByRole('button', { name: 'Accessibility examples' })).not.toBeInTheDocument();
+    });
+
+    it('says in a line that no example mentions assistive tools, as advice and nothing more', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({ accessibilityOffer: true, advice: ['No example for a person who uses it differently.'] }),
+        ),
+      );
+      await section();
+      expect(screen.getByText('No example for a person who uses it differently.')).toBeInTheDocument();
+    });
+
+    it('offers one or two examples that are accepted one at a time, each as a drafted example of the gathering', async () => {
+      const { posts } = start((url, init) => {
+        if (url.endsWith('/accessibility')) return jsonResponse(200, offerBody);
+        return jsonResponse(
+          200,
+          pageOf({ gather: gatherOn, accessibilityOffer: true, ...(init?.method === 'POST' ? {} : {}) }),
+        );
+      });
+      await section();
+      await userEvent.click(screen.getByRole('button', { name: 'Accessibility examples' }));
+      const list = await screen.findByRole('list', { name: 'Offered examples' });
+      expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+      expect(list).toHaveTextContent('Drafted from the slice and the label of its design');
+      expect(list).toHaveTextContent('Check it with assistive tools');
+      // Nothing is sent but the asking.
+      expect(posts().map((one) => one.url)).toEqual([`${BASE}/accessibility`]);
+      await userEvent.click(screen.getByRole('button', { name: 'Accept example: Screen reader' }));
+      await waitFor(() => expect(posts()).toHaveLength(2));
+      expect(posts()[1]?.body.operation).toEqual({
+        type: 'add-example',
+        title: 'Screen reader',
+        given: 'a person using a screen reader',
+        when: 'they add a photo',
+        then: 'it says the photo was added',
+        drafted: { gather: 'b'.repeat(32), offer: 'e0' },
+      });
+      // The other is still only an offer.
+      await waitFor(() =>
+        expect(screen.getByRole('list', { name: 'Offered examples' })).not.toHaveTextContent('Screen reader'),
+      );
+      expect(screen.getByRole('list', { name: 'Offered examples' })).toHaveTextContent('Keyboard');
+    });
+  });
+
   const twoDecisions = () =>
     spec({
       decisions: [

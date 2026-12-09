@@ -277,6 +277,12 @@ export interface Tracker {
    * roadmap says so.
    */
   listFeatures?(): Promise<FeatureList>;
+  /**
+   * The category the tracker puts each status in (`new`, `indeterminate` or `done`), by the
+   * status's name. Read-only. A tracker without this says nothing of it, and a check that needs
+   * it says it could not tell.
+   */
+  statusCategories?(): Promise<ReadonlyMap<string, string>>;
   listTasks(sliceKey: string): Promise<TaskList>;
   /** The tasks of several slices in one go; each task says which slice it belongs to. */
   listTasksFor(sliceKeys: readonly string[]): Promise<TaskList>;
