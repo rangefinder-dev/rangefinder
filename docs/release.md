@@ -202,9 +202,42 @@ Kept by Rangefinder. It reads the next line, so please leave it as it is.
 
 When the flag is recorded as **on for everyone** and the slice is **not yet in Released**, the slice's Proof section and the release's page offer the move: "If it is released, move it there." It is the person's own act through the ordinary move ([moves.md](moves.md)): as themselves, with their own Jira connection, every gate asked as usual and never preventing. Nothing is sent until the button is pressed. Rangefinder never moves a slice because a flag step was recorded. Where moves are off, or the person has not connected, the words stand and the move is made in the tracker.
 
+## A deployment and a release are two things
+
+A **deployment** is a technical event: a bundle of code reaching production, usually dark. A **release** is a business decision: a named piece of value that users get when its flag goes on. They are kept apart.
+
+- **A deployment is a fix version** of the configured project. Where a site records more than one deployment in a fix version, `tracker.deployment` (a text field, or a label with a prefix) names which one each ticket is in: see [jira-setup.md](jira-setup.md), "Releases and deployments".
+- **A release is an issue of its own**, of the type in `tracker.releases.issueType`, with the slices it holds linked to it (`tracker.releases.linkType`). Its state stays in Jira: Rangefinder reads it and never moves it. It has a name, an outcome, an owner and a needed-by date. It is at `/release-records`.
+- **`release.deploymentMeaning`** says which reading a site uses. `deployment` (the default) is the one above. `release` keeps the earlier reading for a site whose fix versions mean a release users see: the decision, the documents and the flag are then on the fix version and on each slice, exactly as before, and nothing below changes anything for it.
+- **`release.deploymentMarker`** is the word the deployment board puts on a task that is merged and not proved. Left out, it is `release.darkLabel`.
+
+### Needed-by belongs to the release
+
+A slice held by one release takes its needed-by day from the release. A slice's own needed-by, where one is set, is shown beside it as an exception, never hidden. A slice in two releases takes none from either. The release page forecasts the release from its slices: how many are proved, how many are not, and how long slices have taken from committed to proved at this team, in a range, never one date. With fewer than 10 slices proved the forecast says the sample is small. It is advice and moves nothing.
+
+### Two flag levels
+
+The release has one flag, recorded in steps like a slice's (off, testers, group, everyone), on the release's own issue in a note of kind `release-flag`. A slice held by exactly one release is held against that release's flag: a slice is Released when the release flag is on for customers, not when its own flag is. A slice in two releases is held against neither. A slice in no release is held against its own flag, as before. The slice flags stay: they say what is dark inside the release. A step to on for a group or everyone asks the `expectation-before-on` gate for a comment, as a slice's does, and never prevents. A one-slice release is still a release: its flag is the release flag.
+
+### Documents per deployment and per release
+
+With `deploymentMeaning: deployment` a release's page shows the release notes of each release (what users get), and a fix version's page shows its change log and test summary (what went out). The combined pack, its hash and the decisions made on it are unchanged and still read.
+
+### The decision moves to the release
+
+The decision to release is recorded on the release's own issue, in a note of kind `release-record-decision`, with the same rules as before: only a listed owner, only for what they were shown (the hash covers the release, its slices with their stages and the release flag's rung), never edited, and a replaced decision is marked. The gate `health-signals-before-release` is asked there. Decisions made on a fix version before still show, as made on the deployment. `learn-decision` stays on the slice: it is asked on the move to Closed.
+
+### Removing the flags
+
+When the release flag is recorded and every slice of the release has a Learn decision, the release's page prompts for a removal task of its own, apart from each slice's. The slice's task and the release's task both say to close only after the review has been held. Raising it is a person's act, once however often asked (`POST /api/release-records/:key/flag-removal`).
+
+### The deployment board
+
+`/deployment` is the board of one deployment: its tasks and defects, never slices, in columns by how far each has come (being fixed, ready to deploy, in pre-production, passed pre-production, deployed) and rows by what holds it up (blocking, not proved, dark, proved scope). "Can go" is advice. With `modules.plan` on it adds a line when a plan kept on a slice in the deployment says a task touches stored data or a contract: such a deployment is risky in itself, as a flag does not take it back.
+
 ## Releases
 
-A release is a Jira **fix version** of the configured project. The Release board lists the versions not yet released and those released in the last 90 days (by the version's release date; a released version with no date is not listed), each a link to its page at `/releases/<id>`.
+A release page of the older kind is a Jira **fix version** of the configured project. The Release board lists the versions not yet released and those released in the last 90 days (by the version's release date; a released version with no date is not listed), each a link to its page at `/releases/<id>`.
 
 ### The three groups
 
@@ -301,6 +334,8 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 ## What it costs
 
 - **A slice's Proof section:** one read of the slice, one reading of its comments (every note comes from that one reading), one list of its tasks and one search for the dark label.
+- **The releases list** (`/release-records`): one search of release issues, however many there are; each slice is read once and shared. Against the stand-in for Jira that is 1 search for the releases, and with the tracker 3 requests however many releases. The release flag is one read of a release's note, up to 30 releases.
+- **The deployment board:** four reads, however many tickets: the versions, the version's tickets, the open tasks of their slices and the defects. With `modules.plan` on, advice reads the plan of each slice in the deployment, one reading of comments each, at most 30.
 - **A release's page:** one search for the release's tickets; for each slice read in full (at most 30), one read of the slice and one reading of its comments; one search for their tasks; one read for each feature (at most 20); one search for open defects; one search of pull requests for each repo (at most 20); one request for each `compare:` line (at most five, each of up to three pages).
 - **Health signals on a release's page** (only with `modules.specify` on): nothing more. Each slice's specification comes from the same listing of its comments, and the list is answered from the page's own reading, held for five seconds ([operate.md](operate.md)).
 - With `tracker.platformStories`, a slice's comments are one listing for each of its stories, shared for two seconds by everything its page asks for; a release's page reads each slice once however many of its stories carry the release. A write is dearer: see the counts in [jira.md](jira.md).

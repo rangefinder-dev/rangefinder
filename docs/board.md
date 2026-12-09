@@ -286,6 +286,10 @@ Its limits:
 - Released slices are asked of the tracker with a cap of their own; when the tracker cuts its list, the page carries its message (Jira lists at most 100), and this board lists at most 100 of them, the most recently updated first.
 - One answer carries at most 5,100 slices; past that the board keeps those nearest to release and says how many it left out.
 
+### Deployment board (`/deployment`)
+
+The board of one deployment, a fix version: its tasks and defects, never slices. Columns: being fixed, ready to deploy, in pre-production, passed pre-production, deployed. Rows: blocking, not proved, dark (the word is `release.deploymentMarker`), proved scope. A blocked card says what it waits on, where the tracker says. "Can go" is advice made from the top two rows and the columns, and nothing is stopped. Where `tracker.deployment` is set, the page can be narrowed to one deployment inside the fix version; otherwise each fix version is one deployment and the page says so. With `modules.plan` on, a line says when a plan records a change to stored data or to a contract in the deployment. Four reads of the tracker. The Release board above is unchanged.
+
 ## Settings
 
 ```yaml
