@@ -15,6 +15,22 @@ import {
   STAGES,
 } from './index.js';
 
+describe('a slice moved to an old name', () => {
+  it('is allowed to the stage that name reads as, and a task keeps its own', () => {
+    // A client written for the earlier stages posts Ready, In review or Handover for a slice.
+    expect(moveAllowed('in-build', 'ready', 'slice')).toBe(true);
+    expect(moveAllowed('planning', 'in-review', 'slice')).toBe(true);
+    expect(moveAllowed('in-build', 'handover', 'slice')).toBe(true);
+    expect(moveTargets('team', 'in-build', 'slice')).not.toContain('ready');
+    // Already there by the new name: not a move.
+    expect(moveAllowed('planning', 'ready', 'slice')).toBe(false);
+    expect(moveAllowed('in-build', 'in-review', 'slice')).toBe(false);
+    // A task and a defect have the columns they had.
+    expect(moveAllowed('in-build', 'in-review', 'task')).toBe(true);
+    expect(moveAllowed('in-build', 'ready', 'defect')).toBe(true);
+  });
+});
+
 describe('moveAllowed', () => {
   it('lets a card move between columns of the Team board', () => {
     expect(moveAllowed('planning', 'in-build')).toBe(true);
@@ -24,9 +40,9 @@ describe('moveAllowed', () => {
     expect(moveAllowed('in-build', 'backlog')).toBe(true);
   });
 
-  it("gives a slice no Ready, In review or Handover to move to: they are a task's and a defect's", () => {
+  it("offers a slice no Ready, In review or Handover column: they are a task's and a defect's", () => {
     for (const gone of ['ready', 'in-review', 'handover'] as const) {
-      expect(moveAllowed('in-build', gone)).toBe(false);
+      expect(moveTargets('team', 'planning', 'slice')).not.toContain(gone);
       expect(moveAllowed('in-build', gone, 'task')).toBe(true);
       expect(moveAllowed('in-build', gone, 'defect')).toBe(true);
     }

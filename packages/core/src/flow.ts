@@ -47,8 +47,18 @@ export const FORECAST_TRIALS = 2000;
 export const FORECAST_HORIZON_WEEKS = 104;
 export const MAX_FORECAST_ITEMS = 20;
 
-/** The columns a team works in: the ones a limit may be set on. The same five as the Team board's. */
-export const FLOW_COLUMNS = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'] as const;
+/**
+ * The columns a team works in: what is counted and aged in them. Specifying is one, with no limit:
+ * nothing can set one on it yet. `ready` is the Planning column.
+ */
+export const FLOW_COLUMNS = [
+  'specifying',
+  'ready',
+  'in-build',
+  'in-review',
+  'handover',
+  'in-testing',
+] as const;
 export type FlowColumn = (typeof FLOW_COLUMNS)[number];
 const FlowColumnSchema = z.enum(FLOW_COLUMNS);
 const isFlowColumn = (stage: Stage): stage is FlowColumn =>
@@ -342,17 +352,27 @@ export const FlowMeasuresSchema = z.strictObject({
      */
     otherWorkTeamDone: WeekSeriesSchema.optional(),
   }),
-  cycleTime: z.strictObject({
-    /** Days from the first time at committed (or beyond) to the first time released. */
-    committedToReleased: DistributionSchema,
-    /**
-     * The team's cycle time: days from entering planning (the first time at it, or at Ready, the
-     * name it had) to entering proved (the first time at it or beyond). Where a history has no
-     * entry into planning, from entering in build, and the figure says how many were read so. The
-     * wait for a deployment after proved is outside it: the team is done at proved.
-     */
-    planningToTeamDone: DistributionSchema,
-  }),
+  cycleTime: z.preprocess(
+    // A report saved before the stage change says buildToTeamDone: the same measure, read under its new name.
+    (value) => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+      const { buildToTeamDone, ...rest } = value as Record<string, unknown>;
+      return buildToTeamDone !== undefined && !('planningToTeamDone' in rest)
+        ? { ...rest, planningToTeamDone: buildToTeamDone }
+        : value;
+    },
+    z.strictObject({
+      /** Days from the first time at committed (or beyond) to the first time released. */
+      committedToReleased: DistributionSchema,
+      /**
+       * The team's cycle time: days from entering planning (the first time at it, or at Ready, the
+       * name it had) to entering proved (the first time at it or beyond). Where a history has no
+       * entry into planning, from entering in build, and the figure says how many were read so. The
+       * wait for a deployment after proved is outside it: the team is done at proved.
+       */
+      planningToTeamDone: DistributionSchema,
+    }),
+  ),
   wip: z.strictObject({
     columns: z
       .array(
@@ -426,7 +446,7 @@ export interface FlowInput {
   /** The start of the window. Moved back to the start of its week. */
   since: Date;
   now: Date;
-  limits: Readonly<Record<FlowColumn, number | null>>;
+  limits: Readonly<Partial<Record<FlowColumn, number | null>>>;
   /** What the board's limits count. The history is of slices and defects, never of tasks. */
   countBy: 'task' | 'slice';
   /** Whether the tracker reads defects at all. Where it does not, nothing about defects is nought: it is n/a. */
@@ -678,7 +698,7 @@ export function flowMeasures(input: FlowInput): FlowMeasures {
   };
   const weekEnds = starts.map((start, index) => (reached[index] ? atStage(start + WEEK_MS - 1) : null));
   const columns = FLOW_COLUMNS.map((stage) => {
-    const limit = input.limits[stage];
+    const limit = input.limits[stage] ?? null;
     const comparable = limit !== null && input.countBy === 'slice';
     return {
       stage,

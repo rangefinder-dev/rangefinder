@@ -218,6 +218,25 @@ describe('moving to a stage', () => {
     expect(jira.calls.some((call) => call.method === 'PUT')).toBe(false);
   });
 
+  test('with the starting map, where the only ready status is mapped to planning, a task and a defect are still moved to the Planning column (id ready)', async () => {
+    // config/example.jira.yaml: "To Do" and "Ready for Dev" are planning; nothing is mapped to ready.
+    const planningOnly = {
+      statusMap: Object.fromEntries(
+        Object.entries(statusMap)
+          .filter(([, stage]) => stage !== 'planning')
+          .map(([status, stage]) => [status, stage === 'ready' ? 'planning' : stage]),
+      ),
+    };
+    expect(Object.values(planningOnly.statusMap)).not.toContain('ready');
+    const { moves } = make({}, planningOnly);
+    const defect = await moves.moveToStage('CLAIM-71', { stage: 'in-build' }, ada);
+    expect(defect.stage).toBe('in-build');
+    const back = await moves.moveToStage('CLAIM-71', { stage: 'ready' }, ada);
+    expect(back).toMatchObject({ key: 'CLAIM-71', status: 'Ready for Dev' });
+    const task = await moves.moveToStage('CLAIM-14', { stage: 'ready' }, ada);
+    expect(task).toMatchObject({ key: 'CLAIM-14', status: 'Ready for Dev' });
+  });
+
   test('several transitions to that stage are offered as choices, and the one chosen is made', async () => {
     const transitions: FakeTransition[] = [
       { id: '11', name: 'Start', to: 'In Dev' },

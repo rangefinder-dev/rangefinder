@@ -503,6 +503,32 @@ describe('the measures', () => {
     expect(flow.ageing.over).toBe(1);
   });
 
+  it('counts, times and ages what is in Specifying, which has no limit', () => {
+    // Five slices that were specified for two days each, a week apart, then built and proved.
+    const done = [1, 2, 3, 4, 5].map((n) =>
+      item(`A-${n}`, [
+        ['specifying', MONDAY - n * WEEK - 4 * DAY],
+        ['planning', MONDAY - n * WEEK - 2 * DAY],
+        ['in-build', MONDAY - n * WEEK - DAY],
+        ['proved', MONDAY - n * WEEK],
+      ]),
+    );
+    const flow = measure([...done, item('B-1', [['specifying', MONDAY - 6 * DAY]])]);
+    const column = flow.wip.columns.find((one) => one.stage === 'specifying');
+    expect(column).toMatchObject({ limit: null, comparable: false, why: 'This column has no limit.' });
+    // At the end of the last week B-1 was in it; the finished ones had left it.
+    expect(column?.weeks.at(-1)).toBe(1);
+    // Finished stays there are counted, so the one in flight is aged against them.
+    expect(flow.ageing.stages.find((one) => one.stage === 'specifying')?.stay.median).toBe(2);
+    expect(flow.ageing.items[0]).toMatchObject({
+      key: 'B-1',
+      stage: 'specifying',
+      days: 6,
+      p85: 2,
+      over: true,
+    });
+  });
+
   it('says n/a for the comparison when too few have passed through the stage', () => {
     const flow = measure([item('B-1', [['in-build', MONDAY - 9 * DAY]])]);
     expect(flow.ageing.items[0]).toMatchObject({ days: 9, p85: null, over: null });

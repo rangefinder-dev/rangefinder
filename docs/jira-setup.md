@@ -51,7 +51,10 @@ A slice has twelve stages, five of them optional and the upstream board's own. E
 | `handover`                     | `in-testing` | a slice only                                                   |
 | `being-shaped`, `being-sliced` | `selected`   | everything                                                     |
 
-`in-release-testing` is read as `proved`, not `deployed`, because it did not mean that every part is in production. Where your workflow had a status for that, map it to `deployed` yourself.
+`in-release-testing` is read as `proved`, not `deployed`, because it did not mean that every part is in production. Where your workflow had a status for that, map it to `deployed` yourself. Two things follow from it:
+
+- **Two statuses of one stage may ask which transition.** If "Ready for Release" and "Release Testing" are both mapped to `proved` (the old ids, left as they were), a move into Proved offers both and the person is asked to choose between them by name, as with any two statuses of one stage. Map the second to `deployed`, or merge them in Jira, to stop being asked.
+- **A defect in the old Release Testing status now shows on the Team board, at Proved**, where before it was only on the Release board. It is counted in the Proved column, and on the Release board it sits in the Proved column too, not in Deployed. Map the status to `deployed` to have it where it was.
 
 ### The default `tracker.statusMap`
 

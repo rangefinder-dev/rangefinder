@@ -245,6 +245,7 @@ export function linePlain(line: ReportLine, withDate: boolean, generatedAt?: str
 }
 
 const STAGE_NAMES: Record<(typeof FLOW_COLUMNS)[number], string> = {
+  specifying: 'Specifying',
   ready: 'Planning',
   'in-build': 'In build',
   'in-review': 'In review',

@@ -433,9 +433,37 @@ export const RELEASE_ROWS = [
   { id: 'released-on-for-some', title: 'Released, on for some' },
   { id: 'released-on-for-everyone', title: 'Released, on for everyone' },
 ] as const;
+/**
+ * The names the release board used before the stage change, read as the ones it uses now: the row
+ * and stage ids `ready-for-release` (proved) and `in-release-testing` (deployed, the column that
+ * took its place), and the defect-count keys `readyForRelease` and `inReleaseTesting`. Only read;
+ * what is written is always the new name.
+ */
+const OLD_RELEASE_STAGES: Readonly<Record<string, string>> = {
+  'ready-for-release': 'proved',
+  'in-release-testing': 'deployed',
+};
+const releaseStageNamed = <T extends z.ZodType>(schema: T) =>
+  z.preprocess(
+    (value) =>
+      typeof value === 'string' && Object.hasOwn(OLD_RELEASE_STAGES, value)
+        ? OLD_RELEASE_STAGES[value]
+        : value,
+    schema,
+  );
+const oldDefectCountKeys = (value: unknown): unknown => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const { readyForRelease, inReleaseTesting, ...rest } = value as Record<string, unknown>;
+  return {
+    ...rest,
+    ...(readyForRelease !== undefined && !('proved' in rest) ? { proved: readyForRelease } : {}),
+    ...(inReleaseTesting !== undefined && !('deployed' in rest) ? { deployed: inReleaseTesting } : {}),
+  };
+};
+
 export const MAX_RELEASE_ROW_KEYS = 100;
 export const ReleaseBoardRowSchema = z.object({
-  id: z.enum(['deployed', 'proved', 'released-on-for-some', 'released-on-for-everyone']),
+  id: releaseStageNamed(z.enum(['deployed', 'proved', 'released-on-for-some', 'released-on-for-everyone'])),
   title: z.string().min(1).max(60),
   /** Every slice in the row, listed or not. */
   count: z.number().int().min(0),
@@ -767,7 +795,7 @@ export const ReleaseSliceSchema = z.object({
    * The release board's three columns; a closed slice is shown in Released, and says so. A slice in
    * testing or handed over is the team board's.
    */
-  stage: z.enum(['proved', 'deployed', 'released', 'closed']),
+  stage: releaseStageNamed(z.enum(['proved', 'deployed', 'released', 'closed'])),
   url: LinkUrlSchema.nullable(),
   featureKey: z.string().min(1).nullable(),
   feature: FeatureSchema.nullable(),
@@ -809,7 +837,7 @@ const ReleaseStageDefectsSchema = z.object({
  */
 export const ReleaseDefectSchema = BoardDefectSchema.omit({ staleDays: true }).extend({
   /** The two columns that hold defects. A released defect is not shown: there is no Released column for defects. */
-  stage: z.enum(['proved', 'deployed']),
+  stage: releaseStageNamed(z.enum(['proved', 'deployed'])),
   /** When the tracker last recorded a change. Null when it does not say. */
   updatedAt: z.iso.datetime().nullable(),
 });
@@ -836,10 +864,13 @@ export const ReleaseResponseSchema = z.object({
    * fewer than `defects` holds there. What the page counts comes from here, not from the cards.
    */
   defectCounts: z
-    .object({
-      proved: ReleaseStageDefectsSchema,
-      deployed: ReleaseStageDefectsSchema,
-    })
+    .preprocess(
+      oldDefectCountKeys,
+      z.object({
+        proved: ReleaseStageDefectsSchema,
+        deployed: ReleaseStageDefectsSchema,
+      }),
+    )
     .default({
       proved: { count: 0, urgent: 0 },
       deployed: { count: 0, urgent: 0 },

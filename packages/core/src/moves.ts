@@ -3,7 +3,7 @@ import { MAX_PRIORITY_NAME } from './defect.js';
 import { BrokenGateSchema, MAX_BROKEN_GATES } from './gates.js';
 import { RankSchema } from './rank.js';
 import { LinkUrlSchema, MAX_GROUPED_FROM } from './slice.js';
-import { STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
+import { STAGES, type Stage, StageSchema, sliceStage, stageIndex } from './stage.js';
 
 /**
  * Moving work from the boards. A move is one person's own act, made with their own account in the
@@ -125,11 +125,15 @@ export function moveTargets(board: MoveBoard, from: Stage, kind: MoveKind = 'sli
 
 /** Whether some one board has a column for both, for an issue of that kind: the only moves there are. */
 export function moveAllowed(from: Stage, to: Stage, kind: MoveKind = 'slice'): boolean {
-  if (!isStage(from) || !isStage(to) || from === to) return false;
+  if (!isStage(from) || !isStage(to)) return false;
+  // A slice's stages are the book's: a client that says Ready, In review or Handover for a slice
+  // means planning, in build or in testing, as the trackers' adapters read it.
+  const target = kind === 'slice' ? sliceStage(to) : to;
+  if (from === target || (kind === 'slice' && sliceStage(from) === target)) return false;
   // An incident is on no board's columns: it is moved from its own page, to any stage its
   // workflow has. Whether the tracker lets it go there is the tracker's to say.
   if (kind === 'incident') return true;
-  return MOVE_BOARDS.some((board) => moveTargets(board, from, kind).includes(to));
+  return MOVE_BOARDS.some((board) => moveTargets(board, from, kind).includes(target));
 }
 
 /**

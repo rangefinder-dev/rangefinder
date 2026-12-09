@@ -46,8 +46,11 @@ tracker:
     In QA: in-testing
     # Proved: the team's done. Put this status in Jira's Done category. Cycle time stops here.
     Ready for Release: proved
-    # Every part in production, dark, with the release owner. Remove it if your workflow has no
-    # such status: list only statuses your site has.
+    # A choice, not a default: map a status here to `deployed` only if it means every part of the
+    # slice is in production, dark, with the release owner. The old id `in-release-testing` is read
+    # as `proved`, not `deployed`. Mapping this status to `proved` as well works, but two statuses of
+    # one stage can ask which transition to take (docs/jira-setup.md). Remove the line if your
+    # workflow has no such status: list only statuses your site has.
     Release Testing: deployed
     Released: released
     Done: released

@@ -257,6 +257,12 @@ export interface JiraMovesOptions {
  * So it cannot create or delete anything, assign anyone, or edit a summary or a description. Every
  * address is the configured site's, made here from a checked key: nothing Jira sends is ever asked for.
  */
+/**
+ * A task's and a defect's Planning column has the id `ready`. A status a map puts at `planning` (the
+ * starting map does) is in that column, so for them the two are one stage when a move is looked for.
+ */
+const taskStage = (stage: Stage): Stage => (stage === 'planning' ? 'ready' : stage);
+
 export class JiraMoves implements TrackerMoves {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
@@ -418,7 +424,7 @@ export class JiraMoves implements TrackerMoves {
         own,
         issue,
         kind,
-        kind === 'slice' ? sliceStage(target) : target,
+        kind === 'slice' ? sliceStage(target) : taskStage(target),
         to.transitionId,
         person,
         site,
@@ -472,7 +478,7 @@ export class JiraMoves implements TrackerMoves {
     if (read === undefined) throw new MoveRefusedError('unmapped_stage', { url });
     // A slice's stages are the book's: a status mapped to Ready, In review or Handover stands for
     // planning, in build or in testing. A task's and a defect's are what the status map says.
-    const asKind = (stage: Stage): Stage => (kind === 'slice' ? sliceStage(stage) : stage);
+    const asKind = (stage: Stage): Stage => (kind === 'slice' ? sliceStage(stage) : taskStage(stage));
     const statusStage = asKind(read);
     const labels = labelsOf(issue);
     const setting = kind === 'slice' ? this.#config.stageLabels : undefined;
