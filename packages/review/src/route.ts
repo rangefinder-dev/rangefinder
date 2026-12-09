@@ -31,6 +31,12 @@ export interface TaskRoute {
    */
   second?: string | null | undefined;
   /**
+   * True when a different model than the one that raised the findings makes the second check of a
+   * high-tier change (`review.disprove.highTierAgent` is set). Said at high tier only, with a note
+   * that a person reviews it in any case.
+   */
+  differentModel?: boolean | undefined;
+  /**
    * True when nobody set this tier: the plan gave none and it was read from what the task says it
    * touches. It is then shown as a suggestion, and a tier a person sets wins.
    */
@@ -147,9 +153,15 @@ export function routeForReview(task: TaskRoute | null, options: RouteOptions = {
  */
 function routeForTask(task: TaskRoute | null, raised = false): ReviewRoute {
   const route = routeForTaskBase(task, raised);
-  if (task === null || task.reviewer === null || (route.tier !== 'high' && route.tier !== 'medium')) {
-    return route;
-  }
+  if (task === null || (route.tier !== 'high' && route.tier !== 'medium')) return route;
+  const model =
+    route.tier === 'high' && task.differentModel === true
+      ? [
+          'The second check of its findings is made by a different model than the one that raised them. A person reviews a high-risk change in any case: no model\u2019s check stands in for a person.',
+        ]
+      : [];
+  if (task.reviewer === null)
+    return model.length === 0 ? route : { ...route, lines: [...route.lines, ...model] };
   const reviewer = brief(task.reviewer, 120);
   const extra: string[] = [];
   if (task.because === null) {
@@ -176,7 +188,8 @@ function routeForTask(task: TaskRoute | null, raised = false): ReviewRoute {
       }
     }
   }
-  return extra.length === 0 ? route : { ...route, lines: [...route.lines, ...extra] };
+  const more = [...extra, ...model];
+  return more.length === 0 ? route : { ...route, lines: [...route.lines, ...more] };
 }
 
 function routeForTaskBase(task: TaskRoute | null, raised: boolean): ReviewRoute {

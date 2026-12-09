@@ -338,3 +338,17 @@ test('a change that edits no guidance keeps the tier its task was set to', async
   });
   expect((await page(url)).route?.tier).toBe('low');
 });
+
+test('high: the page says a different model makes the second check, and a person reviews in any case, only where one is set', async () => {
+  const { page, deps } = setup();
+  expect((await page(HIGH)).route?.lines.join(' ')).not.toMatch(/different model/);
+  deps.disproveAgentAtHigh = { run: async () => ({ text: '' }) };
+  const route = (await page(HIGH)).route;
+  expect(route?.lines.at(-1)).toMatch(
+    /^The second check of its findings is made by a different model than the one that raised them\. A person reviews a high-risk change in any case/,
+  );
+  // Not for a medium one.
+  expect((await page('/api/reviews/insurer/claims-service/42')).route?.lines.join(' ')).not.toMatch(
+    /different model/,
+  );
+});

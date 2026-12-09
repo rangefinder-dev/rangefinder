@@ -258,3 +258,33 @@ test('a change raised to high by guidance edits has the second seat too, said on
   ).lines;
   expect(lines.filter((line) => /^No second reviewer was named/.test(line))).toHaveLength(1);
 });
+
+const SECOND_CHECK =
+  'The second check of its findings is made by a different model than the one that raised them. A person reviews a high-risk change in any case: no model’s check stands in for a person.';
+
+test('high: where a different model makes the second check, that is said, with a person reviewing in any case', () => {
+  for (const reviewer of ['Ana Lima (alima)', null]) {
+    const lines = routeForReview({ ...task, tier: 'high', reviewer, differentModel: true }).lines;
+    expect(lines.at(-1)).toBe(SECOND_CHECK);
+  }
+  // Raised to high by a guidance edit: the same.
+  const raised = routeForReview(
+    { ...task, tier: 'low', differentModel: true },
+    { guidanceEdited: ['AGENTS.md'] },
+  ).lines;
+  expect(raised.at(-1)).toBe(SECOND_CHECK);
+});
+
+test('where no different model is set, or the tier is not high, nothing is said of one', () => {
+  expect(routeForReview({ ...task, tier: 'high', reviewer: 'Ana' }).lines.join(' ')).not.toMatch(
+    /different model/,
+  );
+  expect(
+    routeForReview({ ...task, tier: 'high', reviewer: 'Ana', differentModel: false }).lines.join(' '),
+  ).not.toMatch(/different model/);
+  for (const tier of ['low', 'medium'] as const) {
+    expect(routeForReview({ ...task, tier, differentModel: true }).lines.join(' ')).not.toMatch(
+      /different model/,
+    );
+  }
+});

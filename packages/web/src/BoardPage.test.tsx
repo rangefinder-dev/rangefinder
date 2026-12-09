@@ -161,6 +161,12 @@ describe('walk the board', () => {
     expect(screen.getByText(/blocked by Flagged in Jira/)).toBeVisible();
     expect(screen.getByText(/and 2 more/)).toBeVisible();
     expect(screen.getByText('And 3 more blocked slices.')).toBeVisible();
+    // Read only: a blocked slice keeps its slot, and nothing here moves it.
+    expect(
+      screen.getByText(
+        'A blocked slice keeps its slot. It is freed only by a decision: someone unblocks it or drops it. Rangefinder moves nothing.',
+      ),
+    ).toBeVisible();
     expect(screen.getByRole('heading', { name: 'Status disagrees with the evidence' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'CLAIM-13' })).toHaveAttribute('href', '/slices/CLAIM-1');
     expect(screen.getByRole('link', { name: 'CLAIM-13' }).closest('li')?.textContent).toMatch(

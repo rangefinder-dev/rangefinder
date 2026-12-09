@@ -377,7 +377,8 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     const checked = await disproveFindings({
       findings: read.findings,
       files: parsed.files,
-      agent: input.agent,
+      agent: input.disprove.agent ?? input.agent,
+      differentModel: input.disprove.agent !== undefined,
       cap: input.disprove.cap,
       readFile: input.readFile,
     });

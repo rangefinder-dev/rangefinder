@@ -42,6 +42,11 @@ export interface DisproveOptions {
   enabled?: boolean | undefined;
   /** The most findings checked. Those beyond it are kept and marked "not checked". */
   cap?: number | undefined;
+  /**
+   * Another agent to make the checks, so that the second check is made by a different model than
+   * the one that raised the findings. Left out, the agent that raised them makes them too.
+   */
+  agent?: AgentRuntime | undefined;
 }
 
 /** A finding the disproving pass showed to be wrong. Listed apart, with the reason; not a finding. */
@@ -55,7 +60,7 @@ export interface DisprovedFinding {
   reason: string;
 }
 
-export type DisprovePass = { status: 'ran'; calls: number; cap: number };
+export type DisprovePass = { status: 'ran'; calls: number; cap: number; differentModel?: true };
 
 export type Verdict = {
   verdict: 'stands' | 'disproved' | 'cannot-tell';
@@ -181,6 +186,8 @@ export interface DisproveRunInput {
   findings: readonly Finding[];
   files: readonly DiffFile[];
   agent: AgentRuntime;
+  /** True when `agent` is not the one that raised the findings. It is then said of the pass. */
+  differentModel?: boolean | undefined;
   cap?: number | undefined;
   /** Reads the new version of a file of the change. Null when it cannot be read. Never throws out. */
   readFile?: ((path: string) => Promise<string | null>) | undefined;
@@ -318,7 +325,7 @@ export async function disproveFindings(input: DisproveRunInput): Promise<Disprov
     alreadyThere,
     disprovedTotal,
     alreadyThereTotal,
-    pass: { status: 'ran', calls, cap },
+    pass: { status: 'ran', calls, cap, ...(input.differentModel ? { differentModel: true as const } : {}) },
     problems,
   };
 }

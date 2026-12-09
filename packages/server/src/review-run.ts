@@ -267,7 +267,13 @@ export async function runReview(
     specification,
     sliceTie,
     guidanceAt,
-    disprove: deps.config.review.disprove,
+    // At the highest tier, where the config names another model, it makes the second check.
+    disprove: {
+      ...deps.config.review.disprove,
+      ...(routed.route?.tier === 'high' && options.useModel && deps.disproveAgentAtHigh
+        ? { agent: deps.disproveAgentAtHigh }
+        : {}),
+    },
     // The file as the change leaves it, for that pass. A file that cannot be read is done without.
     readFile: async (path) => {
       try {

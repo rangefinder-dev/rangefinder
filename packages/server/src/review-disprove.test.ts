@@ -17,11 +17,11 @@ const finding = (title: string, line: number) => ({
   action: 'Do something.',
 });
 
-function setup(review?: { disprove: { enabled?: boolean; cap?: number } }) {
+function setup(review?: { disprove: { enabled?: boolean; cap?: number } }, plan = false) {
   const base = loadConfig(DEMO);
   const deps: Deps = compose({
     ...base,
-    modules: { ...base.modules, review: true },
+    modules: { ...base.modules, review: true, ...(plan ? { plan: true } : {}) },
     ...(review ? { review: { disprove: { enabled: true, cap: 10, ...review.disprove } } } : {}),
   });
   const prompts: string[] = [];
@@ -134,4 +134,91 @@ test('the cap in the config is the cap in use', async () => {
   const page = await run();
   expect(prompts).toHaveLength(2);
   expect(page.review?.findings.map((f) => f.check)).toEqual(['stands', 'not-checked']);
+});
+
+// At the highest tier the second check may be made by a different model, where the config names one.
+function twoModels(second: boolean) {
+  // The tier of a pull request is read from the plan, so the plan module is on.
+  const { deps, app, prompts, run, comment } = setup(undefined, true);
+  // The high-tier pull request changes the migration: the first model raises two findings on it.
+  const inMigration = (title: string, line: number) => ({
+    ...finding(title, line),
+    file: 'migrations/0007_claims.sql',
+  });
+  const answerHigh = deps.agent;
+  deps.agent = {
+    run: async (request) => {
+      if (!request.prompt.includes('migrations/0007_claims.sql')) return answerHigh?.run(request) as never;
+      prompts.push(request.prompt);
+      const marker = request.prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none';
+      return request.prompt.startsWith('# Try to disprove one finding')
+        ? {
+            text: JSON.stringify({ marker, verdict: 'stands', reason: 'It is so.', alreadyThere: 'no' }),
+          }
+        : { text: JSON.stringify({ marker, findings: [inMigration('One', 1), inMigration('Two', 2)] }) };
+    },
+  };
+  const secondPrompts: string[] = [];
+  if (second) {
+    deps.disproveAgentAtHigh = {
+      run: async ({ prompt }) => {
+        secondPrompts.push(prompt);
+        const marker = prompt.match(/"marker":"([0-9a-f]{24})"/)?.[1] ?? 'none';
+        return {
+          text: JSON.stringify({
+            marker,
+            verdict: 'stands',
+            reason: 'migrations/0007_claims.sql:1 shows it.',
+            alreadyThere: 'no',
+          }),
+        };
+      },
+    };
+  }
+  const runAt = async (path: string) =>
+    ReviewPageResponseSchema.parse(
+      await (
+        await app.request(`${path}/run`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: true }),
+        })
+      ).json(),
+    );
+  const commentOn = async (number: number) =>
+    (
+      (await (deps.sourceControl as InMemorySourceControl).listIssueComments(
+        'insurer/claims-service',
+        number,
+      )) ?? []
+    )
+      .filter((c) => c.own)
+      .map((c) => c.body)
+      .join('\n');
+  return { deps, prompts, secondPrompts, runAt, comment, commentOn, run };
+}
+const HIGH_PR = '/api/reviews/insurer/claims-service/41';
+
+test('a high-tier change has its findings checked by the other model, and says so in the summary it leaves', async () => {
+  const { prompts, secondPrompts, runAt, commentOn } = twoModels(true);
+  await runAt(HIGH_PR);
+  // The first model raised the findings; the other made every check; one call each, as before.
+  expect(prompts.filter((p) => !p.startsWith('# Try to disprove one finding'))).toHaveLength(1);
+  expect(prompts.filter((p) => p.startsWith('# Try to disprove one finding'))).toEqual([]);
+  expect(secondPrompts).toHaveLength(2);
+  expect(await commentOn(41)).toMatch(/by a different model than the one that raised them/);
+});
+
+test('a medium-tier change is checked by the one model, even where another is named', async () => {
+  const { prompts, secondPrompts, runAt, commentOn } = twoModels(true);
+  await runAt('/api/reviews/insurer/claims-service/42');
+  expect(secondPrompts).toEqual([]);
+  expect(prompts.filter((p) => p.startsWith('# Try to disprove one finding'))).toHaveLength(2);
+  expect(await commentOn(42)).not.toMatch(/different model/);
+});
+
+test('a high-tier change with no other model named is checked as it always was', async () => {
+  const { prompts, runAt } = twoModels(false);
+  await runAt(HIGH_PR);
+  expect(prompts.filter((p) => p.startsWith('# Try to disprove one finding'))).toHaveLength(2);
 });
