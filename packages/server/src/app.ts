@@ -1056,6 +1056,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+  // Accessibility examples for a slice whose shape links a design: offers only, nothing is kept.
+  app.post('/api/slices/:key/specify/accessibility', async (c) =>
+    c.json(await specifying.accessibilityExamples(c.get('deps'), c.req.param('key'), c.get('user'))),
+  );
 
   // --- offers for slicing: candidate slices for a feature, a summary of a pasted request, and
   // its overlap with what exists. See ./slicing-offers.ts. Part of Specify, like a gathering:

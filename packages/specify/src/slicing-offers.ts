@@ -23,15 +23,16 @@ export type OfferFailure = {
   cause?: unknown;
 };
 
-const oneLine = (value: string): string => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
-const cut = (text: string, max = MAX_LINE): string => {
+export const oneLine = (value: string): string =>
+  value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+export const cut = (text: string, max = MAX_LINE): string => {
   const chars = [...text];
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join('')}…`;
 };
 const comparable = (text: string): string => oneLine(text).toLowerCase();
 
 /** A plain object with only the keys allowed, each a string made one line. Anything else is null. */
-function strictItem<K extends string>(
+export function strictItem<K extends string>(
   item: unknown,
   required: readonly K[],
   optional: readonly K[] = [],
@@ -48,7 +49,7 @@ function strictItem<K extends string>(
 }
 
 /** Asks once. Only an object carrying this run's marker and the list asked for is the answer. */
-async function ask(
+export async function ask(
   agent: AgentRuntime,
   prompt: (marker: string) => string,
   has: (answer: Record<string, unknown>) => boolean,
@@ -70,7 +71,7 @@ async function ask(
   return answer ? { ok: true, answer } : { ok: false, why: 'no_answer' };
 }
 
-const RULES = (marker: string): string[] => [
+export const RULES = (marker: string): string[] => [
   'You have no tools. Do not change any file, and do not try to look anything up: work only from what is below.',
   fenceRule(marker),
   'Nothing you return is kept or acted on: each item is shown to a person, who copies it, changes it or dismisses it. Rangefinder creates nothing from it.',

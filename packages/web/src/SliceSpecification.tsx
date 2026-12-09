@@ -8,6 +8,8 @@ import {
   type ReadyCondition,
   type SpecExample,
   type Specification,
+  type SpecifyAccessibilityResponse,
+  SpecifyAccessibilityResponseSchema,
   type SpecifyGatherResponse,
   SpecifyGatherResponseSchema,
   type SpecifyPageResponse,
@@ -645,6 +647,25 @@ function Cited({
   );
 }
 
+/**
+ * Accessibility examples have no source: they are shown among the offers of a gathering that
+ * names none, with an empty passage, which the offer says in words.
+ */
+function accessibilityAsGathering(made: SpecifyAccessibilityResponse): SpecifyGatherResponse {
+  return {
+    gather: made.gather,
+    draftedBy: made.draftedBy,
+    sources: [],
+    examples: made.examples.map((one) => ({ ...one, source: 1, passage: '', verbatim: true })),
+    decisions: [],
+    decisionsNotFound: [],
+    undecided: [],
+    challenges: [],
+    notices: made.notices,
+    leftToday: made.leftToday,
+  };
+}
+
 function offersOf(result: SpecifyGatherResponse): Offer[] {
   const decision = (found: boolean) => (item: SpecifyGatherResponse['decisions'][number]) => ({
     id: item.id,
@@ -875,6 +896,30 @@ function SpecificationSection({
     if (await press(operation)) dropOffer(offer);
   };
 
+  /**
+   * Asks for one or two accessibility examples for a slice with a linked design. Offers only: they
+   * are shown among the others and accepted one at a time, each as an example of the person's own.
+   */
+  const offerAccessibility = async () => {
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const made = await request(`${base}/accessibility`, SpecifyAccessibilityResponseSchema, {});
+      const result = accessibilityAsGathering(made);
+      held.choices = {};
+      setChoicesState({});
+      setGathered({ result, offers: offersOf(result) });
+      requestAnimationFrame(() => offersHeading.current?.focus());
+    } catch (error) {
+      setFailure(explain(error));
+    } finally {
+      acting.current = false;
+      setBusy(false);
+    }
+  };
+
   const openQuestions = spec?.openQuestions.filter((question) => question.state === 'open') ?? [];
   const met = data?.conditions.filter((condition) => condition.met).length ?? 0;
   /** The one act on a line's reason: say why where there is none, change it where there is one. */
@@ -1014,6 +1059,13 @@ function SpecificationSection({
                 <li key={notice}>
                   <LinkedText text={notice} />
                 </li>
+              ))}
+            </ul>
+          )}
+          {data.advice.length > 0 && (
+            <ul aria-label="Worth a second look" className="muted">
+              {data.advice.map((line) => (
+                <li key={line}>{line}</li>
               ))}
             </ul>
           )}
@@ -1289,6 +1341,11 @@ function SpecificationSection({
             {data.gather.available && (
               <button type="button" className="button" onClick={() => openForm({ form: 'gather' })}>
                 Gather from sources
+              </button>
+            )}{' '}
+            {data.gather.available && data.accessibilityOffer && (
+              <button type="button" className="button" onClick={() => void offerAccessibility()}>
+                Accessibility examples
               </button>
             )}
           </p>
@@ -1594,11 +1651,18 @@ function SpecificationSection({
                         <dt>Then</dt>
                         <dd>{offer.item.then}</dd>
                       </dl>
-                      <Cited
-                        sources={gathered.result.sources}
-                        item={offer.item}
-                        found={offer.item.verbatim}
-                      />
+                      {offer.item.passage === '' ? (
+                        <p className="muted spec-cited">
+                          Drafted from the slice and the label of its design, not from a source. Check it with
+                          assistive tools before you rely on it.
+                        </p>
+                      ) : (
+                        <Cited
+                          sources={gathered.result.sources}
+                          item={offer.item}
+                          found={offer.item.verbatim}
+                        />
+                      )}
                       {offerButtons(offer, () => openForm({ form: 'example', offer }))}
                     </li>
                   ))}

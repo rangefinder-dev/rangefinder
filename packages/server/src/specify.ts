@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_SPECIFY_LIMITS, type Deps, type Live } from '@rangefinder-dev/compose';
 import {
+  accessibilityAdvice,
   applySpecOperation,
   type BoardSpecify,
   brief,
@@ -13,6 +14,7 @@ import {
   readyConditions,
   type Slice,
   type Specification,
+  type SpecifyAccessibilityResponse,
   type SpecifyChangeRequest,
   type SpecifyGatherAvailability,
   type SpecifyGatherRequest,
@@ -28,6 +30,7 @@ import {
 } from '@rangefinder-dev/core';
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
+  type AccessibilityExample,
   DamagedLogError,
   damagedLog,
   type GatherSource,
@@ -36,6 +39,7 @@ import {
   keepSpecification,
   NewerSpecificationError,
   OtherSpecificationError,
+  offerAccessibilityExamples,
   readSpecification,
   readUpload,
   SpecTooLargeError,
@@ -68,7 +72,8 @@ type Code =
   | 'gather_person_running'
   | 'gather_busy'
   | 'gather_daily_limit'
-  | 'gather_failed';
+  | 'gather_failed'
+  | 'no_design';
 
 /** Why a request about a specification could not be carried out. `code` is what the API answers with. */
 export class SpecifyRequestError extends Error {
@@ -213,6 +218,7 @@ export class Specifying {
     // Ready means shaped and specified: the two conditions that come from the shape are read
     // from the slice's shape note, beside the specification and never as part of it.
     const shape = await shapeForReady(deps, slice.key);
+    const designLinked = shape !== null && shape !== 'unreadable' && shape.design !== undefined;
     return {
       canWrite: deps.trackerWriter !== null,
       specification: spec,
@@ -221,6 +227,8 @@ export class Specifying {
       descriptionExamples: spec ? 0 : slice.examples.length,
       conditions: readyConditions(spec, shape),
       gather: this.#availability(deps, user),
+      accessibilityOffer: designLinked,
+      advice: accessibilityAdvice({ designLinked, examples: spec?.examples ?? slice.examples }),
       // A spike or enabling work is not held to the conditions above, and its page says so.
       notices: [...new Set([...notices, ...(workKind(slice) === 'slice' ? [] : [notHeld(slice)])])].slice(
         0,
@@ -532,6 +540,53 @@ export class Specifying {
     } finally {
       this.#gathering.delete(user.id);
     }
+  }
+
+  /**
+   * "Accessibility examples" for a slice whose shape links a design: one or two examples for
+   * people who use the product differently, as offers. Asked under the rules of a gathering, and
+   * tied to it, so that an accepted example is recorded as drafted by the agent. Nothing is kept
+   * until a person accepts one; a person with assistive tools is who checks it.
+   */
+  async accessibilityExamples(
+    deps: Deps,
+    sliceKey: string,
+    user: User,
+  ): Promise<SpecifyAccessibilityResponse> {
+    const slice = await sliceOrFail(deps, sliceKey);
+    if (!deps.agent) throw new SpecifyRequestError('gather_not_configured', 409, NO_AGENT);
+    const links = await shapeLinksFor(deps, slice);
+    if (!links.design) {
+      throw new SpecifyRequestError(
+        'no_design',
+        409,
+        'This slice has no design linked, so there is nothing to offer accessibility examples for. Link its design in its shape first.',
+      );
+    }
+    const design = links.design;
+    const spec = specOf(await readSpecification(deps.tracker, slice.key));
+    const asked = await this.asking<{ examples: AccessibilityExample[] }>(deps, user, (agent) =>
+      offerAccessibilityExamples({
+        slice: { key: slice.key, title: slice.title, intent: slice.intent },
+        examples: spec?.examples ?? slice.examples,
+        design,
+        agent,
+      }),
+    );
+    const gather = this.#remember({
+      at: this.#now(),
+      sliceKey: slice.key,
+      userId: user.id,
+      draftedBy: asked.draftedBy,
+      offers: new Map<string, string | null>(asked.made.examples.map((one) => [one.id, null] as const)),
+    });
+    return {
+      gather,
+      draftedBy: asked.draftedBy,
+      examples: asked.made.examples,
+      notices: asked.notices,
+      leftToday: asked.leftToday,
+    };
   }
 
   /**

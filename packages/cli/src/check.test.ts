@@ -2445,6 +2445,42 @@ test('drafting says which checkouts are found and which are missing, by repo nam
   expect(prompts).toHaveLength(0);
 });
 
+test('where a checkout is found and its standing guidance names no accessibility level, the check says so and how to fix it; a named level, or no checkout, says nothing', async () => {
+  const none = draftDir();
+  const named = draftDir();
+  for (const dir of [none, named]) {
+    mkdirSync(join(dir, '.git'));
+    mkdirSync(join(dir, '.rangefinder'));
+  }
+  writeFileSync(
+    join(none, '.rangefinder', 'rules.md'),
+    'Use the simplest approach. We care about accessibility.',
+  );
+  writeFileSync(join(named, '.rangefinder', 'rules.md'), 'Every screen meets WCAG 2.2 AA.');
+  const { agent } = standIn(async () => ({ text: 'ready' }));
+  const run = { ...agent, explore: async () => ({ text: '' }) };
+  const lines = async (checkouts: Record<string, string>) =>
+    section(
+      await checkSetup(
+        parts(config({ agent: { kind: 'command', preset: 'claude-code' }, plan: { draft: { checkouts } } }), {
+          agent: () => run,
+        }),
+      ),
+      'agent',
+    ).lines.join('\n');
+  const said = await lines({ 'insurer/api': none });
+  expect(said).toContain('names no accessibility level');
+  expect(said).toContain('WCAG 2.2 AA');
+  expect(said).toMatch(/to fix/i);
+  // One repo that names a level is enough: the standing guidance, taken together, names one.
+  expect(await lines({ 'insurer/api': none, 'insurer/ios': named })).not.toContain(
+    'names no accessibility level',
+  );
+  expect(await lines({ 'insurer/ios': named })).not.toContain('names no accessibility level');
+  // No checkout there: no guidance to read, and nothing said about it.
+  expect(await lines({ 'insurer/api': '/no/such/checkout' })).not.toContain('names no accessibility level');
+});
+
 test('drafting with an agent that cannot explore, or none, is a problem that says what can', async () => {
   const draft = { draft: { checkouts: { 'insurer/api': draftDir() } } };
   const { agent } = standIn(async () => ({ text: 'ready' }));

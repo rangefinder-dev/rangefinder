@@ -148,6 +148,29 @@ export const SpecifyGatherResponseSchema = z.object({
 });
 export type SpecifyGatherResponse = z.infer<typeof SpecifyGatherResponseSchema>;
 
+/**
+ * An accessibility example a model offered for a slice with a linked design. It has no source:
+ * it rests on the slice and the design's label, and a person checks it with assistive tools.
+ */
+export const OfferedAccessibilityExampleSchema = z.strictObject({
+  id: z.string().regex(/^e[0-9]{1,2}$/),
+  title: line(MAX_SPEC_TITLE),
+  given: line(MAX_SPEC_PART),
+  when: line(MAX_SPEC_PART),
+  then: line(MAX_SPEC_PART),
+});
+export type OfferedAccessibilityExample = z.infer<typeof OfferedAccessibilityExampleSchema>;
+
+export const SpecifyAccessibilityResponseSchema = z.object({
+  /** Names this gathering: an accepted example points back at it, as with any gathering. */
+  gather: z.string().regex(/^[0-9a-f]{32}$/),
+  draftedBy: z.string().max(80),
+  examples: z.array(OfferedAccessibilityExampleSchema).max(2),
+  notices: z.array(z.string().max(600)).max(10).default([]),
+  leftToday: z.number().int().min(0).nullable().default(null),
+});
+export type SpecifyAccessibilityResponse = z.infer<typeof SpecifyAccessibilityResponseSchema>;
+
 /** Whether "Gather from sources" can be used here, and what it would do. */
 export const SpecifyGatherAvailabilitySchema = z.object({
   available: z.boolean(),
@@ -182,6 +205,10 @@ export const SpecifyPageResponseSchema = z.object({
   gather: SpecifyGatherAvailabilitySchema,
   /** What the last act, or the reading, had to say for itself. */
   notices: z.array(z.string().max(600)).max(10).default([]),
+  /** Whether the slice's shape links a design: only then are accessibility examples offered. */
+  accessibilityOffer: z.boolean().default(false),
+  /** Things worth a second look that no ready condition asks for. Advice only. */
+  advice: z.array(z.string().max(700)).max(10).default([]),
 });
 export type SpecifyPageResponse = z.infer<typeof SpecifyPageResponseSchema>;
 

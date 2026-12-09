@@ -23,6 +23,8 @@ import {
   environmentMapPage,
   historySince,
   isReleased,
+  NO_ACCESSIBILITY_LEVEL,
+  namesAccessibilityLevel,
   RUNG_WORDS,
   resolveSliceLimit,
   rungsFor,
@@ -34,6 +36,7 @@ import {
   type TrackerProblem,
   tallyDefects,
 } from '@rangefinder-dev/core';
+import { readGuidance } from '@rangefinder-dev/plan';
 import {
   type AgentFailure,
   type AgentRuntime,
@@ -1465,11 +1468,13 @@ async function describeDrafting(
     }
   }
   const missing: { repo: string; path: string }[] = [];
+  const found: { name: string; dir: string }[] = [];
   const entries = Object.entries(draft.checkouts);
   for (const [repo, path] of entries) {
     const state = await resolveCheckout(path);
     if (state.ok) {
       lines.push(`Drafting: ${shown(repo)} is checked out at ${shown(path)}.`);
+      found.push({ name: repo, dir: state.dir });
       // A folder, not a file: a worktree's .git is a file, and that is a checkout too.
       const hasGit = await lstat(join(state.dir, '.git')).then(
         () => true,
@@ -1487,6 +1492,17 @@ async function describeDrafting(
         message: `Drafting: the checkout for ${shown(repo)} is ${state.why === 'root' ? 'the whole filesystem' : 'your home directory'}, not a repo. No agent is given it.`,
         fix: 'Point its entry in plan.draft.checkouts at the checked-out repo itself.',
       });
+    }
+  }
+  // The book asks the standing guidance to name an accessibility level, so that agents work to it.
+  // Said once for all the checkouts together, and only where some guidance was read: with none, the
+  // plan's own notices already say there is none. Advice: nothing here is a problem.
+  if (found.length > 0) {
+    const guidance = await readGuidance(found);
+    if (guidance.files.length > 0 && !guidance.files.some((file) => namesAccessibilityLevel(file.text))) {
+      lines.push(
+        `Note: Standing guidance: ${NO_ACCESSIBILITY_LEVEL} To fix: add a line such as "Meet WCAG 2.2 AA" to a file in .rangefinder/.`,
+      );
     }
   }
   if (missing.length > 0 && missing.length === entries.length) {

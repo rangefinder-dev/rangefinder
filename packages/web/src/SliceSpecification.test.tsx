@@ -397,6 +397,81 @@ describe('one act at a time', () => {
     });
   });
 
+  describe('accessibility examples', () => {
+    const offerBody = {
+      gather: 'b'.repeat(32),
+      draftedBy: 'some-model',
+      examples: [
+        {
+          id: 'e0',
+          title: 'Screen reader',
+          given: 'a person using a screen reader',
+          when: 'they add a photo',
+          then: 'it says the photo was added',
+        },
+        {
+          id: 'e1',
+          title: 'Keyboard',
+          given: 'a person using only the keyboard',
+          when: 'they reach the photo button',
+          then: 'it can be pressed with Enter',
+        },
+      ],
+      notices: [],
+      leftToday: null,
+    };
+
+    it('is not offered for a slice with no linked design, and no advice is shown', async () => {
+      start(() => jsonResponse(200, pageOf({ gather: gatherOn })));
+      await section();
+      expect(screen.queryByRole('button', { name: 'Accessibility examples' })).not.toBeInTheDocument();
+    });
+
+    it('says in a line that no example mentions assistive tools, as advice and nothing more', async () => {
+      start(() =>
+        jsonResponse(
+          200,
+          pageOf({ accessibilityOffer: true, advice: ['No example for a person who uses it differently.'] }),
+        ),
+      );
+      await section();
+      expect(screen.getByText('No example for a person who uses it differently.')).toBeInTheDocument();
+    });
+
+    it('offers one or two examples that are accepted one at a time, each as a drafted example of the gathering', async () => {
+      const { posts } = start((url, init) => {
+        if (url.endsWith('/accessibility')) return jsonResponse(200, offerBody);
+        return jsonResponse(
+          200,
+          pageOf({ gather: gatherOn, accessibilityOffer: true, ...(init?.method === 'POST' ? {} : {}) }),
+        );
+      });
+      await section();
+      await userEvent.click(screen.getByRole('button', { name: 'Accessibility examples' }));
+      const list = await screen.findByRole('list', { name: 'Offered examples' });
+      expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+      expect(list).toHaveTextContent('Drafted from the slice and the label of its design');
+      expect(list).toHaveTextContent('Check it with assistive tools');
+      // Nothing is sent but the asking.
+      expect(posts().map((one) => one.url)).toEqual([`${BASE}/accessibility`]);
+      await userEvent.click(screen.getByRole('button', { name: 'Accept example: Screen reader' }));
+      await waitFor(() => expect(posts()).toHaveLength(2));
+      expect(posts()[1]?.body.operation).toEqual({
+        type: 'add-example',
+        title: 'Screen reader',
+        given: 'a person using a screen reader',
+        when: 'they add a photo',
+        then: 'it says the photo was added',
+        drafted: { gather: 'b'.repeat(32), offer: 'e0' },
+      });
+      // The other is still only an offer.
+      await waitFor(() =>
+        expect(screen.getByRole('list', { name: 'Offered examples' })).not.toHaveTextContent('Screen reader'),
+      );
+      expect(screen.getByRole('list', { name: 'Offered examples' })).toHaveTextContent('Keyboard');
+    });
+  });
+
   const twoDecisions = () =>
     spec({
       decisions: [
