@@ -9,7 +9,7 @@ import { jsonResponse, mockFetch } from './test/fixtures';
 
 const over = { limit: 2, teams: [{ team: 'claims', count: 3, keys: ['CLAIM-1', 'CLAIM-5', 'CLAIM-9'] }] };
 const SAID =
-  '3 slices for claims are in build. More than 2 active slices is too many for one team: finish one before starting another.';
+  '3 slices for claims are between Specifying and In testing. More than 2 active slices is too many for one team: finish one before starting another.';
 
 beforeEach(() => {
   localStorage.clear();

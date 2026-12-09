@@ -313,3 +313,56 @@ export const release = (): ReleaseResponse => ({
   plans: { read: true, notRead: 1 },
   problems: [],
 });
+
+const sliceColumn = (
+  stage: Stage,
+  count: number,
+  over: Partial<BoardColumnsResponse['columns'][number]> = {},
+): BoardColumnsResponse['columns'][number] => ({
+  stage,
+  count,
+  defects: 0,
+  defectsNotCounted: 0,
+  defectsUrgent: 0,
+  limit: null,
+  state: 'under',
+  ...over,
+});
+
+/**
+ * The slice board: the six columns of the book, slices and defects as cards, the team's slice limit
+ * at two with three slices in use, and one slice another team has claimed left off the Committed list.
+ */
+export const sliceBoardColumns = (): BoardColumnsResponse => ({
+  asOf: '2026-11-23T00:00:00.000Z',
+  countBy: 'slice',
+  staleAfterDays: 3,
+  columns: [
+    sliceColumn('committed', 1),
+    sliceColumn('specifying', 1),
+    sliceColumn('ready', 1, { limit: 2, state: 'under' }),
+    sliceColumn('in-build', 3, { defects: 1, defectsUrgent: 1 }),
+    sliceColumn('in-testing', 0, { limit: 2 }),
+    sliceColumn('proved', 1),
+  ],
+  cards: [
+    card('QUOTE-1', 'committed'),
+    card('QUOTE-2', 'specifying'),
+    card('CLAIM-3', 'ready', { changes: 'No changes yet' }),
+    card('CLAIM-1', 'in-build', {
+      changes: '4 changes: 2 merged, 1 waiting for review, 1 being built',
+      owningTeam: 'claims',
+    }),
+    card('CLAIM-2', 'in-build', { changes: '1 change: 1 being built' }),
+    card('CLAIM-4', 'proved'),
+  ],
+  defects: [
+    defect('CLAIM-70', 'in-build', { urgent: true, title: 'Payments fail' }),
+    defect('CLAIM-71', 'specifying', { title: 'Wrong date' }),
+  ],
+  defectsPastBoard: 0,
+  teamsKnown: true,
+  sliceLimit: { limit: 2, used: 3, suggested: false },
+  committed: { ranked: true, claimedByOthers: 1 },
+  problems: [],
+});

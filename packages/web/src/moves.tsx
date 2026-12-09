@@ -73,6 +73,8 @@ interface Sending {
   gates?: string[];
   /** Right-sizing at the pull: the person's answer to the one question, where it was asked. */
   rightSize?: RightSizeAnswer;
+  /** A claim: the team that takes the slice. Sent to the claim route; the owner is whoever is signed in. */
+  claimTeam?: string;
 }
 
 /** The right-size question as the server asked it, with what it offers when the answer is not yes. */
@@ -295,6 +297,7 @@ export function MovesBoard({
   data,
   columnOf = (stage) => stage,
   advice,
+  claim,
   children,
 }: {
   board: MoveBoard;
@@ -303,6 +306,8 @@ export function MovesBoard({
   columnOf?: (stage: Stage) => string;
   /** What moving this issue to that stage would do to a limit, when it would pass one. */
   advice?: (issue: MoveIssue, toStage: Stage) => string | null;
+  /** The team a move of this issue to that stage is a claim for, when it is one: nothing is claimed unasked. */
+  claim?: (issue: MoveIssue, toStage: Stage) => string | null;
   children: ReactNode;
 }) {
   const connection = useConnection();
@@ -311,6 +316,8 @@ export function MovesBoard({
   /** Kept in refs so that what a card is given does not change with every draw of the page. */
   const adviceRef = useRef(advice);
   adviceRef.current = advice;
+  const claimRef = useRef(claim);
+  claimRef.current = claim;
   const columnRef = useRef(columnOf);
   columnRef.current = columnOf;
   /** The statuses as they stand now, for what must decide before the next draw: one request at a time. */
@@ -450,14 +457,19 @@ export function MovesBoard({
   );
 
   const live = useMemo<Mover>(() => {
-    const move = (key: string, sending: Sending) =>
+    const move = (key: string, sending: Sending) => {
+      // A claim goes to its own route, with the team and what the move asks, and no stage.
+      const { claimTeam, toStage: _stage, ...asked } = sending;
       void act(
         key,
-        `/api/issues/${encodeURIComponent(key)}/move`,
-        sending,
-        `Moving to ${stageLabel(sending.toStage)}`,
+        claimTeam === undefined
+          ? `/api/issues/${encodeURIComponent(key)}/move`
+          : `/api/slices/${encodeURIComponent(key)}/claim`,
+        claimTeam === undefined ? sending : { team: claimTeam, ...asked },
+        claimTeam === undefined ? `Moving to ${stageLabel(sending.toStage)}` : 'Claiming',
         sending,
       );
+    };
     return {
       board,
       columnOf: (stage) => columnRef.current(stage),
@@ -465,6 +477,15 @@ export function MovesBoard({
       busy: isBusy,
       request: (issue, toStage) => {
         if (isBusy(issue.key)) return;
+        const team = claimRef.current?.(issue, toStage) ?? null;
+        if (team !== null) {
+          set(issue.key, {
+            phase: 'confirm',
+            sending: { toStage, claimTeam: team },
+            advice: `This claims the slice for ${team}: it sets the owning team in Jira and names you as the slice owner, as you.`,
+          });
+          return;
+        }
         const said = adviceRef.current?.(issue, toStage) ?? null;
         if (said !== null) set(issue.key, { phase: 'confirm', sending: { toStage }, advice: said });
         else move(issue.key, { toStage });
@@ -1074,7 +1095,7 @@ function MoveControl({ mover, issue, targets }: { mover: Mover; issue: MoveIssue
           {/* Advice, not a rule: the limit is the team's, and the person may still go ahead. */}
           <span>{status.advice}</span>{' '}
           <button type="button" className="button" ref={confirm} onClick={() => mover.confirm(issue)}>
-            Move anyway
+            {status.sending.claimTeam === undefined ? 'Move anyway' : 'Claim it'}
           </button>{' '}
           <button type="button" className="button" onClick={() => mover.dismiss(issue.key)}>
             Cancel

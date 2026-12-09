@@ -102,7 +102,7 @@ const fileConfig = (over: Record<string, unknown> = {}): RangefinderConfig =>
 /** The gates that guard a slice's move into In build where a limit is set, in the registry's order. */
 const IN_BUILD_GATES = [
   ['column-limit', 'Column limit'],
-  ['two-active-slices', 'More than two active slices'],
+  ['two-active-slices', 'More slices than the slice limit'],
   ['too-big', 'Too big to start'],
 ] as const;
 /** What a move is answered with when nothing could be read for its gates: each asks all the same. */
@@ -293,6 +293,7 @@ describe('with tracker.moves absent', () => {
     expect(Object.keys(me.body).sort()).toEqual(['modules', 'user']);
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: ADA_TOKEN }],
@@ -674,6 +675,7 @@ describe('a move', () => {
     h.reset();
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: ADA_TOKEN }],
@@ -1529,6 +1531,7 @@ describe('after the security review', () => {
     h.reset();
     const routes: Array<[string, string, unknown]> = [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
+      ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
       ['POST', '/api/issues/CLAIM-2/rank', { before: 'CLAIM-1' }],
       ['POST', '/api/issues/CLAIM-71/priority', { priority: 'High' }],
       ['PUT', '/api/connection', { token: BOB_TOKEN }],
@@ -2529,17 +2532,17 @@ describe('a move that breaks a gate', () => {
     await connect(h, ADA, ADA_TOKEN);
     const columns = (await h.as(ADA).get('/api/board/columns')).body.columns;
     const testing = columns.find((column: Body) => column.stage === 'in-testing');
-    expect(testing).toMatchObject({ limit: 3, limitSuggested: true });
-    // Tasks are moved in until In testing is at its suggested limit; a task is not gated.
+    expect(testing).toMatchObject({ limit: 2, limitSuggested: true });
+    // Tasks are moved in; a task is not gated.
     const tasks = ['CLAIM-13', 'CLAIM-14', 'CLAIM-7', 'CLAIM-10'];
-    for (let at = testing.count; at < 3; at += 1) {
+    for (let at = testing.count; at < 2; at += 1) {
       const moved = await h.as(ADA).send('POST', `/api/issues/${tasks[at]}/move`, { toStage: 'in-testing' });
       expect(moved.status).toBe(200);
     }
     const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates[0].reason).toMatch(
-      /^In testing already holds \d+ of 3 tasks( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds \d+ of 2 slices( and defects)?\. That is the suggested limit\. An urgent defect may go past it, one at a time\.$/,
     );
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-testing',
@@ -2704,7 +2707,7 @@ describe('what is remembered of whether an item is a slice, past the bound on ga
 
 describe('right-sizing at the pull, on the default (board.askRightSize left out), through Jira', () => {
   const WHY = 'Agreed at the stand-up: the fix cannot wait.';
-  const QUESTION = 'Is this small enough to finish in a few days?';
+  const QUESTION = 'Can this get from planning to proved in a week or two?';
   // No askRightSize here: the default is on.
   const FULL = { board: { countBy: 'slice', limits: { ready: null, 'in-build': 1, 'in-testing': null } } };
   const ROOMY = {
@@ -2893,5 +2896,93 @@ describe('an incident on Jira is never closed past its own gate by a slice\u2019
     const again = await costOf(h, '/api/incidents/CLAIM-900/move', { toStage: 'closed' });
     expect(again.cost).toBe(ordinary.cost);
     expect(h.writes()).toEqual([]);
+  });
+});
+
+describe('claiming a slice', () => {
+  const teams = [
+    { id: 'team-claims', name: 'claims' },
+    { id: 'team-sales', name: 'sales' },
+  ];
+  const claimHarness = () => {
+    const h = harness({}, { jira: { teams } });
+    const issue = h.jira.issue('CLAIM-2');
+    if (!issue) throw new Error('no CLAIM-2');
+    issue.fields[TEAM_FIELD] = null;
+    issue.fields.status = { name: 'Committed' };
+    return h;
+  };
+
+  test('takes the owner from who is signed in, writes as them, and moves to Specifying', async () => {
+    const h = claimHarness();
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    // An owner in the request is no field of the route.
+    const forged = await h
+      .as(ADA)
+      .send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims', owner: 'Someone Else' });
+    expect(forged.status).toBe(400);
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect(done.status).toBe(200);
+    const sent = h.writes();
+    expect(sent.map((call) => `${call.method} ${call.path}`)).toEqual([
+      'PUT /rest/api/3/issue/CLAIM-2',
+      'POST /rest/api/3/issue/CLAIM-2/comment',
+      'POST /rest/api/3/issue/CLAIM-2/transitions',
+    ]);
+    expect(sent.every((call) => call.headers.authorization === authOf(ADA, ADA_TOKEN))).toBe(true);
+    expect(JSON.stringify(h.jira.comments('CLAIM-2'))).toContain('Name of ada@example.com');
+  });
+
+  test('another team that has the slice is shown and nothing is written', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) issue.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error, done.body.taken?.team, done.body.changed]).toEqual([
+      409,
+      'owning_team_taken',
+      'sales',
+      false,
+    ]);
+    expect(done.body.message).toContain('sales');
+    expect(done.body.message).toContain('The tracker was not asked who set it or when.');
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a slice already started is not claimed again, and nothing is written', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) issue.fields.status = { name: 'In Dev' };
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error]).toEqual([409, 'not_claimable']);
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a started slice that another team holds says which team, and does not say the tracker was not asked', async () => {
+    const h = claimHarness();
+    const issue = h.jira.issue('CLAIM-2');
+    if (issue) {
+      issue.fields.status = { name: 'In Dev' };
+      issue.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    }
+    await connect(h, ADA, ADA_TOKEN);
+    h.reset();
+    const done = await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: 'claims' });
+    expect([done.status, done.body.error, done.body.taken?.team]).toEqual([409, 'not_claimable', 'sales']);
+    expect(done.body.message).toContain('sales');
+    expect(done.body.message).toContain('started');
+    expect(done.body.message).not.toContain('The tracker was not asked');
+    expect(h.writes()).toEqual([]);
+  });
+
+  test('a team with nothing to see in it is not a claim', async () => {
+    const h = claimHarness();
+    await connect(h, ADA, ADA_TOKEN);
+    expect((await h.as(ADA).send('POST', '/api/slices/CLAIM-2/claim', { team: '  ' })).status).toBe(400);
   });
 });

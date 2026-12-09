@@ -42,7 +42,14 @@ const MAX_NAMED = 20;
 export async function shapedAhead(
   deps: Pick<Deps, 'tracker' | 'config'>,
   slices: readonly Slice[],
-  options: { specify: boolean },
+  options: {
+    specify: boolean;
+    /** Told what was read of each slice before Planning, for a view that shows it by slice. */
+    onRead?: (
+      slice: Slice,
+      state: { shaping: 'ready' | 'not-ready' | 'no-specification'; why?: string },
+    ) => void;
+  },
 ): Promise<ShapedAhead> {
   const limit = deps.config.board.shapedLimit ?? null;
   if (limit === null) return { limit: null, teams: [], notLookedAt: 0 };
@@ -63,9 +70,15 @@ export async function shapedAhead(
       const ready = await Promise.all(
         batch.map(async (slice) => {
           const kept = await readSpecification(deps.tracker, slice.key);
-          if (kept.state !== 'kept') return false;
+          if (kept.state !== 'kept') {
+            options.onRead?.(slice, { shaping: 'no-specification' });
+            return false;
+          }
           const shape = await shapeForReady(deps, slice.key);
-          return readyConditions(kept.spec, shape).every((condition) => condition.met);
+          const conditions = readyConditions(kept.spec, shape);
+          const unmet = conditions.find((condition) => !condition.met);
+          options.onRead?.(slice, unmet ? { shaping: 'not-ready', why: unmet.reason } : { shaping: 'ready' });
+          return conditions.every((condition) => condition.met);
         }),
       );
       batch.forEach((slice, index) => {

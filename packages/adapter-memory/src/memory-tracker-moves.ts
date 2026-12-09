@@ -3,6 +3,7 @@ import {
   GROUP_MOVE_CAP,
   groupMemberPart,
   type IssueNow,
+  isNotStarted,
   isReleased,
   type MoveKind,
   moveAllowed,
@@ -75,8 +76,25 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (!isStageName(target) || !moveAllowed(found.issue.stage, target, found.kind)) {
       throw new MoveRefusedError('stage_not_on_board');
     }
+    // A claim never writes over another team's setting.
+    const ticket = found.kind === 'slice' ? this.#seed.slices.find((held) => held.key === key) : undefined;
+    if (to.claim) {
+      if (!ticket) throw new MoveRefusedError('not_movable');
+      const held = ticket.owningTeam;
+      if (!isNotStarted(ticket.stage)) {
+        // A started slice cannot be claimed; where a team holds it, that team is named.
+        throw new MoveRefusedError(
+          'not_claimable',
+          held ? { taken: { team: held, by: null, at: null } } : {},
+        );
+      }
+      if (held && held.toLowerCase() !== to.claim.team.toLowerCase()) {
+        throw new MoveRefusedError('owning_team_taken', { taken: { team: held, by: null, at: null } });
+      }
+    }
     // Held: everything was checked, and this is where it would be made.
     if (to.hold === true) throw new MoveRefusedError('comment_needed');
+    if (to.claim && ticket) ticket.owningTeam = to.claim.team;
     this.#entered(key, found.kind, found.issue.stage, target);
     found.issue.stage = target;
     // An incident is closed in a done stage and open in any other, with when, as a tracker says it.

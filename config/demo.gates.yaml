@@ -31,8 +31,11 @@ tracker:
   groupedSlice: true
 board:
   limits:
-    # Two tasks are in build in the sample data, so this puts In build at its limit.
+    # Two slices and defects are in build in the sample data, so this puts In build at its limit.
     in-build: 2
+    # Planning and In testing are lifted, so that only the two gates to try ask anything.
+    ready: null
+    in-testing: null
 identity:
   kind: local
   user:

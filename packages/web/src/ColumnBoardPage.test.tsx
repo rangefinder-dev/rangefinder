@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ColumnBoardPage } from './ColumnBoardPage';
-import { boardColumns, card } from './test/board-fixtures';
+import { boardColumns, card, defect, sliceBoardColumns } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const VIEW_KEY = 'rangefinder.board-view';
@@ -82,11 +82,6 @@ describe('the Team board with a card for each slice', () => {
     expect(within(column('In review')).getByText('0 slices')).toBeVisible();
     expect(within(column('Proved')).getByText('1 slice')).toBeVisible();
     expect(screen.getByText(/In build is over its limit/)).toBeVisible();
-  });
-
-  it('counts slices in the same words when the board counts slices', async () => {
-    await renderBoard({ ...boardColumns(), countBy: 'slice' });
-    expect(within(column('In build')).getByText(/· 5 of 4 slices, over limit$/)).toBeVisible();
   });
 
   it('shows on a card its key linking to the slice, its title, feature and progress', async () => {
@@ -497,5 +492,87 @@ describe('a spike and enabling work on the Team board', () => {
     expect(screen.getByRole('region', { name: /^CLAIM-5 / })).toHaveTextContent('Enabling work');
     expect(screen.getAllByText('Spike')).toHaveLength(1);
     expect(screen.getAllByText('Enabling work')).toHaveLength(1);
+  });
+});
+
+describe('the slice board', () => {
+  async function renderSliceBoard(body = sliceBoardColumns()) {
+    const fetchMock = mockFetch(jsonResponse(200, body));
+    renderPage();
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    return fetchMock;
+  }
+  const row = (name: string) => screen.getByRole('region', { name });
+
+  it('has the six columns of the book, in order, and no In review or Handover', async () => {
+    await renderSliceBoard();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.slice(0, 12))).toEqual(
+      expect.arrayContaining(['Committed', 'Specifying', 'Planning', 'In build', 'In testing', 'Proved']),
+    );
+    expect(screen.queryByRole('heading', { level: 2, name: /In review|Handover/ })).not.toBeInTheDocument();
+  });
+
+  it('has three rows: Urgent, Other defects and Slices, with slices and defects as the cards', async () => {
+    await renderSliceBoard();
+    expect(within(row('Urgent')).getByText('Payments fail')).toBeVisible();
+    expect(within(row('Other defects')).getByText('Wrong date')).toBeVisible();
+    const slices = row('Slices');
+    expect(keysIn(slices).sort()).toEqual(['CLAIM-1', 'CLAIM-2', 'CLAIM-3', 'CLAIM-4', 'QUOTE-1', 'QUOTE-2']);
+    // A task is never a card here.
+    expect(screen.queryByRole('radio', { name: 'Tasks' })).not.toBeInTheDocument();
+  });
+
+  it('says on the Slices row how much of the slice limit is in use, and when it is over', async () => {
+    await renderSliceBoard();
+    expect(within(row('Slices')).getByText(/3 of 2, over the limit/)).toBeVisible();
+  });
+
+  it('says on a slice card how many changes are merged, waiting for review and being built', async () => {
+    await renderSliceBoard();
+    expect(
+      within(row('Slices')).getByText('4 changes: 2 merged, 1 waiting for review, 1 being built'),
+    ).toBeVisible();
+  });
+
+  it('says how many slices another team has claimed, and names none of them', async () => {
+    await renderSliceBoard();
+    expect(screen.getByText(/1 slice on the Committed list has been claimed by another team/)).toBeVisible();
+  });
+
+  it('counts slices in the same words against a column limit', async () => {
+    const body = sliceBoardColumns();
+    body.columns = body.columns.map((c) =>
+      c.stage === 'in-testing' ? { ...c, count: 3, state: 'over' as const } : c,
+    );
+    await renderSliceBoard(body);
+    expect(screen.getByText(/3 of 2 slices, over limit/)).toBeVisible();
+  });
+
+  it('names the columns the slice limit covers', async () => {
+    await renderSliceBoard();
+    expect(screen.getAllByText('covered by the slice limit')).toHaveLength(2);
+  });
+});
+
+describe('a second urgent defect', () => {
+  it('is pointed out in words, by the item and never by person, and nothing is prevented', async () => {
+    const body = sliceBoardColumns();
+    body.defects = [
+      defect('CLAIM-70', 'in-build', { urgent: true, title: 'Payments fail' }),
+      defect('CLAIM-72', 'ready', { urgent: true, title: 'Login loops' }),
+    ];
+    mockFetch(jsonResponse(200, body));
+    renderPage();
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    expect(
+      screen.getByText(/2 urgent defects are open\. One urgent item at a time may go past a limit/),
+    ).toBeVisible();
+  });
+
+  it('is not said for one', async () => {
+    mockFetch(jsonResponse(200, sliceBoardColumns()));
+    renderPage();
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    expect(screen.queryByText(/urgent defects are open/)).not.toBeInTheDocument();
   });
 });

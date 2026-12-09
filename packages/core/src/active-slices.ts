@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Stage } from './stage.js';
+import { usesSliceSlot } from './team-board.js';
 
 /**
  * Active slices (the book's chapter 6): a team has one or two active slices. An active slice is
@@ -23,6 +24,8 @@ export const ActiveSlicesSchema = z.object({
       z.object({
         team: z.string().min(1).nullable(),
         count: z.number().int().min(1),
+        /** This team's own slice limit, where it differs from the board's `limit`. */
+        limit: z.number().int().min(1).optional(),
         /** The slices counted, by key: at most 20 are named. */
         keys: z.array(z.string().min(1).max(100)).max(MAX_NAMED),
       }),
@@ -38,9 +41,12 @@ interface Work {
   kind?: 'spike' | 'enabling' | undefined;
 }
 
-/** Whether a piece of work is an active slice: a slice, in build. A spike or enabling work is not a slice. */
+/**
+ * Whether a piece of work is an active slice: a slice from Specifying to In testing, which is what
+ * the slice limit counts. A spike or enabling work is not a slice.
+ */
 export const isActiveSlice = (work: Pick<Work, 'stage' | 'kind'>): boolean =>
-  work.stage === 'in-build' && work.kind === undefined;
+  usesSliceSlot(work.stage) && work.kind === undefined;
 
 const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true });
 
@@ -48,18 +54,35 @@ const byKey = (a: string, b: string): number => a.localeCompare(b, 'en', { numer
  * The teams with more slices in build than the limit. Null when no team has, and when the limit
  * is null: the advice is then off and nothing is counted.
  */
-export function activeSlices(slices: readonly Work[], limit: number | null): ActiveSlices | null {
-  if (limit === null) return null;
+export function activeSlices(
+  slices: readonly Work[],
+  limit: number | null | ((team: string | null) => number | null),
+): ActiveSlices | null {
+  const limitFor = typeof limit === 'function' ? limit : () => limit;
+  const base = typeof limit === 'function' ? null : limit;
+  if (typeof limit !== 'function' && limit === null) return null;
   const byTeam = new Map<string | null, string[]>();
   for (const slice of slices.filter(isActiveSlice)) {
     byTeam.set(slice.owningTeam, [...(byTeam.get(slice.owningTeam) ?? []), slice.key]);
   }
   const teams = [...byTeam]
-    .filter(([, keys]) => keys.length > limit)
+    .filter(([team, keys]) => {
+      const own = limitFor(team);
+      return own !== null && keys.length > own;
+    })
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en')))
     .slice(0, 200)
-    .map(([team, keys]) => ({ team, count: keys.length, keys: keys.sort(byKey).slice(0, MAX_NAMED) }));
-  return teams.length === 0 ? null : { limit, teams };
+    .map(([team, keys]) => {
+      const own = limitFor(team) ?? 1;
+      return {
+        team,
+        count: keys.length,
+        ...(own !== base ? { limit: own } : {}),
+        keys: keys.sort(byKey).slice(0, MAX_NAMED),
+      };
+    });
+  const first = teams[0];
+  return first === undefined ? null : { limit: base ?? first.limit ?? 1, teams };
 }
 
 /** What a board says of a team that has more slices in build than the limit. */
@@ -69,5 +92,5 @@ export function activeSlicesWords(
   allTeams: boolean,
 ): string {
   const who = !allTeams ? '' : one.team === null ? ' with no team' : ` for ${one.team}`;
-  return `${one.count} slices${who} are in build. More than ${limit} active ${limit === 1 ? 'slice' : 'slices'} is too many for one team: finish one before starting another.`;
+  return `${one.count} slices${who} are between Specifying and In testing. More than ${limit} active ${limit === 1 ? 'slice' : 'slices'} is too many for one team: finish one before starting another.`;
 }

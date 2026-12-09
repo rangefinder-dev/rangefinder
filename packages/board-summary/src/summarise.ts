@@ -10,6 +10,7 @@ import {
   type Slice,
   type Stage,
   StageSchema,
+  sliceChangesOf,
   sliceProgress,
   stageIndex,
   type Task,
@@ -155,6 +156,21 @@ export type FlagMismatch = z.infer<typeof FlagMismatchSchema>;
  * What the stand-up needs to walk the board. It is about the work, never about who holds it:
  * there is no person's name in here and nothing that ranks people.
  */
+/**
+ * A slice-level hygiene line: a slice still in build whose changes are all merged, or with a change
+ * waiting for review. A count of changes and days, never a person. `daysSinceUpdate` is how long
+ * since the slice's ticket was last updated: not when review was asked for, which is not read.
+ */
+export const SliceHygieneSchema = z.object({
+  key: z.string().min(1).max(100),
+  title: z.string().max(500),
+  kind: z.enum(['all-merged', 'waiting-for-review']),
+  changes: z.number().int().min(1),
+  daysSinceUpdate: z.number().int().min(0).optional(),
+});
+export type SliceHygiene = z.infer<typeof SliceHygieneSchema>;
+const MAX_HYGIENE = 20;
+
 export const BoardSummarySchema = z.object({
   asOf: z.iso.datetime(),
   countBy: z.enum(['task', 'slice']),
@@ -165,6 +181,8 @@ export const BoardSummarySchema = z.object({
   stuck: z.array(StuckSliceSchema),
   /** Nearest to done first. */
   nearlyDone: z.array(NearlyDoneSliceSchema),
+  /** Slice-level hygiene, in the walk's order. Defaults to none, so a summary made before this existed still reads. */
+  sliceHygiene: z.array(SliceHygieneSchema).max(MAX_HYGIENE).default([]),
   /** True when any limited column is at or over its limit. */
   startNothingNew: z.boolean(),
   /** Why, as plain sentences, reading the board from the right. Empty when `startNothingNew` is false. */
@@ -261,7 +279,13 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       : {}),
   });
 
-  const columns: ColumnSummary[] = BOARD_COLUMNS.map((stage) => {
+  // The slice board has no In review or Handover column: a slice there is read as In build or In
+  // testing, and the walk follows the board it is walking.
+  const walked =
+    config.countBy === 'slice'
+      ? BOARD_COLUMNS.filter((column) => column !== 'in-review' && column !== 'handover')
+      : BOARD_COLUMNS;
+  const columns: ColumnSummary[] = walked.map((stage) => {
     const at = countAt(stage);
     const limit = config.limits[stage];
     const state = limit === null || at.count < limit ? 'under' : at.count === limit ? 'at' : 'over';
@@ -305,11 +329,13 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
   for (const slice of input.slices) consider(slice, null);
   // A defect goes stale by the rule for a slice, as it does on the Team board.
   for (const defect of defects) consider(defect, markOf(defect));
-  // What is to be fixed first comes first. Then the oldest by the exact time, then by key so the
-  // order never depends on the input order.
+  // The book's order: the urgent row first, then the board from the right (Proved back to
+  // Specifying), and within each column the oldest wait first by the exact time, then by key so
+  // the order never depends on the input order.
   stuck.sort(
     (a, b) =>
       Number(urgentKeys.has(b.key)) - Number(urgentKeys.has(a.key)) ||
+      stageIndex(b.stage) - stageIndex(a.stage) ||
       (stuckSince.get(a.key) ?? 0) - (stuckSince.get(b.key) ?? 0) ||
       compareKeys(a.key, b.key),
   );
@@ -392,6 +418,28 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
       ? undefined
       : z.array(StatusMismatchSchema).parse(input.mismatches.slice(0, MAX_MISMATCHES));
 
+  // Slice-level hygiene, read from the tasks already read: nothing more is asked of anything.
+  const hygiene: SliceHygiene[] = [];
+  for (const one of input.slices) {
+    if (one.stage !== 'in-build') continue;
+    const mine = tasksBySlice.get(one.key) ?? [];
+    const changes = sliceChangesOf(mine);
+    const updated = one.updatedAt === null ? Number.NaN : Date.parse(one.updatedAt);
+    const days = Number.isNaN(updated) ? undefined : Math.floor(Math.max(0, nowMs - updated) / DAY_MS);
+    const base = { key: one.key, title: one.title };
+    if (changes.total > 0 && changes.merged === changes.total) {
+      hygiene.push({ ...base, kind: 'all-merged', changes: changes.total });
+    } else if (changes.waiting > 0) {
+      hygiene.push({
+        ...base,
+        kind: 'waiting-for-review',
+        changes: changes.waiting,
+        ...(days === undefined ? {} : { daysSinceUpdate: days }),
+      });
+    }
+  }
+  hygiene.sort((a, b) => compareKeys(a.key, b.key));
+
   const noun = config.countBy;
   const full = [...columns].reverse().filter((column) => column.state !== 'under');
   const startNothingNewReasons = full.map((column) =>
@@ -412,6 +460,7 @@ export function summariseBoard(input: SummariseBoardInput): BoardSummary {
     headline: headline(full, blocked, stuck, nearlyDone, statusDisagrees ?? [], noun),
     blocked,
     blockedMore: blockedAll.length - blocked.length,
+    sliceHygiene: hygiene.slice(0, MAX_HYGIENE),
     // The key is left out entirely, not set to nothing: absent means nobody looked.
     ...(statusDisagrees === undefined ? {} : { statusDisagrees }),
     ...(input.flagMismatches === undefined

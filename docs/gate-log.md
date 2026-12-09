@@ -56,3 +56,7 @@ The log needs writing to the tracker to be switched on. Without it nothing is re
 - **It is a record of convenience, not an audit trail.** The log is a note on a ticket. Anyone who may edit comments in the tracker can change or delete it, and the page shows whatever the note says. Lines that do not read as entries are left out of the page. For proof of who approved what, use the tracker's own history and the pull request.
 
 Names and descriptions in the log are shown as plain text and cut to one short line each.
+
+## Right-size line at the claim
+
+The line for the right-size question now reads `Right size at the pull: "Can this get from planning to proved in a week or two?" answered yes.` Lines written with the earlier question ("Is this small enough to finish in a few days?") stay valid and are read as before.

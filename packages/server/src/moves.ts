@@ -18,7 +18,9 @@ import {
   type GroupMember,
   GroupPlanSchema,
   gateCommentLine,
+  hasVisibleCharacter,
   healthNotAskedLine,
+  isNotStarted,
   MAX_BROKEN_GATES,
   MAX_GATE_COMMENT,
   MOVE_PHRASES,
@@ -58,6 +60,7 @@ import {
   gatesGuarding,
   healthExemption,
   incidentGatesGuarding,
+  isClaimStage,
   readyExemption,
 } from './gates.js';
 import { ITEM_KEY } from './incidents.js';
@@ -127,6 +130,10 @@ const MoveBodySchema = z.strictObject({
   /** Right-sizing at the pull: the person's answer to the one question, for a slice into In build. */
   rightSize: RightSizeAnswerSchema.optional(),
 });
+/** A claim: the move body without a stage, and the team that takes the slice. The owner is the signed-in person, never sent. */
+const ClaimBodySchema = MoveBodySchema.omit({ toStage: true }).extend({
+  team: z.string().trim().min(1).max(100).refine(hasVisibleCharacter),
+});
 const KeySchema = z.string().regex(ISSUE_KEY);
 /** Exactly one of the two. */
 const RankBodySchema = z.union([z.strictObject({ before: KeySchema }), z.strictObject({ after: KeySchema })]);
@@ -163,6 +170,8 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
   grouping_busy: 429,
   jira_busy: 502,
   changed_meanwhile: 409,
+  owning_team_taken: 409,
+  not_claimable: 409,
   comment_needed: 409,
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
@@ -222,7 +231,16 @@ function refusedMove(
   detail: Partial<
     Pick<
       MoveRefusedResponse,
-      'url' | 'choices' | 'cause' | 'labels' | 'changed' | 'members' | 'plan' | 'gates' | 'rightSize'
+      | 'url'
+      | 'choices'
+      | 'cause'
+      | 'labels'
+      | 'changed'
+      | 'members'
+      | 'plan'
+      | 'gates'
+      | 'rightSize'
+      | 'taken'
     >
   > & {
     message?: string;
@@ -237,6 +255,7 @@ function refusedMove(
     labels: detail.labels ?? null,
     members: detail.members ?? [],
     plan: detail.plan ?? null,
+    taken: detail.taken ?? null,
     changed: detail.changed === true,
     gates: detail.gates ?? [],
     // The right-size question, wherever a move is held for want of its answer: never dropped.
@@ -511,7 +530,26 @@ export class Moves {
     return this.connection(deps, user);
   }
 
-  async move(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid> {
+  /**
+   * The signed-in person claims a slice for a team: a move to Specifying that also writes the owning
+   * team and the slice owner, with their own connection. The owner is who is signed in; nothing in
+   * the request can say another. Every gate, question and list of stories of a move applies.
+   */
+  async claim(deps: Deps, user: User, key: string, body: unknown): Promise<MoveSaid> {
+    this.#need();
+    const sent = ClaimBodySchema.safeParse(body);
+    if (!sent.success) throw notAMove(body);
+    const { team, ...rest } = sent.data;
+    return this.move(deps, user, key, { ...rest, toStage: 'specifying' }, { team, owner: user.name });
+  }
+
+  async move(
+    deps: Deps,
+    user: User,
+    key: string,
+    body: unknown,
+    claim?: { team: string; owner: string },
+  ): Promise<MoveSaid> {
     this.#need();
     const own = this.#issueKey(key);
     const sent = MoveBodySchema.safeParse(body);
@@ -545,6 +583,7 @@ export class Moves {
         ? {}
         : { confirmMembers: sent.data.confirmMembers.map((name) => this.#issueKey(name)) }),
       ...(sent.data.confirmPlan === undefined ? {} : { confirmPlan: sent.data.confirmPlan }),
+      ...(claim ? { claim } : {}),
     };
     // The gates the move breaks, from a reading made now. A move that breaks one is held until
     // the request carries a comment and answers every gate broken: asked for exactly as it would
@@ -562,7 +601,7 @@ export class Moves {
       sent.data.confirmMembers !== undefined ||
       sent.data.confirmPlan !== undefined ||
       sent.data.transitions !== undefined;
-    const looked = await this.#gates(deps, user, own, stage, saysSlice);
+    const looked = await this.#gates(deps, user, own, stage, saysSlice, claim?.team);
     // Right-sizing at the pull: one question when a slice goes into In build, asked with the
     // gates in the same answer and never apart. "Yes" moves. "No" or "not sure" behaves as the
     // too-big gate does: it asks for the comment, and never prevents. Nothing is estimated.
@@ -679,12 +718,14 @@ export class Moves {
     stage: Stage,
     /** The request itself says the issue is a slice: it carries what only a slice's move does. */
     saysSlice: boolean,
+    /** For a claim: the team that takes the slice. Its limit is the one asked, whoever the slice names. */
+    claimTeam?: string,
   ): Promise<{
     gates: BrokenGate[];
     read: boolean;
     /** What was not asked of a spike or enabling work, as the line its gate log gets and what that line is about. */
     notAsked?: { line: string; about: string } | null;
-    /** True when what is moved is a slice (not a spike, not enabling work) going into In build, or is taken for one. */
+    /** True when what is moved is a slice (not a spike, not enabling work) being claimed, or is taken for one. */
     rightSize?: boolean;
   }> {
     const guarding = gatesGuarding(deps.config, stage);
@@ -741,7 +782,7 @@ export class Moves {
       if (kind === 'incident') return { read: false, gates: unchecked(ofIncidents, why) };
       return {
         read: false,
-        rightSize: stage === 'in-build',
+        rightSize: isClaimStage(stage),
         gates: [...unchecked(guarding, why), ...(kind === 'unknown' ? unchecked(ofIncidents, why) : [])],
       };
     }
@@ -765,7 +806,7 @@ export class Moves {
       const gates = await brokenGates(deps, {
         slice,
         stage,
-        team: slice.owningTeam ?? deps.config.defaultTeam,
+        team: claimTeam ?? slice.owningTeam ?? deps.config.defaultTeam,
         sitting: false,
       });
       // A spike or enabling work going into Ready is not asked the ready conditions: said in its gate log.
@@ -775,7 +816,9 @@ export class Moves {
       return {
         gates,
         read: true,
-        rightSize: stage === 'in-build' && workKind(slice) === 'slice',
+        rightSize:
+          workKind(slice) === 'slice' &&
+          (stage === 'in-build' || (isClaimStage(stage) && isNotStarted(slice.stage))),
         notAsked: ready
           ? { line: readyNotAskedLine(ready), about: 'the ready conditions' }
           : health
@@ -795,7 +838,7 @@ export class Moves {
       return {
         read: true,
         // What it is could not be read: it may be a slice, so the size question is asked too.
-        rightSize: stage === 'in-build',
+        rightSize: isClaimStage(stage),
         // Known to be a slice: its own gates. Not known at all: every gate that could apply to
         // any kind, a slice's and an incident's, and each is to be answered.
         gates: [...unchecked(guarding, why), ...(slice === undefined ? unchecked(ofIncidents, why) : [])],
@@ -1256,6 +1299,15 @@ export class Moves {
           labels: error.labels,
           members: error.members.slice(0, GROUP_MOVE_CAP).map(memberSaid),
           plan: error.plan,
+          ...(error.taken
+            ? {
+                taken: error.taken,
+                message:
+                  error.code === 'not_claimable'
+                    ? `${error.taken.team} holds this slice and it has been started, so it cannot be claimed. Nothing was changed.`
+                    : `${error.taken.team} has already claimed this slice in Jira, so it was not written over. Nothing was changed. The tracker was not asked who set it or when.`,
+              }
+            : {}),
           changed: error.wrote,
           ...(gates.length > 0 && !error.wrote && ASKS_WITH_GATES.includes(error.code)
             ? { gates: [...gates] }

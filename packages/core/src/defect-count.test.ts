@@ -132,6 +132,30 @@ describe('what counts against a limit', () => {
   });
 });
 
+describe('what counts against a limit on the slice board', () => {
+  it('puts a slice and a defect in the column of their stage, and a defect to do in Specifying', () => {
+    const count = countAgainstLimits({
+      countBy: 'slice',
+      tasks: [],
+      slices: [{ stage: 'specifying' }, { stage: 'ready' }, { stage: 'in-review' }, { stage: 'proved' }],
+      defects: {
+        byStage: [
+          { stage: 'specifying', count: 2, urgent: 0, noTeam: 0 },
+          { stage: 'in-review', count: 1, urgent: 0, noTeam: 0 },
+          { stage: 'proved', count: 1, urgent: 0, noTeam: 0 },
+        ],
+        team: null,
+        teamsKnown: true,
+      },
+    });
+    expect(count('specifying').count).toBe(3);
+    expect(count('ready').count).toBe(1);
+    expect(count('planning').count).toBe(0);
+    expect(count('in-build')).toEqual({ count: 2, defects: 1, defectsNotCounted: 0 });
+    expect(count('proved').count).toBe(2);
+  });
+});
+
 describe('the board answer', () => {
   it('reads an answer from before these fields: no defects uncounted or past the board, and teams known', () => {
     const column = BoardColumnSchema.parse({ stage: 'ready', count: 2, limit: 2, state: 'at' });

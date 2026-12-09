@@ -94,11 +94,11 @@ Only a slice that has not gone out is held to the form: what is released is not 
 
 ## Active slices
 
-A team has one or two active slices. An active slice is a slice in build (never a spike or enabling work). `board.activeSlicesLimit` is the number: 2 by default, the book's; `null` turns both the advice and the gate off.
+A team has one or two active slices. An active slice is a slice a team has claimed and not yet proved: Specifying to In testing (never a spike or enabling work). `board.sliceLimit` is the number: 2 by default, the book's, called a suggestion until a team sets it; `null` turns both the advice and the gate off. `board.activeSlicesLimit` is retired and still read.
 
 - **The Team board** says, above the columns, "3 slices for claims are in build. More than 2 active slices is too many for one team: finish one before starting another."
 - **Walk the board** has a part "Active slices" with the same words and the slices by key.
-- **The gate `two-active-slices`** asks for a comment on a move into In build when the slice's team already has that many slices in build. See [moves.md](moves.md), "Gates".
+- **The gate `two-active-slices`** (its id is unchanged; it is now the slice-limit gate) asks for a comment at the claim, the move from Committed to Specifying, when the slice's team already has that many slices from Specifying to In testing. See [moves.md](moves.md), "Gates".
 
 ## The two gates into In build
 
@@ -106,7 +106,7 @@ Both ask for a comment and never prevent a move ([moves.md](moves.md), "Gates").
 
 | Id                  | Asks when a slice is moved into In build and                                                                                                                                                                                                                                                                                                      |
 | :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `two-active-slices` | its team already has `board.activeSlicesLimit` slices in build                                                                                                                                                                                                                                                                                    |
+| `two-active-slices` | at the claim, its team already has `board.sliceLimit` slices from Specifying to In testing                                                                                                                                                                                                                                                        |
 | `too-big`           | its slice card marks it too big; or the card is there and cannot be read (damaged, or of a newer version), which is treated as a reading that failed: the gate asks, says "Too big to start could not be checked: the slice card on CLAIM-15 cannot be read.", and the move goes ahead with the comment. A slice with no card at all is not asked |
 
 Right-sizing as "one question at the pull" is not built: there is no question flow.
@@ -156,5 +156,5 @@ A write is refused with `writes_off` (409) where writing is off, `note_unreadabl
 
 - **Right-sizing as a question at the pull.** The `too-big` gate reads the size a person wrote; nothing asks the question.
 - **A slice found sitting in build past `two-active-slices`** is not listed under "Past a gate with no comment recorded": which of a team's slices came in last is not what the gate knows. The team over its number is pointed out by the advice.
-- **Settings.** `board.activeSlicesLimit` and `board.sliceNameForm` are set in the file only, not on the Settings page.
+- **Settings.** `board.sliceLimit` and `board.sliceNameForm` are set in the file only, not on the Settings page.
 - **Not run against a real tracker or a real model**, like the rest: tested against the in-memory tracker, the stand-in for Jira and a stand-in for a model.

@@ -22,6 +22,15 @@ const SliceLine = z.object({
   place: z.number().int().min(1).nullable(),
   /** A spike or enabling work says so. */
   kind: z.enum(['spike', 'enabling']).optional(),
+  /** The first slice this team could claim: set on one line only, and only where the order is known. */
+  claimable: z.literal(true).optional(),
+  /**
+   * Whether it is shaped: read from its specification only when the slices were asked to be looked
+   * at. Absent when it was not read, which is not the same as not shaped.
+   */
+  shaping: z.enum(['ready', 'not-ready', 'no-specification']).optional(),
+  /** With `shaping` not ready: a few words on the ready condition that matters most. */
+  notReadyWhy: z.string().max(700).optional(),
 });
 
 export const ReplenishmentSchema = z.object({
@@ -32,19 +41,21 @@ export const ReplenishmentSchema = z.object({
     ranked: z.boolean(),
     slices: z.array(SliceLine).max(MAX_REPLENISHMENT_SLICES),
     notListed: z.number().int().min(0),
+    /** Committed slices another team has claimed: they are not in this team's list. */
+    claimedByOthers: z.number().int().min(0).default(0),
   }),
-  ready: z.object({
-    /** What the limit is held against, as on the Team board: the same number. */
-    count: z.number().int().min(0),
-    /** `board.limits.ready`. Null when none is set. */
+  /**
+   * The team's slice slots: the slice limit less the slices from Specifying to In testing. A slice
+   * that reaches Proved frees its slot. Where no limit is set there is no number of free slots.
+   */
+  slots: z.object({
     limit: z.number().int().min(1).nullable(),
+    /** Slices from Specifying to In testing. */
+    used: z.number().int().min(0),
+    /** The limit less the use, never below nought. Null with no limit. */
+    free: z.number().int().min(0).nullable(),
     /** Said only where it is so: a limit nobody set, which is the book's suggestion. */
     limitSuggested: z.literal(true).optional(),
-    /** The limit less the count, never below nought. Null with no limit. */
-    free: z.number().int().min(0).nullable(),
-    countBy: z.enum(['slice', 'task']),
-    slices: z.array(SliceLine).max(MAX_REPLENISHMENT_SLICES),
-    notListed: z.number().int().min(0),
   }),
   /** The whole of it in a sentence or two. */
   words: z.string().min(1).max(900).optional(),
@@ -64,38 +75,33 @@ export const ReplenishmentSchema = z.object({
 });
 export type Replenishment = z.infer<typeof ReplenishmentSchema>;
 
-/** What the meeting needs in a sentence or two: how many places are free in Ready, and what to pull. */
-export function replenishmentWords(view: Pick<Replenishment, 'committed' | 'ready'>): string {
-  const { committed, ready } = view;
-  const noun = ready.countBy === 'task' ? 'tasks' : 'slices';
-  const first = committed.slices[0];
+/** What the meeting needs in a sentence or two: how many slice slots are free, and what to claim. */
+export function replenishmentWords(view: Pick<Replenishment, 'committed' | 'slots'>): string {
+  const { committed, slots } = view;
+  const first = committed.slices.find((slice) => slice.claimable === true);
   const order = (many: number): string => {
-    if (committed.slices.length === 0) return 'Nothing is in Committed to pull.';
+    if (committed.slices.length === 0) return 'Nothing is in Committed to claim.';
     if (!committed.ranked) {
-      return 'Some committed slices have no rank, so the order to pull in is not known here.';
+      return 'Some committed slices have no rank, so the order to claim in is not known here, and no slice is marked.';
     }
-    // A free place counted in tasks is not a slice's place: only the order is said.
-    if (ready.countBy === 'task' || many <= 0) {
-      return `Committed is in rank order: the first is ${first?.key ?? ''}.`;
+    if (many > 0) {
+      const next = committed.slices.slice(0, many).map((slice) => slice.key);
+      return `Next to claim from Committed, in rank order: ${next.join(', ')}.`;
     }
-    const next = committed.slices.slice(0, many).map((slice) => slice.key);
-    return `Next to pull from Committed, in rank order: ${next.join(', ')}.`;
+    return first
+      ? `Committed is in rank order, and the first this team could claim is ${first.key}.`
+      : 'Committed is in rank order, and none of it is free for this team to claim.';
   };
-  if (ready.limit === null) {
-    return `Planning has no limit set (board.limits.ready), so there is no number of free places. ${order(0)}`;
+  if (slots.limit === null) {
+    return `No slice limit is set (board.sliceLimit), so there is no number of free slots. ${order(0)}`;
   }
-  // A limit nobody set is the book's suggestion, and is called that wherever it is said.
-  const suggested = ready.limitSuggested === true;
-  const held = `${ready.count} of ${ready.limit} ${noun}${suggested ? ', its suggested limit' : ''}`;
-  if (ready.count > ready.limit) {
-    return `Planning is over its ${suggested ? 'suggested limit' : 'limit'}: ${ready.count} of ${ready.limit} ${noun}. Nothing is pulled until something leaves Planning.`;
+  const held = `${slots.used} of ${slots.limit} slices between Specifying and In testing${slots.limitSuggested ? ', the suggested limit' : ''}`;
+  if (slots.used > slots.limit) {
+    return `The team is over its slice limit: ${held}. Nothing is claimed until a slice is proved. ${order(0)}`;
   }
-  if (ready.count === ready.limit) {
-    return `Planning is full: ${held}. Nothing is pulled until something leaves Planning.`;
+  if (slots.used === slots.limit) {
+    return `No slot is free: ${held}. Nothing is claimed until a slice is proved. ${order(0)}`;
   }
-  const free = ready.limit - ready.count;
-  const places = `${free} ${free === 1 ? 'place is' : 'places are'} free${
-    ready.countBy === 'task' ? ', counted in tasks as the limit is' : ''
-  }`;
-  return `Planning holds ${held}: ${places}. ${order(free)}`;
+  const free = slots.limit - slots.used;
+  return `${free} ${free === 1 ? 'slot is' : 'slots are'} free: ${held}. ${order(free)}`;
 }

@@ -7,8 +7,8 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useTeam } from './team';
 
 /**
- * The replenishment view, for the replenishment meeting: Committed in rank order beside Planning
- * with its limit and how many places are free. Read-only: nothing is moved from here.
+ * The replenishment view, for the replenishment meeting: Committed in rank order beside the team's
+ * slice slots. Read-only: nothing is moved from here.
  */
 
 type Line = Replenishment['committed']['slices'][number];
@@ -22,19 +22,26 @@ function Slices({ slices, numbered }: { slices: readonly Line[]; numbered: boole
           <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}
           {slice.feature && <span className="muted"> {slice.feature.title}</span>}
           {slice.kind && <span className="muted"> {slice.kind === 'spike' ? 'Spike' : 'Enabling work'}</span>}
+          {slice.claimable && <span className="muted"> The first this team could claim</span>}
+          {slice.shaping && <span className="muted"> {shapingWords(slice)}</span>}
         </li>
       ))}
     </ul>
   );
 }
 
+function shapingWords(slice: Line): string {
+  if (slice.shaping === 'ready') return 'Meets the ready conditions';
+  if (slice.shaping === 'no-specification') return 'No specification yet';
+  return slice.notReadyWhy ? `Not ready: ${slice.notReadyWhy}` : 'Not ready';
+}
+
 const more = (n: number): string => `${n} more ${n === 1 ? 'is' : 'are'} not listed.`;
 
 function View({ view }: { view: Replenishment }) {
   const committedId = useId();
-  const readyId = useId();
-  const { committed, ready } = view;
-  const noun = ready.countBy === 'task' ? 'tasks' : 'slices';
+  const slotsId = useId();
+  const { committed, slots } = view;
   return (
     <>
       {view.words && <p className="board-lede">{view.words}</p>}
@@ -58,16 +65,22 @@ function View({ view }: { view: Replenishment }) {
             <Slices slices={committed.slices} numbered={committed.ranked} />
           )}
           {committed.notListed > 0 && <p className="muted">{more(committed.notListed)}</p>}
+          {committed.claimedByOthers > 0 && (
+            <p className="muted">
+              {committed.claimedByOthers} committed{' '}
+              {committed.claimedByOthers === 1 ? 'slice has' : 'slices have'} been claimed by other teams and{' '}
+              {committed.claimedByOthers === 1 ? 'is' : 'are'} not listed.
+            </p>
+          )}
         </section>
-        <section aria-labelledby={readyId}>
-          <h2 id={readyId}>Planning</h2>
+        <section aria-labelledby={slotsId}>
+          <h2 id={slotsId}>Slice slots</h2>
           <p>
-            {ready.limit === null
-              ? `${ready.count} ${noun}. No limit is set.`
-              : `${ready.count} of ${ready.limit} ${noun}${ready.limitSuggested ? ', the suggested limit' : ''}. ${ready.free} ${ready.free === 1 ? 'place' : 'places'} free.`}
+            {slots.limit === null
+              ? `${slots.used} slices. No limit is set.`
+              : `${slots.used} of ${slots.limit} slices between Specifying and In testing${slots.limitSuggested ? ', the suggested limit' : ''}. ${slots.free} ${slots.free === 1 ? 'slot' : 'slots'} free.`}
           </p>
-          {ready.slices.length > 0 && <Slices slices={ready.slices} numbered={false} />}
-          {ready.notListed > 0 && <p className="muted">{more(ready.notListed)}</p>}
+          <p className="muted">A slice that is proved gives its slot back.</p>
         </section>
       </div>
       <p className="muted">
@@ -97,8 +110,8 @@ export function ReplenishmentPage() {
     <section>
       <h1>Replenishment</h1>
       <p className="muted">
-        For the replenishment meeting: what to pull into Planning next, and how many. The same order as the{' '}
-        <Link to="/upstream">Upstream board</Link>.
+        For the replenishment meeting: what to claim from Committed next, and how many slots are free. The
+        same order as the <Link to="/upstream">Upstream board</Link>.
       </p>
       <p className="board-control">
         <input

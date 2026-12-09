@@ -158,35 +158,43 @@ test('config says that limits on Claimed are on the team boards and the Upstream
   );
 });
 
-test('config says the number of active slices and the name form, what each does, and when it is switched off', async () => {
+test('config says the slice limit and the name form, what each does, and when it is switched off', async () => {
   const lines = section(await checkSetup(parts(config())), 'config').lines;
   expect(lines).toContain(
-    'Active slices: a team with more than 2 slices in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit; 2 is the book\u2019s number). Nothing is refused.',
+    'Slice limit: a team with more than 2 slices claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (not set: 2 is the book\u2019s suggestion, set board.sliceLimit to change it). Nothing is refused.',
   );
   expect(lines).toContain(
     'Name form: a slice named by number, such as "Claims, slice 3", is counted on the Upstream board and in Walk the board, because the book names a slice for what the user can do (board.sliceNameForm; its default, "{outcome}", holds a title to nothing else). A team that set a template of its own is held to that instead. It advises: nothing is renamed or refused.',
   );
   const off = section(
-    await checkSetup(parts(config({ board: { activeSlicesLimit: null, sliceNameForm: null } }))),
+    await checkSetup(parts(config({ board: { sliceLimit: null, sliceNameForm: null } }))),
     'config',
   ).lines;
   expect(off).toContain(
-    'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.',
+    'Note: the slice limit is off (null), so slices are not counted against a limit, and the gate two-active-slices is not there.',
   );
   expect(off).toContain(
     'Note: board.sliceNameForm is null, so the names of slices are not held to a form and nothing is said of them.',
   );
   const own = section(
-    await checkSetup(
-      parts(config({ board: { activeSlicesLimit: 1, sliceNameForm: '{feature} / {outcome}' } })),
-    ),
+    await checkSetup(parts(config({ board: { sliceLimit: 1, sliceNameForm: '{feature} / {outcome}' } }))),
     'config',
   ).lines;
   expect(own).toContain(
-    'Active slices: a team with more than 1 slice in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit). Nothing is refused.',
+    'Slice limit: a team with more than 1 slice claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (board.sliceLimit). Nothing is refused.',
   );
   expect(own).toContain(
     'Name form: slices whose title does not follow the template "{feature} / {outcome}" are counted on the Upstream board and in Walk the board (board.sliceNameForm). It advises: nothing is renamed or refused.',
+  );
+});
+
+test('the retired board.activeSlicesLimit is still read, and check says it is retired', async () => {
+  const lines = section(await checkSetup(parts(config({ board: { activeSlicesLimit: 1 } }))), 'config').lines;
+  expect(lines).toContain(
+    'Note: board.activeSlicesLimit is retired, and still read as the slice limit (1). Use board.sliceLimit instead; a team\u2019s own limit is board.claimedLimit.',
+  );
+  expect(lines.some((line) => line.startsWith('Slice limit: a team with more than 1 slice claimed'))).toBe(
+    true,
   );
 });
 
@@ -238,7 +246,7 @@ test('config points out a missing In review limit, and which limits are the sugg
   const unset = section(await checkSetup(parts(config())), 'config').lines;
   expect(unset).toContain(REVIEW);
   expect(unset).toContain(
-    'Limits: Planning 6, In build 4 and In testing 3 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
+    'Limits: Planning 2 and In testing 2 are the book\u2019s suggested limits, in use because board.limits sets none for those columns. The Team board says so beside each. Limits only advise: nothing is refused.',
   );
   // Lifted on purpose is still no limit, and still worth saying.
   const lifted = section(
@@ -258,7 +266,7 @@ test('config points out a missing In review limit, and which limits are the sugg
     'config',
   ).lines;
   expect(one).toContain(
-    'Limits: In testing 3 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
+    'Limits: In testing 2 is the book\u2019s suggested limit, in use because board.limits sets none for that column. The Team board says so beside it. Limits only advise: nothing is refused.',
   );
   // With the boards off there is nothing a limit is shown on.
   const off = section(

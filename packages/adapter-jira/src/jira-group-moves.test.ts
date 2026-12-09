@@ -13,6 +13,7 @@ import {
   type JiraIssue,
   RANK_FIELD,
   STAGE_TO_STATUS,
+  TEAM_FIELD,
 } from './test-support/fake-jira.js';
 
 /*
@@ -1448,5 +1449,103 @@ describe('held: a move asked for only to know what it would come to', () => {
     expect(held.wrote).toBe(false);
     expect(writes()).toEqual([]);
     expect(['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].map(statusOf)).toEqual(['Planning', 'Planning', 'Planning']);
+  });
+});
+
+describe('claiming a slice shown from several stories', () => {
+  const teams = [
+    { id: 'team-claims', name: 'claims' },
+    { id: 'team-sales', name: 'sales' },
+  ];
+  const claim = { team: 'claims', owner: 'Ada Lovelace' };
+  const make2 = () => {
+    const made = make(
+      board().map((issue) =>
+        ['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].includes(issue.key)
+          ? { ...issue, fields: { ...issue.fields, status: { name: 'Committed' } } }
+          : issue,
+      ),
+      { teams },
+      {
+        owningTeamField: TEAM_FIELD,
+        sliceOwnerField: 'customfield_10077',
+        statusMap: { ...statusMap, Committed: 'committed' },
+      },
+    );
+    return made;
+  };
+
+  test('asks for the list first, writes nothing, and then writes every story as the person', async () => {
+    const { moves, writes, confirmed, fake } = make2();
+    const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'specifying', claim }, ada));
+    expect(asked.code).toBe('confirm_group');
+    expect(writes()).toEqual([]);
+    await confirmed('CLAIM-12', { stage: 'specifying', claim });
+    const sent = writes().map((call) => `${call.method} ${call.path}`);
+    expect(sent).toEqual(
+      ['CLAIM-12', 'CLAIM-13', 'CLAIM-14'].flatMap((key) => [
+        `PUT /rest/api/3/issue/${key}`,
+        `POST /rest/api/3/issue/${key}/transitions`,
+      ]),
+    );
+    for (const key of ['CLAIM-12', 'CLAIM-13', 'CLAIM-14']) {
+      expect(fake.issue(key)?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+    }
+  });
+
+  test('one story that another team has stops the claim before anything is written', async () => {
+    const { moves, writes, fake } = make2();
+    const held = fake.issue('CLAIM-13');
+    if (held) held.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+    const asked = await refusal(moves.moveToStage('CLAIM-12', { stage: 'specifying', claim }, ada));
+    expect(asked.code).toBe('group_refused');
+    expect(asked.members.find((member) => member.key === 'CLAIM-13')?.reason).toBe('owning_team_taken');
+    expect(writes()).toEqual([]);
+  });
+
+  test('a team another sets on a later story while the claim runs is not written over', async () => {
+    const { fake, confirmed, writes } = make2();
+    let set = false;
+    fake.failWhen((call) => {
+      if (!set && call.method === 'POST' && call.path.endsWith('/CLAIM-12/transitions')) {
+        set = true;
+        const later = fake.issue('CLAIM-13');
+        if (later) later.fields[TEAM_FIELD] = { id: 'team-sales', name: 'sales' };
+      }
+      return false;
+    }, 500);
+    const stopped = await refusal(confirmed('CLAIM-12', { stage: 'specifying', claim }));
+    expect(set).toBe(true);
+    expect(stopped.code).toBe('move_partial');
+    expect(fake.issue('CLAIM-13')?.fields[TEAM_FIELD]).toEqual({ id: 'team-sales', name: 'sales' });
+    expect(writes().some((call) => call.path === '/rest/api/3/issue/CLAIM-13')).toBe(false);
+  });
+
+  test('a claim made again after a part of it was made claims only the stories left', async () => {
+    const { fake, confirmed } = make2();
+    let broken = true;
+    fake.failWhen(
+      (call) => broken && call.method === 'POST' && call.path.endsWith('/CLAIM-13/transitions'),
+      500,
+    );
+    const partial = await refusal(confirmed('CLAIM-12', { stage: 'specifying', claim }));
+    expect(partial.code).toBe('move_partial');
+    broken = false;
+    // CLAIM-12 is now started: the retry passes it over instead of refusing the whole claim.
+    await confirmed('CLAIM-12', { stage: 'specifying', claim });
+    for (const key of ['CLAIM-12', 'CLAIM-13', 'CLAIM-14']) {
+      expect(fake.issue(key)?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+      expect(fake.issue(key)?.fields.status).not.toEqual({ name: 'Committed' });
+    }
+  });
+
+  test('a slice with some stories already started claims the ones that are not', async () => {
+    const { fake, confirmed, writes } = make2();
+    const ahead = fake.issue('CLAIM-12');
+    if (ahead) ahead.fields.status = { name: 'In Dev' };
+    await confirmed('CLAIM-12', { stage: 'specifying', claim });
+    expect(fake.issue('CLAIM-13')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+    expect(fake.issue('CLAIM-14')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+    expect(writes().some((call) => call.path === '/rest/api/3/issue/CLAIM-12')).toBe(false);
   });
 });

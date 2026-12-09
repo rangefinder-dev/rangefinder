@@ -35,7 +35,10 @@ const item = (
   },
 });
 
-export function itemsOver(issues: JiraIssue[], options: { modules?: Record<string, unknown> } = {}) {
+export function itemsOver(
+  issues: JiraIssue[],
+  options: { modules?: Record<string, unknown>; board?: Record<string, unknown> } = {},
+) {
   const jira = fakeJira(
     {
       features: [],
@@ -75,6 +78,7 @@ export function itemsOver(issues: JiraIssue[], options: { modules?: Record<strin
     RangefinderConfigSchema.parse({
       ...base,
       modules: { ...base.modules, operate: true, ...options.modules },
+      ...(options.board ? { board: { ...base.board, ...options.board } } : {}),
     }),
     {},
   );
@@ -162,6 +166,24 @@ test('the Team board costs Jira what it did: the same with Operate on as off, wi
   // The slices in flight, their tasks, the team's field, and the incidents' two searches (open,
   // and closed lately): what it was before incidents had a page (the pin in operate-cost.test.ts).
   expect(on).toBe(5);
+});
+
+test('the slice board (the default) costs Jira what the task board did: 5 requests, for a team and for every team', async () => {
+  const issues = [
+    item('CLAIM-900', 'Incident', 'in-build'),
+    item('CLAIM-901', 'Incident', 'closed', { resolutiondate: '2026-11-12T08:00:00.000+0000' }),
+    item('CLAIM-910', 'Toil', 'ready'),
+  ];
+  const costOf = async (board: Record<string, unknown>, path: string) => {
+    const { get, cost } = itemsOver(issues, { board });
+    return cost(() => get(path));
+  };
+  for (const path of ['/api/board/columns', '/api/board/columns?team=claims']) {
+    const slices = await costOf({ countBy: 'slice' }, path);
+    // Before this board there were the task columns: the same reads, so the same number.
+    expect(slices).toBe(await costOf({ countBy: 'task' }, path));
+    expect(slices).toBe(5);
+  }
 });
 
 test('the Toil page costs Jira one search and one listing of comments for each toil item looked at: 3 requests for 2 items, 41 for 60, where 20 are said not to be looked at', async () => {

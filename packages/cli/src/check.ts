@@ -15,7 +15,6 @@ import {
 } from '@rangefinder-dev/compose';
 import {
   brief,
-  DEFAULT_ACTIVE_SLICES_LIMIT,
   DEFAULT_HISTORY_WEEKS,
   DEFAULT_SLICE_NAME_FORM,
   defectOnReleaseBoard,
@@ -25,6 +24,7 @@ import {
   historySince,
   isReleased,
   RUNG_WORDS,
+  resolveSliceLimit,
   rungsFor,
   SELECTED_SUGGESTED,
   STAGES,
@@ -376,12 +376,18 @@ function checkConfig(parts: CheckParts): CheckSection {
     if (shaped !== null && config.modules.specify !== true) {
       lines.push('Note: board.shapedLimit counts nothing while modules.specify is off.');
     }
-    // Active slices and the name form: each said, with what it does and that nothing is refused.
-    const active = config.board.activeSlicesLimit;
+    // The slice limit and the name form: each said, with what it does and that nothing is refused.
+    const { sliceLimit, activeSlicesLimit } = config.board;
+    const resolved = resolveSliceLimit(null, config.board);
+    if (activeSlicesLimit !== undefined) {
+      lines.push(
+        `Note: board.activeSlicesLimit is retired, and still read as the slice limit${activeSlicesLimit === null ? ' (null: no limit)' : ` (${activeSlicesLimit})`}. Use board.sliceLimit instead; a team\u2019s own limit is board.claimedLimit.`,
+      );
+    }
     lines.push(
-      active === null
-        ? 'Note: board.activeSlicesLimit is null, so active slices are not counted, and the gate two-active-slices is not there.'
-        : `Active slices: a team with more than ${active} ${active === 1 ? 'slice' : 'slices'} in build is pointed out on the Team board and in Walk the board, and a move into In build that would make one more asks for a comment (board.activeSlicesLimit${active === DEFAULT_ACTIVE_SLICES_LIMIT ? '; 2 is the book\u2019s number' : ''}). Nothing is refused.`,
+      resolved.limit === null
+        ? 'Note: the slice limit is off (null), so slices are not counted against a limit, and the gate two-active-slices is not there.'
+        : `Slice limit: a team with more than ${resolved.limit} ${resolved.limit === 1 ? 'slice' : 'slices'} claimed and not yet proved is pointed out on the Team board and in Walk the board, and a claim that would make one more asks for a comment (${sliceLimit !== undefined ? 'board.sliceLimit' : resolved.source === 'suggested' ? `not set: ${resolved.limit} is the book\u2019s suggestion, set board.sliceLimit to change it` : `board.${resolved.source}`}). Nothing is refused.`,
     );
     // The upstream board's controls: the limit on Selected, and the limits on Claimed.
     const selected = config.board.selectedLimit;

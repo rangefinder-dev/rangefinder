@@ -717,27 +717,6 @@ describe('the Team board: a limit that counts more than the page shows', () => {
     );
   });
 
-  it('when limits count slices, says so when a counted slice is not on the page', async () => {
-    await renderBoard(
-      boardOf(
-        [
-          card('CLAIM-1', 'in-build', { tasks: [boardTask('T-1', 'in-build')] }),
-          // In build as a slice, with its only task already in review: its lane is in sight.
-          card('CLAIM-2', 'in-build', { tasks: [boardTask('T-2', 'in-review')] }),
-        ],
-        { stage: 'in-build', count: 3, limit: 2 },
-        'slice',
-      ),
-    );
-    expect(head('In build')).toBe(
-      'In build1 task · 3 of 2 slices, over limit1 more counted is not shown here: 1 not listed by the server',
-    );
-    await userEvent.click(screen.getByRole('radio', { name: 'Slices' }));
-    expect(head('In build')).toBe(
-      'In build2 slices listed, 1 not listed · 3 of 2 slices, over limit1 more counted is not shown here: 1 not listed by the server',
-    );
-  });
-
   it('a folded Proved strip keeps its count and leaves the reasons out', async () => {
     remember({ releaseFolded: true });
     await renderBoard({

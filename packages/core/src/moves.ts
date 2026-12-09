@@ -189,6 +189,8 @@ export const MOVE_REFUSALS = [
   'grouping_busy',
   'jira_busy',
   'changed_meanwhile',
+  'owning_team_taken',
+  'not_claimable',
   'comment_needed',
 ] as const;
 export type MoveRefusal = (typeof MOVE_REFUSALS)[number];
@@ -232,6 +234,10 @@ export const MOVE_PHRASES: Record<MoveRefusal, string> = {
   jira_busy: 'Jira is taking too many requests just now and did not make this change: try again shortly.',
   changed_meanwhile:
     'This ticket was changed in Jira while the move was being made, so it was left as it now is.',
+  owning_team_taken:
+    'Another team has already claimed this slice in Jira, and what it set is not written over. Nothing was changed. The tracker was not asked who set it or when.',
+  not_claimable:
+    'This slice has already been claimed or started, so it is not claimed again. Nothing was changed.',
   comment_needed: 'This move breaks a gate. Say why in a comment, and the move goes ahead.',
 };
 
@@ -380,6 +386,15 @@ export const MoveRefusedResponseSchema = z.object({
   members: z.array(GroupMemberSchema).max(GROUP_MOVE_CAP).default([]),
   /** For `confirm_group`: what to send back with the member keys to say that this list was confirmed. */
   plan: GroupPlanSchema.nullable().default(null),
+  /** For `owning_team_taken`: the team that already has the slice, shown first. Never written over. */
+  taken: z
+    .object({
+      team: z.string().max(200),
+      by: z.string().max(200).nullable(),
+      at: z.string().max(40).nullable(),
+    })
+    .nullable()
+    .default(null),
   /**
    * True when something was, or may have been, written in Jira before this was said: the page
    * then reads the board again. False for a refusal made before any write.
@@ -449,7 +464,7 @@ export const CONNECTION_REFUSALS = {
 export type ConnectionRefusal = keyof typeof CONNECTION_REFUSALS;
 
 /** Right-sizing at the pull: the question, the answers, and the words that go with them. */
-export const RIGHT_SIZE_QUESTION = 'Is this small enough to finish in a few days?';
+export const RIGHT_SIZE_QUESTION = 'Can this get from planning to proved in a week or two?';
 export const RightSizeAnswerSchema = z.enum(['yes', 'no', 'not-sure']);
 export type RightSizeAnswer = z.infer<typeof RightSizeAnswerSchema>;
 export const RIGHT_SIZE_WORDS: Record<RightSizeAnswer, string> = {

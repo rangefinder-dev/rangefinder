@@ -381,6 +381,19 @@ describe('gate comments in the report', () => {
     );
   });
 
+  it('says the column limit overruns by week as a trend to look at, never a reason to raise limits', () => {
+    const text = reportMarkdown(report({ gateComments }));
+    expect(text).toContain('Moves past a column limit, by week: 2026-11-16 none, 2026-11-23 2.');
+    expect(text).toContain('Repeated overruns are a trend to look at, not a reason to raise a limit.');
+    // Not said where the column limit gate is not among those counted.
+    const without = reportMarkdown(
+      report({
+        gateComments: { ...gateComments, gates: [{ id: 'ready-conditions', name: 'Ready conditions' }] },
+      }),
+    );
+    expect(without).not.toContain('Moves past a column limit');
+  });
+
   it('a report with no such count says nothing of gates, and the shape has no place for a name', () => {
     expect(reportMarkdown(report())).not.toContain('Gate comments');
     expect(

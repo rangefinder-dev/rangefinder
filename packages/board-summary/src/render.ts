@@ -28,7 +28,7 @@ export interface RenderBoardSummaryOptions {
  * them badly or not at all.
  *
  * Everything that came from the tracker or from source control goes through `safeText`, and every
- * line is cut to a fixed length, so the message is at most 1 + 5 x (2 + MAX_ITEMS + 1) lines
+ * line is cut to a fixed length, so the message is at most 1 + 6 x (2 + MAX_ITEMS + 1) lines
  * however large the board is.
  */
 export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSummaryOptions): string {
@@ -67,6 +67,23 @@ export function renderBoardSummary(summary: BoardSummary, options: RenderBoardSu
         (slice) => `${named(slice)} (${stageLabel(slice.stage)}, ${plural(slice.daysSinceUpdate, 'day')})`,
       ),
     summary.stuck.length,
+  );
+
+  const hygiene = summary.sliceHygiene ?? [];
+  section(
+    'Worth a look',
+    hygiene.slice(0, MAX_ITEMS).map((one) => {
+      const name = `${safeText(one.key, MAX_KEY)} (In build)`;
+      if (one.kind === 'all-merged') {
+        return `${name}: all ${one.changes} ${one.changes === 1 ? 'change is' : 'changes are'} merged, and it is still in build. Can the owner walk the tester through it?`;
+      }
+      const since =
+        one.daysSinceUpdate === undefined
+          ? ''
+          : `; its ticket was last updated ${one.daysSinceUpdate === 0 ? 'today' : `${plural(one.daysSinceUpdate, 'day')} ago`}, which is not when review was asked for`;
+      return `${name}: ${plural(one.changes, 'change')} waiting for review${since}. Who picks it up?`;
+    }),
+    hygiene.length,
   );
 
   section(

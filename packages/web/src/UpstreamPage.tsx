@@ -970,10 +970,10 @@ function Board({ board }: { board: UpstreamResponse }) {
       )}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
-      {/* For the replenishment meeting: what to pull into Planning next, and how many. Read-only. */}
+      {/* For the replenishment meeting: what to claim from Committed next, and how many slice slots are free. Read-only. */}
       <p className="board-note">
-        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside Planning and its
-        free places.
+        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside the team's free
+        slice slots.
       </p>
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (

@@ -284,6 +284,23 @@ const DefectsSchema = z.strictObject({
       });
     })
     .default(['Highest', 'High']),
+  /**
+   * A defect with a deployment set is urgent too, whatever its priority: the book's top row holds
+   * defects marked urgent and defects that have a deployment set. Named by a custom field (filled
+   * means set) or by a label, or by both. Left out, only the priority makes a defect urgent.
+   */
+  deployment: z
+    .strictObject({
+      field: FieldIdSchema.optional(),
+      label: z
+        .string()
+        .regex(/^[^\s\p{Cc}]{1,255}$/u, 'must be a Jira label: 1 to 255 characters with no spaces')
+        .optional(),
+    })
+    .refine((given) => given.field !== undefined || given.label !== undefined, {
+      message: 'needs a field or a label (or both) to tell that a deployment is set',
+    })
+    .optional(),
 });
 export type JiraDefects = z.infer<typeof DefectsSchema>;
 
@@ -351,6 +368,11 @@ export const JiraTrackerConfigSchema = z
     stageLabels: StageLabelsFileSchema.optional(),
     /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
     owningTeamField: FieldIdSchema.nullable().default(null),
+    /**
+     * The id of a text field the slice owner is written to when a person claims a slice, such as
+     * customfield_10002. Absent, the owner is said in a comment made as the person.
+     */
+    sliceOwnerField: FieldIdSchema.nullable().default(null),
     /**
      * An issue is blocked by the open issues linked to it under this name: the INWARD name of the link
      * type, as Jira shows it on the blocked issue. Link type names vary by site; this is Jira's default.

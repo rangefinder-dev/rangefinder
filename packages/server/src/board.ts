@@ -22,6 +22,7 @@ import {
   flagStageMismatch,
   flagState,
   isReleased,
+  resolveSliceLimit,
   type ShapedAhead,
   ShapedAheadSchema,
   type Slice,
@@ -292,7 +293,7 @@ export async function buildBoard(
     platforms: titlePlatforms(config),
   });
   // Active slices: counted from the slices already read.
-  const active = activeSlices(list.slices, config.board.activeSlicesLimit);
+  const active = activeSlices(list.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
   return {
     ...(active ? { activeSlices: active } : {}),
     ...(names !== null && names.count > 0 ? { names } : {}),
