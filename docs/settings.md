@@ -152,7 +152,6 @@ A person who is not an admin gets 403. With no store, a change gets 409 `no_stor
 - The store has only been run by its tests, on Node 22 on Linux. The image runs Node 26; `node:sqlite` is part of Node itself in both. On Node versions that still call it experimental, Node prints one warning line the first time a store is opened. Rangefinder does not hide it, and a deployment with no store never loads the module.
 - The Coolify volume and the image's `/data` directory ([deploy-coolify.md](deploy-coolify.md)) have not been run on a real Coolify.
 
-
 ## Slice limit and the slice board
 
 - `board.sliceLimit`: the most slices a team may have from Specifying to In testing at once (a slice at Proved gives its slot back). One number for every team, or a map from team name to number. Left out, the book's two is used and every page says it is a suggestion. `null` is no limit. It advises and asks for a comment at the claim; it never prevents.

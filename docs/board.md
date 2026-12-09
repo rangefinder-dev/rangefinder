@@ -375,7 +375,6 @@ The Slack and Teams message shapes are written from their published formats and 
 
 The defect rows have been tried against the sample data and a stand-in for Jira only. What is assumed about Jira's defects is listed under "Not yet proved" in [jira.md](jira.md).
 
-
 ## The slice board (`board.countBy: slice`)
 
 Columns: Committed (one list in rank order, the same on every team; a slice leaves it once claimed), Specifying, Planning, In build, In testing, Proved. A card is a slice or a defect; a defect sits in the column of its status (To do is Specifying, In build and In review are In build, Ready to deploy and later are Proved). A slice card says how many of its changes are merged, waiting for review and being built, read from its tasks; no reviewer is named, because the board reads no pull request. The limits suggested for Planning and In testing are 2 and 2, and the slice limit (Specifying to In testing together) is 2; a number a team set is honoured. There are three rows: Urgent (defects marked urgent, and defects with a deployment set), Other defects, and Slices, whose heading says how many slots are used ("1 of 2"). The old lane for each slice is gone. An urgent defect may go past a limit, one at a time; a second is pointed out on the board and in the gate's words, and nothing is refused. Reporting shows the moves past a column limit by week, as a trend to look at and never a reason to raise a limit. The page for one team lists no other team's slice titles; it says how many another team has claimed.
