@@ -3,6 +3,8 @@ import {
   type DeploymentBoardResponse,
   DeploymentBoardResponseSchema,
   ReleaseBoardRowSchema,
+  type ReleaseDecisionPage,
+  ReleaseDecisionPageSchema,
   type ReleaseFlagResponse,
   ReleaseFlagResponseSchema,
   type ReleasePackResponse,
@@ -149,6 +151,22 @@ export const releaseApi = {
   /** Releases as issues of their own, with the slices each holds. */
   listReleaseRecords: (): Promise<ReleaseRecordsResponse> =>
     remembered('/api/release-records', () => request('/api/release-records', ReleaseRecordsResponseSchema)),
+  /** The owner's decision on a release, and those made before on the deployment. */
+  getReleaseDecision: (key: string): Promise<ReleaseDecisionPage> =>
+    remembered(`${releaseRecordPath(key)}/decision`, () =>
+      request(`${releaseRecordPath(key)}/decision`, ReleaseDecisionPageSchema),
+    ),
+  decideRelease: (
+    key: string,
+    decision: {
+      decision: 'release' | 'do-not-release';
+      reason: string;
+      shownHash: string;
+      comment?: string;
+      gates?: string[];
+    },
+  ): Promise<ReleaseDecisionPage> =>
+    request(`${releaseRecordPath(key)}/decision`, ReleaseDecisionPageSchema, decision),
   /** A release's flag: the one switch. */
   getReleaseFlag: (key: string): Promise<ReleaseFlagResponse> =>
     remembered(`${releaseRecordPath(key)}/flag`, () =>

@@ -1,0 +1,123 @@
+import { fileURLToPath } from 'node:url';
+import { SAMPLE_TODAY } from '@rangefinder-dev/adapter-memory';
+import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
+import { ReleaseDecisionPageSchema, ReleasePackResponseSchema, type User } from '@rangefinder-dev/core';
+import { expect, test } from 'vitest';
+import { createApp } from './app.js';
+import { readGateLog } from './gate-log.js';
+
+// The decision to release is the release's, kept on its own issue. A decision made on a fix
+// version before still reads, as made on the deployment.
+
+const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
+const JSON_TYPE = { 'content-type': 'application/json' };
+
+function setup(modules: Record<string, boolean> = {}) {
+  const base = loadConfig(DEMO);
+  const config = RangefinderConfigSchema.parse({
+    ...base,
+    modules: { ...base.modules, release: true, ...modules },
+    release: { flagLevel: 'gradual' },
+  });
+  const deps: Deps = compose(config, {}, { clock: { now: () => new Date(SAMPLE_TODAY) } });
+  deps.identity = {
+    identify: async (): Promise<User | null> => ({ id: 'ana', name: 'Ana Lima', email: 'ana@example.test' }),
+  };
+  const app = createApp(deps, { logError: () => undefined, releasePack: { keptMs: 0 } });
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body) });
+  const page = async () =>
+    ReleaseDecisionPageSchema.parse(await (await app.request('/api/release-records/REL-1/decision')).json());
+  /** Decides, answering the gate with a comment where one is asked for: as a person would. */
+  const decide = async (decision: 'release' | 'do-not-release', shownHash: string) => {
+    const body = { decision, reason: 'The pilot is ready.', shownHash };
+    const first = await post('/api/release-records/REL-1/decision', body);
+    if (first.status !== 409) return first;
+    const said = (await first.clone().json()) as { error: string; gates?: Array<{ id: string }> };
+    if (said.error !== 'comment_needed') return first;
+    return post('/api/release-records/REL-1/decision', {
+      ...body,
+      comment: 'Health signals follow in the next deployment.',
+      gates: (said.gates ?? []).map((gate) => gate.id),
+    });
+  };
+  return { deps, app, post, page, decide };
+}
+
+test('a release has a decision page: nothing decided, what the owner is shown, and who may decide', async () => {
+  const { page } = setup();
+  const shown = await page();
+  expect(shown.release).toEqual({ key: 'REL-1', name: 'Claims pilot' });
+  expect(shown.shownHash).toMatch(/^[0-9a-f]{64}$/);
+  expect(shown.decisions).toEqual([]);
+  expect(shown.canDecide).toBe(true);
+});
+
+test('a decision is refused for anything but what the owner was shown, and recorded for what they were', async () => {
+  const { page, post, decide } = setup();
+  const stale = await post('/api/release-records/REL-1/decision', {
+    decision: 'release',
+    reason: 'Ready.',
+    shownHash: 'ab'.repeat(32),
+  });
+  expect(stale.status).toBe(409);
+  expect(((await stale.json()) as { error: string }).error).toBe('pack_changed');
+  const done = await decide('release', (await page()).shownHash);
+  expect(done.status).toBe(200);
+  const after = ReleaseDecisionPageSchema.parse(await done.json());
+  expect(after.decisions).toHaveLength(1);
+  expect(after.decisions[0]).toMatchObject({ decision: 'release', by: 'Ana Lima', current: true });
+});
+
+test('a re-decision keeps the earlier one, marked replaced; and a change to the release makes a decision not current', async () => {
+  const { page, post, decide } = setup();
+  await decide('release', (await page()).shownHash);
+  await decide('do-not-release', (await page()).shownHash);
+  const two = await page();
+  expect(two.decisions.map((one) => [one.decision, one.replaced ?? false, one.current])).toEqual([
+    ['do-not-release', false, true],
+    ['release', true, false],
+  ]);
+  // The release flag moves: what the owner was shown is not what the release is now.
+  const flag = await post('/api/release-records/REL-1/flag', {
+    rung: 'testers',
+    audience: null,
+    note: '',
+    rehearsed: null,
+    rehearsalNote: '',
+    reason: null,
+  });
+  expect(flag.status).toBe(200);
+  const later = await page();
+  expect(later.shownHash).not.toBe(two.shownHash);
+  expect(later.decisions[0]?.current).toBe(false);
+});
+
+test('the decision is a note of its own kind on the release’s own issue, with a line in each slice’s gate log', async () => {
+  const { deps, page, decide } = setup();
+  await decide('release', (await page()).shownHash);
+  const note = await deps.tracker.getItemNote?.('REL-1', 'release-record-decision');
+  expect(note?.text).toContain('Release decision for Claims pilot');
+  const log = await readGateLog(deps, 'CLAIM-1');
+  expect(log.some((entry) => /Release Claims pilot: decided to release \(release REL-1\)/.test(entry.what))).toBe(true);
+});
+
+test('a decision made on a fix version before still reads, shown as made on the deployment', async () => {
+  const { app, post, page, decide } = setup();
+  const pack = ReleasePackResponseSchema.parse(await (await app.request('/api/releases/rel-2026-11')).json());
+  const old = await post('/api/releases/rel-2026-11/decision', {
+    decision: 'release',
+    reason: 'The 2026.11 deployment was sound.',
+    packHash: pack.hash,
+    comment: 'Health signals follow.',
+    gates: ['health-signals-before-release'],
+  });
+  expect(old.status).toBe(200);
+  await decide('release', (await page()).shownHash);
+  const shown = await page();
+  expect(shown.madeOnDeployment).toEqual([
+    expect.objectContaining({ deployment: '2026.11', decision: 'release', reason: 'The 2026.11 deployment was sound.' }),
+  ]);
+  // The decision on the release is its own, and is not the deployment's.
+  expect(shown.decisions).toHaveLength(1);
+});

@@ -63,9 +63,31 @@ const flag = {
   notes: [],
 };
 
+const decision = {
+  release: { key: 'REL-1', name: 'Claims pilot' },
+  shownHash: 'ab'.repeat(32),
+  decisions: [],
+  madeOnDeployment: [
+    {
+      deployment: '2026.11',
+      decision: 'release' as const,
+      reason: 'The deployment was sound.',
+      by: 'Ana Lima',
+      at: '2026-11-28T10:00:00.000Z',
+    },
+  ],
+  canDecide: true,
+  whyNot: null,
+  notes: [],
+};
+
 function show(path: string) {
   mockFetch().mockImplementation(async (url) =>
-    String(url).endsWith('/flag') ? jsonResponse(200, flag) : jsonResponse(200, page),
+    String(url).endsWith('/flag')
+      ? jsonResponse(200, flag)
+      : String(url).endsWith('/decision')
+        ? jsonResponse(200, decision)
+        : jsonResponse(200, page),
   );
   return render(
     <ModulesContext.Provider
@@ -100,5 +122,11 @@ describe('the release page', () => {
     show('/release-records/REL-1');
     expect(await screen.findByText(/No step of the release flag is recorded/)).toBeVisible();
     await waitFor(() => expect(screen.getByText('Record a step of the release flag')).toBeVisible());
+    // The decision is the release's; one made before on the fix version is shown as the deployment's.
+    expect(await screen.findByText('Decision to release')).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Decisions made on the deployment' })).toHaveTextContent(
+      'Release 2026.11, by Ana Lima on 2026-11-28: The deployment was sound.',
+    );
+    expect(screen.getByRole('button', { name: 'Decide to release' })).toBeVisible();
   });
 });

@@ -4,6 +4,7 @@ import {
   type ErrorResponse,
   FlagNameActSchema,
   isTeamDone,
+  type ReleaseDecisionPage,
   type ReleaseFlagResponse,
   type ReleaseOpenDefects,
   type ReleasePackResponse,
@@ -46,6 +47,11 @@ import {
   releaseHealthSignals,
   releaseOpenDefects,
 } from './release-pack.js';
+import {
+  ReleaseRecordDecisionRequestSchema,
+  readReleaseDecisions,
+  recordReleaseRecordDecision,
+} from './release-record-decisions.js';
 import { buildReleaseRecords } from './release-records.js';
 import type { Reporting } from './reporting.js';
 import { readFlightWithReleased } from './slices.js';
@@ -251,6 +257,18 @@ export function registerReleaseRoutes(app: Hono<Env>, on: boolean, options: Rele
         versionId: c.req.query('version') ?? null,
         deployment: c.req.query('deployment') ?? null,
       }),
+    ),
+  );
+
+  // The owner's decision on a release: kept on the release's own issue.
+  app.get(
+    '/api/release-records/:key/decision',
+    answering<ReleaseDecisionPage>((c) => readReleaseDecisions(c.get('deps'), key(c), c.get('user'))),
+  );
+  app.post(
+    '/api/release-records/:key/decision',
+    writing(ReleaseRecordDecisionRequestSchema, (c, request) =>
+      recordReleaseRecordDecision(c.get('deps'), key(c), request, c.get('user')),
     ),
   );
 

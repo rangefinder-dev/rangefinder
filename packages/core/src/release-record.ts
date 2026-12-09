@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isRealDay } from './learn.js';
+import { MAX_DECISION_REASON as MAX_DECISION_WORDS } from './release.js';
 import { ReleaseForecastShownSchema } from './release-forecast.js';
 import { LinkUrlSchema } from './slice.js';
 import { StageSchema } from './stage.js';
@@ -164,3 +165,70 @@ export type ReleaseRecordsResponse = z.infer<typeof ReleaseRecordsResponseSchema
 /** The words that say where releases are read from, beside every page of them. */
 export const RELEASE_RECORDS_DRAWN_FROM =
   'the release issues in the tracker with the slices linked to them, and the slices as the tracker lists them';
+
+// --- the decision on a release ---
+
+/** The marker of the one note on a release's own issue that holds the owner's decisions on it. */
+export const RELEASE_RECORD_DECISION_MARKER = 'release-record-decision';
+export const MAX_RELEASE_RECORD_DECISIONS = 20;
+
+/**
+ * The owner's decision on a RELEASE: to release it, or not. It is bound to what the owner was
+ * shown (`shownHash`: the release, its slices with where each stands, and where its flag stands),
+ * so a later change is seen to be a change since. It is kept on the release's own issue; a
+ * decision once made stays as it was, and a person's later one marks it replaced.
+ */
+export const ReleaseRecordDecisionSchema = z.strictObject({
+  releaseKey: z.string().min(1).max(100),
+  /** The release's name, as it was then. */
+  release: z.string().min(1).max(255),
+  decision: z.enum(['release', 'do-not-release']),
+  reason: z.string().min(1).max(MAX_DECISION_WORDS),
+  /** Who decided: from their sign-in, never from what they sent. */
+  by: z.string().min(1).max(80),
+  email: z.email().max(254),
+  at: z.iso.datetime(),
+  shownHash: z.string().regex(/^[0-9a-f]{64}$/),
+  /** The slices the release held at that moment. */
+  slices: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_RECORD_SLICES),
+  /** The owner's comment where the decision broke a gate: every word of it, and the gates it answers. */
+  gateComment: z
+    .strictObject({
+      comment: z.string().min(1).max(2000),
+      gates: z.array(z.string().min(1).max(60)).max(10),
+      slices: z.array(z.string().min(1).max(100)).max(MAX_RELEASE_RECORD_SLICES),
+    })
+    .optional(),
+  replaced: z.literal(true).optional(),
+});
+export type ReleaseRecordDecision = z.infer<typeof ReleaseRecordDecisionSchema>;
+
+export const ReleaseRecordDecisionsNoteSchema = z.strictObject({
+  version: z.literal(1),
+  releaseKey: z.string().min(1).max(100),
+  decisions: z.array(ReleaseRecordDecisionSchema).max(MAX_RELEASE_RECORD_DECISIONS * 2),
+});
+
+/** A decision made on a fix version before releases were issues: shown as made on the deployment. */
+export const DeploymentDecisionShownSchema = z.strictObject({
+  deployment: z.string().min(1).max(255),
+  decision: z.enum(['release', 'do-not-release']),
+  reason: z.string().max(MAX_DECISION_WORDS),
+  by: z.string().min(1).max(80),
+  at: z.iso.datetime(),
+});
+
+export const ReleaseDecisionPageSchema = z.strictObject({
+  release: z.strictObject({ key: z.string().min(1).max(100), name: z.string().min(1).max(255) }),
+  /** What the owner is shown, as a hash: sent back with the decision. */
+  shownHash: z.string().regex(/^[0-9a-f]{64}$/),
+  decisions: z
+    .array(ReleaseRecordDecisionSchema.extend({ current: z.boolean() }))
+    .max(MAX_RELEASE_RECORD_DECISIONS * 2),
+  /** Decisions made on the fix versions that carried its slices, before the release was its own: of the deployment, not the release. */
+  madeOnDeployment: z.array(DeploymentDecisionShownSchema).max(50),
+  canDecide: z.boolean(),
+  whyNot: z.string().max(600).nullable(),
+  notes: z.array(z.string().max(600)).max(10),
+});
+export type ReleaseDecisionPage = z.infer<typeof ReleaseDecisionPageSchema>;

@@ -1,5 +1,6 @@
 import {
   facesCustomers,
+  type ReleaseDecisionPage,
   type ReleaseFlagResponse,
   type ReleaseRecordShown,
   RUNG_WORDS,
@@ -177,6 +178,129 @@ function ReleaseFlagForm({
   );
 }
 
+/** The owner's decision on the release: kept on the release itself; an earlier one stays, marked replaced. */
+function ReleaseDecision({ releaseKey }: { releaseKey: string }) {
+  const id = useId();
+  const load = useCallback(() => releaseApi.getReleaseDecision(releaseKey), [releaseKey]);
+  const { state } = useLoad(load);
+  const [fresh, setFresh] = useState<ReleaseDecisionPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [asked, setAsked] = useState<ReleaseApiError['gates']>([]);
+  const [busy, setBusy] = useState(false);
+  const reason = useRef<HTMLTextAreaElement>(null);
+  const comment = useRef<HTMLInputElement>(null);
+  if (state.status !== 'loaded') return null;
+  const page = fresh ?? state.data;
+  const decide = async (decision: 'release' | 'do-not-release') => {
+    const why = reason.current?.value.trim() ?? '';
+    if (why === '') {
+      setError('Say why.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const words = comment.current?.value.trim() ?? '';
+      setFresh(
+        await releaseApi.decideRelease(releaseKey, {
+          decision,
+          reason: why,
+          shownHash: page.shownHash,
+          ...(asked.length > 0 && words !== ''
+            ? { comment: words, gates: asked.map((gate) => gate.id) }
+            : {}),
+        }),
+      );
+      setAsked([]);
+    } catch (caught) {
+      if (caught instanceof ReleaseApiError && caught.code === 'comment_needed' && caught.gates.length > 0) {
+        setAsked(caught.gates);
+      } else setError(explainRelease(caught));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="release-decision">
+      <h3>Decision to release</h3>
+      {page.decisions.length === 0 && <p className="muted">Nobody has decided on this release yet.</p>}
+      <ul aria-label="Decisions on this release">
+        {page.decisions.map((one) => (
+          <li key={`${one.at}-${one.email}`}>
+            {one.decision === 'release' ? 'Release' : 'Do not release'}, by {one.by} on {one.at.slice(0, 10)}:{' '}
+            {one.reason}
+            {one.replaced
+              ? ' (replaced by a later decision)'
+              : one.current
+                ? ''
+                : ' (the release has changed since)'}
+          </li>
+        ))}
+      </ul>
+      {page.madeOnDeployment.length > 0 && (
+        <>
+          <h4>Made on the deployment</h4>
+          <ul aria-label="Decisions made on the deployment">
+            {page.madeOnDeployment.map((one) => (
+              <li key={`${one.deployment}-${one.at}`}>
+                {one.decision === 'release' ? 'Release' : 'Do not release'} {one.deployment}, by {one.by} on{' '}
+                {one.at.slice(0, 10)}: {one.reason}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {page.notes.map((line) => (
+        <p key={line} className="muted">
+          {line}
+        </p>
+      ))}
+      {page.canDecide ? (
+        <div>
+          <label htmlFor={`${id}-why`}>Why</label>
+          <textarea id={`${id}-why`} ref={reason} rows={2} maxLength={1000} />
+          {asked.length > 0 && (
+            <fieldset className="notice notice-warning">
+              <legend>Before you confirm</legend>
+              <ul>
+                {asked.map((gate) => (
+                  <li key={gate.id}>{`${gate.name}: ${gate.reason}`}</li>
+                ))}
+              </ul>
+              <p>This asks for a comment and never stops you.</p>
+              <label htmlFor={`${id}-comment`}>Your comment</label>
+              <input id={`${id}-comment`} ref={comment} type="text" maxLength={2000} />
+            </fieldset>
+          )}
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy}
+            onClick={() => void decide('release')}
+          >
+            Decide to release
+          </button>{' '}
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy}
+            onClick={() => void decide('do-not-release')}
+          >
+            Decide not to release
+          </button>
+          {error && (
+            <p className="field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="muted">{page.whyNot}</p>
+      )}
+    </div>
+  );
+}
+
 function ReleaseFlag({ releaseKey }: { releaseKey: string }) {
   const load = useCallback(() => releaseApi.getReleaseFlag(releaseKey), [releaseKey]);
   const { state } = useLoad(load);
@@ -234,6 +358,7 @@ function Release({ release, withFlag }: { release: ReleaseRecordShown; withFlag:
         ))}
       </ul>
       {withFlag && <ReleaseFlag releaseKey={release.key} />}
+      {withFlag && <ReleaseDecision releaseKey={release.key} />}
     </article>
   );
 }
