@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { ColumnBoardPage } from './ColumnBoardPage';
-import { boardColumns, card, sliceBoardColumns } from './test/board-fixtures';
+import { boardColumns, card, defect, sliceBoardColumns } from './test/board-fixtures';
 import { jsonResponse, mockFetch } from './test/fixtures';
 
 const VIEW_KEY = 'rangefinder.board-view';
@@ -551,5 +551,28 @@ describe('the slice board', () => {
   it('names the columns the slice limit covers', async () => {
     await renderSliceBoard();
     expect(screen.getAllByText('covered by the slice limit')).toHaveLength(2);
+  });
+});
+
+describe('a second urgent defect', () => {
+  it('is pointed out in words, by the item and never by person, and nothing is prevented', async () => {
+    const body = sliceBoardColumns();
+    body.defects = [
+      defect('CLAIM-70', 'in-build', { urgent: true, title: 'Payments fail' }),
+      defect('CLAIM-72', 'ready', { urgent: true, title: 'Login loops' }),
+    ];
+    mockFetch(jsonResponse(200, body));
+    renderPage();
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    expect(
+      screen.getByText(/2 urgent defects are open\. One urgent item at a time may go past a limit/),
+    ).toBeVisible();
+  });
+
+  it('is not said for one', async () => {
+    mockFetch(jsonResponse(200, sliceBoardColumns()));
+    renderPage();
+    await screen.findByRole('heading', { level: 2, name: 'In build' });
+    expect(screen.queryByText(/urgent defects are open/)).not.toBeInTheDocument();
   });
 });

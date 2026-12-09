@@ -25,6 +25,7 @@ import {
   specHealthSignals,
   stageIndex,
   stageSaid,
+  urgentExceptionWords,
   type Task,
   usesSliceSlot,
   workKind,
@@ -213,12 +214,13 @@ async function columnBroken(deps: GateDeps, at: GateCase, reading: GateReading):
     const which = column.limitSuggested === true ? 'the suggested limit' : 'the limit the team set';
     const name = stageSaid(at.stage);
     const held = `${column.count} of ${column.limit} ${noun}`;
+    const urgent = urgentExceptionWords(column.defectsUrgent ?? 0);
     if (at.sitting) return column.count > column.limit ? `${name} holds ${held}: over ${which}.` : null;
-    if (column.count >= column.limit) return `${name} already holds ${held}. That is ${which}.`;
+    if (column.count >= column.limit) return `${name} already holds ${held}. That is ${which}. ${urgent}`;
     // Under its limit, but the move itself brings more than fit: counted as the limit counts.
     const brings = bringing(board, at);
     return column.count + brings > column.limit
-      ? `${name} holds ${held}, and this move brings ${brings} more. That is ${which}.`
+      ? `${name} holds ${held}, and this move brings ${brings} more. That is ${which}. ${urgent}`
       : null;
   }
 }

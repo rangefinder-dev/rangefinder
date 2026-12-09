@@ -901,6 +901,13 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
         {opening.rest}
       </p>
       {use !== null && <p className="board-lede">Slice limit: {use}.</p>}
+      {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length > 1 && (
+        <p className="board-lede upstream-over-limit">
+          {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length}{' '}
+          urgent defects are open. One urgent item at a time may go past a limit; the second is for the team
+          to decide.
+        </p>
+      )}
       {board.committed !== undefined && board.committed.claimedByOthers > 0 && (
         <p className="board-note">
           {plural(board.committed.claimedByOthers, 'slice')} on the Committed list{' '}

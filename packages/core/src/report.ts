@@ -427,6 +427,14 @@ function render(report: Report, own: Own, markdown: boolean): string {
       out.push(`- Week of ${week.week}: ${counted.length === 0 ? 'none' : counted.join(', ')}.`);
     }
     out.push('');
+    // The trend of moves into a full column, said in words: advice only, and by week, never by person.
+    if (gates.some((gate) => gate.id === 'column-limit')) {
+      const each = weeks.map((week) => `${week.week} ${week.counts['column-limit'] ?? (0 || 'none')}`);
+      out.push(
+        `Moves past a column limit, by week: ${each.join(', ')}. Repeated overruns are a trend to look at, not a reason to raise a limit.`,
+        '',
+      );
+    }
     notes(said);
   }
 

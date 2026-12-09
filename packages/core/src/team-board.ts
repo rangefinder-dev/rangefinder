@@ -162,3 +162,14 @@ export function cardChangesWords(changes: Changes): string {
   ].filter((part): part is string => part !== null);
   return `${changes.total} ${changes.total === 1 ? 'change' : 'changes'}: ${parts.join(', ')}`;
 }
+
+/**
+ * What the column-limit gate says of urgent work: an urgent defect may go past a limit, one at a
+ * time, and a second urgent item in the column is pointed out. Counted by item, never by person,
+ * and only ever said: nothing is refused for it.
+ */
+export function urgentExceptionWords(urgentInColumn: number): string {
+  const rule = 'An urgent defect may go past it, one at a time.';
+  if (urgentInColumn < 2) return rule;
+  return `${rule} ${urgentInColumn} urgent defects are in it, so a second one is past the limit with the first.`;
+}

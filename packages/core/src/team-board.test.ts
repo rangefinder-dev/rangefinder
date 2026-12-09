@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { STAGES, type Stage } from './stage.js';
 import {
   cardChangesWords,
@@ -8,6 +8,7 @@ import {
   sliceChangesOf,
   sliceColumnOf,
   TEAM_BOARD_COLUMNS,
+  urgentExceptionWords,
   usesSliceSlot,
 } from './team-board.js';
 
@@ -168,4 +169,20 @@ test('the card says it in plain words, and what is not there is not said', () =>
     '2 changes: 1 not started, 1 in testing',
   );
   expect(cardChangesWords(sliceChangesOf([]))).toBe('No changes yet');
+});
+
+describe('urgentExceptionWords', () => {
+  test('says an urgent defect may go past a limit, one at a time', () => {
+    for (const n of [0, 1]) {
+      expect(urgentExceptionWords(n)).toBe('An urgent defect may go past it, one at a time.');
+    }
+  });
+
+  test('points out a second urgent item, and counts by item, never by person', () => {
+    const words = urgentExceptionWords(2);
+    expect(words).toContain('An urgent defect may go past it, one at a time.');
+    expect(words).toContain('2 urgent defects are in it');
+    expect(words).toMatch(/second/);
+    expect(urgentExceptionWords(3)).toContain('3 urgent defects are in it');
+  });
 });

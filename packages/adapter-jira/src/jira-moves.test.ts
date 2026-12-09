@@ -1234,7 +1234,7 @@ describe('claiming a slice', () => {
   ];
   const owner = 'Ada Lovelace';
   const claim = { team: 'claims', owner };
-  const asClaim = (key: string) => ({ stage: 'specifying' as const, claim });
+  const asClaim = (_key: string) => ({ stage: 'specifying' as const, claim });
 
   /** A slice that no team has, set up by hand on the fake so the tests do not depend on the sample. */
   function unowned(options: FakeJiraOptions = {}, overrides: Record<string, unknown> = {}) {

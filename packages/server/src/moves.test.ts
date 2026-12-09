@@ -2539,7 +2539,7 @@ describe('a move that breaks a gate', () => {
     const asked = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', { toStage: 'in-testing' });
     expect([asked.status, asked.body.error]).toEqual([409, 'comment_needed']);
     expect(asked.body.gates[0].reason).toMatch(
-      /^In testing already holds \d+ of 2 slices( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds \d+ of 2 slices( and defects)?\. That is the suggested limit\. An urgent defect may go past it, one at a time\.$/,
     );
     const done = await h.as(ADA).send('POST', '/api/issues/CLAIM-2/move', {
       toStage: 'in-testing',

@@ -109,7 +109,7 @@ describe('into a column at or over its limit', () => {
     expect(asked.body.gates).toHaveLength(1);
     expect(asked.body.gates[0]).toMatchObject({ id: 'column-limit', name: 'Column limit' });
     expect(asked.body.gates[0].reason).toMatch(
-      /^In build already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\.$/,
+      /^In build already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\. An urgent defect may go past it, one at a time\.$/,
     );
     expect(await stageOf('CLAIM-2')).toBe('planning');
     expect(comments('CLAIM-2')).toEqual([]);
@@ -123,7 +123,7 @@ describe('into a column at or over its limit', () => {
     const asked = await move('OPS-7', { toStage: 'in-testing' });
     expect(asked.status).toBe(409);
     expect(asked.body.gates[0].reason).toMatch(
-      /^In testing already holds 3 of 2 slices( and defects)?\. That is the suggested limit\.$/,
+      /^In testing already holds 3 of 2 slices( and defects)?\. That is the suggested limit\. An urgent defect may go past it, one at a time\.$/,
     );
   });
 
@@ -403,7 +403,7 @@ describe('the gates after the stage model changed', () => {
     const asked = await move('CLAIM-20', { toStage: 'planning' });
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['column-limit']);
     expect(asked.body.gates[0].reason).toMatch(
-      /^Planning already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\.$/,
+      /^Planning already holds \d+ of 1 slices( and defects)?\. That is the limit the team set\. An urgent defect may go past it, one at a time\.$/,
     );
     expect(await stageOf('CLAIM-20')).toBe('committed');
   });
@@ -1222,7 +1222,7 @@ describe('a deployment that sets no limits at all', () => {
       {
         id: 'column-limit',
         name: 'Column limit',
-        reason: 'In testing already holds 3 of 2 slices. That is the suggested limit.',
+        reason: 'In testing already holds 3 of 2 slices. That is the suggested limit. An urgent defect may go past it, one at a time.',
       },
     ]);
     const done = await move('CLAIM-2', { toStage: 'in-testing', comment: 'ok', gates: ['column-limit'] });
