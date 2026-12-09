@@ -364,6 +364,19 @@ describe('stuck', () => {
     expect(backwards).toEqual(forwards);
   });
 
+  it('walks from the right of the board to the left, the oldest wait first within each column', () => {
+    const slices = [
+      slice('specifying', { key: 'S-1', updatedAt: ago(30 * DAY) }),
+      slice('in-testing', { key: 'T-1', updatedAt: ago(4 * DAY) }),
+      slice('in-testing', { key: 'T-2', updatedAt: ago(8 * DAY) }),
+      slice('in-build', { key: 'B-1', updatedAt: ago(20 * DAY) }),
+    ];
+    const keys = (input: Slice[]) =>
+      summariseBoard({ slices: input, tasks: [], now: NOW }).stuck.map((one) => one.key);
+    expect(keys(slices)).toEqual(['T-2', 'T-1', 'B-1', 'S-1']);
+    expect(keys([...slices].reverse())).toEqual(['T-2', 'T-1', 'B-1', 'S-1']);
+  });
+
   it('does not report a time in the future or an unreadable time', () => {
     const slices = [
       slice('in-build', { updatedAt: new Date(NOW.getTime() + 30 * DAY).toISOString() }),
@@ -479,6 +492,7 @@ describe('the sample board', () => {
         'countBy',
         'headline',
         'nearlyDone',
+        'sliceHygiene',
         'stuck',
         'startNothingNew',
         'startNothingNewReasons',
@@ -611,7 +625,7 @@ describe('rendering', () => {
     expect(performance.now() - started).toBeLessThan(1000);
     expect(summary.stuck.length).toBeGreaterThan(1000);
     for (const message of [text, markdown]) {
-      expect(message.split('\n').length).toBeLessThanOrEqual(25);
+      expect(message.split('\n').length).toBeLessThanOrEqual(33);
       expect(message.length).toBeLessThan(4000);
       expect(message).toMatch(/- and \d+ more/);
     }
@@ -674,5 +688,51 @@ describe("the book's upstream stages", () => {
     for (const bad of [0, -1, 1.5, '4', 1001]) {
       expect(() => BoardSummaryConfigSchema.parse({ upstreamLimit: bad })).toThrow();
     }
+  });
+});
+
+describe('slice hygiene', () => {
+  it('points out a slice still in build whose changes are all merged, with no one named', () => {
+    const s = slice('in-build', { key: 'H-1' });
+    const summary = summariseBoard({
+      slices: [s],
+      tasks: [task('proved', 'H-1'), task('released', 'H-1')],
+      now: NOW,
+    });
+    expect(summary.sliceHygiene).toEqual([
+      expect.objectContaining({ key: 'H-1', kind: 'all-merged', changes: 2 }),
+    ]);
+    expect(renderBoardSummary(summary, { format: 'text' })).toContain(
+      'H-1 (In build): all 2 changes are merged, and it is still in build',
+    );
+  });
+
+  it('says a slice with a change waiting for review, and the days since its ticket was last updated, in words', () => {
+    const s = slice('in-build', { key: 'H-2', updatedAt: ago(2 * DAY + HOUR) });
+    const summary = summariseBoard({
+      slices: [s],
+      tasks: [task('in-review', 'H-2'), task('proved', 'H-2')],
+      now: NOW,
+    });
+    expect(summary.sliceHygiene).toEqual([
+      expect.objectContaining({ key: 'H-2', kind: 'waiting-for-review', changes: 1, daysSinceUpdate: 2 }),
+    ]);
+    expect(renderBoardSummary(summary, { format: 'text' })).toContain(
+      'H-2 (In build): 1 change waiting for review; its ticket was last updated 2 days ago, which is not when review was asked for',
+    );
+  });
+
+  it('says nothing for a slice with no changes, one still being built, or one not in build', () => {
+    const slices = [
+      slice('in-build', { key: 'H-3' }),
+      slice('in-build', { key: 'H-4' }),
+      slice('in-testing', { key: 'H-5' }),
+    ];
+    const summary = summariseBoard({
+      slices,
+      tasks: [task('in-build', 'H-4'), task('proved', 'H-5')],
+      now: NOW,
+    });
+    expect(summary.sliceHygiene).toEqual([]);
   });
 });
