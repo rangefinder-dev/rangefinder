@@ -108,7 +108,7 @@ export function formatFlow(data: FlowResponse): string[] {
       `Tasks reaching proved each week: ${weekly(flow.throughput.tasksTeamDone, 'proved')}`,
       `Slices released each week (the slice's own measure): ${weekly(flow.throughput.released, 'released')}`,
       '',
-      `The team's cycle time, in build to proved: ${spread(flow.cycleTime.buildToTeamDone)}`,
+      `The team's cycle time, planning to proved: ${spread(flow.cycleTime.planningToTeamDone)}`,
       `The slice's cycle time, committed to released: ${spread(flow.cycleTime.committedToReleased)}`,
       '',
     );

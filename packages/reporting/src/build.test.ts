@@ -389,6 +389,31 @@ describe('part 2, in progress', () => {
     });
   });
 
+  it('ends the share at proved: one still in testing, or only deployed past it, is judged by its first entry into proved', () => {
+    const report = buildReport(
+      input({
+        history: [
+          finished('S-1', 2, 'slice'),
+          // Still in testing: not finished by the team's measure.
+          history('D-1', [['in-testing', 2]], 'defect'),
+          // Reached proved, then went on: counted once, at proved.
+          history(
+            'D-2',
+            [
+              ['in-build', 6],
+              ['proved', 4],
+              ['deployed', 1],
+            ],
+            'defect',
+          ),
+        ],
+      }),
+    );
+    expect(unplanned(report)?.says).toMatch(
+      /^Unplanned work: of the 1 slice and 1 defect that reached «proved» in the period, the 1 defect was unplanned\./,
+    );
+  });
+
   it('a spike and enabling work are not slices: neither is in the count of slices finished, nor in the share', () => {
     const report = buildReport(
       input({

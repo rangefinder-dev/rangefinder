@@ -122,7 +122,7 @@ test('flow prints the measures in words, each with what it rests on, and names n
   expect(text).toMatch(/Slices reaching proved each week \(the team's throughput\): [\d, ]+/);
   expect(text).toMatch(/Slices released each week \(the slice's own measure\): [\d, ]+/);
   expect(text).toMatch(
-    /The team's cycle time, in build to proved: median [\d.]+ days, 85th percentile [\d.]+ days, from \d+ slices/,
+    /The team's cycle time, planning to proved: median [\d.]+ days, 85th percentile [\d.]+ days, from \d+ slices/,
   );
   expect(text).toMatch(/Change lead time: n\/a: needs /);
   expect(text).toMatch(/Forecast: /);
@@ -246,7 +246,7 @@ test('flow says beside each figure what was left out of it, and gets one slice r
     flow: {
       ...sampleFlow(),
       cycleTime: {
-        buildToTeamDone: {
+        planningToTeamDone: {
           n: 1,
           median: null,
           p85: null,

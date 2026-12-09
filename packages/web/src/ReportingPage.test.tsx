@@ -261,7 +261,7 @@ describe('the Reporting page', () => {
     // The team's clock starts at in build, not at ready.
     expect(
       screen.getByText(
-        /The team's, from in build to proved: median 4 days, 85th percentile 4 days, from 9 slices/,
+        /The team's, from planning to proved: median 4 days, 85th percentile 4 days, from 9 slices/,
       ),
     ).toBeVisible();
   });
@@ -481,7 +481,7 @@ describe('the Reporting page', () => {
   it('says beside a figure how many were left out of it', async () => {
     const weakened = structuredClone(measured);
     weakened.throughput.released.leftOut = 2;
-    weakened.cycleTime.buildToTeamDone.leftOut =
+    weakened.cycleTime.planningToTeamDone.leftOut =
       '3 slices left out: their histories show no entry into in build, so there is nowhere to start their clocks.';
     serve({ flow: flow({ flow: weakened }) });
     show();

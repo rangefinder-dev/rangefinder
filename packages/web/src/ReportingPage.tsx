@@ -291,11 +291,12 @@ function Flow({ data }: { data: FlowResponse }) {
             <h3>Cycle time</h3>
             <Weakened notes={data.notes} />
             <p className="reporting-stat">
-              The team's, from in build to proved: {spread(flow.cycleTime.buildToTeamDone)}
+              The team's, from planning to proved: {spread(flow.cycleTime.planningToTeamDone)}
             </p>
-            {flow.cycleTime.buildToTeamDone.median !== null && flow.cycleTime.buildToTeamDone.leftOut && (
-              <p className="reporting-stat">{flow.cycleTime.buildToTeamDone.leftOut}</p>
-            )}
+            {flow.cycleTime.planningToTeamDone.median !== null &&
+              flow.cycleTime.planningToTeamDone.leftOut && (
+                <p className="reporting-stat">{flow.cycleTime.planningToTeamDone.leftOut}</p>
+              )}
             <p className="reporting-stat">
               The slice's, from committed to released: {spread(flow.cycleTime.committedToReleased)}
             </p>
