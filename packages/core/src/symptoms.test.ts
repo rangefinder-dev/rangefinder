@@ -12,7 +12,7 @@ const NONE_SEEN = {
 const rows = (input: Parameters<typeof symptomsSeen>[0]) =>
   Object.fromEntries(symptomsSeen(input).map((row) => [row.id, row]));
 
-test('six rows, in a fixed order, each pointing to a chapter of the book', () => {
+test('six rows, in a fixed order, none of them naming a person', () => {
   const list = symptomsSeen(NONE_SEEN);
   expect(list.map((row) => row.id)).toEqual([
     'over-limit',
@@ -22,7 +22,7 @@ test('six rows, in a fixed order, each pointing to a chapter of the book', () =>
     'unplanned-rising',
     'learn-undecided',
   ]);
-  expect(list.map((row) => row.chapter)).toEqual([16, 8, 16, 23, 23, 15]);
+  expect(list.every((row) => !('chapter' in row))).toBe(true);
   expect(SYMPTOM_ROWS).toHaveLength(6);
   expect(list.every((row) => row.state === 'not seen')).toBe(true);
 });

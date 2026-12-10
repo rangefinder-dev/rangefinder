@@ -125,7 +125,7 @@ const BoardResponseSchema = z.object({
   names: SliceNamesSchema.optional(),
   /** Only when an age is agreed: improvement work that has waited near the top longer than it. */
   improvement: ImprovementWaitingSchema.optional(),
-  /** What the data shows of the book's symptoms, each with its chapter. Read-only. */
+  /** What the data shows of the book's symptoms, Read-only. */
   symptoms: SymptomsSchema.optional(),
 });
 type BoardResponse = z.infer<typeof BoardResponseSchema>;
@@ -694,7 +694,7 @@ function Board({
           <ul className="plain-list">
             {symptoms.rows.map((row) => (
               <li key={row.id}>
-                <strong>{row.label}</strong> (chapter {row.chapter}): {row.says}
+                <strong>{row.label}</strong>: {row.says}
               </li>
             ))}
           </ul>

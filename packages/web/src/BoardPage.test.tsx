@@ -558,27 +558,26 @@ describe('symptoms seen in your data', () => {
       {
         id: 'over-limit',
         label: 'Work over its limit',
-        chapter: 16,
         state: 'seen',
         says: '1 column is over its limit.',
       },
       {
         id: 'unplanned-rising',
         label: 'Defects raised rising',
-        chapter: 23,
         state: 'n/a',
         says: 'n/a: the history is not read.',
       },
     ],
     note: 'These are what the numbers show, not a diagnosis.',
   };
-  it('lists each row with its chapter, says n/a where it is n/a, and names nobody', async () => {
+  it('lists each row, says n/a where it is n/a, and names nobody', async () => {
     mockFetch(jsonResponse(200, { ...board, symptoms }));
     renderBoard();
     const heading = await screen.findByRole('heading', { name: 'Symptoms seen in your data' });
     const region = heading.closest('section') as HTMLElement;
     expect(within(region).getByText(/Work over its limit/)).toBeVisible();
-    expect(within(region).getByText(/chapter 16/)).toBeVisible();
+    expect(within(region).getByText(/1 column is over its limit\./)).toBeVisible();
+    expect(within(region).queryByText(/chapter/)).toBeNull();
     expect(within(region).getByText(/n\/a: the history is not read\./)).toBeVisible();
     expect(within(region).getByText(/not a diagnosis/)).toBeVisible();
   });

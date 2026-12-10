@@ -97,7 +97,7 @@ export const BoardResponseSchema = z.object({
   improvement: ImprovementWaitingSchema.optional(),
   /**
    * Present only where the caller asks (the walk does): what the data shows of the book's
-   * symptoms, each with its chapter, and n/a where it cannot tell. Read-only, advice, no names.
+   * symptoms, and n/a where it cannot tell. Read-only, advice, no names.
    */
   symptoms: SymptomsSchema.optional(),
 });

@@ -3,8 +3,7 @@ import { z } from 'zod';
 /**
  * "Symptoms seen in your data": the book's habit of diagnosing before changing anything (chapter
  * 25) asks what hurts first. This is the part of that list the tracker's own data can show, made
- * without a model, read-only, and never about a person. Every row points to a chapter of the book,
- * and says "n/a" where the data cannot tell. A row is a place to start a conversation, not a
+ * without a model, read-only, and never about a person. Every row says "n/a" where the data cannot tell. A row is a place to start a conversation, not a
  * verdict: the team confirms what it sees.
  *
  * Symptoms that no data here can show are left out, and docs/board.md names them: tasks assigned
@@ -21,24 +20,22 @@ export const SYMPTOM_IDS = [
   'learn-undecided',
 ] as const;
 
-/** The chapter each row points to: the board (16), Specify (8), unplanned work (23), Learn (15). */
+/** The six rows, in a fixed order. */
 export const SYMPTOM_ROWS: ReadonlyArray<{
   id: (typeof SYMPTOM_IDS)[number];
   label: string;
-  chapter: number;
 }> = [
-  { id: 'over-limit', label: 'Work over its limit', chapter: 16 },
-  { id: 'no-examples', label: 'Slices in Planning with no examples', chapter: 8 },
-  { id: 'ageing', label: 'Work that has stopped moving', chapter: 16 },
-  { id: 'defects-no-team', label: 'Defects with no team', chapter: 23 },
-  { id: 'unplanned-rising', label: 'Defects raised rising', chapter: 23 },
-  { id: 'learn-undecided', label: 'Released with no Learn decision', chapter: 15 },
+  { id: 'over-limit', label: 'Work over its limit' },
+  { id: 'no-examples', label: 'Slices in Planning with no examples' },
+  { id: 'ageing', label: 'Work that has stopped moving' },
+  { id: 'defects-no-team', label: 'Defects with no team' },
+  { id: 'unplanned-rising', label: 'Defects raised rising' },
+  { id: 'learn-undecided', label: 'Released with no Learn decision' },
 ];
 
 export const SymptomSchema = z.strictObject({
   id: z.enum(SYMPTOM_IDS),
   label: z.string().max(100),
-  chapter: z.number().int().min(1).max(40),
   state: z.enum(['seen', 'not seen', 'n/a']),
   says: z.string().max(300),
 });

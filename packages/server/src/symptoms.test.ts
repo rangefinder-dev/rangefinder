@@ -53,7 +53,7 @@ function setup(slices: Slice[], modules: Record<string, boolean> = {}, defects: 
   };
 }
 
-test('the walk lists the symptoms its data can show, each with a chapter, and a note that the team confirms them', async () => {
+test('the walk lists the symptoms its data can show, and a note that the team confirms them', async () => {
   const { walk } = setup([slice('CLAIM-1', 'planning', false), slice('CLAIM-2', 'planning', true)]);
   const { symptoms } = await walk();
   expect(symptoms?.rows.map((row) => row.id)).toEqual([
@@ -67,7 +67,6 @@ test('the walk lists the symptoms its data can show, each with a chapter, and a 
   const row = (id: string) => symptoms?.rows.find((one) => one.id === id);
   expect(row('no-examples')).toMatchObject({
     state: 'seen',
-    chapter: 8,
     says: '1 slice is in Planning with no examples.',
   });
   expect(symptoms?.note).toMatch(/not a diagnosis/);

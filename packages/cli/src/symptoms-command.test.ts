@@ -11,7 +11,7 @@ function io() {
   return { out, err, value };
 }
 
-test('check --symptoms lists the six rows with their chapters, plain, and says the team confirms them', async () => {
+test('check --symptoms lists the six rows plain, and says the team confirms them', async () => {
   const { out, value } = io();
   expect(await run(['check', '--symptoms'], value)).toBe(0);
   const text = out.join('\n');
@@ -26,7 +26,7 @@ test('check --symptoms lists the six rows with their chapters, plain, and says t
   ]) {
     expect(text).toContain(label);
   }
-  expect(text).toMatch(/chapter 16/);
+  expect(text).not.toMatch(/chapter/);
   expect(text).toMatch(/not a diagnosis/);
   // It is the list alone: no section of the setup check is run.
   expect(text).not.toContain('Adoption');
@@ -36,7 +36,7 @@ test('check --symptoms --json gives the same rows as data, and nothing about a p
   const { out, value } = io();
   expect(await run(['check', '--symptoms', '--json'], value)).toBe(0);
   const body = JSON.parse(out.join('\n')) as {
-    rows: { id: string; chapter: number; state: string }[];
+    rows: { id: string; state: string }[];
     note: string;
   };
   expect(body.rows.map((row) => row.id)).toHaveLength(6);
