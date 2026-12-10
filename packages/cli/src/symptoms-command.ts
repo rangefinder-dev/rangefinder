@@ -5,8 +5,8 @@ import { boardLearn, buildBoard, Reporting } from '@rangefinder-dev/server';
 import type { Lines } from './plan-commands.js';
 
 /**
- * `rangefinder check --symptoms`: what the data shows of the book's symptoms (chapter 25), each with
- * its chapter, and n/a where it cannot tell. Read-only and made without a model. It is the walk's
+ * `rangefinder check --symptoms`: what the data shows of the book's symptoms, and n/a where it
+ * cannot tell. Read-only and made without a model. It is the walk's
  * own list, from the same reading: nothing is written and no person is named.
  */
 export async function symptomsCommand(
@@ -53,7 +53,7 @@ export async function symptomsCommand(
     out: [
       'Symptoms seen in your data',
       '',
-      ...symptoms.rows.map((row) => `- ${row.label} (chapter ${row.chapter}): ${row.says}`),
+      ...symptoms.rows.map((row) => `- ${row.label}: ${row.says}`),
       '',
       symptoms.note,
     ],
