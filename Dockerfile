@@ -26,7 +26,7 @@ COPY --from=build /app/config ./config
 RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
   && pnpm install --prod --frozen-lockfile --filter "@rangefinder-dev/cli..." \
   && find packages -mindepth 2 -maxdepth 2 \( -name src -o -name '*.tsbuildinfo' -o -name 'tsconfig.json' \) -exec rm -rf {} + \
-  && rm -rf packages/testing packages/web/index.html packages/web/vite.config.ts packages/web/vitest.config.ts \
+  && rm -rf packages/testing packages/jira-bootstrap packages/web/index.html packages/web/vite.config.ts packages/web/vitest.config.ts \
   && npm uninstall -g pnpm
 
 ARG RANGEFINDER_VERSION=0.0.0-dev

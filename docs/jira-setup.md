@@ -2,7 +2,7 @@
 
 Rangefinder is a lens over Jira. It keeps no statuses, priorities or fields of its own: everything it shows is read from Jira, so anything it cannot show is something Jira does not yet say. This page is for whoever administers the Jira project. It lists what the project needs for each part of Rangefinder to work, what is optional, and what is missing when it is not there.
 
-Nothing here is done by Rangefinder. Change the workflow and fields in Jira, then tell Rangefinder about them in its config ([jira.md](jira.md)). `rangefinder check` reports the gaps it can see: see "Checking" at the end.
+Nothing here is done by Rangefinder. Change the workflow and fields in Jira, then tell Rangefinder about them in its config ([jira.md](jira.md)). A separate one-off script can do the part of it that Jira's API allows, on a dry run first, and print the config: see [jira-bootstrap.md](jira-bootstrap.md). It is not part of Rangefinder, which never changes Jira's setup. `rangefinder check` reports the gaps it can see: see "Checking" at the end.
 
 ## Issue types
 

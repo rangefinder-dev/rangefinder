@@ -1,0 +1,22 @@
+{
+  "name": "@rangefinder-dev/jira-bootstrap",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A one-off script that prepares a Jira project for Rangefinder. Run by hand with an admin token; never deployed.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "rangefinder-jira-bootstrap": "dist/bin.js"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@rangefinder-dev/compose": "workspace:*"
+  }
+}

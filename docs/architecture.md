@@ -39,6 +39,9 @@ packages/
   cli/       the `rangefinder` command
   web/       the web app
   testing/   contract tests every adapter must pass (development only)
+  jira-bootstrap/  a one-off script that prepares a Jira project, run by hand with an admin token
+             ([jira-bootstrap.md](jira-bootstrap.md)). Not part of the app and never deployed; it
+             imports no other package of this repository.
 ```
 
 ## The rules
