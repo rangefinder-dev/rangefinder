@@ -3,6 +3,7 @@
  * every string is double-quoted JSON (which YAML reads), every comment is one line, and nothing
  * secret goes in: the credentials are named by the variables Rangefinder itself reads.
  */
+import { oneLine, strip } from './text.js';
 
 export interface Facts {
   baseUrl: string;
@@ -26,11 +27,10 @@ export const DEFAULT_BLOCKED_BY = 'is blocked by';
 
 const FIELD_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
 
-const quote = (text: string): string => JSON.stringify(text);
+const quote = (text: string): string => JSON.stringify(strip(text));
 
 /** One line, safe after a "#". */
-const comment = (text: string): string =>
-  `# ${text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim()}`;
+const comment = (text: string): string => `# ${oneLine(text)}`;
 
 export function buildFragment(facts: Facts): string {
   const lines: string[] = [];
@@ -43,7 +43,7 @@ export function buildFragment(facts: Facts): string {
   lines.push('tracker:');
   lines.push('  kind: jira');
   lines.push(`  baseUrl: ${quote(facts.baseUrl)}`);
-  lines.push(`  projectKey: ${facts.projectKey}`);
+  lines.push(`  projectKey: ${quote(facts.projectKey)}`);
   lines.push('  auth:');
   lines.push('    emailEnv: RANGEFINDER_JIRA_EMAIL');
   lines.push('    tokenEnv: RANGEFINDER_JIRA_TOKEN');
@@ -62,9 +62,17 @@ export function buildFragment(facts: Facts): string {
     lines.push(`  blockedByLinkName: ${quote(facts.blockedByLinkName)}`);
   }
 
-  if (facts.statusMap.length > 0) {
+  // Names are stripped of control characters; two that then read the same would be one key twice.
+  const seen = new Set<string>();
+  const statuses = facts.statusMap.filter(([status]) => {
+    const name = strip(status).toLowerCase();
+    if (name === '' || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  if (statuses.length > 0) {
     lines.push('  statusMap:');
-    for (const [status, stage] of facts.statusMap) lines.push(`    ${quote(status)}: ${stage}`);
+    for (const [status, stage] of statuses) lines.push(`    ${quote(status)}: ${stage}`);
   } else {
     notes.push(
       'statusMap: no status of the project matched a stage, so there is none here; the config is not valid until one is added.',

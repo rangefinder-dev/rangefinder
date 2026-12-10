@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { Args } from './args.js';
 import { type Client, type Reply, Unreachable } from './client.js';
 import { DEFAULT_BLOCKED_BY, type Facts } from './fragment.js';
-import { matchStatuses, STAGES } from './stages.js';
+import { type Category, matchStatuses, STAGES } from './stages.js';
+import { oneLine } from './text.js';
 
 /** The most pages of any list this script reads. */
 export const MAX_PAGES = 20;
@@ -49,7 +50,7 @@ export async function guard(ctx: Ctx, title: string, step: () => Promise<void>):
   }
 }
 
-const sentence = (ctx: Ctx, line: string) => ctx.say(`   ${line}`);
+const sentence = (ctx: Ctx, line: string) => ctx.say(`   ${oneLine(line)}`);
 
 function wouldCreate(ctx: Ctx, what: string) {
   ctx.counts.wouldCreate += 1;
@@ -61,14 +62,35 @@ function created(ctx: Ctx, what: string) {
 }
 const already = (ctx: Ctx, what: string) => sentence(ctx, `already there: ${what}`);
 const readBack = (ctx: Ctx, what: string) => sentence(ctx, `read back: ${what}`);
-function byHand(ctx: Ctx, words: string, short: string, tried?: Reply) {
+/** What to say of a write that did not work. A refusal is certain; no answer, or a 5xx, is not. */
+function tried(reply: Reply): string {
+  if (reply.status === 0) {
+    return 'tried: no answer came (it timed out or could not be reached); not confirmed created, check Jira by hand before trying again';
+  }
+  if (reply.status >= 500) {
+    return `tried: HTTP ${reply.status}; not confirmed created, check Jira by hand before trying again`;
+  }
+  return `tried: HTTP ${reply.status} (nothing was created)`;
+}
+
+/** A write. A request that gets no answer is a reply with status 0, so the caller can say it is not confirmed. */
+async function send(ctx: Ctx, path: string, body: unknown): Promise<Reply> {
+  try {
+    return await ctx.client.post(path, body);
+  } catch (error) {
+    if (error instanceof Unreachable) return { status: 0, ok: false, body: undefined };
+    throw error;
+  }
+}
+
+function byHand(ctx: Ctx, words: string, short: string, failed?: Reply) {
   ctx.counts.manual += 1;
   ctx.facts.manual.push(short);
-  const lead = tried ? `tried: HTTP ${tried.status} (nothing was created); ` : '';
+  const lead = failed ? `${tried(failed)}; ` : '';
   sentence(ctx, `${lead}not possible by the API, do this by hand: ${words}`);
 }
 
-const line = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim();
+const line = oneLine;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const idOf = (body: unknown): string | null => {
   const parsed = z.object({ id: z.union([z.string(), z.number()]) }).safeParse(body);
@@ -121,11 +143,8 @@ export async function openingStep(ctx: Ctx): Promise<Opening | null> {
     }
     throw error;
   }
-  const who = z.object({ displayName: z.string().optional() }).safeParse(me.body);
-  sentence(
-    ctx,
-    `account: read (${who.success && who.data.displayName ? line(who.data.displayName) : 'name not given'})`,
-  );
+  // Nothing Jira says about the account is printed: a name is whatever its owner typed.
+  sentence(ctx, 'account: read');
   if (!project.ok) {
     sentence(
       ctx,
@@ -254,7 +273,7 @@ export async function issueTypesStep(ctx: Ctx, opening: Opening): Promise<void> 
     return;
   }
   // UNVERIFIED API SHAPE: POST /rest/api/3/issuetype {name, description, type: "standard"} makes a site-wide type.
-  const made = await ctx.client.post('/rest/api/3/issuetype', {
+  const made = await send(ctx, '/rest/api/3/issuetype', {
     name: 'Release',
     description:
       'A release: a named business decision that holds slices behind one release flag. Read by Rangefinder.',
@@ -307,11 +326,27 @@ async function listFields(ctx: Ctx): Promise<FieldRow[]> {
   return shape(FieldsSchema, reply.body, 'the list of fields');
 }
 
-/** The fields of that name this project can use: a field scoped to another project is not one. */
-function usable(fields: FieldRow[], name: string, projectId: string): FieldRow[] {
-  return fields.filter(
-    (f) => same(f.name, name) && (f.scope?.project?.id === undefined || f.scope.project.id === projectId),
-  );
+/**
+ * The fields of that name this project can use, and a line for each that it cannot. A field scoped
+ * to another project is not this project's. A site-wide field is not taken for a team-managed
+ * project, which (not verified) cannot use one.
+ */
+function usable(ctx: Ctx, fields: FieldRow[], name: string, opening: Opening, say: boolean): FieldRow[] {
+  const mine: FieldRow[] = [];
+  for (const f of fields) {
+    if (!same(f.name, name)) continue;
+    const owner = f.scope?.project?.id;
+    if (owner === opening.projectId || (owner === undefined && opening.teamManaged === false)) mine.push(f);
+    else if (say) {
+      sentence(
+        ctx,
+        owner !== undefined
+          ? `a field called "${name}" (${f.id}) belongs to another project and is not used here`
+          : `a site-wide field called "${name}" (${f.id}) exists; a team-managed project cannot use one (not verified), so it is not used here`,
+      );
+    }
+  }
+  return mine;
 }
 
 interface FieldPlan {
@@ -327,9 +362,12 @@ interface FieldPlan {
   assign: (id: string) => void;
 }
 
+const screensWords = (name: string) =>
+  `check that "${name}" is on the screens this project's issue types use (Jira settings, Issues, Screens), so that people can see and set it.`;
+
 async function fieldStep(ctx: Ctx, opening: Opening, plan: FieldPlan): Promise<void> {
   const fields = await listFields(ctx);
-  const found = usable(fields, plan.name, opening.projectId);
+  const found = usable(ctx, fields, plan.name, opening, true);
   if (found.length > 1) {
     byHand(
       ctx,
@@ -351,11 +389,18 @@ async function fieldStep(ctx: Ctx, opening: Opening, plan: FieldPlan): Promise<v
     }
     already(ctx, `field "${plan.name}" (${one.id}), ${plan.kind}`);
     plan.assign(one.id);
+    if (opening.teamManaged === false) {
+      // A second run still owes the same reminder: the script cannot see the screens.
+      byHand(ctx, screensWords(plan.name), `${plan.name}: check the field is on the project's screens.`);
+    }
     if (plan.options.length > 0) {
-      sentence(
-        ctx,
-        `   check by hand that it offers these values: ${plan.options.join(', ')}. This script never changes a field that is there.`,
-      );
+      if (opening.teamManaged === false) await topUpOptions(ctx, one.id, plan);
+      else {
+        sentence(
+          ctx,
+          `check by hand that it offers these values: ${plan.options.join(', ')}. This script does not change a field that is there on a team-managed project.`,
+        );
+      }
     }
     return;
   }
@@ -380,9 +425,9 @@ async function fieldStep(ctx: Ctx, opening: Opening, plan: FieldPlan): Promise<v
     return;
   }
   // UNVERIFIED API SHAPE: POST /rest/api/3/field {name, description, type, searcherKey} makes a site-wide custom field.
-  const made = await ctx.client.post('/rest/api/3/field', {
+  const made = await send(ctx, '/rest/api/3/field', {
     name: plan.name,
-    description: `Made by rangefinder-jira-bootstrap for Rangefinder.`,
+    description: 'Made by rangefinder-jira-bootstrap for Rangefinder.',
     type: plan.type,
     searcherKey: plan.searcher,
   });
@@ -395,10 +440,10 @@ async function fieldStep(ctx: Ctx, opening: Opening, plan: FieldPlan): Promise<v
     throw new Stop(
       `not understood: Jira answered the creation of "${plan.name}" in a shape this script does not know; check Jira for the field`,
     );
-  created(ctx, `field "${plan.name}" (${id})`);
+  created(ctx, `field "${plan.name}" (${id}); it is site-wide, and this script cannot remove it`);
   const optionsOk = plan.options.length === 0 ? true : await addOptions(ctx, id, plan.options);
   // Read back what is there now.
-  const after = usable(await listFields(ctx), plan.name, opening.projectId).find((f) => f.id === id);
+  const after = usable(ctx, await listFields(ctx), plan.name, opening, false).find((f) => f.id === id);
   readBack(
     ctx,
     after
@@ -409,13 +454,16 @@ async function fieldStep(ctx: Ctx, opening: Opening, plan: FieldPlan): Promise<v
   if (plan.options.length > 0 && optionsOk) await readOptions(ctx, id, plan.options);
   byHand(
     ctx,
-    `add "${plan.name}" to the screens this project's issue types use (Jira settings, Issues, Screens), so that people can see and set it.`,
+    screensWords(plan.name).replace('check that', 'add').replace(' is on', ' to'),
     `${plan.name}: add the field to the project's screens.`,
   );
 }
 
 const ContextsSchema = z.object({ values: z.array(z.object({ id: z.union([z.string(), z.number()]) })) });
-const OptionsSchema = z.object({ values: z.array(z.object({ value: z.string() })) });
+const OptionsSchema = z.object({
+  values: z.array(z.object({ value: z.string() })),
+  isLast: z.boolean().optional(),
+});
 
 async function contextOf(ctx: Ctx, fieldId: string): Promise<string | null> {
   // UNVERIFIED API SHAPE: a new custom field has one global context; GET .../context lists it as {values:[{id}]}.
@@ -426,53 +474,94 @@ async function contextOf(ctx: Ctx, fieldId: string): Promise<string | null> {
   return first ? String(first.id) : null;
 }
 
-async function addOptions(ctx: Ctx, fieldId: string, options: string[]): Promise<boolean> {
-  const context = await contextOf(ctx, fieldId);
+const optionsWords = (options: string[]) =>
+  `add these values to the field's options (Jira settings, Issues, Custom fields, the field, Contexts and default value, Edit options): ${options.join(', ')}.`;
+
+async function addOptions(ctx: Ctx, fieldId: string, options: string[], known?: string): Promise<boolean> {
+  const context = known ?? (await contextOf(ctx, fieldId));
   if (context === null) {
-    byHand(
-      ctx,
-      `add these values to the field's options (Jira settings, Issues, Custom fields, the field, Contexts and default value, Edit options): ${options.join(', ')}.`,
-      'Owning team: add the team names as options by hand.',
-    );
+    byHand(ctx, optionsWords(options), 'Owning team: add the team names as options by hand.');
     return false;
   }
   // UNVERIFIED API SHAPE: POST .../context/{contextId}/option {options:[{value}]} adds options to a select field.
-  const added = await ctx.client.post(
+  const added = await send(
+    ctx,
     `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(context)}/option`,
-    {
-      options: options.map((value) => ({ value })),
-    },
+    { options: options.map((value) => ({ value })) },
   );
   if (!added.ok) {
-    byHand(
-      ctx,
-      `add these values to the field's options (Jira settings, Issues, Custom fields, the field, Contexts and default value, Edit options): ${options.join(', ')}.`,
-      'Owning team: add the team names as options by hand.',
-      added,
-    );
+    byHand(ctx, optionsWords(options), 'Owning team: add the team names as options by hand.', added);
     return false;
   }
   return true;
 }
 
-async function readOptions(ctx: Ctx, fieldId: string, wanted: string[]): Promise<void> {
+/** The options a select field offers, read page by page up to the cap. Null where they cannot be read. */
+async function listOptions(
+  ctx: Ctx,
+  fieldId: string,
+): Promise<{ context: string; have: string[]; complete: boolean } | null> {
   const context = await contextOf(ctx, fieldId);
-  if (context === null) return;
-  // UNVERIFIED API SHAPE: GET .../context/{contextId}/option answers {values:[{id, value}]} (paged).
-  const reply = await ctx.client.get(
-    `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(context)}/option`,
-  );
-  const parsed = reply.ok ? OptionsSchema.safeParse(reply.body) : null;
-  if (!parsed?.success) {
+  if (context === null) return null;
+  const have: string[] = [];
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    // UNVERIFIED API SHAPE: GET .../context/{contextId}/option answers {values:[{id, value}], isLast} (paged).
+    const reply = await ctx.client.get(
+      `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(context)}/option?startAt=${have.length}&maxResults=100`,
+    );
+    const parsed = reply.ok ? OptionsSchema.safeParse(reply.body) : null;
+    if (!parsed?.success) return null;
+    have.push(...parsed.data.values.map((v) => v.value));
+    if (parsed.data.isLast !== false || parsed.data.values.length === 0)
+      return { context, have, complete: true };
+  }
+  return { context, have, complete: false };
+}
+
+async function readOptions(ctx: Ctx, fieldId: string, wanted: string[]): Promise<void> {
+  const read = await listOptions(ctx, fieldId);
+  if (read === null) {
     sentence(ctx, 'could not read the options back');
     return;
   }
-  const have = parsed.data.values.map((v) => v.value);
-  const missing = wanted.filter((w) => !have.some((h) => same(h, w)));
+  const missing = wanted.filter((w) => !read.have.some((h) => same(h, w)));
   readBack(
     ctx,
-    `options: ${have.map(line).join(', ') || 'none'}${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`,
+    `options: ${read.have.map(line).join(', ') || 'none'}${missing.length ? ` (missing: ${missing.join(', ')})` : ''}`,
   );
+}
+
+/** A select field that is there lacks some of the teams: add them (a dry run says it would). Options are only ever added. */
+async function topUpOptions(ctx: Ctx, fieldId: string, plan: FieldPlan): Promise<void> {
+  const read = await listOptions(ctx, fieldId);
+  if (read === null) {
+    byHand(
+      ctx,
+      `its options could not be read. Check that it offers: ${plan.options.join(', ')}. ${optionsWords(plan.options)}`,
+      'Owning team: check the team names are options.',
+    );
+    return;
+  }
+  const missing = plan.options.filter((w) => !read.have.some((h) => same(h, w)));
+  if (missing.length === 0) {
+    already(ctx, `options of "${plan.name}": ${plan.options.join(', ')}`);
+    return;
+  }
+  if (!read.complete) {
+    sentence(
+      ctx,
+      `its options were not read past ${MAX_PAGES} pages, so ${missing.join(', ')} were not added`,
+    );
+    return;
+  }
+  if (!ctx.args.apply) {
+    wouldCreate(ctx, `options ${missing.join(', ')} on the field "${plan.name}"`);
+    return;
+  }
+  if (await addOptions(ctx, fieldId, missing, read.context)) {
+    created(ctx, `options ${missing.join(', ')} on the field "${plan.name}"`);
+    await readOptions(ctx, fieldId, plan.options);
+  }
 }
 
 export function owningTeamStep(ctx: Ctx, opening: Opening): Promise<void> {
@@ -521,21 +610,33 @@ export function neededByStep(ctx: Ctx, opening: Opening): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 
 const StatusesSchema = z.array(
-  z.object({ name: z.string(), statuses: z.array(z.object({ name: z.string() })) }),
+  z.object({
+    name: z.string(),
+    statuses: z.array(
+      z.object({
+        name: z.string(),
+        // UNVERIFIED API SHAPE: each status carries statusCategory {key: "new" | "indeterminate" | "done"}.
+        statusCategory: z.object({ key: z.string().optional() }).optional(),
+      }),
+    ),
+  }),
 );
 
 export async function statusesStep(ctx: Ctx): Promise<void> {
   const reply = await ctx.client.get(`/rest/api/3/project/${ctx.args.project}/statuses`);
   needOk(reply, "the project's statuses");
   const kinds = shape(StatusesSchema, reply.body, 'the statuses');
-  const names: string[] = [];
+  const found: Array<{ name: string; category: Category | null }> = [];
   for (const kind of kinds.slice(0, 50)) {
     for (const status of kind.statuses.slice(0, 500)) {
       const name = line(status.name);
-      if (name !== '' && !names.some((n) => same(n, name))) names.push(name);
+      if (name === '' || found.some((n) => same(n.name, name))) continue;
+      const key = status.statusCategory?.key;
+      found.push({ name, category: key === 'new' || key === 'indeterminate' || key === 'done' ? key : null });
     }
   }
-  const { matches, unmatched } = matchStatuses(names);
+  const names = found.map((f) => f.name);
+  const { matches, unmatched, warnings } = matchStatuses(found);
   sentence(
     ctx,
     `the project has ${names.length} status${names.length === 1 ? '' : 'es'}: ${names.join(', ') || 'none'}`,
@@ -546,7 +647,10 @@ export async function statusesStep(ctx: Ctx): Promise<void> {
     const label = row.stage.padEnd(12);
     if (mine.length > 0) {
       const text = mine
-        .map((m) => `${m.status}${m.common ? ' (a common name: check that it means this)' : ''}`)
+        .map(
+          (m) =>
+            `${m.status}${m.common ? ' (a common name: check that it means this)' : ''}${m.note ? ` [${m.note}]` : ''}`,
+        )
         .join('; ');
       sentence(ctx, `${label}  matched: ${text}`);
     } else {
@@ -556,6 +660,7 @@ export async function statusesStep(ctx: Ctx): Promise<void> {
       );
     }
   }
+  for (const warning of warnings) sentence(ctx, warning);
   if (unmatched.length > 0) {
     sentence(
       ctx,
@@ -615,7 +720,7 @@ export async function linkTypesStep(ctx: Ctx): Promise<void> {
       continue;
     } else {
       // UNVERIFIED API SHAPE: POST /rest/api/3/issueLinkType {name, inward, outward}; answers 201.
-      const made = await ctx.client.post('/rest/api/3/issueLinkType', {
+      const made = await send(ctx, '/rest/api/3/issueLinkType', {
         name: want.name,
         inward: want.inward,
         outward: want.outward,
@@ -697,7 +802,7 @@ export async function versionsStep(ctx: Ctx): Promise<void> {
       continue;
     }
     // UNVERIFIED API SHAPE: POST /rest/api/3/version {name, projectId (a number), released:false}.
-    const made = await ctx.client.post('/rest/api/3/version', {
+    const made = await send(ctx, '/rest/api/3/version', {
       name,
       projectId: Number(ctx.project.id),
       released: false,
@@ -726,7 +831,11 @@ export async function versionsStep(ctx: Ctx): Promise<void> {
 // 8. Sample issues
 // ---------------------------------------------------------------------------------------------
 
-const SearchSchema = z.object({ issues: z.array(z.object({ key: z.string() })) });
+const SearchSchema = z.object({
+  issues: z.array(
+    z.object({ key: z.string(), fields: z.object({ summary: z.string().optional() }).optional() }),
+  ),
+});
 
 interface SampleIssue {
   kind: 'Epic' | 'Story' | 'Sub-task' | 'Bug';
@@ -734,6 +843,7 @@ interface SampleIssue {
   parent: number | null;
 }
 
+/** In the order they are made: a parent before its children, and the bug last. */
 const SAMPLES: SampleIssue[] = [
   { kind: 'Epic', summary: 'Sample: Customers can see their orders', parent: null },
   { kind: 'Story', summary: 'Sample: A customer can open the list of their orders', parent: 0 },
@@ -747,45 +857,61 @@ export async function sampleIssuesStep(ctx: Ctx, opening: Opening): Promise<void
     sentence(ctx, 'not asked for (--sample-issues): nothing to do');
     return;
   }
-  // UNVERIFIED API SHAPE: POST /rest/api/3/search/jql {jql, fields, maxResults} answers {issues:[{key}]}.
-  const search = await ctx.client.post('/rest/api/3/search/jql', {
+  // UNVERIFIED API SHAPE: POST /rest/api/3/search/jql {jql, fields, maxResults} answers {issues:[{key, fields:{summary}}]}.
+  const search = await send(ctx, '/rest/api/3/search/jql', {
     jql: `project = "${ctx.args.project}" AND labels = "${SAMPLE_LABEL}"`,
     fields: ['summary'],
-    maxResults: 1,
+    maxResults: 50,
   });
   if (!search.ok) {
     sentence(
       ctx,
-      `tried: HTTP ${search.status} looking for issues labelled ${SAMPLE_LABEL}; since that could not be checked, none was created`,
+      `tried: HTTP ${search.status || 'no answer'} looking for issues labelled ${SAMPLE_LABEL}; since that could not be checked, none was created`,
     );
     return;
   }
   const existing = shape(SearchSchema, search.body, 'the search for sample issues').issues;
-  if (existing.length > 0) {
-    already(
-      ctx,
-      `issues labelled ${SAMPLE_LABEL} (for example ${existing[0]?.key}); no sample issue was created`,
-    );
+  const keys: Array<string | null> = SAMPLES.map(
+    (sample) => existing.find((issue) => issue.fields?.summary === sample.summary)?.key ?? null,
+  );
+  const there = keys.filter((key) => key !== null).length;
+  if (there === SAMPLES.length) {
+    already(ctx, `all ${SAMPLES.length} sample issues (${keys.join(', ')}); none was created`);
     return;
+  }
+  if (there > 0) {
+    sentence(
+      ctx,
+      `partly there: ${there} of ${SAMPLES.length} sample issues (${keys.filter((key) => key !== null).join(', ')}). The missing ones are made below.`,
+    );
+  } else if (existing.length > 0) {
+    sentence(
+      ctx,
+      `${existing.length} other issue${existing.length === 1 ? ' is' : 's are'} labelled ${SAMPLE_LABEL} and are left alone`,
+    );
   }
   const typeNamed = (kind: SampleIssue['kind']) =>
     opening.types.find((t) => squash(t.name) === squash(kind))?.name ?? null;
-  const keys: Array<string | null> = [];
+  let madeAny = false;
   for (const [index, sample] of SAMPLES.entries()) {
+    if (keys[index] !== null) continue;
     const type = typeNamed(sample.kind);
     if (type === null) {
       sentence(ctx, `no issue type ${sample.kind} in this project: "${sample.summary}" was skipped`);
-      keys[index] = null;
       continue;
     }
     if (!ctx.args.apply) {
       wouldCreate(ctx, `${type} "${sample.summary}" (label ${SAMPLE_LABEL})`);
-      keys[index] = null;
       continue;
     }
     const parentKey = sample.parent === null ? null : (keys[sample.parent] ?? null);
+    const parentType = sample.parent === null ? null : typeNamed(SAMPLES[sample.parent]?.kind ?? 'Epic');
+    if (sample.parent !== null && parentKey === null && parentType !== null) {
+      sentence(ctx, `its parent is not there, so "${sample.summary}" was not created`);
+      continue;
+    }
     // UNVERIFIED API SHAPE: POST /rest/api/3/issue {fields:{project:{key}, issuetype:{name}, summary, labels, parent:{key}}}.
-    const made = await ctx.client.post('/rest/api/3/issue', {
+    const made = await send(ctx, '/rest/api/3/issue', {
       fields: {
         project: { key: ctx.args.project },
         issuetype: { name: type },
@@ -795,19 +921,21 @@ export async function sampleIssuesStep(ctx: Ctx, opening: Opening): Promise<void
       },
     });
     if (!made.ok) {
-      sentence(ctx, `tried: HTTP ${made.status} creating ${type} "${sample.summary}"; it was not created`);
-      keys[index] = null;
-      continue;
+      // A failure ends the run of creations: what follows would hang from what did not get made.
+      sentence(ctx, `${tried(made)} for ${type} "${sample.summary}". No more sample issues were made.`);
+      break;
     }
     const parsed = z.object({ key: z.string() }).safeParse(made.body);
-    if (!parsed.success)
+    if (!parsed.success) {
       throw new Stop(
-        'not understood: Jira answered the creation of an issue in a shape this script does not know; check Jira for sample issues',
+        'not understood: Jira answered the creation of an issue in a shape this script does not know; check Jira for sample issues. No more were made',
       );
+    }
     keys[index] = parsed.data.key;
-    created(ctx, `${type} ${parsed.data.key} "${sample.summary}"`);
+    madeAny = true;
+    created(ctx, `${type} ${line(parsed.data.key)} "${sample.summary}"`);
     const back = await ctx.client.get(
-      `/rest/api/3/issue/${parsed.data.key}?fields=summary,labels,issuetype,parent`,
+      `/rest/api/3/issue/${encodeURIComponent(parsed.data.key)}?fields=summary,labels,issuetype,parent`,
     );
     const readIssue = back.ok
       ? z
@@ -826,6 +954,12 @@ export async function sampleIssuesStep(ctx: Ctx, opening: Opening): Promise<void
       readIssue?.success
         ? `${parsed.data.key}: ${readIssue.data.fields.issuetype.name}, labels ${readIssue.data.fields.labels.join(', ')}${readIssue.data.fields.parent ? `, parent ${readIssue.data.fields.parent.key}` : ''}`
         : `${parsed.data.key} could not be read back`,
+    );
+  }
+  if (madeAny) {
+    sentence(
+      ctx,
+      "Jira's search can lag a few seconds: wait before running with --sample-issues again, or a sample may be made twice.",
     );
   }
 }

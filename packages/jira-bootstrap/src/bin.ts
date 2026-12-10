@@ -7,9 +7,9 @@ const code = await run(process.argv.slice(2), {
   env: process.env,
   out: (line) => console.log(line),
   err: (line) => console.error(line),
-  // 'wx': never overwrite a file that is there.
-  writeNewFile: (path, text) => {
-    const fd = openSync(path, 'wx', 0o600);
+  // 'wx' unless --force-config was given: a file that is there is never replaced silently.
+  writeFile: (path, text, overwrite) => {
+    const fd = openSync(path, overwrite ? 'w' : 'wx', 0o600);
     try {
       writeSync(fd, text);
     } finally {

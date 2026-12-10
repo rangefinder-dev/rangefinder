@@ -6,6 +6,8 @@ export interface Args {
   project: string;
   apply: boolean;
   sampleIssues: boolean;
+  /** Replace the --config-out file where it exists. */
+  forceConfig: boolean;
   configOut: string | null;
   /** The NAMES of the variables that hold the credentials used here. */
   emailEnv: string;
@@ -26,7 +28,9 @@ Prepares a Jira project for Rangefinder. A dry run unless --apply is given.
   --team NAME           an owning team; repeat for each
   --version NAME        a project version to create; repeat for each
   --sample-issues       create a few labelled sample issues, once
-  --config-out PATH     write the config fragment here (it must not exist); default: print it
+  --config-out PATH     write the config fragment here (with --apply; a dry run only prints it);
+                        an existing file is not replaced unless --force-config is given
+  --force-config        replace the --config-out file if it is there
   --email-env NAME      the variable holding the admin's email (default JIRA_BOOTSTRAP_EMAIL)
   --token-env NAME      the variable holding the admin's API token (default JIRA_BOOTSTRAP_TOKEN)
   --help                this text`;
@@ -50,7 +54,7 @@ const VALUE_FLAGS = new Set([
   '--email-env',
   '--token-env',
 ]);
-const SWITCHES = new Set(['--apply', '--sample-issues']);
+const SWITCHES = new Set(['--apply', '--sample-issues', '--force-config']);
 
 /**
  * The command line, checked. A refusal names the flag and what is wrong, and never repeats a value
@@ -130,6 +134,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       project,
       apply: on.has('--apply'),
       sampleIssues: on.has('--sample-issues'),
+      forceConfig: on.has('--force-config'),
       configOut: one('--config-out') ?? null,
       emailEnv,
       tokenEnv,

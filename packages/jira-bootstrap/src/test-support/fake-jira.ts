@@ -38,7 +38,8 @@ export interface FakeJiraOptions {
   style?: 'next-gen' | 'classic';
   project?: string;
   issueTypes?: string[];
-  statuses?: string[];
+  /** Names, or names with Jira's category key (otherwise a category by the name's usual meaning). */
+  statuses?: Array<string | { name: string; category: 'new' | 'indeterminate' | 'done' }>;
   /** Answers by "METHOD /path-prefix": the status to give instead of working. */
   refuse?: Record<string, number>;
   /** Answer 429 with this Retry-After this many times before the first matching request works. */
@@ -55,6 +56,14 @@ export interface FakeJiraOptions {
   versionPageSize?: number;
   /** A fetch error whose message contains the token, for the path matching this. */
   networkFailure?: string;
+  /** The same, but only for a request whose "METHOD /path" starts with this. */
+  networkFailureOn?: string;
+  /** Answer the nth (1-based) request starting with "METHOD /path" with this status, once. */
+  failNth?: { match: string; n: number; status: number };
+  /** Jira puts the sentinel token in text it sends back, where a careless script might print it. */
+  echoSentinelIn?: 'displayName' | 'projectName';
+  /** The project name Jira gives. */
+  projectName?: string;
 }
 
 export interface FakeJira {
@@ -85,7 +94,16 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
   const key = options.project ?? 'RF';
   const projectId = '10000';
   const style = options.style ?? 'next-gen';
-  const statusNames = [...(options.statuses ?? ['To Do', 'In Progress', 'Done'])];
+  const defaultCategory = (name: string): 'new' | 'indeterminate' | 'done' => {
+    const n = name.toLowerCase();
+    if (['to do', 'backlog', 'ready for dev', 'selected for development'].includes(n)) return 'new';
+    if (['done', 'released', 'ready for release', 'deployed', 'closed'].includes(n)) return 'done';
+    return 'indeterminate';
+  };
+  const statusNames = (options.statuses ?? ['To Do', 'In Progress', 'Done']).map((s) =>
+    typeof s === 'string' ? { name: s, category: defaultCategory(s) } : s,
+  );
+  const counts = new Map<string, number>();
   const state: FakeJira['state'] = {
     issueTypes: (options.issueTypes ?? ['Epic', 'Story', 'Subtask', 'Bug']).map((name, i) => ({
       id: String(10100 + i),
@@ -106,8 +124,8 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
   const rateLeft = { times: options.rateLimit?.times ?? 0 };
   const expected = `Basic ${Buffer.from(`${EMAIL}:${SENTINEL_TOKEN}`).toString('base64')}`;
 
-  const visibleFields = () =>
-    state.fields.filter((f) => f.scope === undefined || f.scope.project.id === projectId);
+  // The list holds every field the account can see, project-scoped ones of other projects included.
+  const visibleFields = () => state.fields;
 
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -124,7 +142,10 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       redirect: init?.redirect,
     });
     const label = `${method} ${url.pathname}`;
-    if (options.networkFailure && url.pathname.startsWith(options.networkFailure)) {
+    if (
+      (options.networkFailure && url.pathname.startsWith(options.networkFailure)) ||
+      (options.networkFailureOn && label.startsWith(options.networkFailureOn))
+    ) {
       // A real network error can carry anything; this one carries the token on purpose.
       throw new Error(`connect failed for ${expected} ${SENTINEL_TOKEN}`);
     }
@@ -132,6 +153,11 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     if (options.rateLimit && label.startsWith(options.rateLimit.match) && rateLeft.times > 0) {
       rateLeft.times -= 1;
       return json(429, {}, { 'retry-after': options.rateLimit.retryAfter });
+    }
+    if (options.failNth && label === options.failNth.match) {
+      const n = (counts.get(options.failNth.match) ?? 0) + 1;
+      counts.set(options.failNth.match, n);
+      if (n === options.failNth.n) return json(options.failNth.status, { errorMessages: ['no'] });
     }
     for (const [prefix, status] of Object.entries(options.refuse ?? {})) {
       if (label.startsWith(prefix)) return json(status, { errorMessages: [`refused ${SENTINEL_TOKEN}`] });
@@ -141,13 +167,20 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
     }
 
     if (label === 'GET /rest/api/3/myself') {
-      return json(200, { accountId: 'acc-1', displayName: 'Admin Person', emailAddress: EMAIL });
+      return json(200, {
+        accountId: 'acc-1',
+        displayName: options.echoSentinelIn === 'displayName' ? `Admin ${SENTINEL_TOKEN}` : 'Admin Person',
+        emailAddress: EMAIL,
+      });
     }
     if (label === `GET /rest/api/3/project/${key}`) {
       return json(200, {
         id: projectId,
         key,
-        name: 'Rangefinder',
+        name:
+          options.echoSentinelIn === 'projectName'
+            ? `RF ${SENTINEL_TOKEN}`
+            : (options.projectName ?? 'Rangefinder'),
         style,
         simplified: style === 'next-gen',
         issueTypes: state.issueTypes
@@ -164,7 +197,11 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
             id: t.id,
             name: t.name,
             subtask: t.subtask,
-            statuses: statusNames.map((name, i) => ({ id: String(40000 + i), name })),
+            statuses: statusNames.map((s, i) => ({
+              id: String(40000 + i),
+              name: s.name,
+              statusCategory: { key: s.category },
+            })),
           })),
       );
     }
@@ -260,7 +297,10 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       const b = body as { jql: string };
       const label_ = /labels = "([^"]+)"/.exec(b.jql)?.[1];
       const found = state.issues.filter((i) => (i.fields.labels as string[]).includes(label_ ?? ''));
-      return json(200, { issues: found.map((i) => ({ id: i.id, key: i.key })), isLast: true });
+      return json(200, {
+        issues: found.map((i) => ({ id: i.id, key: i.key, fields: { summary: i.fields.summary } })),
+        isLast: true,
+      });
     }
     if (label === 'POST /rest/api/3/issue') {
       const b = body as { fields: Record<string, unknown> };
@@ -307,7 +347,7 @@ export function fakeJira(options: FakeJiraOptions = {}): FakeJira {
       return id;
     },
     addStatus(name) {
-      statusNames.push(name);
+      statusNames.push({ name, category: defaultCategory(name) });
     },
   };
 }

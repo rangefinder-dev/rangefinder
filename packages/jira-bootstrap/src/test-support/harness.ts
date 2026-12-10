@@ -18,11 +18,12 @@ export async function runAgainst(
     JIRA_BOOTSTRAP_EMAIL: EMAIL,
     JIRA_BOOTSTRAP_TOKEN: SENTINEL_TOKEN,
   },
+  /** Files that exist already, and keep what is written to them across runs. */
+  files: Record<string, string> = {},
 ): Promise<Ran> {
   const out: string[] = [];
   const err: string[] = [];
   const sleeps: number[] = [];
-  const files: Record<string, string> = {};
   const code = await run(args, {
     fetch: jira.fetch,
     env,
@@ -31,8 +32,8 @@ export async function runAgainst(
     sleep: async (ms) => {
       sleeps.push(ms);
     },
-    writeNewFile: (path, text) => {
-      if (path in files) throw new Error('exists');
+    writeFile: (path, text, overwrite) => {
+      if (path in files && !overwrite) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
       files[path] = text;
     },
   });

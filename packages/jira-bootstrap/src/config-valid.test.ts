@@ -27,7 +27,7 @@ const load = (fragment: string) => loadConfigText(wrap(fragment), 'the fragment'
 
 test('the fragment of a fresh team-managed site loads', async () => {
   const jira = fakeJira();
-  const ran = await runAgainst(jira, [...BASE, '--config-out', 'rf.yaml']);
+  const ran = await runAgainst(jira, [...BASE, '--apply', '--config-out', 'rf.yaml']);
   const config = load(ran.files['rf.yaml'] as string);
   expect(config.tracker.kind).toBe('jira');
 });
@@ -38,8 +38,8 @@ test('the fragment of a fully prepared company-managed site loads, with every se
     issueTypes: ['Epic', 'Story', 'Sub-task', 'Bug'],
     statuses: ['Backlog', 'To Do', 'In Progress', 'In QA', 'Ready for Release', 'Released'],
   });
-  const args = [...BASE, '--team', 'Platform', '--team', 'Claims', '--config-out', 'rf.yaml'];
-  await runAgainst(jira, [...args.slice(0, -2), '--apply', '--config-out', 'first.yaml']);
+  const args = [...BASE, '--team', 'Platform', '--team', 'Claims', '--apply', '--config-out', 'rf.yaml'];
+  await runAgainst(jira, [...args.slice(0, -2), '--config-out', 'first.yaml']);
   // The Release type is on the site and needs a person to add it to the scheme: do that.
   for (const type of jira.state.issueTypes) type.inProject = true;
   const ran = await runAgainst(jira, args);
@@ -57,7 +57,7 @@ test('the fragment of a fully prepared company-managed site loads, with every se
   expect(config.tracker.issueTypes).toEqual({ feature: 'Epic', slice: 'Story', task: 'Sub-task' });
   expect(config.tracker.statusMap).toMatchObject({
     Backlog: 'backlog',
-    'To Do': 'planning',
+    'To Do': 'backlog',
     'In Progress': 'in-build',
     'In QA': 'in-testing',
     'Ready for Release': 'proved',
@@ -67,7 +67,7 @@ test('the fragment of a fully prepared company-managed site loads, with every se
 
 test('an unusual inward wording on Blocks goes into blockedByLinkName', async () => {
   const jira = fakeJira({ linkTypes: [{ name: 'Blocks', inward: 'is held up by', outward: 'holds up' }] });
-  const ran = await runAgainst(jira, [...BASE, '--config-out', 'rf.yaml']);
+  const ran = await runAgainst(jira, [...BASE, '--apply', '--config-out', 'rf.yaml']);
   const config = load(ran.files['rf.yaml'] as string);
   if (config.tracker.kind !== 'jira') throw new Error('not jira');
   expect(config.tracker.blockedByLinkName).toBe('is held up by');
@@ -81,7 +81,7 @@ test('names that need quoting stay one valid line each', () => {
     statusMap: [
       ['In: progress # now', 'in-build'],
       ['Done', 'released'],
-      ['Line\nbreak', 'proved'],
+      ['Line\nbreak\u2028\u0085x\ud800', 'proved'],
     ],
     manual: ['a note\nwith a break and a # hash'],
     dryRun: false,
@@ -89,7 +89,7 @@ test('names that need quoting stay one valid line each', () => {
   const config = load(fragment);
   if (config.tracker.kind !== 'jira') throw new Error('not jira');
   expect(config.tracker.issueTypes.feature).toBe('Epic: big "ones"');
-  expect(Object.keys(config.tracker.statusMap)).toEqual(['In: progress # now', 'Done', 'Line\nbreak']);
+  expect(Object.keys(config.tracker.statusMap)).toEqual(['In: progress # now', 'Done', 'Linebreakx']);
   expect(fragment.split('\n').filter((l) => l.includes('with a break'))).toHaveLength(1);
 });
 
@@ -105,4 +105,22 @@ test('a field id that is not an id is left out and not written', () => {
   });
   expect(load(fragment).tracker.kind).toBe('jira');
   expect(fragment).not.toContain('owningTeamField');
+});
+
+test('the project key is quoted, and names lose control characters and lone surrogates', () => {
+  const fragment = buildFragment({
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'RF',
+    issueTypes: { slice: 'Sto\u2028ry\u0085' },
+    releaseIssueType: 'Rel\ud83dease',
+    statusMap: [['Done', 'released']],
+    manual: [],
+    dryRun: false,
+  });
+  expect(fragment).toContain('projectKey: "RF"');
+  expect(fragment).not.toMatch(/[\u0080-\u009f\u2028\u2029]/);
+  const config = load(fragment);
+  if (config.tracker.kind !== 'jira') throw new Error('not jira');
+  expect(config.tracker.issueTypes.slice).toBe('Story');
+  expect(config.tracker.releases?.issueType).toBe('Release');
 });

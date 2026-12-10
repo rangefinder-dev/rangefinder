@@ -129,7 +129,7 @@ describe('team-managed and company-managed projects', () => {
       ],
     });
     const ran = await runAgainst(jira, [...BASE, ...TEAMS]);
-    expect(ran.text).not.toContain('customfield_99999');
+    expect(ran.out.join('\n')).not.toContain('owningTeamField: customfield_99999');
   });
 });
 
@@ -209,16 +209,59 @@ describe('rate limits', () => {
 });
 
 describe('statuses', () => {
-  test('matches the stages by name, ignoring case, with aliases, and lists what is missing', async () => {
+  test('matches the stages by name and Jira category, with aliases, and lists what is missing', async () => {
     const jira = fakeJira({ statuses: ['To Do', 'in progress', 'IN REVIEW', 'Ready for Release', 'Done'] });
     const ran = await runAgainst(jira, BASE);
-    expect(ran.text).toMatch(/planning .*To Do/);
+    expect(ran.text).toMatch(/backlog .*To Do/);
     expect(ran.text).toMatch(/in-build .*in progress/);
+    expect(ran.text).toMatch(/in-review .*IN REVIEW/);
     expect(ran.text).toMatch(/proved .*Ready for Release/);
+    expect(ran.text).toMatch(/released .*Done .*read as released/);
     expect(ran.text).toMatch(/in-testing .*missing/);
     expect(ran.text).toMatch(/Project settings, Board columns/);
     expect(ran.text).toMatch(/could not check how transitions are set/);
-    expect(ran.out.join('\n')).toMatch(/"To Do": planning/);
+    expect(ran.out.join('\n')).toMatch(/"To Do": backlog/);
+  });
+
+  test('a To Do status is never planning or specifying, and a disagreeing category is a warning and no mapping', async () => {
+    const jira = fakeJira({
+      statuses: [
+        { name: 'Ready for Dev', category: 'new' },
+        { name: 'Specifying', category: 'new' },
+        { name: 'Ready for Release', category: 'indeterminate' },
+        { name: 'In QA', category: 'indeterminate' },
+      ],
+    });
+    const ran = await runAgainst(jira, BASE);
+    const config = ran.out.join('\n');
+    expect(ran.text).toMatch(
+      /warning: "Ready for Dev" looks like planning, but Jira has it in the To Do category/,
+    );
+    expect(ran.text).toMatch(/warning: "Specifying" looks like specifying/);
+    expect(ran.text).toMatch(/warning: "Ready for Release" looks like proved/);
+    expect(config).not.toMatch(/"Ready for Dev":/);
+    expect(config).not.toMatch(/"Specifying":/);
+    expect(config).not.toMatch(/"Ready for Release":/);
+    expect(config).toMatch(/"In QA": in-testing/);
+  });
+
+  test('Selected for Development is committed as To Do, and planning only as In Progress', async () => {
+    const todo = await runAgainst(
+      fakeJira({ statuses: [{ name: 'Selected for Development', category: 'new' }] }),
+      BASE,
+    );
+    expect(todo.out.join('\n')).toMatch(/"Selected for Development": committed/);
+    const doing = await runAgainst(
+      fakeJira({ statuses: [{ name: 'Selected for Development', category: 'indeterminate' }] }),
+      BASE,
+    );
+    expect(doing.out.join('\n')).toMatch(/"Selected for Development": planning/);
+  });
+
+  test('Done is read as proved where nothing else says proved, and says so', async () => {
+    const ran = await runAgainst(fakeJira({ statuses: ['To Do', 'In Progress', 'Done'] }), BASE);
+    expect(ran.out.join('\n')).toMatch(/"Done": proved/);
+    expect(ran.text).toMatch(/Done.*read as proved.*no other status says proved/);
   });
 
   test('a status is mapped to one stage only', async () => {
@@ -226,6 +269,16 @@ describe('statuses', () => {
     const ran = await runAgainst(jira, BASE);
     const mapped = ran.out.join('\n').match(/^\s+"Done": /gm) ?? [];
     expect(mapped).toHaveLength(1);
+  });
+
+  test('a status that gives no category is mapped by name and says it was not checked', async () => {
+    const jira = fakeJira({
+      override: {
+        'GET /rest/api/3/project/RF/statuses': [{ name: 'Story', statuses: [{ name: 'In Progress' }] }],
+      },
+    });
+    const ran = await runAgainst(jira, BASE);
+    expect(ran.text).toMatch(/in-build .*In Progress .*gave no category/);
   });
 });
 
@@ -245,6 +298,31 @@ describe('sample issues', () => {
     expect(parents).toEqual([undefined, 'RF-1', 'RF-1', 'RF-2', undefined]);
     await runAgainst(jira, args);
     expect(jira.state.issues).toHaveLength(5);
+  });
+
+  test('a run that stopped half way is finished by the next: "partly there", the missing ones only', async () => {
+    const jira = fakeJira({ failNth: { match: 'POST /rest/api/3/issue', n: 3, status: 500 } });
+    const args = [...BASE, '--sample-issues', '--apply'];
+    const first = await runAgainst(jira, args);
+    // Epic and the first story are made; the second story fails, and nothing after it is tried.
+    expect(jira.state.issues).toHaveLength(2);
+    expect(first.text).toMatch(/not confirmed created/);
+    expect(first.text).toMatch(/No more sample issues were made/);
+    const second = await runAgainst(jira, args);
+    expect(second.text).toMatch(/partly there: 2 of 5/);
+    expect(jira.state.issues).toHaveLength(5);
+    expect(jira.state.issues.map((i) => i.fields.summary)).toHaveLength(5);
+    const parent = (n: number) => (jira.state.issues[n]?.fields.parent as { key: string } | undefined)?.key;
+    expect(parent(2)).toBe('RF-1');
+    expect(parent(3)).toBe('RF-2');
+    const third = await runAgainst(jira, args);
+    expect(third.text).toMatch(/already there: all 5/);
+    expect(jira.state.issues).toHaveLength(5);
+  });
+
+  test('says that Jira search can lag, after making any', async () => {
+    const ran = await runAgainst(fakeJira(), [...BASE, '--sample-issues', '--apply']);
+    expect(ran.text).toMatch(/search can lag/);
   });
 
   test('are not made unless asked for', async () => {
@@ -270,34 +348,48 @@ describe('the config fragment', () => {
     expect(out).toContain('emailEnv: RANGEFINDER_JIRA_EMAIL');
     expect(out).toContain('tokenEnv: RANGEFINDER_JIRA_TOKEN');
     expect(out).toContain(`baseUrl: "${SITE}"`);
-    expect(out).toContain('projectKey: RF');
+    expect(out).toContain('projectKey: "RF"');
     expect(out).toMatch(/# .*Owning team/);
   });
 
-  test('goes to --config-out when given, and is then not printed', async () => {
+  test('goes to --config-out when given with --apply, and is then not printed', async () => {
     const jira = fakeJira();
-    const ran = await runAgainst(jira, [...BASE, '--config-out', 'rf.yaml']);
+    const ran = await runAgainst(jira, [...BASE, '--apply', '--config-out', 'rf.yaml']);
     expect(Object.keys(ran.files)).toEqual(['rf.yaml']);
     expect(ran.files['rf.yaml']).toContain('tracker:');
     expect(ran.out.join('\n')).not.toContain('tracker:\n');
     expect(ran.files['rf.yaml']).not.toContain(SENTINEL_TOKEN);
   });
 
-  test('an existing file is never overwritten', async () => {
+  test('a dry run does not write --config-out, and prints the fragment instead', async () => {
     const jira = fakeJira();
-    const out: string[] = [];
-    const { run } = await import('./run.js');
-    const code = await run([...BASE, '--config-out', 'there.yaml'], {
-      fetch: jira.fetch,
-      env: { JIRA_BOOTSTRAP_EMAIL: EMAIL, JIRA_BOOTSTRAP_TOKEN: SENTINEL_TOKEN },
-      out: (l) => out.push(l),
-      err: (l) => out.push(l),
-      writeNewFile: () => {
-        throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
-      },
-    });
-    expect(code).toBe(1);
-    expect(out.join('\n')).toMatch(/there\.yaml.*already exists/);
+    const ran = await runAgainst(jira, [...BASE, '--config-out', 'rf.yaml']);
+    expect(ran.files).toEqual({});
+    expect(ran.out.join('\n')).toContain('tracker:');
+    expect(ran.text).toMatch(/dry run does not write rf\.yaml/i);
+  });
+
+  test('a second apply does not replace the file without --force-config, and says how', async () => {
+    const jira = fakeJira();
+    const files: Record<string, string> = { 'there.yaml': 'old' };
+    const ran = await runAgainst(jira, [...BASE, '--apply', '--config-out', 'there.yaml'], undefined, files);
+    expect(ran.code).toBe(1);
+    expect(files['there.yaml']).toBe('old');
+    expect(ran.text).toMatch(/there\.yaml already exists and was not changed.*--force-config/);
+    expect(ran.out.join('\n')).toContain('tracker:');
+  });
+
+  test('--force-config replaces it, so apply, add by hand, run again works', async () => {
+    const jira = fakeJira();
+    const files: Record<string, string> = {};
+    const args = [...BASE, ...TEAMS, '--apply', '--config-out', 'rf.yaml'];
+    expect((await runAgainst(jira, args, undefined, files)).code).toBe(0);
+    expect(files['rf.yaml']).not.toContain('owningTeamField');
+    const id = jira.addProjectField('Owning team', 'option');
+    expect((await runAgainst(jira, args, undefined, files)).code).toBe(1);
+    const again = await runAgainst(jira, [...args, '--force-config'], undefined, files);
+    expect(again.code).toBe(0);
+    expect(files['rf.yaml']).toContain(`owningTeamField: ${id}`);
   });
 });
 
@@ -324,6 +416,7 @@ describe('secrets', () => {
         }),
       ['--apply', '--sample-issues', '--version', 'v1', ...TEAMS],
     ],
+    ['Jira puts the token in the account name', () => fakeJira({ echoSentinelIn: 'displayName' }), []],
     [
       'a network failure that carries the token',
       () => fakeJira({ networkFailure: '/rest/api/3/myself' }),
@@ -335,13 +428,25 @@ describe('secrets', () => {
       ['--apply'],
     ],
   ];
-  test.each(scenarios)('the token and email appear nowhere: %s', async (_name, make, extra) => {
-    const jira = make();
-    const ran = await runAgainst(jira, [...BASE, ...extra, '--config-out', 'rf.yaml']);
-    const everything = [ran.text, ...Object.values(ran.files)].join('\n');
-    expect(everything).not.toContain(SENTINEL_TOKEN);
-    expect(everything).not.toContain(Buffer.from(`${EMAIL}:${SENTINEL_TOKEN}`).toString('base64'));
-    expect(everything).not.toContain(EMAIL);
+  test.each(scenarios)(
+    'the token and email appear nowhere, and nothing had to be removed: %s',
+    async (_name, make, extra) => {
+      const jira = make();
+      const ran = await runAgainst(jira, [...BASE, ...extra, '--apply', '--config-out', 'rf.yaml']);
+      const everything = [ran.text, ...Object.values(ran.files)].join('\n');
+      expect(everything).not.toContain(SENTINEL_TOKEN);
+      expect(everything).not.toContain(Buffer.from(`${EMAIL}:${SENTINEL_TOKEN}`).toString('base64'));
+      expect(everything).not.toContain(EMAIL);
+      // The last guard replaces a secret with this. If it is there, the script printed one and the guard hid it.
+      expect(everything).not.toContain('[removed]');
+    },
+  );
+
+  test('where Jira puts the token in a project name that is printed, the guard hides it', async () => {
+    const jira = fakeJira({ echoSentinelIn: 'projectName' });
+    const ran = await runAgainst(jira, BASE);
+    expect(ran.text).not.toContain(SENTINEL_TOKEN);
+    expect(ran.text).toContain('[removed]');
   });
 
   test('the credentials go only in the Authorization header, to the --site host', async () => {
@@ -398,5 +503,95 @@ describe('safety', () => {
     const pages = jira.requests.filter((r) => r.path.startsWith('/rest/api/3/project/RF/version'));
     expect(pages.length).toBeLessThanOrEqual(20);
     expect(ran.text).toMatch(/not read past 20 pages/);
+  });
+});
+
+describe('what a failed write says', () => {
+  test('a 5xx is "not confirmed created", never "nothing was created"', async () => {
+    const jira = fakeJira({ refuse: { 'POST /rest/api/3/issueLinkType': 503 } });
+    const ran = await runAgainst(jira, [...BASE, '--apply']);
+    expect(ran.text).toMatch(/tried: HTTP 503; not confirmed created, check Jira by hand/);
+    expect(ran.text).not.toMatch(/HTTP 503 \(nothing was created\)/);
+  });
+
+  test('no answer at all is "not confirmed created" too', async () => {
+    const jira = fakeJira({ networkFailureOn: 'POST /rest/api/3/issueLinkType' });
+    const ran = await runAgainst(jira, [...BASE, '--apply']);
+    expect(ran.text).toMatch(/tried: no answer came .*not confirmed created, check Jira by hand/);
+  });
+
+  test('a refusal that is certain says nothing was created', async () => {
+    const jira = fakeJira({ refuse: { 'POST /rest/api/3/issueLinkType': 403 } });
+    const ran = await runAgainst(jira, [...BASE, '--apply']);
+    expect(ran.text).toMatch(/tried: HTTP 403 \(nothing was created\)/);
+  });
+});
+
+describe('fields on a second run', () => {
+  const classic = () => fakeJira({ style: 'classic', issueTypes: ['Epic', 'Story', 'Sub-task', 'Bug'] });
+
+  test('the reminder about the screens is kept, in the report and in the config', async () => {
+    const jira = classic();
+    const args = [...BASE, ...TEAMS, '--apply'];
+    await runAgainst(jira, args);
+    const second = await runAgainst(jira, args);
+    expect(second.text).toMatch(/already there: field "Owning team"/);
+    expect(second.text).toMatch(/do this by hand: check that "Owning team" is on the screens/);
+    expect(second.out.join('\n')).toMatch(/# .*Owning team: check the field is on the project's screens/);
+  });
+
+  test('a field that belongs to another project is said to be, and not taken', async () => {
+    const jira = fakeJira({
+      fields: [
+        {
+          id: 'customfield_99999',
+          name: 'Owning team',
+          custom: true,
+          schema: { type: 'option' },
+          scope: { type: 'PROJECT', project: { id: '77777' } },
+        },
+      ],
+    });
+    const ran = await runAgainst(jira, [...BASE, ...TEAMS]);
+    expect(ran.text).toMatch(/customfield_99999\) belongs to another project and is not used here/);
+    expect(ran.text).not.toMatch(/already there: field "Owning team"/);
+  });
+
+  test('a site-wide field is not taken for a team-managed project, and that is said', async () => {
+    const jira = fakeJira({
+      style: 'next-gen',
+      fields: [{ id: 'customfield_55555', name: 'Owning team', custom: true, schema: { type: 'option' } }],
+    });
+    const ran = await runAgainst(jira, [...BASE, ...TEAMS]);
+    expect(ran.text).toMatch(/site-wide field called "Owning team" \(customfield_55555\) exists/);
+    expect(ran.out.join('\n')).not.toContain('owningTeamField: customfield_55555');
+  });
+
+  test('teams missing from the options are added on a re-run, and read back', async () => {
+    const jira = classic();
+    await runAgainst(jira, [...BASE, '--team', 'Platform', '--apply']);
+    const id = jira.state.fields.find((f) => f.name === 'Owning team')?.id as string;
+    expect(jira.state.options[id]).toEqual(['Platform']);
+    const dry = await runAgainst(jira, [...BASE, '--team', 'Platform', '--team', 'Claims']);
+    expect(dry.text).toMatch(/would create: options Claims on the field/);
+    expect(jira.state.options[id]).toEqual(['Platform']);
+    const ran = await runAgainst(jira, [...BASE, '--team', 'Platform', '--team', 'Claims', '--apply']);
+    expect(ran.text).toMatch(/created: options Claims on the field/);
+    expect(ran.text).toMatch(/read back: options: Platform, Claims/);
+    expect(jira.state.options[id]).toEqual(['Platform', 'Claims']);
+    const again = await runAgainst(jira, [...BASE, '--team', 'Platform', '--team', 'Claims', '--apply']);
+    expect(again.text).toMatch(/already there: options of "Owning team"/);
+    expect(jira.state.options[id]).toEqual(['Platform', 'Claims']);
+  });
+});
+
+describe('text from Jira', () => {
+  test('control characters in names never reach a line of the report', async () => {
+    const jira = fakeJira({
+      projectName: 'Name\u0085with\u2028breaks\u001b[31m',
+      statuses: ['To\u2028Do', 'In\u0085Progress'],
+    });
+    const ran = await runAgainst(jira, BASE);
+    for (const line of ran.out) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
   });
 });

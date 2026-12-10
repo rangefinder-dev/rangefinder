@@ -19,8 +19,8 @@ export interface RunDeps {
   env: Record<string, string | undefined>;
   out: (line: string) => void;
   err: (line: string) => void;
-  /** Writes a file that must not exist yet; throws with code EEXIST where it does. */
-  writeNewFile: (path: string, text: string) => void;
+  /** Writes a file. Without `overwrite` it must not exist yet, and throws with code EEXIST where it does. */
+  writeFile: (path: string, text: string, overwrite: boolean) => void;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -124,22 +124,31 @@ async function bootstrap(
   say('9. The config');
   const fragment = buildFragment(facts);
   let code = 0;
+  const printFragment = () => {
+    say('');
+    for (const line of fragment.trimEnd().split('\n')) say(line);
+  };
   if (args.configOut === null) {
     say(
       '   Put this under the top of a config file in config/local/ (it is git-ignored). It holds no secret.',
     );
-    say('');
-    for (const line of fragment.trimEnd().split('\n')) say(line);
+    printFragment();
+  } else if (!args.apply) {
+    // A dry run changes nothing, and that includes the file.
+    say(`   A dry run does not write ${args.configOut}. The fragment as it stands now:`);
+    printFragment();
   } else {
     try {
-      deps.writeNewFile(args.configOut, scrub(fragment));
-      say(`   Written to ${args.configOut}. It holds no secret.`);
+      deps.writeFile(args.configOut, scrub(fragment), args.forceConfig);
+      say(`   Written to ${args.configOut}${args.forceConfig ? ' (replacing it)' : ''}. It holds no secret.`);
     } catch (error) {
       const exists = (error as { code?: unknown } | undefined)?.code === 'EEXIST';
       deps.err(
-        `rangefinder-jira-bootstrap: ${args.configOut} ${exists ? 'already exists and is not overwritten' : 'could not be written'}. The fragment follows.`,
+        exists
+          ? `rangefinder-jira-bootstrap: ${args.configOut} already exists and was not changed. Run again with --force-config to replace it, or give another --config-out. The fragment follows.`
+          : `rangefinder-jira-bootstrap: ${args.configOut} could not be written. The fragment follows.`,
       );
-      for (const line of fragment.trimEnd().split('\n')) say(line);
+      printFragment();
       code = 1;
     }
   }
