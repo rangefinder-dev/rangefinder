@@ -72,6 +72,9 @@
     },
     {
       "path": "packages/cli"
+    },
+    {
+      "path": "packages/jira-bootstrap"
     }
   ]
 }

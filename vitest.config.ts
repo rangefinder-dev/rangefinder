@@ -33,6 +33,7 @@ export const alias = {
   '@rangefinder-dev/compose': pkg('compose'),
   '@rangefinder-dev/server': pkg('server'),
   '@rangefinder-dev/cli': pkg('cli'),
+  '@rangefinder-dev/jira-bootstrap': pkg('jira-bootstrap'),
 };
 
 export default defineConfig({
