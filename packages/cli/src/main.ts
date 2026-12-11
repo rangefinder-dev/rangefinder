@@ -35,6 +35,7 @@ import {
 } from './check.js';
 import { useColour } from './check-draw.js';
 import { describeSettings, exportSettings } from './check-settings.js';
+import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
 import { handoffCommand } from './handoff-command.js';
 import {
@@ -90,6 +91,9 @@ Commands:
                                the worktree and branch, asking first (--yes where there is no
                                terminal); commits not pushed are lost. --comment "why" answers the
                                gate; --another starts a second one. Never pushes, opens a pull request or moves a ticket
+                               --cloud sends the pack to cloud-agents instead (handoff.cloud),
+                               which runs it, pushes the branch and opens the draft pull request;
+                               --cloud --check reads how that run stands and writes its end on the ticket
   specify show <slice>         Print the slice's specification and the eight ready conditions
   specify check <slice>        Say which of the eight ready conditions the slice meets, and why.
                                Advises; changes nothing
@@ -290,6 +294,19 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (command === 'hand-off') {
       const [key, ...extra] = rest;
       if (!key || extra.length > 0) return usage('hand-off needs exactly one ticket key.');
+      if (values.check && !values.cloud) return usage('--check is for a cloud hand-off: add --cloud.');
+      if (values.cloud) {
+        if (values.paste || values.discard) return usage('--cloud cannot be used with --paste or --discard.');
+        return emit(
+          await cloudHandoffCommand(demoDeps(), {
+            key,
+            slice: values.slice,
+            check: values.check,
+            another: values.another,
+            comment: values.comment,
+          }),
+        );
+      }
       return emit(
         await handoffCommand(demoDeps(), {
           key,
@@ -684,6 +701,8 @@ function parse(argv: string[]) {
       'one-person': { type: 'string', multiple: true },
       slice: { type: 'string' },
       paste: { type: 'boolean', default: false },
+      cloud: { type: 'boolean', default: false },
+      check: { type: 'boolean', default: false },
       discard: { type: 'boolean', default: false },
       yes: { type: 'boolean', default: false },
       another: { type: 'boolean', default: false },

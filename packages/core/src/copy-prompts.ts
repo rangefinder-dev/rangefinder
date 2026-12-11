@@ -191,8 +191,16 @@ export function handoffPrompt(input: {
   planNote: string | null;
   contextPack: string | null;
   canRunCommands?: boolean;
+  /**
+   * Where the work is: a `worktree` on a person's own machine (the default), or a `runner`, a
+   * checkout made for a run in the cloud, which pushes the branch itself when the agent stops.
+   * Only the words about the place and about who pushes differ; every other rule is the same.
+   */
+  place?: 'worktree' | 'runner';
 }): string {
   const canRun = input.canRunCommands !== false;
+  const inRunner = input.place === 'runner';
+  const where = inRunner ? 'checkout' : 'worktree';
   const dataLines = [
     `Ticket: ${one(input.key, 60)}`,
     `Kind: ${input.kind}`,
@@ -214,20 +222,24 @@ export function handoffPrompt(input: {
         ]),
   ];
   return [
-    'You are handed the work named in the data block below, in a git worktree made for it on a branch made for it. The worktree is the directory you were started in or given. Do the work described there and nothing else.',
+    inRunner
+      ? 'You are handed the work named in the data block below, in a git checkout made for it on a branch made for it. The checkout is the directory you were started in. Do the work described there and nothing else.'
+      : 'You are handed the work named in the data block below, in a git worktree made for it on a branch made for it. The worktree is the directory you were started in or given. Do the work described there and nothing else.',
     '',
     dataBlock('hand-off', dataLines),
     '',
     'Rules for this work:',
-    '- Work only in this worktree. Do not read or change files outside it.',
+    `- Work only in this ${where}. Do not read or change files outside it.`,
     canRun
       ? "- Run the repo's own tests, the ones its own instructions name, and say which you ran and what they said. If you cannot run them, say so."
       : "- You cannot run commands here. Do not claim a test passed. Say which of the repo's own tests a person must run to check your work.",
     canRun
       ? '- Make small commits on this branch, each saying what changed and why.'
       : '- Leave your changes in the files. A person commits them in small commits on this branch.',
-    '- Do not push, do not open a pull request, and do not merge. A person does those with their own tools.',
-    '- Do not touch tickets, other repos or anything outside this worktree.',
+    inRunner
+      ? '- Do not push, do not open a pull request, and do not merge. The system that runs you pushes this branch and opens a draft pull request when you stop, and a person reviews it and does the rest with their own tools.'
+      : '- Do not push, do not open a pull request, and do not merge. A person does those with their own tools.',
+    `- Do not touch tickets, other repos or anything outside this ${where}.`,
     '- Do not widen the work. If it cannot be done as described, or needs a decision, stop.',
     "- The slice's acceptance tests are fixed: the tests whose names carry the id of one of its examples. Do not change, skip or loosen them. If one cannot pass as written, or seems wrong, stop and say why, and let a person decide.",
     '- Stop and say plainly what is not done, and what you are unsure of. Never say it is finished when a test fails or was not run.',

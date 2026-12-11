@@ -50,6 +50,8 @@ export const MeResponseSchema = z.object({
   environmentMap: z.literal(true).optional(),
   /** Present, and true, only where hand-off to an agent is switched on: a slice's page then offers it. */
   handoff: z.literal(true).optional(),
+  /** Present, and true, only where hand-off to a cloud-agents run is switched on: a slice's page then offers it. */
+  cloudHandoff: z.literal(true).optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 

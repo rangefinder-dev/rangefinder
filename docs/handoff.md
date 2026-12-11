@@ -63,6 +63,73 @@ The worktree is a directory the agent can write, so Rangefinder does not let git
 
 **Committing runs your repository's own hooks.** The commands the page prints include `git add -A && git commit`. That runs whatever hooks the repo has (a husky setup, a `.pre-commit-config.yaml`, anything in `.githooks`), and an agent with the Write tool can have changed those files in the worktree. Read the diff, including any such file, before you commit.
 
+## In the cloud
+
+The settings above hand work to your own agent on your own machine. **Hand to the cloud** is the other way: Rangefinder sends the same pack to [cloud-agents](https://github.com/nichobbs/cloud-agents), which runs it in its own container, pushes the branch and opens a **draft** pull request. The local flow is unchanged and stays the default. Cloud is a second set of settings (`handoff.cloud`), a second button on the slice page and `rangefinder hand-off KEY --cloud`.
+
+### Settings
+
+`config/example.cloud-handoff.yaml` shows a whole file.
+
+| Setting                                       | Meaning                                                                                                                     |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `handoff.cloud.enabled`                       | Default `false`.                                                                                                            |
+| `handoff.cloud.baseUrl`                       | Where cloud-agents is. `https`; `http` only for `localhost`, `127.0.0.1` or `[::1]`. No sign-in, no query.                  |
+| `handoff.cloud.tokenEnv`                      | The **name** of the environment variable holding the `rf_` token. A token pasted here is refused unseen.                    |
+| `handoff.cloud.repos`                         | Repo name, then its `https` address. Up to 20. Only these may be handed off.                                                |
+| `handoff.cloud.harness`, `model`              | Optional. Left out, cloud-agents chooses.                                                                                   |
+| `timeoutMs`, `startTimeoutMs`, `runTimeoutMs` | Ordinary request (30 s), wait for "the run began" (60 s), and how long the request that carries a run may be held (30 min). |
+
+The token is minted in cloud-agents by an owner or admin of your organisation. Rangefinder reads it from the environment when the server starts, sends it as a bearer to `baseUrl` and nowhere else (a redirect is an error, never followed), and never logs it, writes it to a note or repeats it in an error: anything cloud-agents echoes back has it removed first. `rangefinder check` says whether the variable is set and looks like a token, and never shows it.
+
+### What happens
+
+1. Rangefinder builds the pack as for the local flow (worded for a run that cloud-agents pushes for, not a worktree). A pack over 131,072 bytes is refused before anything is made, because cloud-agents would refuse it after creating an empty session.
+2. `POST /api/sessions` on a branch shaped `rf/<KEY>-<NUMBER>-<slug>` (cloud-agents' rule is stricter than Rangefinder's own: a ticket key with an underscore, or one over 16 characters, is refused here in words).
+3. **The ticket is told a run started, then the pack is sent**, as the first message (`POST /api/sessions/{id}/messages`, no attachments). A run the ticket does not say is never started. If the send then fails, the ticket says that too.
+4. `GET /api/sessions/{id}/handoff-summary` is read, when the page is opened and when you press "Check on the run" (or `--check`). Nothing polls in the background.
+
+Rangefinder never pushes, opens a pull request, moves a ticket or merges, and the code has no call that could.
+
+### States
+
+The run is shown as what cloud-agents last said, in these words and no others:
+
+| State           | When                                                                                              | Written on the ticket   |
+| --------------- | ------------------------------------------------------------------------------------------------- | ----------------------- |
+| In progress     | The run is going, or its push is `pending` or `in_progress`.                                      | Nothing.                |
+| Pushed          | A recorded push (`draft_opened`, `draft_exists`) that reached the remote. The draft PR is linked. | Finished, with commits. |
+| Pushed, no PR   | A recorded push (`pushed_no_pr`) with no pull request.                                            | Finished, with commits. |
+| Nothing to push | The run ended with nothing to push.                                                               | Finished, 0 commits.    |
+| Push failed     | `failed` or `refused`. Only cloud-agents' short code is shown, not its free text.                 | Failed, with the code.  |
+| Not known       | `not_recorded`, `unknown`, or anything not recognised. **Never treated as pushed.**               | Nothing.                |
+
+### Proof from the run
+
+cloud-agents says what the run's agent did (the ledger, and whether the capture chain checks out). Rangefinder shows that with a third proof status, **captured by the runner**. It shows what happened and verifies nothing, and it **counts for nothing** in the ready conditions: it is never labelled verified, and the label is fixed on this side, so a summary that claimed otherwise is not believed. A person's own answers to the tester's two questions, and the review of the pull request, are still the check.
+
+### When cloud-agents says no
+
+| cloud-agents      | Shown as                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| 401               | The token is unknown, expired, revoked, or its minter is no longer an owner or admin. Mint a new one. |
+| 403               | The organisation is frozen (the kill switch), or the token may not call that route.                   |
+| 429               | The token's session cap (100 in 24 hours) or failed-sign-in throttling. Retry-After is passed on.     |
+| 409               | A run is already going on that session.                                                               |
+| Unreachable, late | Said as such. A send that gets no answer in time is "not confirmed": the run is read, not assumed.    |
+
+cloud-agents sends no machine-readable reason with these (its reasons for a 401, a 403 and a 429 are in its audit trail, not its answers), so Rangefinder tells them apart by the sentence and, where it does not recognise it, says only the plain status. It never shows cloud-agents' sentence as it came, except for a plain refusal of what was sent (a branch it will not take).
+
+### The loopback lock, and cloud
+
+The local hand-off starts your agent on this machine as you, so it is refused unless identity is `local`, `server.host` is loopback and demo is off. **That is unchanged.** Cloud hand-off starts nothing on the machine and reads no checkout: it spends the organisation's runs, with the organisation's token. It has its own rule: `rangefinder serve` refuses it with demo on (demo answers to any host name), and local identity off loopback is already refused for everything. So a shared server may offer it, to people who are signed in through a real identity, using the one token the server holds. The routes are `/api/slices/:key/cloud-handoff`, deliberately not under `/handoff`, so the local lock cannot be loosened by accident. Everyone who can write to tickets on that server can spend those runs: the cap is the token's, in cloud-agents.
+
+### What is not done, in the cloud
+
+- No push, pull request, ticket move, approval or merge from Rangefinder. cloud-agents pushes and opens the draft.
+- No deleting of a session: an empty one left by a failed start is cloud-agents' to keep.
+- No live exercise yet: a cloud run needs organisation-level model credentials in cloud-agents, which are still being designed.
+
 ## What is not done
 
 - No push, pull request, ticket move, approval or merge: not by Rangefinder, not as an option.

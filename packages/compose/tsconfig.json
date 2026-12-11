@@ -17,6 +17,9 @@
       "path": "../adapter-confluence"
     },
     {
+      "path": "../adapter-dispatch-cloud-agents"
+    },
+    {
       "path": "../adapter-flags-recorded"
     },
     {

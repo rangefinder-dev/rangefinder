@@ -23,6 +23,9 @@
       "path": "packages/adapter-agent-api"
     },
     {
+      "path": "packages/adapter-dispatch-cloud-agents"
+    },
+    {
       "path": "packages/adapter-identity-proxy"
     },
     {

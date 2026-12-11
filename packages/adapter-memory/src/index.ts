@@ -1,3 +1,4 @@
+export * from './memory-dispatch.js';
 export * from './memory-release-records.js';
 export * from './memory-releases.js';
 export * from './memory-source-control.js';
