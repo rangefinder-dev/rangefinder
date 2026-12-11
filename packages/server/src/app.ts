@@ -57,6 +57,9 @@ import type {
 } from '@rangefinder-dev/core';
 import {
   ChangeWindowSchema,
+  CloudHandoffCheckSchema,
+  CloudHandoffStartSchema,
+  type CloudHandoffView,
   DEFAULT_LINK_CHECK_DAYS,
   DecisionFactsActSchema,
   DiagnosisRequestSchema,
@@ -92,6 +95,7 @@ import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { discardHandoff, HandoffRequestError, readHandoffView, startHandoff } from './handoff.js';
+import { checkCloudHandoff, readCloudHandoffView, startCloudHandoff } from './handoff-cloud.js';
 import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
@@ -440,6 +444,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
+      ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
     }),
   );
 
@@ -931,6 +936,54 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         request.data.task,
         c.get('user'),
         handoffOptions(c),
+      ),
+    );
+  });
+
+  // Handing work to a cloud-agents run. It starts nothing on this machine and reads no checkout, so
+  // it is not held to loopback names the way the hand-off above is: what it acts as is the
+  // organisation the token belongs to, and the person who asks is the signed-in person, whose name
+  // goes on the line it writes. Asking is the same: the gate holds one start per ticket.
+  const cloudOptions = () => ({
+    gate: handoffs,
+    logError,
+    ...(options.handoff?.now !== undefined ? { now: options.handoff.now } : {}),
+  });
+  // Starting and checking write on the ticket and spend a run: a page of another site must not.
+  app.use('/api/slices/:key/cloud-handoff*', async (c, next) => {
+    if (c.req.method !== 'GET' && fromAnotherSite(c))
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    await next();
+  });
+  app.get('/api/slices/:key/cloud-handoff', async (c) => {
+    const task = c.req.query('task');
+    if (task !== undefined && !/^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/.test(task))
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<CloudHandoffView>(
+      await readCloudHandoffView(c.get('deps'), c.req.param('key'), task, cloudOptions()),
+    );
+  });
+  app.post('/api/slices/:key/cloud-handoff', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = CloudHandoffStartSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<CloudHandoffView>(
+      await startCloudHandoff(c.get('deps'), c.req.param('key'), request.data, c.get('user'), cloudOptions()),
+    );
+  });
+  app.post('/api/slices/:key/cloud-handoff/check', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = CloudHandoffCheckSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<CloudHandoffView>(
+      await checkCloudHandoff(
+        c.get('deps'),
+        c.req.param('key'),
+        request.data.task,
+        c.get('user'),
+        cloudOptions(),
       ),
     );
   });

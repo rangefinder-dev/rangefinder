@@ -204,3 +204,36 @@ test('readOnly set beside a preset is said to be ignored', async () => {
   const none = await agentSection(operateConfig({ kind: 'command', preset: 'claude-code' }));
   expect(none.text).not.toMatch(/readOnly is ignored/);
 });
+
+// ── hand-off to the cloud ─────────────────────────────────────────────────────────────────
+
+const cloudConfig = () =>
+  config({
+    demo: false,
+    handoff: {
+      cloud: {
+        enabled: true,
+        baseUrl: 'https://cloud-agents.example',
+        tokenEnv: 'CLOUD_AGENTS_TOKEN',
+        repos: { 'insurer/claims': 'https://github.com/insurer/claims' },
+      },
+    },
+  });
+
+test('check on cloud hand-off names the variable, never the token, and calls nobody', async () => {
+  const token = 'rf_unit-test-token-0123456789';
+  const ok = await agentSection(cloudConfig(), { CLOUD_AGENTS_TOKEN: token });
+  expect(ok.text).toContain('Hand-off to the cloud: on');
+  expect(ok.text).toContain('CLOUD_AGENTS_TOKEN holds a token of the right shape');
+  expect(ok.text).not.toContain(token);
+  expect(ok.problems).toEqual([]);
+  expect(ok.ran).toEqual([]);
+});
+
+test('check on cloud hand-off says when the variable is unset or does not hold a token', async () => {
+  const unset = await agentSection(cloudConfig(), {});
+  expect(unset.problems.map((p) => p.message).join(' ')).toMatch(/CLOUD_AGENTS_TOKEN is not set/);
+  const wrong = await agentSection(cloudConfig(), { CLOUD_AGENTS_TOKEN: 'not a token with spaces' });
+  expect(wrong.problems.map((p) => p.message).join(' ')).toMatch(/does not hold a hand-off token/);
+  expect(JSON.stringify(wrong)).not.toContain('not a token with spaces');
+});

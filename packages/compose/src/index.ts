@@ -19,3 +19,4 @@ export * from './release.js';
 export * from './settings.js';
 export * from './team.js';
 export * from './unconfigured-agent.js';
+export * from './unconfigured-dispatch.js';

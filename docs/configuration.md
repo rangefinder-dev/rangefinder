@@ -458,7 +458,7 @@ Hand to agent: see [handoff.md](handoff.md). Only in the file, off unless `enabl
 | `handoff.timeoutMs`   | 10,000 to 1,800,000. Default 600,000.                                                 |
 | `handoff.worktreeDir` | An absolute directory outside every checkout. Default `~/.cache/rangefinder/handoff`. |
 
-`config/example.handoff.yaml` shows a whole file. A first diagnosis ([diagnosis.md](diagnosis.md)) needs no setting of its own: it is part of `modules.operate`, and asks a model only if `agent` is configured.
+`config/example.handoff.yaml` shows a whole file. `handoff.cloud` (hand-off to cloud-agents, with its own token variable and its own serve rule) is in [handoff.md](handoff.md#in-the-cloud); `config/example.cloud-handoff.yaml` shows it. A first diagnosis ([diagnosis.md](diagnosis.md)) needs no setting of its own: it is part of `modules.operate`, and asks a model only if `agent` is configured.
 
 ## `review`
 

@@ -4,6 +4,7 @@ export * from './active-slices.js';
 export * from './authority.js';
 export * from './checkpoint.js';
 export * from './claimed.js';
+export * from './cloud-handoff.js';
 export * from './contract.js';
 export * from './copy-prompts.js';
 export * from './decision-records.js';

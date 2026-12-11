@@ -7,7 +7,7 @@ packages/
   core/      the model (feature, slice, task, example, plan) and pure rules. No I/O.
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
-             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock,
+             Tracker, SourceControl, AgentRuntime, AgentDispatch, Notifier, Identity, Clock,
              Releases, Flags, Deployments (no adapter yet)
              Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock, Documents
 
@@ -26,6 +26,8 @@ packages/
   adapter-github/            SourceControl over GitHub
   adapter-agent-command/     AgentRuntime that runs any headless agent as a command
   adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
+  adapter-dispatch-cloud-agents/  AgentDispatch over cloud-agents' HTTPS API: create a session, send the pack,
+                             read one summary. No method pushes, opens a PR or merges
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
   adapter-flags-recorded/    Flags as people record them, a step at a time, on the slice
