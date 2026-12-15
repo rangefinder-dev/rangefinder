@@ -12,6 +12,7 @@ import {
   releaseSettings,
 } from '@rangefinder-dev/compose';
 import type {
+  AuthoredResponse,
   BoardColumnsResponse,
   BoardTopRow,
   ChangesResponse,
@@ -86,6 +87,7 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
@@ -324,6 +326,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
     if (error instanceof MovesRequestError) return c.json(error.body, error.status);
+    // The same for making a feature or a slice: a code and a sentence of our own, never Jira's words.
+    if (error instanceof AuthoringRequestError) return c.json(error.body, error.status);
     // Something not written for a slice shown from several stories: a word and its fixed phrase.
     if (error instanceof SliceStoriesRefusedError) {
       return c.json<ErrorResponse>({ error: error.code, reason: error.reason }, 409);
@@ -442,6 +446,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       user: c.get('user'),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
+      // Only where the file lets people author: the pages then show the forms.
+      ...(c.get('deps').trackerAuthoring ? { authoring: true } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
       ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
@@ -1369,6 +1375,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.use('/api/connection/*', personWrite);
   app.use('/api/issues/*', personWrite);
   app.use('/api/slices/:key/claim', personWrite);
+  app.use('/api/features', personWrite);
+  app.use('/api/features/:key/slices', personWrite);
+  app.use('/api/slices/:key', personWrite);
   // A person's own connection. Every signed-in person has these four, and each acts only on the
   // row of whoever is asking: nothing in the address or the body names a person.
   app.get('/api/connection', (c) =>
@@ -1423,6 +1432,37 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // The priorities Jira allows this person to give this defect: a read, made as the person.
   app.get('/api/issues/:key/priorities', async (c) =>
     c.json<PrioritiesResponse>(await moves.priorities(c.get('deps'), c.get('user'), c.req.param('key'))),
+  );
+
+  // --- making a feature, and making, editing and deleting slices, as the person who asks: see
+  // ./authoring.ts. Not there at all (404) unless tracker.authoring.enabled is set. Each is JSON
+  // sent as JSON, and made with the person's own account in the tracker, never a shared one. ---
+  const authoring = new Authoring(moves, { ...(options.moves?.now ? { now: options.moves.now } : {}) });
+  const authoringRoute = (
+    method: 'post' | 'patch' | 'delete',
+    path: string,
+    run: (deps: Deps, user: User, key: string, body: unknown) => Promise<AuthoredResponse>,
+  ) =>
+    app[method](path, async (c) => {
+      if (!c.get('deps').trackerAuthoring) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+      const sent = await jsonBody(c);
+      if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+      if (sent.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+      return c.json<AuthoredResponse>(
+        await run(c.get('deps'), c.get('user'), c.req.param('key') ?? '', sent.body),
+      );
+    });
+  authoringRoute('post', '/api/features', (deps, user, _key, body) =>
+    authoring.createFeature(deps, user, body),
+  );
+  authoringRoute('post', '/api/features/:key/slices', (deps, user, key, body) =>
+    authoring.createSlice(deps, user, key, body),
+  );
+  authoringRoute('patch', '/api/slices/:key', (deps, user, key, body) =>
+    authoring.updateSlice(deps, user, key, body),
+  );
+  authoringRoute('delete', '/api/slices/:key', (deps, user, key, body) =>
+    authoring.deleteSlice(deps, user, key, body),
   );
 
   // --- proof and release: see ./release-routes.ts. Not there at all unless modules.release is on ---

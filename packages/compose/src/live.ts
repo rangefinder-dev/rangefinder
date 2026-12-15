@@ -156,6 +156,7 @@ export function composeLive(
     tracker: base.tracker,
     trackerWriter: base.trackerWriter,
     trackerMoves: base.trackerMoves ?? null,
+    trackerAuthoring: base.trackerAuthoring ?? null,
     configuredAccount: base.configuredAccount ?? null,
     releases: base.releases ?? null,
     releaseRecords: base.releaseRecords ?? null,

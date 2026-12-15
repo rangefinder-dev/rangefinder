@@ -104,3 +104,18 @@ test('a slice that has tasks is refused and left whole', async () => {
   expect(await code(authoring.deleteSlice({ actor, as, key, confirmKey: key }))).toBe('has_sub_tasks');
   expect(await tracker.getSlice(key)).not.toBeNull();
 });
+
+test('a new feature and a new slice never share a key', async () => {
+  const { authoring } = make();
+  const feature = await authoring.createFeature({ actor, as, title: 'One' });
+  const slice = await authoring.createSlice({
+    actor,
+    as,
+    featureKey: feature.key,
+    title: 'Two',
+    outcome: 'Three',
+  });
+  expect(slice.key).not.toBe(feature.key);
+  const next = await authoring.createFeature({ actor, as, title: 'Four' });
+  expect([feature.key, slice.key]).not.toContain(next.key);
+});

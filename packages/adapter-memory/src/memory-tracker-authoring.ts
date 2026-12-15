@@ -127,9 +127,12 @@ export class InMemoryTrackerAuthoring implements TrackerAuthoring {
 
   /** The next free key: the prefix of the sample's tickets, and a number past every key it holds. */
   #nextKey(): string {
-    const all = [...this.#seed.slices, ...this.#seed.tasks, ...(this.#seed.defects ?? [])].map((held) =>
-      KEY.exec(held.key),
-    );
+    const all = [
+      ...this.#seed.features,
+      ...this.#seed.slices,
+      ...this.#seed.tasks,
+      ...(this.#seed.defects ?? []),
+    ].map((held) => KEY.exec(held.key));
     const prefix = all[0]?.[1] ?? 'DEMO';
     const highest = Math.max(0, ...all.map((m) => Number(m?.[2] ?? 0)));
     return `${prefix}-${highest + 1}`;

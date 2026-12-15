@@ -52,6 +52,12 @@ export const MeResponseSchema = z.object({
   handoff: z.literal(true).optional(),
   /** Present, and true, only where hand-off to a cloud-agents run is switched on: a slice's page then offers it. */
   cloudHandoff: z.literal(true).optional(),
+  /**
+   * Present, and true, only where the config file lets people make features and make, edit and
+   * delete slices from the app (`tracker.authoring.enabled`): the pages then show those forms.
+   * Like `moves` it says nothing of whether the person asking has connected an account.
+   */
+  authoring: z.boolean().optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
@@ -1218,6 +1224,22 @@ export type GateEntry = z.infer<typeof GateEntrySchema>;
 /** A slice's gate log as its page needs it, newest first. */
 export const GateLogResponseSchema = z.object({ entries: z.array(GateEntrySchema) });
 export type GateLogResponse = z.infer<typeof GateLogResponseSchema>;
+
+/** What making, editing or deleting a feature or slice answers: the key of the issue it was made on. */
+export const AuthoredResponseSchema = z.object({ key: z.string() });
+export type AuthoredResponse = z.infer<typeof AuthoredResponseSchema>;
+
+/**
+ * An authoring act that was not made. `code` is one of the port's refusals (or a connection
+ * refusal such as `not_connected`), `reason` is a sentence of our own for the person to read:
+ * never the tracker's words. `error` repeats `code`, so that this is also an ErrorResponse.
+ */
+export const AuthoringRefusedResponseSchema = z.object({
+  error: z.string(),
+  code: z.string(),
+  reason: z.string(),
+});
+export type AuthoringRefusedResponse = z.infer<typeof AuthoringRefusedResponseSchema>;
 
 /** `reason` is one plain sentence a page can show, for the few refusals that need explaining. */
 export const ErrorResponseSchema = z.object({
