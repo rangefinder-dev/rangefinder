@@ -1,0 +1,54 @@
+# Hand to the cloud: send the pack to cloud-agents, which runs it, pushes the branch and opens a
+# DRAFT pull request. As config/example.jira.yaml, plus a `handoff.cloud` section.
+#
+# The token is NOT in this file. `tokenEnv` names the environment variable Rangefinder reads it
+# from. It is an `rf_` hand-off token minted in cloud-agents by an owner or admin of your
+# organisation. Rangefinder sends it to the address below and nowhere else, and never logs it,
+# stores it or repeats it in an error. docs/handoff.md ("In the cloud") says the rest.
+#
+# The names and addresses below are placeholders.
+
+server:
+  host: 0.0.0.0
+  port: 4400
+modules:
+  plan: true
+  review: false
+  boardSummary: false
+  specify: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  issueTypes:
+    slice: Story
+    task: Sub-task
+  statusMap:
+    Backlog: backlog
+  writes:
+    enabled: true
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://proxy.example/keys
+  issuer: https://proxy.example
+  audience: rangefinder
+demo: false
+handoff:
+  # The local, worktree hand-off stays off here. It is for your own machine only.
+  enabled: false
+  cloud:
+    enabled: true
+    # https, or http for cloud-agents on this machine only.
+    baseUrl: https://cloud-agents.your-org.example
+    # The NAME of the variable that holds the rf_ token. Never the token.
+    tokenEnv: RANGEFINDER_CLOUD_AGENTS_TOKEN
+    # Optional. Left out, cloud-agents chooses.
+    # harness: claude
+    # model: some-model
+    # Only these repositories may be handed to the cloud: the name tasks use, then its https address.
+    repos:
+      your-org/claims-service: https://github.com/your-org/claims-service

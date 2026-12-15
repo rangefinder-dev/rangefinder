@@ -31,6 +31,17 @@ export const HANDOFF_EVENTS = ['started', 'finished', 'failed', 'discarded'] as 
 export type HandoffEvent = (typeof HANDOFF_EVENTS)[number];
 export const HANDOFF_MODES = ['run', 'paste'] as const;
 export type HandoffMode = (typeof HANDOFF_MODES)[number];
+/**
+ * What a line on the ticket may say the work was handed to. `cloud` is a hand-off to a cloud-agents
+ * run (docs/handoff.md, "In the cloud"): it has no worktree, and it is a mode of the note and not a
+ * setting a request or the config can choose, so the local modes above are exactly as they were.
+ */
+export const HANDOFF_LINE_MODES = [...HANDOFF_MODES, 'cloud'] as const;
+export type HandoffLineMode = (typeof HANDOFF_LINE_MODES)[number];
+/** The preset a cloud line carries. */
+export const CLOUD_HANDOFF_PRESET = 'cloud-agents';
+/** The id cloud-agents gives a session: letters, digits, hyphen and underscore, as its routes accept. */
+export const CLOUD_SESSION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** One dated line. Strict, and with no field for a person. */
 export const HandoffLineSchema = z.strictObject({
@@ -38,7 +49,7 @@ export const HandoffLineSchema = z.strictObject({
   /** The ticket handed off: the slice's key, or a task's. */
   key: z.string().regex(ITEM_KEY),
   event: z.enum(HANDOFF_EVENTS),
-  mode: z.enum(HANDOFF_MODES),
+  mode: z.enum(HANDOFF_LINE_MODES),
   /** The preset's name, or "command" for a harness written out, or "paste". Never its arguments. */
   preset: z.string().min(1).max(40),
   branch: z.string().max(MAX_BRANCH_CHARS).regex(BRANCH),
@@ -51,6 +62,8 @@ export const HandoffLineSchema = z.strictObject({
   commits: z.number().int().min(0).max(100_000).optional(),
   /** On `failed`: a short reason, in Rangefinder's own words. */
   reason: z.string().min(1).max(MAX_HANDOFF_REASON).optional(),
+  /** A `cloud` line: the cloud-agents session the work was handed to. Never a token, never an address. */
+  session: z.string().regex(CLOUD_SESSION_ID).optional(),
   /** On `started`: the person ticked "start another anyway". */
   another: z.literal(true).optional(),
   /** On `started`: the gate that asked, and the whole of the comment that answered it. */
@@ -134,6 +147,7 @@ const minute = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} U
 export function handoffLineWords(line: HandoffLine): string {
   const who = `${line.key}`;
   const how = `(${line.preset}, ${line.mode})`;
+  if (line.mode === 'cloud') return cloudLineWords(line, who);
   switch (line.event) {
     case 'started':
       return line.mode === 'paste'
@@ -147,6 +161,28 @@ export function handoffLineWords(line: HandoffLine): string {
       return `${minute(line.at)}: ${who} failed: ${line.reason ?? 'no reason was given'} (branch ${line.branch}).`;
     case 'discarded':
       return `${minute(line.at)}: ${who} discarded: the worktree and branch ${line.branch} were removed.`;
+  }
+}
+
+/** A cloud line as words. A count that was not known is not made up: it says so. */
+function cloudLineWords(line: HandoffLine, who: string): string {
+  const on = `on branch ${line.branch}`;
+  const session = line.session ? ` (cloud-agents session ${line.session})` : '';
+  switch (line.event) {
+    case 'started':
+      return `${minute(line.at)}: ${who} handed to a cloud-agents run${session} ${on}.`;
+    case 'finished': {
+      const n = line.commits;
+      const count =
+        n === undefined
+          ? 'the number of commits was not known'
+          : `${n} commit${n === 1 ? '' : 's'} ahead of the default branch`;
+      return `${minute(line.at)}: ${who} cloud run ended${session}: ${count} ${on}, as cloud-agents reported it.`;
+    }
+    case 'failed':
+      return `${minute(line.at)}: ${who} cloud run failed${session}: ${line.reason ?? 'no reason was given'} (branch ${line.branch}).`;
+    case 'discarded':
+      return `${minute(line.at)}: ${who} discarded (branch ${line.branch}).`;
   }
 }
 

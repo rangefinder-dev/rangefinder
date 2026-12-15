@@ -1566,6 +1566,9 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
   }
   const drafting = await describeDrafting(parts, runtime);
   const handoff = await describeHandoff(parts);
+  const cloud = describeCloudHandoff(parts);
+  handoff.lines.push(...cloud.lines);
+  handoff.problems.push(...cloud.problems);
   const configured = parts.config.agent;
   if (configured.kind === 'command' && configured.preset !== undefined && configured.readOnly === true) {
     handoff.lines.push(
@@ -1593,6 +1596,49 @@ async function checkAgent(parts: CheckParts): Promise<CheckSection> {
     problems,
     status: problems.length > 0 ? 'problem' : answers.status,
   };
+}
+
+/**
+ * Hand-off to the cloud, as far as it can be said without calling anyone: that the token's
+ * variable is set and looks like a hand-off token (never its value), and that serving is allowed.
+ * cloud-agents is not called: a check that spends nothing and reaches nothing.
+ */
+function describeCloudHandoff(parts: CheckParts): { lines: string[]; problems: CheckProblem[] } {
+  const cloud = parts.config.handoff?.cloud;
+  if (cloud?.enabled !== true) return { lines: [], problems: [] };
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const shown = (text: string) => shownLine(text).slice(0, 300);
+  lines.push(
+    `Hand-off to the cloud: on, to ${shown(cloud.baseUrl)}, ${Object.keys(cloud.repos).length} repository(ies). cloud-agents pushes the branch and opens the draft pull request; Rangefinder never does, and the run's proof is shown as captured by the runner, never as verified.`,
+  );
+  const value = (parts.env ?? process.env)[cloud.tokenEnv];
+  if (value === undefined || value.trim() === '') {
+    problems.push({
+      message: `Hand-off to the cloud: the environment variable ${shown(cloud.tokenEnv)} is not set, so a hand-off will say so and send nothing.`,
+      fix: `Set ${shown(cloud.tokenEnv)} to a hand-off token (rf_...) minted in cloud-agents, in the environment Rangefinder runs in. Never put it in the config file.`,
+    });
+  } else if (!/^rf_[\x21-\x7e]{1,500}$/.test(value.trim())) {
+    problems.push({
+      message: `Hand-off to the cloud: the environment variable ${shown(cloud.tokenEnv)} does not hold a hand-off token (one line, no spaces, starting rf_).`,
+      fix: 'Check the variable holds the whole token and nothing else.',
+    });
+  } else {
+    lines.push(
+      `Hand-off to the cloud: ${shown(cloud.tokenEnv)} holds a token of the right shape (not shown, and not sent anywhere by this check).`,
+    );
+  }
+  try {
+    assertSafeToServe(parts.config);
+  } catch (error) {
+    if (error instanceof ConfigError && error.message.includes('handoff.cloud')) {
+      problems.push({
+        message: `Hand-off to the cloud: rangefinder serve will not start with this config. ${error.message}`,
+        fix: 'Set demo to false, or set handoff.cloud.enabled to false.',
+      });
+    }
+  }
+  return { lines, problems };
 }
 
 /** The first of a program's places on the PATH where it is an executable file, or null. */

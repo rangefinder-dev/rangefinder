@@ -17,6 +17,7 @@ export const alias = {
   '@rangefinder-dev/adapter-github': pkg('adapter-github'),
   '@rangefinder-dev/adapter-agent-command': pkg('adapter-agent-command'),
   '@rangefinder-dev/adapter-agent-api': pkg('adapter-agent-api'),
+  '@rangefinder-dev/adapter-dispatch-cloud-agents': pkg('adapter-dispatch-cloud-agents'),
   '@rangefinder-dev/adapter-identity-proxy': pkg('adapter-identity-proxy'),
   '@rangefinder-dev/adapter-confluence': pkg('adapter-confluence'),
   '@rangefinder-dev/plan': pkg('plan'),

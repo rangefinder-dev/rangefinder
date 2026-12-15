@@ -1,6 +1,7 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
+import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
@@ -60,6 +61,7 @@ import {
   ToilOccurrencesNoteSchema,
 } from '@rangefinder-dev/core';
 import type {
+  AgentDispatch,
   AgentRuntime,
   Clock,
   Deployments,
@@ -84,6 +86,7 @@ import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
 import { releaseSettings } from './release.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
+import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
 
 export interface Deps {
   config: RangefinderConfig;
@@ -108,6 +111,11 @@ export interface Deps {
    * but cannot be built (its key is not set) is an UnconfiguredAgent, which never answers.
    */
   agent: AgentRuntime | null;
+  /**
+   * Where a hand-off to the cloud goes. Null (or absent) unless `handoff.cloud.enabled` is set.
+   * Like `agent`, one whose token is not set is an UnconfiguredDispatch, which never answers.
+   */
+  cloudDispatch?: AgentDispatch | null;
   /**
    * A different model for the second check of a high-tier change (`review.disprove.highTierAgent`).
    * Left out unless the config names one. Like `agent`, one that cannot be built never answers.
@@ -179,6 +187,8 @@ export function compose(
       ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
       : {}),
     agent: makeAgent(config, env),
+    // Only where the config switches it on: with it off this is not there at all, as before.
+    ...(config.handoff?.cloud?.enabled === true ? { cloudDispatch: makeCloudDispatch(config, env) } : {}),
     // Only where the config names one: a different model for the second check of a high-tier change.
     ...(config.review.disprove.highTierAgent
       ? {
@@ -802,6 +812,23 @@ function makeAgent(config: RangefinderConfig, env: Env, setting = 'agent'): Agen
   }
 }
 
+function makeCloudDispatch(config: RangefinderConfig, env: Env): AgentDispatch | null {
+  const cloud = config.handoff?.cloud;
+  if (cloud?.enabled !== true) return null;
+  try {
+    return CloudAgentsDispatch.fromEnv(cloud, env);
+  } catch (error) {
+    // Not thrown on: a missing token must not stop what needs no cloud. The words name the
+    // variable and never its value.
+    if (error instanceof CloudAgentsConfigError) {
+      return new UnconfiguredDispatch(
+        `the environment variable ${error.variable} (handoff.cloud.tokenEnv) ${error.problem}`,
+      );
+    }
+    throw error;
+  }
+}
+
 function secret(env: Env, name: string, setting: string): string {
   const value = env[name];
   if (!value) throw new ConfigError(`The environment variable ${name} (named by ${setting}) is not set.`);
@@ -877,6 +904,16 @@ export function assertSafeToServe(config: RangefinderConfig): void {
           .join(' ')} Or set handoff.enabled to false.`,
       );
     }
+  }
+  // Handing work to the cloud starts nothing on this machine, so the loopback lock above is not
+  // the one that fits it: what a person acts as is the organisation the token belongs to. What
+  // keeps it safe is that the person who presses the button is signed in (a shared server has a
+  // real identity, and local identity is already refused off loopback), and demo, which answers
+  // to any host name and signs everyone in, is off.
+  if (config.handoff?.cloud?.enabled === true && config.demo) {
+    throw new ConfigError(
+      'Refusing to serve with handoff.cloud.enabled set: demo is on, which switches safety checks off and answers to any host name, so anyone could spend the organisation’s cloud runs. Set demo to false. Or set handoff.cloud.enabled to false.',
+    );
   }
   // Drafting starts an agent on this machine, as whoever runs Rangefinder, reading their checkouts.
   // That is only safe where the one person who can press the button is that same person: every

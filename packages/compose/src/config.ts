@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } fro
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
@@ -156,6 +157,40 @@ function realishSync(path: string): string {
 }
 
 /**
+ * Hand to agent, in the cloud (docs/handoff.md, "In the cloud"): the same pack is sent to a
+ * cloud-agents run on a branch of its own, with an `rf_` service token read from the environment
+ * variable named here, and one summary is read back. cloud-agents pushes the branch and opens a
+ * DRAFT pull request; Rangefinder never pushes, opens a pull request, moves a ticket or merges.
+ * Off unless `enabled` is true, and independent of the local hand-off above: either, both or
+ * neither may be on.
+ */
+export const HandoffCloudConfigSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  ...CloudAgentsConfigSchema.shape,
+  /**
+   * The repos that may be handed to the cloud, by the names a task's repo carries, each with the
+   * https address cloud-agents clones it from. A repo not listed is refused with a plain reason.
+   * No checkout on this machine is needed or read.
+   */
+  repos: z
+    .record(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line'),
+      z
+        .string()
+        .refine(
+          isRepoUrl,
+          'must be an https address with no credentials, no query, no spaces and no "@" or "\\"',
+        ),
+    )
+    .default({}),
+});
+export type HandoffCloudConfig = z.infer<typeof HandoffCloudConfigSchema>;
+
+/**
  * Hand to agent: Rangefinder prepares work and starts the person's own agent in a separate git
  * worktree of their own checkout. Only in the file, and off unless it says otherwise: it starts
  * an agent on this machine, as whoever runs Rangefinder, so it is for a person's own machine only
@@ -197,6 +232,8 @@ export const HandoffConfigSchema = z.strictObject({
       'must be an absolute path to a directory on this machine',
     )
     .optional(),
+  /** Hand-off to a cloud-agents run, beside the local one. Left out, nothing is handed to the cloud. */
+  cloud: HandoffCloudConfigSchema.optional(),
 });
 export type HandoffConfig = z.infer<typeof HandoffConfigSchema>;
 
@@ -672,6 +709,15 @@ export const RangefinderConfigSchema = z
         path: ['tracker', 'authoring', 'enabled'],
         message:
           "needs tracker.moves.enabled: features and slices are written with each person's own tracker account, the connection moves use, never a shared one",
+      });
+    }
+    const cloud = config.handoff?.cloud;
+    if (cloud?.enabled === true && Object.keys(cloud.repos).length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['handoff', 'cloud', 'repos'],
+        message:
+          'needs at least one repo: name each repo that may be handed to the cloud, with the https address cloud-agents clones it from',
       });
     }
     const handoff = config.handoff;

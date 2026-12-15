@@ -1,4 +1,11 @@
-export type PortName = 'tracker' | 'agent' | 'notifier' | 'source-control' | 'documents' | 'deployments';
+export type PortName =
+  | 'tracker'
+  | 'agent'
+  | 'notifier'
+  | 'source-control'
+  | 'documents'
+  | 'deployments'
+  | 'agent-dispatch';
 
 /** A system behind a port could not be reached or answered with a failure. */
 export class PortUnavailableError extends Error {

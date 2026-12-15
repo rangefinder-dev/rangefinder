@@ -1,4 +1,5 @@
 export * from './agent.js';
+export * from './agent-dispatch.js';
 export * from './agent-failure.js';
 export * from './clock.js';
 export * from './deployments.js';

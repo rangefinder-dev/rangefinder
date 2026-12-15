@@ -36,6 +36,7 @@ import {
   startIsFresh,
   type Task,
   type User,
+  withoutCloudLines,
 } from '@rangefinder-dev/core';
 import { buildContextPack, newMarker } from '@rangefinder-dev/plan';
 import {
@@ -94,7 +95,7 @@ function scrubberFor(deps: Deps, options: HandoffOptions): (text: string) => str
 const FRESH_GRACE_MS = 5 * 60_000;
 const MAX_TASK_LINES = 40;
 
-const line = (text: string, max = 300): string => brief(text, max);
+export const line = (text: string, max = 300): string => brief(text, max);
 
 /** A word for a shell, in single quotes, so that a title or a path is one word whatever it holds. */
 export const shellWord = (text: string): string =>
@@ -107,7 +108,7 @@ const settingsOf = (deps: Deps): Settings | null =>
 
 const dirOf = (settings: Settings): string => settings.worktreeDir ?? defaultWorktreeDir();
 
-interface Target {
+export interface Target {
   slice: Slice;
   task: Task | null;
   key: string;
@@ -157,22 +158,22 @@ function planTaskLines(task: {
   ];
 }
 
-/** Everything a hand-off needs, or the one reason it cannot be made. Runs nothing. */
-async function prepare(
+export type ResolvedTarget =
+  | { ok: true; target: Target }
+  | { ok: false; code: string; status: 404 | 409; reason: string };
+
+/**
+ * The slice, the task if one is named, and the repo the work is in, from the tracker and the plan:
+ * what both hand-offs (on this machine, and in the cloud) agree on before either does its own work.
+ * `listed` is the repos the hand-off may use, by the names a task's repo carries.
+ */
+export async function resolveHandoffTarget(
   deps: Deps,
   sliceKey: string,
   taskKey: string | undefined,
-  mode: HandoffMode | undefined,
-): Promise<Prepared> {
-  const settings = settingsOf(deps);
-  if (settings === null)
-    return no('handoff_off', 'Hand to agent is not switched on here (handoff.enabled in the config file).');
-  if (deps.trackerWriter === null) {
-    return no(
-      'writes_off',
-      'Writing to the tracker is off, so a hand-off could not be written on the ticket. Nothing is handed off that the ticket does not say.',
-    );
-  }
+  listed: readonly string[],
+  setting = 'handoff.repos',
+): Promise<ResolvedTarget> {
   const slice = await deps.tracker.getSlice(sliceKey);
   if (!slice) return no('slice_not_found', 'That slice is not here.', 404);
   const { tasks } = await deps.tracker.listTasks(slice.key);
@@ -197,7 +198,6 @@ async function prepare(
     if (planTask) taskText = planTaskLines(planTask);
     else planNote = 'No task of the approved plan has this ticket’s title, so no task text is included.';
   } else {
-    const listed = settings.repos;
     const named = [...new Set(tasks.flatMap((one) => (one.repo ? [one.repo] : [])))];
     const inReach = named.filter((name) => listed.includes(name));
     if (named.length === 0) repo = listed.length === 1 ? (listed[0] ?? null) : null;
@@ -207,7 +207,7 @@ async function prepare(
         inReach.length > 1 || (named.length === 0 && listed.length > 1) ? 'repo_unclear' : 'repo_not_listed',
         inReach.length > 1 || (named.length === 0 && listed.length > 1)
           ? 'This slice names more than one repo you listed. Hand off one of its tasks instead.'
-          : `The repos this slice names (${named.map((name) => line(name, 80)).join(', ') || 'none'}) are not listed in handoff.repos, so no work is handed off in them.`,
+          : `The repos this slice names (${named.map((name) => line(name, 80)).join(', ') || 'none'}) are not listed in ${setting}, so no work is handed off in them.`,
       );
     }
     taskText = plan
@@ -218,12 +218,47 @@ async function prepare(
       : [];
     if (plan === null) planNote = 'This slice has no approved plan.';
   }
-  if (repo === null || !settings.repos.includes(repo)) {
+  if (repo === null || !listed.includes(repo)) {
     return no(
       'repo_not_listed',
-      `The repo ${line(repo ?? 'none', 80)} is not listed in handoff.repos, so no work is handed off in it.`,
+      `The repo ${line(repo ?? 'none', 80)} is not listed in ${setting}, so no work is handed off in it.`,
     );
   }
+  return {
+    ok: true,
+    target: {
+      slice,
+      task,
+      key: task?.key ?? slice.key,
+      title: task?.title ?? slice.title,
+      repo,
+      repoDir: '',
+      taskText,
+      planNote,
+    },
+  };
+}
+
+/** Everything a hand-off needs, or the one reason it cannot be made. Runs nothing. */
+async function prepare(
+  deps: Deps,
+  sliceKey: string,
+  taskKey: string | undefined,
+  mode: HandoffMode | undefined,
+): Promise<Prepared> {
+  const settings = settingsOf(deps);
+  if (settings === null)
+    return no('handoff_off', 'Hand to agent is not switched on here (handoff.enabled in the config file).');
+  if (deps.trackerWriter === null) {
+    return no(
+      'writes_off',
+      'Writing to the tracker is off, so a hand-off could not be written on the ticket. Nothing is handed off that the ticket does not say.',
+    );
+  }
+  const resolved = await resolveHandoffTarget(deps, sliceKey, taskKey, settings.repos);
+  if (!resolved.ok) return resolved;
+  const { slice, task, repo } = resolved.target;
+  const { taskText, planNote } = resolved.target;
   const path = deps.config.plan.draft?.checkouts[repo];
   const checkout = path === undefined ? null : await resolveCheckout(path);
   if (checkout === null || !checkout.ok) {
@@ -280,11 +315,11 @@ const presetOf = (deps: Deps, mode: HandoffMode): string => {
 const freshMs = (settings: Settings, options: HandoffOptions) =>
   (options.timeoutMs ?? settings.timeoutMs) + FRESH_GRACE_MS;
 
-async function gateFor(deps: Deps, target: Target): Promise<BrokenGate | null> {
+export async function gateFor(deps: Deps, target: Target): Promise<BrokenGate | null> {
   return brokenHandoffGate(deps, { slice: target.slice, task: target.task });
 }
 
-const unreadableWords = (on?: string): string =>
+export const unreadableWords = (on?: string): string =>
   `The hand-off note on this ticket${on ? ` (on ${line(on, 60)})` : ''} cannot be read: it was typed over, or written by a newer version. It is left as it is and no hand-off is started until it is put right.`;
 
 function resultCommands(
@@ -319,7 +354,8 @@ async function resultOf(
   const last = lastLineFor(record, key);
   if (last === null || last.event === 'discarded') return { result: null, notes: [] };
   const started = record?.lines.findLast((one) => one.key === key && one.event === 'started');
-  if (!started?.commit) return { result: null, notes: [] };
+  // A cloud line is read by the cloud hand-off alone; none reaches here, and none is taken for a worktree.
+  if (!started?.commit || started.mode === 'cloud') return { result: null, notes: [] };
   const dir = dirOf(settings);
   const path = worktreePath(dir, repo, last.branch);
   const notes: string[] = [];
@@ -382,7 +418,7 @@ async function resultOf(
 }
 
 /** For one read-only look: the notes it asks for of a slice are read in one listing and shared. Never kept past a write. */
-const sharedNotes = (deps: Deps): Deps =>
+export const sharedNotes = (deps: Deps): Deps =>
   withLearnNotesOnce(deps, [HANDOFF_MARKER, PLAN_MARKER, PLAN_APPROVAL_MARKER]);
 
 /** The view of one ticket's hand-off: whether it can start, what has been done, what is there now. */
@@ -441,7 +477,8 @@ export async function readHandoffView(
     lines: mine.slice(-10),
     olderLines: Math.max(0, mine.length - 10),
     unreadable,
-    startAnotherNeeded: startIsFresh(record, key, now, freshMs(settings, options)),
+    // A cloud hand-off is the cloud's to say: it holds no worktree here, and does not hold this one back.
+    startAnotherNeeded: startIsFresh(withoutCloudLines(record), key, now, freshMs(settings, options)),
     notes: extra.notes ?? [],
   };
   if (!prepared.ok) return view;
@@ -452,7 +489,7 @@ export async function readHandoffView(
     settings,
     prepared.target.repo,
     prepared.target.repoDir,
-    record,
+    withoutCloudLines(record),
     key,
     prepared.target.title,
     options,
@@ -470,7 +507,7 @@ export async function readHandoffView(
   };
 }
 
-function noteRefusal(error: unknown): never {
+export function noteRefusal(error: unknown): never {
   if (error instanceof NoteUnreadableError) {
     throw new HandoffRequestError('handoff_note_unreadable', 409, unreadableWords());
   }
@@ -487,7 +524,7 @@ function noteRefusal(error: unknown): never {
   throw error;
 }
 
-const stampOf = (deps: Deps, options: HandoffOptions): string =>
+export const stampOf = (deps: Deps, options: HandoffOptions): string =>
   new Date(options.now ? options.now() : deps.clock.now().getTime()).toISOString();
 
 /**
@@ -512,7 +549,10 @@ export async function startHandoff(
   if (held.state === 'unreadable')
     throw new HandoffRequestError('handoff_note_unreadable', 409, unreadableWords(held.on));
   const record = held.state === 'read' ? held.record : null;
-  if (startIsFresh(record, key, now(), freshMs(settings, options)) && request.startAnother !== true) {
+  if (
+    startIsFresh(withoutCloudLines(record), key, now(), freshMs(settings, options)) &&
+    request.startAnother !== true
+  ) {
     throw new HandoffRequestError(
       'start_another_needed',
       409,
@@ -747,13 +787,13 @@ export function handoffRestrictions(agent: CommandAgentConfig): {
   };
 }
 
-async function readyLines(deps: Deps, _target: Target, gate: BrokenGate | null): Promise<string[]> {
+export async function readyLines(deps: Deps, _target: Target, gate: BrokenGate | null): Promise<string[]> {
   if (deps.config.modules.specify !== true)
     return ['The ready conditions are not asked here (the Specify module is off).'];
   return gate === null ? ['No ready condition is open.'] : [line(gate.reason, 300)];
 }
 
-async function contextPackOf(deps: Deps, target: Target): Promise<string | null> {
+export async function contextPackOf(deps: Deps, target: Target): Promise<string | null> {
   try {
     const feature = target.slice.featureKey
       ? await deps.tracker.getFeature(target.slice.featureKey).catch(() => null)
@@ -788,7 +828,8 @@ export async function discardHandoff(
   if (held.state === 'unreadable')
     throw new HandoffRequestError('handoff_note_unreadable', 409, unreadableWords(held.on));
   const record = held.state === 'read' ? held.record : null;
-  const last = lastLineFor(record, target.key);
+  // Only a hand-off on this machine has a worktree to discard: a cloud run is cloud-agents' to keep or drop.
+  const last = lastLineFor(withoutCloudLines(record), target.key);
   if (last === null || last.event === 'discarded') {
     throw new HandoffRequestError(
       'nothing_to_discard',
