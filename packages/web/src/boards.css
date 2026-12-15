@@ -82,16 +82,13 @@
   color: var(--muted, #586172);
 }
 
-/* --- the scrolling container: wider than the page's text, and it scrolls instead of the page --- */
+/* --- the board's box: the page's own width and left edge; narrower than its columns, it scrolls sideways inside itself --- */
 
 .board-scroll {
   container-type: inline-size;
   position: relative;
-  left: 50%;
-  width: min(1400px, calc(100vw - 4rem));
-  transform: translateX(-50%);
   overflow-x: auto;
-  padding: 2px 2px var(--gap, 8px);
+  padding: 2px 0 var(--gap, 8px);
 }
 
 /* --- the column board --- */
@@ -193,7 +190,23 @@
 .board-lane-cells {
   display: grid;
   grid-template-columns: var(--board-lane-tracks, repeat(4, minmax(0, 1fr)));
-  gap: var(--gap, 8px) 14px;
+  /* No gap: each column has the same gutter inside it, and a line beside it, through every lane. */
+  gap: 0;
+}
+
+/* The heads sit over the lanes' cells: the lane's own 1px edge is allowed for, so the lines line up. */
+.board-lane-heads {
+  border-inline: 1px solid transparent;
+}
+
+.board-lane-heads > *,
+.board-lane-cell {
+  padding-inline: var(--space-3);
+}
+
+.board-lane-heads > * + *,
+.board-lane-cell + .board-lane-cell {
+  border-inline-start: 1px solid var(--border, #dde1e7);
 }
 
 .board-lane-heads .board-column-head[data-limit="over"],
@@ -257,7 +270,7 @@ p.board-not-shown {
 }
 
 .board-lane-cells {
-  padding: 0 var(--gap, 8px) var(--gap, 8px);
+  padding: 0 0 var(--space-2);
 }
 
 .board-lane-cells[hidden] {
@@ -266,6 +279,7 @@ p.board-not-shown {
 
 .board-lane-cell {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .board-card {
@@ -415,16 +429,17 @@ p.board-not-shown {
 }
 
 /*
- * On a wide screen the board scrolls inside itself in both directions, no taller than the window, so
- * the stage names and their counts stay in view however far down the cards go.
+ * Where every column fits the page's width, the box does not scroll at all (clip, not auto), so the
+ * stage names and counts stick to the top of the window as the page scrolls, and a lane or column
+ * grows to hold all its cards. Narrower, the box scrolls sideways and the headings stay with it.
  */
-@media (min-width: 641px) {
-  .board-scroll:has(.board, .board-lanes) {
-    max-height: calc(100vh - 16px);
-    overflow: auto;
-    padding-top: 0;
+@media (min-width: 1400px) {
+  .board-scroll:has(.board, .board-lanes, .release-lanes, .upstream-board) {
+    overflow: clip;
   }
+}
 
+@media (min-width: 641px) {
   .board-lane-heads,
   .board-lanes-strip {
     position: sticky;

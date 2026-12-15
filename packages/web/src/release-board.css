@@ -55,7 +55,21 @@
 .release-lane-cells {
   display: grid;
   grid-template-columns: repeat(var(--release-columns, 3), minmax(0, 1fr));
-  gap: var(--gap, 8px) 14px;
+  gap: 0;
+}
+
+.release-lane-heads {
+  border-inline: 1px solid transparent;
+}
+
+.release-lane-heads > *,
+.release-lane-cell {
+  padding-inline: var(--space-3);
+}
+
+.release-lane-heads > * + *,
+.release-lane-cell + .release-lane-cell {
+  border-inline-start: 1px solid var(--border, #dde1e7);
 }
 
 .release-lane {
@@ -105,7 +119,7 @@
 }
 
 .release-lane-cells {
-  padding: 0 var(--gap, 8px) var(--gap, 8px);
+  padding: 0 0 var(--space-2);
 }
 
 .release-lane-cells[hidden] {
@@ -220,12 +234,6 @@
  * the column names and their counts stay in view however far down the cards go.
  */
 @media (min-width: 641px) {
-  .board-scroll:has(.release-lanes) {
-    max-height: calc(100vh - 16px);
-    overflow: auto;
-    padding-top: 0;
-  }
-
   .release-lane-heads {
     position: sticky;
     top: 0;
