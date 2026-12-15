@@ -188,7 +188,9 @@ export function trackerContract(
 
     test('getFeature returns the feature, or null for an unknown key', async () => {
       const tracker = await make(seed);
-      expect(asSeeded(await tracker.getFeature(feature?.key ?? ''))).toEqual(asSeeded(feature));
+      // The owning team is read where the tracker knows it, so it may be there though the seed has none.
+      const { owningTeam: _team, ...read } = (await tracker.getFeature(feature?.key ?? '')) ?? {};
+      expect(asSeeded(read)).toEqual(asSeeded(feature));
       expect(await tracker.getFeature(unknownSlice)).toBeNull();
     });
 
