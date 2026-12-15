@@ -176,6 +176,11 @@ export interface FakeJiraOptions {
    * answers 207 with an entry for each, as the agile API is believed to. From memory; not verified.
    */
   rankRefuses?: string[];
+  /**
+   * Fields a new issue of this type must carry, by issue type name: creating one without them is
+   * answered 400 with the field named, as Jira answers a project that requires more than a title.
+   */
+  requiredOnCreate?: Record<string, string[]>;
 }
 
 export interface FakeAccount {
@@ -841,8 +846,38 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         }
         return new Response(null, { status: 204 });
       }
-      // A summary, an assignee, a description: the adapter must never send one.
+      if (
+        shape === '["fields"]' &&
+        Object.keys(body.fields).length > 0 &&
+        Object.keys(body.fields).every((k) => k === 'summary' || k === 'description')
+      ) {
+        const errors: Record<string, string> = {};
+        if ('summary' in body.fields) {
+          const summary = body.fields.summary;
+          if (typeof summary !== 'string' || summary.trim() === '' || summary.length > 255)
+            errors.summary = 'The summary is invalid.';
+        }
+        if ('description' in body.fields && adfProblem(body.fields.description))
+          errors.description = 'Invalid document.';
+        if (Object.keys(errors).length) return json(400, { errorMessages: [], errors });
+        Object.assign(issue.fields, body.fields);
+        return new Response(null, { status: 204 });
+      }
+      // An assignee, a status: the adapter must never send one.
       throw new Error(`fake Jira: unexpected edit of an issue: ${JSON.stringify(body)}`);
+    }
+    if (method === 'DELETE' && edited) {
+      const key = decodeURIComponent(edited[1] ?? '');
+      const at = issues.findIndex((i) => i.key === key);
+      if (at === -1 || hidden(key)) return json(404, { errorMessages: ['Issue does not exist'] });
+      const refused = mayNotWrite();
+      if (refused) return refused;
+      if (url.search) throw new Error(`fake Jira: unexpected delete query ${url.search}`);
+      // Jira refuses to delete an issue that has sub-tasks unless told to take them too.
+      if (issues.some((i) => (i.fields.parent as { key?: string } | undefined)?.key === key))
+        return json(400, { errorMessages: ['The issue has subtasks. secret detail'] });
+      issues.splice(at, 1);
+      return new Response(null, { status: 204 });
     }
     if (method === 'PUT' && url.pathname === '/rest/agile/1.0/issue/rank') {
       const refused = mayNotWrite();
@@ -1078,8 +1113,10 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       return json(200, { id: comment.id, body: comment.body });
     }
     if (method === 'POST' && url.pathname === '/rest/api/3/issue') {
+      const denied = mayNotWrite();
+      if (denied) return denied;
       const fields: Record<string, unknown> = body?.fields ?? {};
-      const allowed = ['project', 'parent', 'issuetype', 'summary', 'description', 'labels'];
+      const allowed = ['project', 'parent', 'issuetype', 'summary', 'description', 'labels', TEAM_FIELD];
       const extra = [...Object.keys(body ?? {}).filter((k) => k !== 'fields'), ...Object.keys(fields)].filter(
         (k) => !allowed.includes(k),
       );
@@ -1096,7 +1133,13 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       else if (summary.length > 255) errors.summary = 'Summary must be less than 255 characters.';
       else if (/[\r\n]/.test(summary))
         errors.summary = 'The summary is invalid because it contains newline characters.';
-      if (!issues.some((i) => i.key === parent)) errors.parent = 'Could not find issue by id or key.';
+      // A feature has no parent; a story or sub-task made under something must name one that exists.
+      if ((fields.parent !== undefined || type === 'Sub-task') && !issues.some((i) => i.key === parent))
+        errors.parent = 'Could not find issue by id or key.';
+      for (const required of options.requiredOnCreate?.[type] ?? []) {
+        if (fields[required] === undefined || fields[required] === null)
+          errors[required] = `${required} is required.`;
+      }
       if (!type) errors.issuetype = 'Specify an issue type.';
       if (
         !Array.isArray(labels) ||
@@ -1119,9 +1162,12 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           issuetype: { name: type },
           // Jira decides where a new issue starts; the request has no say.
           status: { name: options.initialStatus ?? 'Backlog' },
-          parent: { key: parent, fields: { issuetype: { name: 'Story' } } },
+          ...(fields.parent === undefined
+            ? {}
+            : { parent: { key: parent, fields: { issuetype: { name: 'Story' } } } }),
           labels,
           description: fields.description ?? null,
+          ...(fields[TEAM_FIELD] === undefined ? {} : { [TEAM_FIELD]: fields[TEAM_FIELD] }),
         },
       });
       return json(201, { id: String(20_000 + highest), key, self: `${url.origin}/rest/api/3/issue/${key}` });
