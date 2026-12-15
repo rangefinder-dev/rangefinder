@@ -169,3 +169,17 @@ test('every other setting the app can change is still one with moves on', async 
     'tracker.defects.urgentPriorities',
   ]);
 });
+
+test('authoring is off by default, and switching it on needs moves on too', () => {
+  const withAuthoring = (authoring: unknown, moves?: unknown) =>
+    raw({ tracker: { ...jira(moves), authoring }, store });
+  expect(RangefinderConfigSchema.safeParse(raw({ tracker: jira(), store })).success).toBe(true);
+  expect(RangefinderConfigSchema.safeParse(withAuthoring({ enabled: false })).success).toBe(true);
+  expect(problems(withAuthoring({ enabled: true }))).toContain('tracker.authoring.enabled');
+  expect(RangefinderConfigSchema.safeParse(withAuthoring({ enabled: true }, { enabled: true })).success).toBe(
+    true,
+  );
+  expect(
+    RangefinderConfigSchema.safeParse(withAuthoring({ enabled: true, extra: 1 }, { enabled: true })).success,
+  ).toBe(false);
+});

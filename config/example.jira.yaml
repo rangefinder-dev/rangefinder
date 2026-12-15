@@ -133,6 +133,13 @@ tracker:
   #   # For ONE person on their own machine (identity.kind: local) only, in place of connecting:
   #   # move with the account "auth" names. Refused with any other identity. Needs no store.
   #   # useConfiguredAccount: true
+  # Making features and slices from Rangefinder (docs/jira.md, "Authoring"). Left out, or enabled:
+  # false, nothing can be created, edited or deleted. Switched on, a signed-in person can create a
+  # feature, create a slice under one (it carries the feature's Owning team), edit its title and
+  # outcome, and delete a slice by typing its key, always with their OWN Jira account (the
+  # connection "moves" uses), never the account in "auth". Needs "moves" to be enabled too.
+  # authoring:
+  #   enabled: false
 # Source control (docs/github.md). Give exactly one of tokenEnv and app.
 # sourceControl:
 #   kind: github

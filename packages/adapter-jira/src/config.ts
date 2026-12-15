@@ -3,6 +3,7 @@ import {
   platformReposOf,
   RepoPatternSchema,
   RepoSchema,
+  TrackerAuthoringConfigSchema,
   TrackerMovesConfigSchema,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
@@ -489,6 +490,12 @@ export const JiraTrackerConfigSchema = z
      * Jira account. Absent, nothing can be moved. See docs/moves.md.
      */
     moves: TrackerMovesConfigSchema.optional(),
+    /**
+     * Whether signed-in people may create features and create, edit and delete slices from
+     * Rangefinder, each as themselves with their own Jira account (the connection moves use).
+     * Absent or `enabled: false`, nothing can be authored. See docs/jira.md, "Authoring".
+     */
+    authoring: TrackerAuthoringConfigSchema.optional(),
     timeoutMs: z.number().int().min(1).max(120_000).default(15_000),
   })
   .superRefine((config, ctx) => {

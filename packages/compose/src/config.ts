@@ -28,7 +28,7 @@ import {
   ModulesSchema,
   UserSchema,
 } from '@rangefinder-dev/core';
-import { TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
+import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
 import { ReleaseConfigSchema } from './release.js';
@@ -509,6 +509,8 @@ export const RangefinderConfigSchema = z
       z.strictObject({
         kind: z.literal('memory'),
         moves: TrackerMovesConfigSchema.optional(),
+        /** The sample data may be authored too, by the one local person: for a demo. */
+        authoring: TrackerAuthoringConfigSchema.optional(),
         /**
          * Adds to the sample data one slice shown from several stories, one per platform, as
          * `tracker.platformStories` shows them with a real tracker: for a demo of moving such a slice.
@@ -661,6 +663,16 @@ export const RangefinderConfigSchema = z
             'needs a store: each person\'s own connection to the tracker is kept there, sealed. Set "store" (docs/settings.md)',
         });
       }
+    }
+    // Authoring is made with the same per-person connection a move uses, so it needs moves on.
+    const authoring = config.tracker.kind === 'none' ? undefined : config.tracker.authoring;
+    if (authoring?.enabled && !moves?.enabled) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tracker', 'authoring', 'enabled'],
+        message:
+          "needs tracker.moves.enabled: features and slices are written with each person's own tracker account, the connection moves use, never a shared one",
+      });
     }
     const handoff = config.handoff;
     if (handoff?.enabled) {

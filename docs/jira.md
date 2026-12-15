@@ -576,6 +576,27 @@ Things to know:
 
 The requests it makes, and no others: ask which account it is; read the story's type and its list of sub-tasks (with `tracker.platformStories`, its title too); read a sub-task's labels; list, add and edit comments on the story; search; create an issue.
 
+## Authoring
+
+`tracker.authoring.enabled` (default **false**; absent means off) lets a signed-in person create a feature, and create, edit and delete slices, from Rangefinder. With it off there is no code path that can write a feature or a slice, and no page offers to.
+
+```yaml
+tracker:
+  moves:
+    enabled: true # authoring needs this: it uses the same per-person connection
+  authoring:
+    enabled: true
+```
+
+- **As the person, never a shared account.** Every write is made with the signed-in person's own Jira credential, the one they connected for moves (or, for one person on their own machine, `moves.useConfiguredAccount`). The account in `auth` is never used to write a feature or a slice. Jira therefore shows who made each one, and refuses what that person may not do. Authoring cannot be switched on without `tracker.moves.enabled`.
+- **A feature** is an issue of `tracker.issueTypes.feature` in `projectKey`, with the title given.
+- **A slice** is an issue of `tracker.issueTypes.slice` (Story by default) with the feature as its `parent`. Its description holds the one-line outcome. It also gets **the feature's Owning team** (the field `tracker.owningTeamField` names), copied as it stands, so the new slice does not drop off a board that shows one team's work. A feature with no Owning team gives the slice none; set it in Jira.
+- **Titles** are trimmed. An empty or blank title, a title with a line break, and a title over 255 characters (Jira's limit) are refused before any request is made. The outcome must be one non-empty line.
+- **Editing** changes only the summary and the description of an issue of a slice type. Nothing else is sent.
+- **Deleting** needs the slice's key typed again (`confirmKey` must equal the key exactly), and Rangefinder reads the issue first: anything that is not a slice-type issue is refused, as is a slice that has sub-tasks (Rangefinder never asks Jira to delete them with it). A deleted issue is gone from Jira.
+- **Refusals** are plain: Jira answering 403 is "your account may not do this", a 400 (a required field the project asks for beyond a title) is "needs more than a title: create it in Jira", a 401 asks the person to connect again. Each act is one write, so a refusal leaves nothing behind. What Jira wrote, and every credential, are never shown or logged.
+- **Not yet proved:** like every write here, the shapes are from memory of Jira Cloud's v3 API (`POST /rest/api/3/issue` with `parent` and the team field as `{ "id": ... }`, `PUT` of `summary` and an ADF `description`, `DELETE /rest/api/3/issue/{key}` refusing an issue with sub-tasks) and unverified against a real site. Try it first on a test project. A team field of another shape than an `id` option, or a project that requires other fields on create, will be refused as above.
+
 ## Incidents and toil items
 
 Where `tracker.incidents` or `tracker.toil` is set ([configuration.md](configuration.md)) and `modules.operate` is on ([operate.md](operate.md)):
