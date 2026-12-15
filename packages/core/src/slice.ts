@@ -57,6 +57,8 @@ export const FeatureSchema = z.object({
    * feature's slices, and says so. Never guessed.
    */
   stage: StageSchema.optional(),
+  /** The Owning team the feature's ticket names, where the tracker says one. Left out when it names none. */
+  owningTeam: z.string().min(1).max(200).optional(),
 });
 export type Feature = z.infer<typeof FeatureSchema>;
 

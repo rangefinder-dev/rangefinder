@@ -1177,6 +1177,8 @@ describe("nothing but a person's request starts a move", () => {
       'ports/src/tracker-moves.ts',
       // The routes, and the one caller: inside a request a signed-in person made.
       'server/src/app.ts',
+      // Putting a feature's slices in order: a person's request, which asks Moves to rank.
+      'server/src/authoring.ts',
       'server/src/moves.ts',
     ]);
     for (const quiet of [

@@ -38,6 +38,7 @@ export const AUTHORING_REFUSALS = [
   'not_found',
   'not_a_slice',
   'has_sub_tasks',
+  'not_in_feature',
   'not_allowed',
   'missing_field',
   'rejected',
@@ -61,6 +62,8 @@ const REASONS: Record<AuthoringRefusal, string> = {
   not_found: 'That ticket was not found, or you cannot see it in the tracker.',
   not_a_slice: 'That ticket is not a slice, so it is left alone.',
   has_sub_tasks: 'The slice has tasks under it. Remove them in the tracker first; nothing was deleted.',
+  not_in_feature:
+    'That is not a slice of this feature, so the order is left as it is. Only slices of one feature can be put in order here.',
   not_allowed: 'The tracker says your account may not do this. Nothing was changed.',
   missing_field:
     'The tracker needs more than a title for this project (a required field). Nothing was changed: create it in the tracker.',

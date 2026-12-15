@@ -1377,6 +1377,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.use('/api/slices/:key/claim', personWrite);
   app.use('/api/features', personWrite);
   app.use('/api/features/:key/slices', personWrite);
+  app.use('/api/features/:key/slices/order', personWrite);
   app.use('/api/slices/:key', personWrite);
   // A person's own connection. Every signed-in person has these four, and each acts only on the
   // row of whoever is asking: nothing in the address or the body names a person.
@@ -1457,6 +1458,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   );
   authoringRoute('post', '/api/features/:key/slices', (deps, user, key, body) =>
     authoring.createSlice(deps, user, key, body),
+  );
+  authoringRoute('post', '/api/features/:key/slices/order', (deps, user, key, body) =>
+    authoring.orderSlice(deps, user, key, body),
   );
   authoringRoute('patch', '/api/slices/:key', (deps, user, key, body) =>
     authoring.updateSlice(deps, user, key, body),

@@ -52,8 +52,15 @@ export class InMemoryTrackerAuthoring implements TrackerAuthoring {
     }
     // The owning team of the feature, as a sibling slice shows it: the sample's features hold none themselves.
     const team =
+      feature.owningTeam ??
       this.#seed.slices.find((held) => held.featureKey === featureKey && held.owningTeam !== null)
-        ?.owningTeam ?? null;
+        ?.owningTeam ??
+      null;
+    // After every slice that has a place in the order, so that it can be moved at once.
+    const last = this.#seed.slices.reduce<string | null>(
+      (top, held) => (held.rank !== null && (top === null || held.rank > top) ? held.rank : top),
+      null,
+    );
     const slice: Slice = {
       key: this.#nextKey(),
       title,
@@ -66,7 +73,7 @@ export class InMemoryTrackerAuthoring implements TrackerAuthoring {
       updatedAt: new Date(this.#store.now()).toISOString(),
       blockers: [],
       url: null,
-      rank: null,
+      rank: last === null ? null : `${last}i`,
       grouped: null,
     };
     this.#seed.slices.push(slice);

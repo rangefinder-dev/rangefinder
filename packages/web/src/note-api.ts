@@ -19,6 +19,7 @@ export async function noteRequest<S extends z.ZodType>(
   path: string,
   schema: S,
   body?: unknown,
+  method: 'POST' | 'PATCH' | 'DELETE' = 'POST',
 ): Promise<z.infer<S>> {
   let response: Response;
   try {
@@ -27,7 +28,7 @@ export async function noteRequest<S extends z.ZodType>(
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json', ...shownHeaders(path) }),
       },
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
     });
   } catch {
     throw new ApiError(0, 'network');

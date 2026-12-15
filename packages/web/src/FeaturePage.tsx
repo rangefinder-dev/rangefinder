@@ -18,6 +18,8 @@ import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 
 import { Link, useParams } from 'react-router';
 import { type AddedSlice, AddSlice } from './AddSlice';
 import { api } from './api';
+import { useAuthoring } from './authoring';
+import { deleteSlice, orderSlice, updateSlice } from './authoring-api';
 import { CopyPrompt } from './CopyPrompt';
 import { forgetAfterWrite } from './cache';
 import { FeatureDecisionRecords } from './FeatureDecisionRecords';
@@ -25,7 +27,8 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
 import { stageLabel } from './stage-label';
-import { DataTable } from './ui/DataTable';
+import { ConfirmByTyping } from './ui/ConfirmByTyping';
+import { type DataColumn, DataTable } from './ui/DataTable';
 import { Panel } from './ui/Panel';
 
 /*
@@ -467,19 +470,55 @@ function useSliceDetails(featureKey: string, again: number) {
   return { details: last.current, failed: state.status === 'failed' };
 }
 
+type Row = ListedSlice & { newOutcome?: string };
+
+/** One act on a slice as the signed-in person: at most one at a time, and a refusal said in the server's words. */
+function useSliceAct() {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const running = useRef(false);
+  const run = async <T,>(act: () => Promise<T>): Promise<T | null> => {
+    if (running.current) return null;
+    running.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      return await act();
+    } catch (error) {
+      setFailure(explainRefusal(error));
+      return null;
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return { busy, failure, setFailure, run };
+}
+
 function FeatureSlices({
   data,
   added,
   details,
   failed,
+  onChanged,
 }: {
   data: FeatureSlicingResponse;
   added: AddedSlice[];
   details: Map<string, SliceSummary> | null;
   failed: boolean;
+  onChanged: () => void;
 }) {
+  const authoring = useAuthoring();
+  const act = useSliceAct();
+  // What the person has changed on this page, shown at once: the tracker's search may lag behind.
+  const [edits, setEdits] = useState<Record<string, { title?: string; outcome?: string }>>({});
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [order, setOrder] = useState<string[] | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState({ title: '', outcome: '' });
+  const [deleting, setDeleting] = useState<string | null>(null);
   const listed = new Set(data.slices.map((slice) => slice.key));
-  const rows: Array<ListedSlice & { newOutcome?: string }> = [
+  const base: Row[] = [
     ...data.slices,
     // Made a moment ago and not yet in the tracker's search: shown from what was sent.
     ...added
@@ -491,13 +530,214 @@ function FeatureSlices({
         ranked: true,
         newOutcome: one.outcome,
       })),
-  ];
+  ].filter((slice) => !gone.has(slice.key));
+  const position = (key: string) => order?.indexOf(key) ?? -1;
+  const rows: Row[] =
+    order === null
+      ? base
+      : [...base].sort((a, b) => {
+          const [x, y] = [position(a.key), position(b.key)];
+          return x === -1 || y === -1 ? 0 : x - y;
+        });
+  const outcomeOf = (slice: Row): string | undefined => {
+    const edited = edits[slice.key]?.outcome;
+    if (edited !== undefined) return edited;
+    if (slice.newOutcome !== undefined) return slice.newOutcome;
+    return details?.get(slice.key)?.intent;
+  };
+  const titleOf = (slice: Row): string => edits[slice.key]?.title ?? slice.title;
+  const movable = rows.filter((slice) => slice.ranked);
+
+  const startEdit = (slice: Row) => {
+    act.setFailure(null);
+    setDeleting(null);
+    setEditing(slice.key);
+    setDraft({ title: titleOf(slice), outcome: outcomeOf(slice) ?? '' });
+  };
+  const saveEdit = async (slice: Row) => {
+    const title = oneLine(draft.title);
+    const outcome = oneLine(draft.outcome);
+    if (title === '') {
+      act.setFailure('Give the slice a name first.');
+      return;
+    }
+    const change = {
+      ...(title !== titleOf(slice) ? { title } : {}),
+      ...(outcome !== (outcomeOf(slice) ?? '') && outcome !== '' ? { outcome } : {}),
+    };
+    if (Object.keys(change).length === 0) {
+      setEditing(null);
+      return;
+    }
+    const done = await act.run(() => updateSlice(slice.key, change));
+    if (done) {
+      setEdits((held) => ({ ...held, [slice.key]: { ...held[slice.key], ...change } }));
+      setEditing(null);
+      onChanged();
+    }
+  };
+  const confirmDelete = async (slice: Row) => {
+    const done = await act.run(() => deleteSlice(slice.key, slice.key));
+    if (done) {
+      setGone((held) => new Set([...held, slice.key]));
+      setDeleting(null);
+      onChanged();
+    }
+  };
+  const move = async (slice: Row, anchor: Row, before: boolean) => {
+    const done = await act.run(() =>
+      orderSlice(data.feature.key, slice.key, before ? { before: anchor.key } : { after: anchor.key }),
+    );
+    if (done) {
+      const keys = rows.map((one) => one.key).filter((key) => key !== slice.key);
+      keys.splice(keys.indexOf(anchor.key) + (before ? 0 : 1), 0, slice.key);
+      setOrder(keys);
+      onChanged();
+    }
+  };
+
   const unknown = <span className="muted">Not known</span>;
+  const columns: DataColumn<Row>[] = [
+    {
+      key: 'key',
+      header: 'Slice',
+      render: (slice) => <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>,
+    },
+    {
+      key: 'name',
+      header: 'Name',
+      render: (slice) =>
+        editing === slice.key ? (
+          <input
+            type="text"
+            aria-label={`Name of ${slice.key}`}
+            maxLength={255}
+            value={draft.title}
+            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+          />
+        ) : (
+          <>
+            {titleOf(slice)}
+            {slice.kind && <> {workKindSaid(slice)}</>}
+          </>
+        ),
+    },
+    {
+      key: 'outcome',
+      header: 'Outcome',
+      render: (slice) => {
+        if (editing === slice.key) {
+          return (
+            <input
+              type="text"
+              aria-label={`Outcome of ${slice.key}`}
+              maxLength={500}
+              value={draft.outcome}
+              onChange={(event) => setDraft({ ...draft, outcome: event.target.value })}
+            />
+          );
+        }
+        const said = outcomeOf(slice);
+        if (said === undefined) return unknown;
+        return said.trim() === '' ? <span className="muted">Not written</span> : said;
+      },
+    },
+    {
+      key: 'stage',
+      header: 'Stage',
+      render: (slice) =>
+        slice.stage === '' ? (
+          <span className="muted">Not read yet</span>
+        ) : (
+          <>
+            <span className="pill">{stageLabel(slice.stage as Stage)}</span>
+            {!slice.ranked && <span className="muted"> No place in the order</span>}
+          </>
+        ),
+    },
+    {
+      key: 'team',
+      header: 'Owning team',
+      render: (slice) => {
+        if (slice.newOutcome !== undefined) return unknown;
+        const found = details?.get(slice.key);
+        if (!found) return unknown;
+        return found.owningTeam ?? <strong>No owning team</strong>;
+      },
+    },
+  ];
+  if (authoring) {
+    columns.push({
+      key: 'actions',
+      header: 'Change',
+      render: (slice) => {
+        const at = movable.indexOf(slice);
+        const label = (what: string) => (
+          <>
+            {what} <span className="visually-hidden">{slice.key}</span>
+          </>
+        );
+        if (editing === slice.key) {
+          return (
+            <span className="row-actions">
+              <button type="button" className="button" disabled={act.busy} onClick={() => saveEdit(slice)}>
+                {label(act.busy ? 'Saving' : 'Save')}
+              </button>
+              <button type="button" className="button" onClick={() => setEditing(null)}>
+                {label('Cancel')}
+              </button>
+            </span>
+          );
+        }
+        return (
+          <span className="row-actions">
+            <button type="button" className="button" onClick={() => startEdit(slice)}>
+              {label('Edit')}
+            </button>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                act.setFailure(null);
+                setEditing(null);
+                setDeleting(slice.key);
+              }}
+            >
+              {label('Delete')}
+            </button>
+            {at !== -1 && (
+              <>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={act.busy || at === 0}
+                  onClick={() => movable[at - 1] && move(slice, movable[at - 1] as Row, true)}
+                >
+                  {label('Move up')}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={act.busy || at === movable.length - 1}
+                  onClick={() => movable[at + 1] && move(slice, movable[at + 1] as Row, false)}
+                >
+                  {label('Move down')}
+                </button>
+              </>
+            )}
+          </span>
+        );
+      },
+    });
+  }
+  const toDelete = rows.find((slice) => slice.key === deleting);
   return (
     <div className="feature-slices">
       {rows.length > 0 && (
         <p className="muted">
-          In the tracker's order. To change the order or a slice's stage, use the boards or the tracker.
+          {authoring
+            ? "In the tracker's order. Move a slice up or down here; to change its stage, use the boards or the tracker."
+            : "In the tracker's order. To change the order or a slice's stage, use the boards or the tracker."}
         </p>
       )}
       {failed && (
@@ -510,57 +750,32 @@ function FeatureSlices({
         empty="This feature has no slices yet."
         rows={rows}
         rowKey={(slice) => slice.key}
-        columns={[
-          {
-            key: 'key',
-            header: 'Slice',
-            render: (slice) => <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>,
-          },
-          {
-            key: 'name',
-            header: 'Name',
-            render: (slice) => (
-              <>
-                {slice.title}
-                {slice.kind && <> {workKindSaid(slice)}</>}
-              </>
-            ),
-          },
-          {
-            key: 'outcome',
-            header: 'Outcome',
-            render: (slice) => {
-              if (slice.newOutcome !== undefined) return slice.newOutcome;
-              const found = details?.get(slice.key);
-              if (!found) return unknown;
-              return found.intent.trim() === '' ? <span className="muted">Not written</span> : found.intent;
-            },
-          },
-          {
-            key: 'stage',
-            header: 'Stage',
-            render: (slice) =>
-              slice.stage === '' ? (
-                <span className="muted">Not read yet</span>
-              ) : (
-                <>
-                  <span className="pill">{stageLabel(slice.stage as Stage)}</span>
-                  {!slice.ranked && <span className="muted"> No place in the order</span>}
-                </>
-              ),
-          },
-          {
-            key: 'team',
-            header: 'Owning team',
-            render: (slice) => {
-              if (slice.newOutcome !== undefined) return unknown;
-              const found = details?.get(slice.key);
-              if (!found) return unknown;
-              return found.owningTeam ?? <strong>No owning team</strong>;
-            },
-          },
-        ]}
+        columns={columns}
       />
+      {toDelete && (
+        <div className="authoring slice-delete">
+          <p>
+            Delete <strong>{toDelete.key}</strong>, {titleOf(toDelete)}, from the tracker? It cannot be
+            undone.
+          </p>
+          <ConfirmByTyping
+            expected={toDelete.key}
+            action="Delete slice"
+            disabled={act.busy}
+            onConfirm={() => confirmDelete(toDelete)}
+          />
+          <p>
+            <button type="button" className="button" onClick={() => setDeleting(null)}>
+              Keep it
+            </button>
+          </p>
+        </div>
+      )}
+      {act.failure && (
+        <p role="alert" className="notice notice-error">
+          {act.failure}
+        </p>
+      )}
     </div>
   );
 }
@@ -613,14 +828,21 @@ export function FeaturePage() {
       ))}
       {!data.canWrite && <p className="muted">{SAID.writes_off}</p>}
       <Panel title="Slices">
-        <FeatureSlices data={data} added={added} details={details.details} failed={details.failed} />
+        <FeatureSlices
+          key={path}
+          data={data}
+          added={added}
+          details={details.details}
+          failed={details.failed}
+          onChanged={() => setAgain((n) => n + 1)}
+        />
         {data.slicesNotShown > 0 && (
           <p className="muted">
             {data.slicesNotShown} more {data.slicesNotShown === 1 ? 'slice' : 'slices'} of this feature{' '}
             {data.slicesNotShown === 1 ? 'is' : 'are'} not listed.
           </p>
         )}
-        <AddSlice featureKey={data.feature.key} onAdded={onAdded} />
+        <AddSlice featureKey={data.feature.key} owningTeam={data.feature.owningTeam} onAdded={onAdded} />
       </Panel>
       <RoughCount data={data} path={path} onWritten={setWritten} />
       <Fund data={data} path={path} onWritten={setWritten} />

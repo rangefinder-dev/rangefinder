@@ -393,6 +393,21 @@ describe('what it reads', () => {
     expect(await tracker.getFeature('CLAIM-1')).toBeNull(); // a story
   });
 
+  test('a feature carries its owning team where the epic has one, and none where it has not', async () => {
+    const epic = (key: string, extra: Record<string, unknown>): JiraIssue => ({
+      key,
+      fields: { summary: 'An epic', issuetype: { name: 'Epic' }, status: { name: 'In Progress' }, ...extra },
+    });
+    const { tracker } = make({
+      extraIssues: [
+        epic('CLAIM-201', { [TEAM_FIELD]: { value: 'claims' } }),
+        epic('CLAIM-202', { [TEAM_FIELD]: null }),
+      ],
+    });
+    expect((await tracker.getFeature('CLAIM-201'))?.owningTeam).toBe('claims');
+    expect(await tracker.getFeature('CLAIM-202')).not.toHaveProperty('owningTeam');
+  });
+
   test('a description that is missing, or an issue with missing fields, does not break the list', async () => {
     const { tracker } = make({
       extraIssues: [

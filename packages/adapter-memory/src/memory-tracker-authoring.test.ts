@@ -119,3 +119,31 @@ test('a new feature and a new slice never share a key', async () => {
   const next = await authoring.createFeature({ actor, as, title: 'Four' });
   expect([feature.key, slice.key]).not.toContain(next.key);
 });
+
+test('a feature says the owning team its slices have, and none when they have none', async () => {
+  const { tracker, authoring } = make();
+  const feature = (await tracker.listFeatures()).features.find((f) => f.slices > 0)?.feature;
+  const sibling = (await tracker.listSlices({})).slices.find(
+    (s) => s.featureKey === feature?.key && s.owningTeam !== null,
+  );
+  expect((await tracker.getFeature(feature?.key as string))?.owningTeam).toBe(sibling?.owningTeam);
+  const bare = await authoring.createFeature({ actor, as, title: 'No team yet' });
+  expect(await tracker.getFeature(bare.key)).not.toHaveProperty('owningTeam');
+});
+
+test('a slice made here has a place in the order, after the others, so it can be moved', async () => {
+  const { tracker, authoring } = make();
+  const feature = (await tracker.listFeatures()).features.find((f) => f.slices > 0)?.feature;
+  const made = await authoring.createSlice({
+    actor,
+    as,
+    featureKey: feature?.key as string,
+    title: 't',
+    outcome: 'o',
+  });
+  const own = await tracker.getSlice(made.key);
+  expect(own?.rank).toBeTruthy();
+  const others = (await tracker.listSlices({})).slices.filter((s) => s.key !== made.key && s.rank !== null);
+  expect(others.length).toBeGreaterThan(0);
+  expect(others.every((s) => (s.rank as string) < (own?.rank as string))).toBe(true);
+});

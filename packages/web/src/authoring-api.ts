@@ -27,3 +27,45 @@ export async function createSlice(
   forgetAfterWrite();
   return made;
 }
+
+/** Changes a slice's name and, or, its one-line outcome: only what is given is sent. */
+export async function updateSlice(
+  key: string,
+  change: { title?: string; outcome?: string },
+): Promise<AuthoredResponse> {
+  const made = await noteRequest(
+    `/api/slices/${encodeURIComponent(key)}`,
+    AuthoredResponseSchema,
+    change,
+    'PATCH',
+  );
+  forgetAfterWrite();
+  return made;
+}
+
+/** Deletes a slice. The key typed to confirm is sent, and the server compares it with the address. */
+export async function deleteSlice(key: string, confirmKey: string): Promise<AuthoredResponse> {
+  const made = await noteRequest(
+    `/api/slices/${encodeURIComponent(key)}`,
+    AuthoredResponseSchema,
+    { confirmKey },
+    'DELETE',
+  );
+  forgetAfterWrite();
+  return made;
+}
+
+/** Puts one slice of a feature just before or just after another slice of the same feature. */
+export async function orderSlice(
+  featureKey: string,
+  key: string,
+  where: { before: string } | { after: string },
+): Promise<AuthoredResponse> {
+  const made = await noteRequest(
+    `/api/features/${encodeURIComponent(featureKey)}/slices/order`,
+    AuthoredResponseSchema,
+    { key, ...where },
+  );
+  forgetAfterWrite();
+  return made;
+}

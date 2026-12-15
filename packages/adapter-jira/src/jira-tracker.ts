@@ -1193,9 +1193,16 @@ export class JiraTracker implements Tracker {
   }
 
   async getFeature(key: string): Promise<Feature | null> {
-    const issue = await this.#issue(key, ['summary', 'issuetype']);
+    const teamField = this.#config.owningTeamField;
+    const issue = await this.#issue(key, ['summary', 'issuetype', ...(teamField ? [teamField] : [])]);
     if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
-    return { key: issue.key, title: text(issue.fields.summary), url: this.#browseUrl(issue.key) };
+    const team = this.#team(issue);
+    return {
+      key: issue.key,
+      title: text(issue.fields.summary),
+      url: this.#browseUrl(issue.key),
+      ...(team !== null && team.length <= 200 ? { owningTeam: team } : {}),
+    };
   }
 
   listTasks(sliceKey: string): Promise<TaskList> {

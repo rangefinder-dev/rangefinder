@@ -39,6 +39,10 @@ const UpdateSliceBody = z.strictObject({
   title: z.string().max(5_000).optional(),
   outcome: z.string().max(5_000).optional(),
 });
+const OrderSliceBody = z.union([
+  z.strictObject({ key: z.string().max(100), before: z.string().max(100) }),
+  z.strictObject({ key: z.string().max(100), after: z.string().max(100) }),
+]);
 const DeleteSliceBody = z.strictObject({ confirmKey: z.string().max(100) });
 
 const STATUS: Record<AuthoringRefusal, 400 | 403 | 404 | 409 | 422 | 429> = {
@@ -56,6 +60,7 @@ const STATUS: Record<AuthoringRefusal, 400 | 403 | 404 | 409 | 422 | 429> = {
   not_found: 404,
   not_a_slice: 409,
   has_sub_tasks: 409,
+  not_in_feature: 409,
   not_allowed: 403,
   missing_field: 422,
   rejected: 422,
@@ -177,6 +182,30 @@ export class Authoring {
         authoring.deleteSlice({ actor: user, as, key, confirmKey: sent.data.confirmKey }),
       ),
     );
+    return { key };
+  }
+
+  /**
+   * Puts one slice of a feature just before or just after another slice of the same feature, in the
+   * tracker's order, as the person (rank, counted against the same bound as a move). A slice of any
+   * other feature, on either side, is refused in words before anything is asked of the tracker.
+   */
+  async orderSlice(deps: Deps, user: User, featureKey: string, body: unknown): Promise<AuthoredResponse> {
+    this.#authoring(deps);
+    const sent = OrderSliceBody.safeParse(body);
+    if (!sent.success) throw badRequest();
+    if (!FEATURE_KEY.test(featureKey)) throw refusal(new AuthoringRefusedError('bad_key'));
+    const { key } = sent.data;
+    const other = 'before' in sent.data ? sent.data.before : sent.data.after;
+    if (!ISSUE_KEY.test(key) || !ISSUE_KEY.test(other)) throw refusal(new AuthoringRefusedError('bad_key'));
+    if (key === other) throw badRequest();
+    for (const each of [key, other]) {
+      const slice = await deps.tracker.getSlice(each);
+      if (!slice) throw refusal(new AuthoringRefusedError('not_found'));
+      if (slice.featureKey !== featureKey) throw refusal(new AuthoringRefusedError('not_in_feature'));
+    }
+    const where = 'before' in sent.data ? { before: other } : { after: other };
+    await this.#run(() => this.#moves.rank(deps, user, key, where));
     return { key };
   }
 

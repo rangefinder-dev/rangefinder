@@ -136,6 +136,8 @@
 /* --- a table and a form --- */
 
 .data-table-scroll {
+  /* Holds what is positioned inside it (visually hidden words), so that none widens the page. */
+  position: relative;
   min-width: 0;
   overflow-x: auto;
 }
@@ -209,4 +211,35 @@
 .feature-slices + .authoring,
 .panel > .authoring:last-child {
   margin-top: var(--space-4);
+}
+
+/* The acts on one slice's row: they wrap rather than push the table wider than it need be. */
+.row-actions {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: var(--space-1);
+  justify-content: start;
+}
+
+.feature-slices .data-table td input[type="text"] {
+  width: 100%;
+  min-width: 10rem;
+  box-sizing: border-box;
+}
+
+/* Asking to delete a slice sits under the list, set apart from it. */
+.slice-delete {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* A narrow screen scrolls the table, rather than breaking a name or an outcome in the middle of a word. */
+.feature-slices .data-table td:nth-child(2) {
+  min-width: 10rem;
+}
+
+.feature-slices .data-table td:nth-child(3) {
+  min-width: 14rem;
 }
