@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
+import { NewFeature } from './NewFeature';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
 
@@ -338,6 +339,7 @@ export function SlicesPage() {
   return (
     <section>
       <h1>Slices in flight</h1>
+      <NewFeature />
       {state.status === 'loading' && <Loading>Loading slices</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' && <Problems problems={state.data.problems} />}

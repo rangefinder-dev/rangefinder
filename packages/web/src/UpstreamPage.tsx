@@ -41,6 +41,7 @@ import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
+import { NewFeature } from './NewFeature';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
 import { Board as UiBoard } from './ui/Board';
@@ -1228,6 +1229,7 @@ export function UpstreamPage() {
   return (
     <section className="board-page">
       <h1>Upstream</h1>
+      <NewFeature />
       {state.status === 'loading' && <Loading>Loading the upstream board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&
