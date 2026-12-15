@@ -143,7 +143,7 @@ function Connection() {
     connection.unavailable === null &&
     (connection.via === null || connection.needsReconnect);
   return (
-    <section className="setting" aria-labelledby={headingId} id="connection">
+    <section className="panel setting" aria-labelledby={headingId} id="connection">
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Your Jira connection
       </h2>

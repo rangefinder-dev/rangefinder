@@ -8,6 +8,7 @@ import { NewFeature } from './NewFeature';
 import { NO_OWNING_TEAM } from './no-owning-team';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
 
 const STORAGE_KEY = 'rangefinder.slices-view';
 const DEFAULT_STALE_DAYS = 30;
@@ -349,8 +350,8 @@ export function SlicesPage() {
   usePageTitle('Slices in flight');
 
   return (
-    <section>
-      <h1>Slices in flight</h1>
+    <section className="page">
+      <PageHeader title="Slices in flight" />
       <NewFeature />
       {state.status === 'loading' && <Loading>Loading slices</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}

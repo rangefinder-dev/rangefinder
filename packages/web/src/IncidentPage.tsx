@@ -16,6 +16,8 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { dayOf, explainRefusal, noteRequest } from './note-api';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /**
  * One production incident: what the tracker says of it, and what it left behind. Read-only apart
@@ -121,14 +123,11 @@ function View({
   onDone: (page: IncidentPageData) => void;
   onMoved: (said: string) => void;
 }) {
-  const leftId = useId();
   const { incident, leftBehind } = page;
   usePageTitle(`${incident.key} ${incident.title}`);
   return (
     <>
-      <h1>
-        {incident.key} {incident.title}
-      </h1>
+      <PageHeader title={`${incident.key} ${incident.title}`} />
       <p>
         A production incident. {incident.open ? 'Open' : 'Closed'}.
         {incident.stage !== null && ` Stage: ${stageLabel(incident.stage)}.`}
@@ -153,8 +152,7 @@ function View({
           {note}
         </p>
       ))}
-      <section aria-labelledby={leftId}>
-        <h2 id={leftId}>What it left behind</h2>
+      <Panel title="What it left behind">
         <p className="muted">
           A test, an alert, a changed instruction, a toil item or a slice: something that makes it less
           likely, or quicker to see, next time. Or nothing, with the reason.
@@ -173,7 +171,7 @@ function View({
         {page.canRecord && leftBehind.state !== 'unreadable' && (
           <Record incidentKey={incident.key} onDone={onDone} />
         )}
-      </section>
+      </Panel>
       <FirstDiagnosis incident={incident.key} />
       <p className="muted">Read {utcTime(page.asOf)}.</p>
     </>
@@ -197,12 +195,12 @@ export function IncidentPage() {
     setMoved(null);
   }, [key]);
   return (
-    <section>
+    <section className="page">
       {state.status === 'loading' && <Loading>Loading the incident</Loading>}
       {state.status === 'failed' &&
         (state.error.status === 404 ? (
           <>
-            <h1>No such incident</h1>
+            <PageHeader title="No such incident" />
             <p>
               {key} is not an incident that Rangefinder recognises here. Incidents are recognised by
               tracker.incidents in the config file.
