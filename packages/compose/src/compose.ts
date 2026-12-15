@@ -16,6 +16,7 @@ import {
   JiraReleases,
   JiraTracker,
   JiraTrackerWriter,
+  jiraAuthoringOf,
   StoryLocks,
 } from '@rangefinder-dev/adapter-jira';
 import {
@@ -23,6 +24,7 @@ import {
   InMemoryReleases,
   InMemorySourceControl,
   InMemoryTracker,
+  InMemoryTrackerAuthoring,
   InMemoryTrackerMoves,
   InMemoryTrackerWriter,
   SAMPLE_SPECIFIED_SLICE,
@@ -74,6 +76,7 @@ import type {
   Releases,
   SourceControl,
   Tracker,
+  TrackerAuthoring,
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
@@ -98,6 +101,11 @@ export interface Deps {
    * credential: every move is given the credential of the person who asked for it.
    */
   trackerMoves?: TrackerMoves | null;
+  /**
+   * Null (or absent) unless `tracker.authoring.enabled` is set (with moves on). Like moves it holds
+   * no credential: each act is given the credential of the person who asked for it.
+   */
+  trackerAuthoring?: TrackerAuthoring | null;
   /**
    * The account the config names for the tracker, as a credential a move may use. Only ever set
    * for one person on their own machine (`tracker.moves.useConfiguredAccount` with local
@@ -169,6 +177,7 @@ export function compose(
     tracker,
     trackerWriter,
     trackerMoves,
+    trackerAuthoring,
     configuredAccount,
     releases,
     releaseRecords,
@@ -181,6 +190,7 @@ export function compose(
     tracker,
     trackerWriter,
     trackerMoves,
+    trackerAuthoring,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
     ...(config.modules.release === true
@@ -225,6 +235,7 @@ export function makeTracker(
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
   trackerMoves: TrackerMoves | null;
+  trackerAuthoring: TrackerAuthoring | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
   releaseRecords: ReleaseRecords | null;
@@ -265,6 +276,7 @@ function makeTrackerAlone(
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
   trackerMoves: TrackerMoves | null;
+  trackerAuthoring: TrackerAuthoring | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
   releaseRecords: ReleaseRecords | null;
@@ -648,6 +660,7 @@ function makeBareTracker(
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
   trackerMoves: TrackerMoves | null;
+  trackerAuthoring: TrackerAuthoring | null;
   configuredAccount: PersonCredential | null;
   releases: Releases | null;
   releaseRecords: ReleaseRecords | null;
@@ -664,6 +677,7 @@ function makeBareTracker(
         tracker: new NoTracker(),
         trackerWriter: null,
         trackerMoves: null,
+        trackerAuthoring: null,
         configuredAccount: null,
         releases: null,
         releaseRecords: null,
@@ -703,6 +717,9 @@ function makeBareTracker(
         releaseRecords: release ? new InMemoryReleaseRecords(memory) : null,
         trackerWriter: new InMemoryTrackerWriter(memory),
         trackerMoves: moves && own ? new InMemoryTrackerMoves(memory) : null,
+        // The sample data is authored only by the one local person, as it is moved, and only where the file says so.
+        trackerAuthoring:
+          moves && own && tracker.authoring?.enabled === true ? new InMemoryTrackerAuthoring(memory) : null,
         // The sample data has no accounts: this stands for "the one local person" and is sent nowhere.
         configuredAccount: moves && own ? { authorization: async () => 'Basic c2FtcGxlOmRhdGE=' } : null,
       };
@@ -747,6 +764,8 @@ function makeBareTracker(
               locks,
             })
           : null,
+        // Given only the site's own names, as the reader reads them: no credential is passed to it.
+        trackerAuthoring: moves ? jiraAuthoringOf(tracker, { names: () => reader.names() }) : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,
       };
     }

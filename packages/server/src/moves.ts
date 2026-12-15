@@ -42,6 +42,7 @@ import {
   workKind,
 } from '@rangefinder-dev/core';
 import {
+  AuthoringRefusedError,
   type CallBudget,
   type MoveDone,
   type MoveMember,
@@ -1327,6 +1328,37 @@ export class Moves {
         // Whether anything changed is not known: read afresh either way, and say so to the page.
         if (changes) deps.tracker.forget?.();
         throw refusedMove('jira_unavailable', { cause: causeOf(error), changed: changes });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Runs one authoring act (making, editing or deleting a feature or slice) as the person who
+   * asked, with their own credential, and counts it against `tracker.moves.perMinute` like a move.
+   * Nothing is shared with authoring but the credential and the bound: what Jira answered is
+   * never passed on. An act that may have written drops what the tracker holds of its readings.
+   */
+  async authoredAs<T>(
+    deps: Deps,
+    user: User,
+    work: (credential: PersonCredential) => Promise<T>,
+  ): Promise<T> {
+    const credential = await this.#credential(deps, user);
+    this.#count(user, 'move');
+    try {
+      const done = await work(credential);
+      deps.tracker.forget?.();
+      return done;
+    } catch (error) {
+      if (error instanceof AuthoringRefusedError) {
+        if (error.code === 'reconnect_needed') this.#refusedByJira(user);
+        throw error;
+      }
+      if (error instanceof PortUnavailableError) {
+        this.#logError(error);
+        deps.tracker.forget?.();
+        throw refusedMove('jira_unavailable', { cause: causeOf(error), changed: true });
       }
       throw error;
     }
