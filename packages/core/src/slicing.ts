@@ -646,6 +646,91 @@ export const FundShownSchema = z.object({
 });
 export type FundShown = z.infer<typeof FundShownSchema>;
 
+// --- suggestions a person dismissed (a note on the feature's own ticket) ---
+
+export const DISMISSED_VERSION = 1;
+/** A dismissed name is kept as a normalised name, cut here: the same cut is made when matching. */
+export const MAX_DISMISSED_NAME = 80;
+/** The most names one note holds. Past it the oldest is let go. */
+export const MAX_DISMISSED = 40;
+export const MAX_EARLIER_DISMISSED = 5;
+/** The most names one act adds or restores. */
+export const MAX_DISMISSED_PER_ACT = 10;
+
+/**
+ * A suggestion's name as it is matched: made one in letter case, spacing and punctuation, so that
+ * "Show the Total!" and "show the  total" are the same suggestion. Empty when nothing of it can be seen.
+ */
+export function normaliseSuggestionName(name: string): string {
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .slice(0, MAX_DISMISSED_NAME)
+    .trim();
+}
+
+const dismissedName = z
+  .string()
+  .max(MAX_DISMISSED_NAME)
+  .refine((value) => value !== '' && value === normaliseSuggestionName(value), 'must be a normalised name');
+
+const dismissedNames = z.array(dismissedName).max(MAX_DISMISSED);
+
+export const DismissedSuggestionsNoteSchema = z.strictObject({
+  version: z.literal(DISMISSED_VERSION),
+  featureKey: z.string().min(1).max(100),
+  /** The normalised names dismissed, oldest first. */
+  names: dismissedNames,
+  by: line(80),
+  at: z.iso.datetime(),
+  /** The lists before this one, newest first. Left out when there is none. */
+  earlier: z
+    .array(z.strictObject({ names: dismissedNames, by: line(80), at: z.iso.datetime() }))
+    .max(MAX_EARLIER_DISMISSED)
+    .optional(),
+});
+export type DismissedSuggestionsNote = z.infer<typeof DismissedSuggestionsNoteSchema>;
+
+const askedName = z
+  .string()
+  .max(300)
+  .refine((value) => normaliseSuggestionName(value) !== '', 'must say something that can be seen');
+
+/** One person's one act: names to dismiss and names to bring back. Who and when are the server's to say. */
+export const DismissedSuggestionsRequestSchema = z
+  .strictObject({
+    dismiss: z.array(askedName).max(MAX_DISMISSED_PER_ACT).default([]),
+    restore: z.array(askedName).max(MAX_DISMISSED).default([]),
+  })
+  .refine((value) => value.dismiss.length + value.restore.length > 0, 'nothing to dismiss or restore');
+export type DismissedSuggestionsRequest = z.infer<typeof DismissedSuggestionsRequestSchema>;
+
+/** The readable part of the note, for whoever reads the feature's ticket. Nothing reads it back. */
+export function dismissedSuggestionsNoteLines(note: DismissedSuggestionsNote): {
+  summary: string;
+  more: string[];
+} {
+  const earlier = note.earlier ?? [];
+  return {
+    summary: `Suggested slices of ${note.featureKey} that a person dismissed: ${note.names.length}.`,
+    more: [
+      ...(note.names.length > 0 ? note.names.map((one) => `- ${one}`) : ['None are dismissed now.']),
+      'Rangefinder hides a suggestion with one of these names when it is asked for again.',
+      `Written by ${note.by} on ${note.at.slice(0, 10)}.`,
+      ...(earlier.length > 0
+        ? [
+            'Earlier lists, newest first:',
+            ...earlier.map(
+              (one) => `- ${one.at.slice(0, 10)}, ${one.by}: ${countOf(one.names.length, 'name', 'names')}.`,
+            ),
+          ]
+        : []),
+    ],
+  };
+}
+
 /** The most slices a feature's page lists. More are counted and said. */
 export const MAX_FEATURE_SLICES = 200;
 
@@ -677,6 +762,8 @@ export const FeatureSlicingResponseSchema = z.object({
   slicesNotShown: z.number().int().min(0).default(0),
   roughCount: RoughCountShownSchema.nullable(),
   fund: FundShownSchema.nullable().default(null),
+  /** The normalised names of suggested slices a person dismissed, oldest first. Kept in the tracker. */
+  dismissed: z.array(z.string().max(MAX_DISMISSED_NAME)).max(MAX_DISMISSED).default([]),
   notices: z.array(z.string().max(600)).max(8).default([]),
 });
 export type FeatureSlicingResponse = z.infer<typeof FeatureSlicingResponseSchema>;

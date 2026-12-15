@@ -457,3 +457,173 @@ describe('a feature’s page', () => {
     expect(screen.queryByRole('button', { name: 'Suggest candidate slices' })).not.toBeInTheDocument();
   });
 });
+
+describe('suggested slices beside the slices', () => {
+  const candidate = (id: string, title: string, outcome: string) => ({
+    id,
+    title,
+    outcome,
+    why: 'Asked for.',
+  });
+  const OFFERS = [
+    candidate('c0', 'Claim with a photo', 'A claim carries a photo.'),
+    candidate('c1', 'Claim by phone', 'A member can claim by phone.'),
+  ];
+  /** The page with Specify on: asks answer with two suggestions; every write made is kept, in order. */
+  function suggesting(
+    over: { page?: Record<string, unknown>; authoring?: boolean; refuse?: Record<string, number> } = {},
+  ) {
+    let page: Record<string, unknown> = pageOf(over.page);
+    const made: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+    const started = start(
+      (url, init) => {
+        const method = init?.method ?? 'GET';
+        if (url === '/api/features/CLAIM-100/shape') {
+          return jsonResponse(200, {
+            canWrite: true,
+            feature: { key: 'CLAIM-100', title: 'Make a claim' },
+            shape: null,
+            decisionRecords: [],
+            notices: [],
+          });
+        }
+        if (method === 'GET') {
+          return url.startsWith('/api/slices') ? jsonResponse(200, slicesList()) : jsonResponse(200, page);
+        }
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        made.push({ method, url, body });
+        const refused = over.refuse?.[url];
+        if (refused) return jsonResponse(refused, { error: 'note_unreadable' });
+        if (url.endsWith('/slice-candidates')) {
+          return jsonResponse(200, {
+            draftedBy: 'the configured agent',
+            candidates: OFFERS,
+            given: { slices: 2, notGiven: 0 },
+            notices: [],
+            leftToday: 3,
+          });
+        }
+        if (url.endsWith('/dismissed-suggestions')) {
+          const { dismiss = [], restore = [] } = body as { dismiss?: string[]; restore?: string[] };
+          const norm = (one: string) => one.toLowerCase();
+          page = {
+            ...page,
+            dismissed: [
+              ...((page.dismissed as string[]) ?? []).filter((one) => !restore.map(norm).includes(one)),
+              ...dismiss.map(norm),
+            ],
+          };
+          return jsonResponse(200, page);
+        }
+        return jsonResponse(200, { key: 'CLAIM-77' });
+      },
+      true,
+      over.authoring === true,
+    );
+    return { ...started, made };
+  }
+  const ask = async () => {
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Suggest candidate slices' }));
+    return screen.findByRole('list', { name: 'Suggested slices' });
+  };
+
+  it('are listed in their own panel, labelled as suggestions and not tickets, apart from the slices table, each with a name and a one-line outcome', async () => {
+    const { made } = suggesting();
+    const list = await ask();
+    const panel = screen.getByRole('region', { name: 'Suggested slices' });
+    expect(within(panel).getByText(/not tickets/i)).toBeVisible();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(list).getByText('Claim with a photo')).toBeVisible();
+    expect(within(list).getByText('A claim carries a photo.')).toBeVisible();
+    // Never in the real slices table.
+    const table = screen.getByRole('table', { name: 'Slices of this feature' });
+    expect(within(table).queryByText('Claim with a photo')).not.toBeInTheDocument();
+    expect(table.closest('[aria-label="Suggested slices"], .suggestions')).toBeNull();
+    // Asking created nothing: only the ask was posted.
+    expect(made.map((one) => one.url)).toEqual(['/api/features/CLAIM-100/slice-candidates']);
+  });
+
+  it('have no "Use as a slice" where authoring is off', async () => {
+    suggesting();
+    await ask();
+    expect(screen.queryByRole('button', { name: /Use as a slice/ })).not.toBeInTheDocument();
+  });
+
+  it('"Use as a slice" opens the add-slice form with that name and outcome; nothing is made until the person saves, and what is saved is what they edited', async () => {
+    const { made } = suggesting({ authoring: true });
+    await ask();
+    await userEvent.click(screen.getByRole('button', { name: 'Use as a slice: Claim by phone' }));
+    const name = screen.getByLabelText('Name');
+    expect(name).toHaveValue('Claim by phone');
+    expect(screen.getByLabelText('Outcome, in one line')).toHaveValue('A member can claim by phone.');
+    expect(made.map((one) => one.url)).toEqual(['/api/features/CLAIM-100/slice-candidates']);
+    await userEvent.type(name, ' or by post');
+    await userEvent.click(screen.getByRole('button', { name: 'Save slice' }));
+    await screen.findByText(/Added CLAIM-77/);
+    expect(made.at(-1)).toMatchObject({
+      method: 'POST',
+      url: '/api/features/CLAIM-100/slices',
+      body: { title: 'Claim by phone or by post', outcome: 'A member can claim by phone.' },
+    });
+    expect(made.filter((one) => one.url.endsWith('/slices'))).toHaveLength(1);
+  });
+
+  it('"Dismiss" is kept on the feature, hides the suggestion, says how many are hidden, and can be shown and restored', async () => {
+    const { made } = suggesting();
+    const list = await ask();
+    await userEvent.click(within(list).getByRole('button', { name: 'Dismiss: Claim by phone' }));
+    await waitFor(() => expect(screen.queryByText('Claim by phone')).not.toBeInTheDocument());
+    expect(made.at(-1)).toEqual({
+      method: 'POST',
+      url: '/api/features/CLAIM-100/dismissed-suggestions',
+      body: { dismiss: ['Claim by phone'] },
+    });
+    expect(screen.getByText('1 suggestion is hidden because it was dismissed.')).toBeVisible();
+    expect(screen.getByText('Claim with a photo')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Show dismissed' }));
+    expect(screen.getByText('Claim by phone')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Restore: Claim by phone' }));
+    await waitFor(() =>
+      expect(made.at(-1)).toEqual({
+        method: 'POST',
+        url: '/api/features/CLAIM-100/dismissed-suggestions',
+        body: { restore: ['Claim by phone'] },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(/is hidden because|are hidden because/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText('Claim by phone')).toBeVisible();
+  });
+
+  it('what was dismissed before, on another device, is hidden at once on a later ask, matched by a normalised name', async () => {
+    suggesting({ page: { dismissed: ['claim with a photo'] } });
+    const list = await ask();
+    expect(within(list).queryByText('Claim with a photo')).not.toBeInTheDocument();
+    expect(within(list).getByText('Claim by phone')).toBeVisible();
+    expect(screen.getByText('1 suggestion is hidden because it was dismissed.')).toBeVisible();
+  });
+
+  it('with writing off, a dismissal hides the suggestion for this page view only, writes nothing, and says so', async () => {
+    const { made } = suggesting({ page: { canWrite: false } });
+    const list = await ask();
+    await userEvent.click(within(list).getByRole('button', { name: 'Dismiss: Claim by phone' }));
+    expect(screen.queryByText('Claim by phone')).not.toBeInTheDocument();
+    expect(made.map((one) => one.url)).toEqual(['/api/features/CLAIM-100/slice-candidates']);
+    expect(
+      screen.getByText(/only for this page view: writing to the tracker is switched off, so it is not kept/i),
+    ).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Show dismissed' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Restore: Claim by phone' }));
+    expect(screen.getByText('Claim by phone')).toBeVisible();
+  });
+
+  it('says why when the dismissal could not be kept, and the suggestion stays', async () => {
+    suggesting({ refuse: { '/api/features/CLAIM-100/dismissed-suggestions': 409 } });
+    const list = await ask();
+    await userEvent.click(within(list).getByRole('button', { name: 'Dismiss: Claim by phone' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(screen.getByText('Claim by phone')).toBeVisible();
+  });
+});

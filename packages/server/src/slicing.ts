@@ -2,6 +2,11 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   AUTHORITY_MARKER,
   compareRank,
+  DISMISSED_VERSION,
+  type DismissedSuggestionsNote,
+  DismissedSuggestionsNoteSchema,
+  type DismissedSuggestionsRequest,
+  dismissedSuggestionsNoteLines,
   type Feature,
   type FeatureSlicingResponse,
   FUND_VERSION,
@@ -12,6 +17,8 @@ import {
   fundNoteLines,
   isInDelivery,
   isReleased,
+  MAX_DISMISSED,
+  MAX_EARLIER_DISMISSED,
   MAX_EARLIER_FUNDS,
   MAX_EARLIER_ROUGH_COUNTS,
   MAX_EARLIER_SLICE_CARDS,
@@ -20,6 +27,7 @@ import {
   MAX_SLICE_CARDS_READ,
   neededByAgainstForecast,
   neededByOfSlice,
+  normaliseSuggestionName,
   type PlatformPrefixes,
   ROUGH_COUNT_VERSION,
   type RoughCountNote,
@@ -474,6 +482,16 @@ const parseFund = (data: unknown): FundNote | null => {
 export const readFundNote = (deps: Pick<Deps, 'tracker'>, featureKey: string) =>
   readFeatureKept(deps, featureKey, FUND_MARKER, 'how it was funded', parseFund);
 
+export const DISMISSED_MARKER = 'dismissed-suggestions';
+
+const parseDismissed = (data: unknown): DismissedSuggestionsNote | null => {
+  const read = DismissedSuggestionsNoteSchema.safeParse(data);
+  return read.success ? read.data : null;
+};
+
+export const readDismissedNote = (deps: Pick<Deps, 'tracker'>, featureKey: string) =>
+  readFeatureKept(deps, featureKey, DISMISSED_MARKER, 'the suggested slices dismissed', parseDismissed);
+
 /**
  * The fund note of a slice's feature, for the Learn section of the slice's page: read again at
  * each Learn checkpoint. Undefined for a slice with no feature, a feature with no fund note, or
@@ -545,9 +563,10 @@ async function featureSlices(
 }
 
 async function featurePage(deps: FeatureDeps, feature: Feature): Promise<FeatureSlicingResponse> {
-  const [rough, fund, listed] = await Promise.all([
+  const [rough, fund, dismissed, listed] = await Promise.all([
     readRoughCountNote(deps, feature.key),
     readFundNote(deps, feature.key),
+    readDismissedNote(deps, feature.key),
     featureSlices(deps, feature.key),
   ]);
   return {
@@ -577,7 +596,8 @@ async function featurePage(deps: FeatureDeps, feature: Feature): Promise<Feature
           earlier: rough.note.earlier ?? [],
         }
       : null,
-    notices: [rough.problem, fund.problem].filter((one): one is string => one !== null),
+    dismissed: dismissed.note?.names ?? [],
+    notices: [rough.problem, fund.problem, dismissed.problem].filter((one): one is string => one !== null),
   };
 }
 
@@ -723,6 +743,73 @@ export async function writeFund(
   const dropped = (before?.earlier ?? []).length >= MAX_EARLIER_FUNDS;
   return dropped ? { ...answer, notices: [...answer.notices, EARLIEST_FUND_DROPPED].slice(0, 8) } : answer;
 }
+
+const OLDEST_DISMISSED_LET_GO = 'The oldest dismissed suggestion was let go to make room.';
+
+/**
+ * One person's explicit act: dismiss suggested slices by name, or bring dismissed ones back. The
+ * names are kept normalised, on the feature's own ticket, so the dismissal holds on every device
+ * and nothing is kept by Rangefinder. Kept with who and when; the lists before it stay in the
+ * note, the last few. An act that changes nothing writes nothing.
+ */
+export async function writeDismissed(
+  deps: FeatureDeps,
+  featureKey: string,
+  request: DismissedSuggestionsRequest,
+  user: User,
+): Promise<FeatureSlicingResponse> {
+  const feature = await featureOrFail(deps, featureKey);
+  const dismiss = [...new Set(request.dismiss.map(normaliseSuggestionName))];
+  const restore = new Set(request.restore.map(normaliseSuggestionName));
+  const next = (kept: DismissedSuggestionsNote | null): string[] => {
+    const names = (kept?.names ?? []).filter((one) => !restore.has(one));
+    for (const one of dismiss) if (!names.includes(one)) names.push(one);
+    return names;
+  };
+  // Read once to see whether the act changes anything: if not, nothing is written.
+  if (!deps.trackerWriter?.upsertFeatureNote || !deps.tracker.getFeatureNote) {
+    throw new SlicingRequestError('writes_off', 409);
+  }
+  const first = await readDismissedNote(deps, feature.key);
+  if (first.blocked) throw new SlicingRequestError('note_unreadable', 409, first.problem ?? undefined);
+  const already = first.note?.names ?? [];
+  const wanted = next(first.note);
+  if (wanted.length === already.length && wanted.every((one, at) => one === already[at])) {
+    return featurePage(deps, feature);
+  }
+  let letGo = false;
+  const { before } = await writeFeatureNote<DismissedSuggestionsNote>(deps, feature, user, {
+    marker: DISMISSED_MARKER,
+    read: readDismissedNote,
+    make: (kept, who) => {
+      const all = next(kept);
+      letGo = all.length > MAX_DISMISSED;
+      return DismissedSuggestionsNoteSchema.parse({
+        version: DISMISSED_VERSION,
+        featureKey: feature.key,
+        names: all.slice(-MAX_DISMISSED),
+        ...who,
+        ...(kept
+          ? {
+              earlier: [{ names: kept.names, by: kept.by, at: kept.at }, ...(kept.earlier ?? [])].slice(
+                0,
+                MAX_EARLIER_DISMISSED,
+              ),
+            }
+          : {}),
+      });
+    },
+    words: dismissedSuggestionsNoteLines,
+  });
+  const answer = await featurePage(deps, feature);
+  const notices = [
+    ...(letGo ? [OLDEST_DISMISSED_LET_GO] : []),
+    ...((before?.earlier ?? []).length >= MAX_EARLIER_DISMISSED ? [EARLIEST_LIST_DROPPED] : []),
+  ];
+  return notices.length > 0 ? { ...answer, notices: [...answer.notices, ...notices].slice(0, 8) } : answer;
+}
+
+const EARLIEST_LIST_DROPPED = 'The earliest of the earlier lists is no longer kept.';
 
 /**
  * The rough counts of the features named, for the roadmap's Later band: at most

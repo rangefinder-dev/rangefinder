@@ -10,10 +10,15 @@ import {
   slicesNamedOff,
 } from './slice-names.js';
 import {
+  DismissedSuggestionsNoteSchema,
+  DismissedSuggestionsRequestSchema,
+  dismissedSuggestionsNoteLines,
   FundNoteSchema,
   FundRequestSchema,
   fundNoteLines,
+  MAX_DISMISSED_NAME,
   neededByAgainstForecast,
+  normaliseSuggestionName,
   RoughCountNoteSchema,
   RoughCountRequestSchema,
   roughCountNoteLines,
@@ -633,4 +638,47 @@ test('with everything that exists released and the rough count met, nothing is s
       weeksTeam: 'claims',
     }),
   ).not.toMatch(/week|still to do/);
+});
+
+test('a suggestion’s name is matched by letter case, spacing and punctuation, and a name with nothing to see is empty', () => {
+  expect(normaliseSuggestionName('  Show the TOTAL!  ')).toBe('show the total');
+  expect(normaliseSuggestionName('show   the\ttotal')).toBe('show the total');
+  expect(normaliseSuggestionName('Show the total — at checkout')).toBe('show the total at checkout');
+  expect(normaliseSuggestionName('!!! ---')).toBe('');
+  expect(normaliseSuggestionName('x'.repeat(200))).toHaveLength(MAX_DISMISSED_NAME);
+  // Once normalised, a name stays as it is.
+  const once = normaliseSuggestionName('Pay: by Card (Visa/Mastercard)');
+  expect(normaliseSuggestionName(once)).toBe(once);
+});
+
+test('a dismissal asks for names to dismiss or restore, at least one, each with something to see', () => {
+  const ok = DismissedSuggestionsRequestSchema.parse({ dismiss: ['Show the total'] });
+  expect(ok).toEqual({ dismiss: ['Show the total'], restore: [] });
+  expect(DismissedSuggestionsRequestSchema.safeParse({}).success).toBe(false);
+  expect(DismissedSuggestionsRequestSchema.safeParse({ dismiss: ['???'] }).success).toBe(false);
+  expect(DismissedSuggestionsRequestSchema.safeParse({ dismiss: ['a'], by: 'x' }).success).toBe(false);
+  expect(DismissedSuggestionsRequestSchema.safeParse({ restore: ['a'] }).success).toBe(true);
+});
+
+test('the dismissed note reads back strictly, and says in plain words what it holds', () => {
+  const note = {
+    version: 1,
+    featureKey: 'F-1',
+    names: ['show the total'],
+    by: 'Ana Lima',
+    at: '2026-11-28T09:00:00.000Z',
+  };
+  expect(DismissedSuggestionsNoteSchema.parse(note)).toEqual(note);
+  expect(DismissedSuggestionsNoteSchema.safeParse({ ...note, names: ['Not Normalised'] }).success).toBe(
+    false,
+  );
+  expect(DismissedSuggestionsNoteSchema.safeParse({ ...note, version: 2 }).success).toBe(false);
+  expect(DismissedSuggestionsNoteSchema.safeParse({ ...note, extra: 1 }).success).toBe(false);
+  const lines = dismissedSuggestionsNoteLines({
+    ...note,
+    earlier: [{ names: [], by: 'Bo', at: '2026-11-27T09:00:00.000Z' }],
+  });
+  expect(lines.summary).toBe('Suggested slices of F-1 that a person dismissed: 1.');
+  expect(lines.more).toContain('- show the total');
+  expect(lines.more).toContain('- 2026-11-27, Bo: 0 names.');
 });

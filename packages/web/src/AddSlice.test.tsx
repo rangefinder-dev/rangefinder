@@ -83,4 +83,39 @@ describe('Add a slice', () => {
     expect(await screen.findByText('Give the slice a name first.')).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('opens already filled in when a suggestion is used, and sends what the person left in it', async () => {
+    const fetchMock = mockFetch(jsonResponse(200, { key: 'CLAIM-102' }));
+    const onAdded = vi.fn();
+    const view = render(
+      <MemoryRouter>
+        <AuthoringContext.Provider value={true}>
+          <AddSlice featureKey="CLAIM-100" onAdded={onAdded} />
+        </AuthoringContext.Provider>
+      </MemoryRouter>,
+    );
+    const again = (prefill: { title: string; outcome: string; id: number } | null) =>
+      view.rerender(
+        <MemoryRouter>
+          <AuthoringContext.Provider value={true}>
+            <AddSlice featureKey="CLAIM-100" prefill={prefill} onAdded={onAdded} />
+          </AuthoringContext.Provider>
+        </MemoryRouter>,
+      );
+    again({ title: 'Claim by phone', outcome: 'A member can claim by phone.', id: 1 });
+    expect(await screen.findByLabelText('Name')).toHaveValue('Claim by phone');
+    expect(screen.getByLabelText('Outcome, in one line')).toHaveValue('A member can claim by phone.');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await userEvent.clear(screen.getByLabelText('Outcome, in one line'));
+    await userEvent.type(screen.getByLabelText('Outcome, in one line'), 'A member claims by phone.');
+    await userEvent.click(screen.getByRole('button', { name: 'Save slice' }));
+    await screen.findByText(/Added CLAIM-102/);
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toMatchObject({
+      title: 'Claim by phone',
+      outcome: 'A member claims by phone.',
+    });
+    // Another suggestion used: the form takes its words in place of what was there.
+    again({ title: 'Claim with a photo', outcome: 'A claim carries a photo.', id: 2 });
+    expect(await screen.findByDisplayValue('Claim with a photo')).toBeVisible();
+  });
 });
