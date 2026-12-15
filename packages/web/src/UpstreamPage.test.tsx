@@ -56,6 +56,12 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** The view tick boxes live in the View menu: open it (once) before reaching for one. */
+async function openView() {
+  const button = screen.getByRole('button', { name: /^View/ });
+  if (button.getAttribute('aria-expanded') !== 'true') await userEvent.click(button);
+}
+
 describe('the upstream board: two sections', () => {
   it('has Discovery and Delivery, and the book’s eight columns in order, each with its count; Released and Closed say their window', async () => {
     await renderUpstream(wholeBoard());
@@ -342,6 +348,7 @@ describe('Claimed, team by team', () => {
     await renderUpstream(wholeBoard());
     await filterBy('CLAIM-1');
     expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
     expect(within(row('claims')).getByText('5 slices claimed')).toBeVisible();
   });
@@ -511,6 +518,7 @@ describe('hiding columns', () => {
     const first = await renderUpstream(wholeBoard());
     const names = () => [...document.querySelectorAll('.upstream-head h3')].map((h) => h.textContent);
     expect(names()).toHaveLength(8);
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' }));
     expect(names()).toEqual([
       'Committed',
@@ -521,6 +529,7 @@ describe('hiding columns', () => {
     ]);
     // A hidden feature card is off the page; the count in the opening line is of what is held.
     expect(screen.queryByLabelText('Feature: Cancel a policy')).not.toBeInTheDocument();
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show released' }));
     expect(names()).toEqual(['Committed', 'Claimed', 'Deployed']);
     expect(stored()).toMatchObject({ showProposed: false, showReleased: false });
@@ -578,6 +587,7 @@ describe('the filter', () => {
 
   it('filters what is in the columns shown: a hidden column is neither matched nor counted', async () => {
     await renderUpstream(wholeBoard());
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' }));
     await filterBy('refund');
     expect(shownSaid()).toHaveTextContent(/^Showing 0 of /);
@@ -654,6 +664,7 @@ describe('what the browser remembered', () => {
   ])('is read defensively: %s', async (_what, stored) => {
     localStorage.setItem(STORAGE_KEY, stored);
     await renderUpstream(wholeBoard());
+    await openView();
     expect(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Show released' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'claims' })).toHaveAttribute('aria-expanded', 'true');
@@ -663,6 +674,7 @@ describe('what the browser remembered', () => {
   it('keeps the settings that are sound when one is not', async () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ showProposed: false, collapsed: 'CLAIM' }));
     await renderUpstream(wholeBoard());
+    await openView();
     expect(screen.getByRole('checkbox', { name: 'Show proposed, selected and sliced' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Show released' })).toBeChecked();
   });
@@ -891,6 +903,7 @@ describe('why each slice is where it is', () => {
     const fetchMock = await start();
     expect(asked(fetchMock)).toEqual([]);
     expect(screen.queryByText(/Why here:/)).not.toBeInTheDocument();
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
     await waitFor(() => expect(asked(fetchMock)).toHaveLength(1));
     // The slices that have not gone out, in the order of the page; what is released has no place to explain.
@@ -903,6 +916,7 @@ describe('why each slice is where it is', () => {
 
   it('shows one line on the card, cut short, with the whole of it a press away on the slice’s page; and says when the order has changed', async () => {
     const fetchMock = await start();
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
     await waitFor(() => expect(asked(fetchMock)).toHaveLength(1));
     const line = await screen.findByText(/^Why here: It pays for the rest/);
@@ -916,6 +930,7 @@ describe('why each slice is where it is', () => {
     expect(screen.getAllByText(/^Why here:/)).toHaveLength(2);
     // The choice is remembered, and unticking takes the lines away without another request.
     expect(stored().showWhys).toBe(true);
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
     expect(screen.queryByText(/Why here:/)).not.toBeInTheDocument();
   });
@@ -929,6 +944,7 @@ describe('why each slice is where it is', () => {
     );
     renderPage();
     await screen.findByRole('heading', { level: 2, name: 'Discovery' });
+    await openView();
     await userEvent.click(screen.getByRole('checkbox', { name: 'Show why each is here' }));
     expect(await screen.findByText('Why each slice is here could not be read just now.')).toBeVisible();
     expect(screen.getByRole('heading', { level: 2, name: 'Discovery' })).toBeVisible();
