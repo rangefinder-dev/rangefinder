@@ -223,7 +223,7 @@ describe('the Release board', () => {
     const item = (await screen.findByRole('link', { name: 'CLAIM-8' })).closest('li') as HTMLElement;
     const target = screen
       .getByRole('region', { name: 'Deployed' })
-      .querySelector('.release-column-body') as HTMLElement;
+      .querySelector('.board-column-body') as HTMLElement;
     fireEvent.dragStart(item);
     fireEvent.dragOver(target);
     fireEvent.drop(target);

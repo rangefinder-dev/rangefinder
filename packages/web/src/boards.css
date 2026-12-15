@@ -96,29 +96,6 @@
 
 /* --- the column board --- */
 
-.board-grid {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(210px, 1fr);
-  /* The page gives the widths when a column is folded to a strip; otherwise they are equal shares. */
-  grid-template-columns: var(--board-tracks, none);
-  /* Every column's heading sits in the first row, so the cards start level whatever a heading wraps to. */
-  grid-template-rows: auto 1fr;
-  gap: var(--gap, 8px) 14px;
-}
-
-.board-column {
-  display: grid;
-  grid-row: span 2;
-  grid-template-rows: subgrid;
-  min-width: 0;
-}
-
-/*
- * The count always sits under the column's name. The headings of a row are stretched to one height,
- * so their bottom rules line up; each starts from the top, so the names stand on one line whichever
- * count wraps, and the room a shorter one has to spare is above its rule, not above its name.
- */
 .board-column-head {
   display: flex;
   flex-direction: column;
@@ -177,16 +154,6 @@
 .board-count-warn {
   background: var(--warn-bg, #fff1d6);
   color: var(--warn, #7a4a00);
-}
-
-.board-column-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
-}
-
-.board-column-body[hidden] {
-  display: none;
 }
 
 .board-group h3 {
@@ -301,15 +268,6 @@ p.board-not-shown {
   min-width: 0;
 }
 
-.board-cards {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .board-card {
   display: flex;
   flex-direction: column;
@@ -399,21 +357,6 @@ p.board-not-shown {
     overflow-x: visible;
     padding: 0;
   }
-
-  .board-grid {
-    grid-auto-flow: row;
-    grid-auto-columns: auto;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    gap: 16px;
-  }
-
-  .board-column {
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap, 8px);
-    grid-row: auto;
-  }
 }
 
 /*
@@ -422,9 +365,7 @@ p.board-not-shown {
  * pushed cards and headings into the next column. Every level gives that up, and the two things that
  * were kept on one line now shorten or wrap instead.
  */
-.board-column-body,
 .board-group,
-.board-cards,
 .board-card,
 .board-card > * {
   min-width: 0;
@@ -478,13 +419,12 @@ p.board-not-shown {
  * the stage names and their counts stay in view however far down the cards go.
  */
 @media (min-width: 641px) {
-  .board-scroll:has(.board-grid, .board-lanes) {
+  .board-scroll:has(.board, .board-lanes) {
     max-height: calc(100vh - 16px);
     overflow: auto;
     padding-top: 0;
   }
 
-  .board-grid .board-column-head,
   .board-lane-heads,
   .board-lanes-strip {
     position: sticky;
@@ -635,11 +575,6 @@ p.board-not-shown {
   font-size: 12px;
   color: var(--muted, #586172);
   overflow-wrap: anywhere;
-}
-
-/* Among columns it is a column of its own, as tall as the board, and not part of the shared heading row. */
-.board-column[data-folded="true"] {
-  display: block;
 }
 
 /* --- the morning summary beside the board --- */

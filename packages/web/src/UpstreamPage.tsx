@@ -43,6 +43,8 @@ import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
+import { Board as UiBoard } from './ui/Board';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
 import './upstream.css';
 
 /**
@@ -1116,20 +1118,29 @@ function Board({ board }: { board: UpstreamResponse }) {
                 {/* Discovery: what is asked for, selected, sliced and committed. No rows for teams. */}
                 <section className="upstream-section" aria-label="Discovery">
                   <h2 className="upstream-section-name">Discovery</h2>
-                  {!narrow && (
-                    <div className="upstream-heads" ref={heads}>
-                      {columns.filter((column) => DISCOVERY.includes(column.id)).map(headOf)}
-                    </div>
-                  )}
-                  <div className="upstream-cells upstream-discovery">
-                    {columns.filter((column) => DISCOVERY.includes(column.id)).map(discoveryCell)}
-                  </div>
+                  <UiBoard
+                    className="upstream-discovery"
+                    style={{ '--board-col-min': '9.5rem' } as CSSProperties}
+                  >
+                    {columns
+                      .filter((column) => DISCOVERY.includes(column.id))
+                      .map((column) => (
+                        <UiBoardColumn
+                          key={column.id}
+                          title={column.name}
+                          label={column.name}
+                          head={narrow ? null : <div className="board-column-head">{headOf(column)}</div>}
+                        >
+                          {discoveryCell(column)}
+                        </UiBoardColumn>
+                      ))}
+                  </UiBoard>
                 </section>
                 {/* Delivery: claimed, released, closed, a row for each team. */}
                 <section className="upstream-section" aria-label="Delivery">
                   <h2 className="upstream-section-name">Delivery</h2>
                   {!narrow && (
-                    <div className="upstream-heads upstream-heads-delivery">
+                    <div className="upstream-heads upstream-heads-delivery" ref={heads}>
                       <div className="upstream-heads-feature" aria-hidden="true">
                         Team
                       </div>

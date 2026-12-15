@@ -1,25 +1,9 @@
 /*
- * The release board: three columns of slices, or a lane per repo across them. It has its own layout
- * rules, apart from the team board's, so that neither board moves when the other is changed; cards,
- * counts, fold buttons and the scrolling container are the shared ones in boards.css.
+ * The release board: three columns of slices (the shared Board in ui/), or a lane per repo across them;
+ * the lanes' layout is here, apart from the team board's. Cards, counts, fold buttons and the
+ * scrolling container are the shared ones in boards.css.
  * State is always said in words; colour and form only back the words up.
  */
-
-.release-grid {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(280px, 1fr);
-  /* Every column's heading sits in the first row, so the cards start level whatever a heading wraps to. */
-  grid-template-rows: auto 1fr;
-  gap: var(--gap, 8px) 14px;
-}
-
-.release-column {
-  display: grid;
-  grid-row: span 2;
-  grid-template-rows: subgrid;
-  min-width: 0;
-}
 
 /* The count always sits under the column's name, so every heading is the same height. */
 .release-column-head {
@@ -40,17 +24,6 @@
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-
-.release-column-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
-  min-width: 0;
-}
-
-.release-column-body[hidden] {
-  display: none;
 }
 
 /* A repo as a sub-heading inside a column: the stacked layout's stand-in for a lane. */
@@ -247,13 +220,12 @@
  * the column names and their counts stay in view however far down the cards go.
  */
 @media (min-width: 641px) {
-  .board-scroll:has(.release-grid, .release-lanes) {
+  .board-scroll:has(.release-lanes) {
     max-height: calc(100vh - 16px);
     overflow: auto;
     padding-top: 0;
   }
 
-  .release-grid .release-column-head,
   .release-lane-heads {
     position: sticky;
     top: 0;
@@ -271,25 +243,6 @@
     position: sticky;
     top: var(--heads-height, 56px);
     z-index: 1;
-  }
-}
-
-/* --- a phone: the columns stack as sections, and nothing needs to scroll sideways --- */
-
-@media (max-width: 640px) {
-  .release-grid {
-    grid-auto-flow: row;
-    grid-auto-columns: auto;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    gap: 16px;
-  }
-
-  .release-column {
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap, 8px);
-    grid-row: auto;
   }
 }
 

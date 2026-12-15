@@ -12,13 +12,16 @@ import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { releaseApi } from './release-api';
 import { TrackerLink } from './TrackerLink';
+import { Board as UiBoard } from './ui/Board';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
+import { PageHeader } from './ui/PageHeader';
 import './release-board.css';
 
 const day = (at: string): string => at.slice(0, 10);
 
 function Card({ card, markerLabel }: { card: DeploymentCard; markerLabel: string }) {
   return (
-    <li className="deployment-card">
+    <li className="board-card deployment-card">
       <span className="key">
         <TrackerLink url={card.url} name={card.key}>
           {card.key}
@@ -53,44 +56,39 @@ function Board({ data }: { data: DeploymentBoardResponse }) {
           {note}
         </p>
       ))}
-      <table className="deployment-board">
-        <caption className="muted">
-          Tasks and defects of {data.version?.name ?? 'no deployment'}. Nothing here is moved or stopped.
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">
-              <span className="visually-hidden">Row</span>
-            </th>
-            {DEPLOYMENT_COLUMNS.map((column) => (
-              <th key={column} scope="col">
-                {DEPLOYMENT_COLUMN_WORDS[column]}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {DEPLOYMENT_ROWS.map((row) => (
-            <tr key={row}>
-              <th scope="row">{DEPLOYMENT_ROW_WORDS[row]}</th>
-              {DEPLOYMENT_COLUMNS.map((column) => {
-                const here = data.cards.filter((card) => card.row === row && card.column === column);
+      <p className="muted">
+        Tasks and defects of {data.version?.name ?? 'no deployment'}. Nothing here is moved or stopped.
+      </p>
+      <UiBoard className="deployment-board">
+        {DEPLOYMENT_COLUMNS.map((column) => {
+          const inColumn = data.cards.filter((card) => card.column === column);
+          return (
+            <UiBoardColumn
+              key={column}
+              title={DEPLOYMENT_COLUMN_WORDS[column]}
+              count={`${inColumn.length} ${inColumn.length === 1 ? 'card' : 'cards'}`}
+            >
+              {DEPLOYMENT_ROWS.map((row) => {
+                const here = inColumn.filter((card) => card.row === row);
+                if (here.length === 0) return null;
                 return (
-                  <td key={column}>
-                    {here.length > 0 && (
-                      <ul aria-label={`${DEPLOYMENT_ROW_WORDS[row]}, ${DEPLOYMENT_COLUMN_WORDS[column]}`}>
-                        {here.map((card) => (
-                          <Card key={card.key} card={card} markerLabel={data.markerLabel} />
-                        ))}
-                      </ul>
-                    )}
-                  </td>
+                  <div key={row} className="board-group">
+                    <h3>{DEPLOYMENT_ROW_WORDS[row]}</h3>
+                    <ul
+                      className="board-cards"
+                      aria-label={`${DEPLOYMENT_ROW_WORDS[row]}, ${DEPLOYMENT_COLUMN_WORDS[column]}`}
+                    >
+                      {here.map((card) => (
+                        <Card key={card.key} card={card} markerLabel={data.markerLabel} />
+                      ))}
+                    </ul>
+                  </div>
                 );
               })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </UiBoardColumn>
+          );
+        })}
+      </UiBoard>
       {data.notOnBoard > 0 && (
         <p className="muted">
           {data.notOnBoard} {data.notOnBoard === 1 ? 'task is' : 'tasks are'} still being built and not on the
@@ -112,7 +110,7 @@ export function DeploymentBoardPage() {
   const { state } = useLoad(load);
   return (
     <section>
-      <h1>Deployment board</h1>
+      <PageHeader title="Deployment board" />
       {modules !== null && modules.release !== true ? (
         <p className="muted">Proof and release are switched off for this deployment (modules.release).</p>
       ) : state.status === 'loading' ? (

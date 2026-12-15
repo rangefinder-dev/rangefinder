@@ -64,11 +64,12 @@ describe('the deployment board', () => {
       'Passed pre-production',
       'Deployed',
     ]) {
-      expect(screen.getByRole('columnheader', { name })).toBeVisible();
+      expect(screen.getByRole('region', { name: name })).toBeVisible();
     }
-    for (const name of ['Blocking this deployment', 'Not yet proved', 'Dark', 'Proved scope']) {
-      expect(screen.getByRole('rowheader', { name })).toBeVisible();
-    }
+    // A row with nothing in a column is not drawn there: only the row that holds a card is headed.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      'Blocking this deployment',
+    ]);
     const cell = screen.getByRole('list', { name: 'Blocking this deployment, Ready to deploy' });
     expect(within(cell).getByText('CLAIM-6')).toBeVisible();
     expect(within(cell).getByText(/waiting on Legal, since 2026-12-01/)).toBeVisible();
