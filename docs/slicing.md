@@ -135,20 +135,31 @@ With `modules.specify` on and an `agent` configured, a model can draft three thi
 - **Overlap** is advice. An overlap that names a title that was not given is left out and counted: a model cannot invent what exists. Nothing is asked of the tracker until sign-in, the configuration and the day's limits have been checked. Then one list of the slices in flight is read and the names of at most 100 features, four at a time; at most 300 slice titles are given. The page says how many slices and features were not read or not given.
 - **Limits with no store.** These three offers are counted for the day by `specify.limits` whether or not a `store` is configured: in the store where there is one, and otherwise in the server's memory, as the second opinion on a plan is, so asking a model is never unbounded. The count in memory starts again when the server does.
 
+### Suggested slices on the feature's page
+
+The candidates are shown in their own panel, "Suggested slices", beside the table of the feature's real slices (side by side where there is room, one above the other on a phone), marked "Suggestions, not tickets". A suggestion is never in the table of slices. Each shows its name and its one-line outcome, and has three acts:
+
+- **Use as a slice** (only where `tracker.authoring.enabled` is on) opens the "Add a slice" form with that name and outcome in it. The person edits them and saves, which makes the slice through the same route as any other. Asking for suggestions, and using one, create nothing until that save.
+- **Copy** puts the words on the clipboard, for where authoring is off.
+- **Dismiss** hides the suggestion, now and on later asks. Where `tracker.writes.enabled` is on, it is kept as a note of the kind `dismissed-suggestions` on the feature's own ticket, written only as the signed-in person's own act and never by an agent, so it holds on every device and after a reload, and Rangefinder keeps nothing of its own. The note holds the names, made one in letter case, spacing and punctuation (so "Show the Total!" and "show the total" are one suggestion), at most 40, in the order dismissed; past 40 the oldest is let go and the page says so. It follows the rules of the feature's other notes: who and when are kept, the five lists before it stay in the note, a note that cannot be read (written by a newer version, or damaged) is left as it is and nothing is written over it, and only a note written by Rangefinder's own account counts. A dismissal that changes nothing writes nothing.
+
+The page says how many suggestions of an ask are hidden, with **Show dismissed** to see them and **Restore** to bring one back (which takes its name out of the note). Where writing is off, **Dismiss** hides the suggestion for that page view only: the page says it is not kept, and it returns on the next ask.
+
 Rangefinder holds no description of a feature (only its key, title and address), so the candidate slices are drafted from the title, the existing slices and whatever the person pastes.
 
 ## The API
 
-| Route                                       | What it does                                                                                        |
-| :------------------------------------------ | :-------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/card`                 | The slice card, its earlier versions, and whether it can be kept.                                   |
-| `POST /api/slices/:key/card`                | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.           |
-| `GET /api/slice-cards?keys=A,B&team=`       | The cards and the position whys of those slices, and where each stands against its needed-by point. |
-| `GET /api/features/:key/slicing`            | The feature's slices in order, its rough count and its fund note.                                   |
-| `POST /api/features/:key/rough-count`       | `{ low, high }`.                                                                                    |
-| `POST /api/features/:key/fund`              | `{ range, assumptions, stopConditions }`.                                                           |
-| `POST /api/features/:key/slice-candidates`  | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                       |
-| `POST /api/requests/summary`, `.../overlap` | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.             |
+| Route                                           | What it does                                                                                          |
+| :---------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
+| `GET /api/slices/:key/card`                     | The slice card, its earlier versions, and whether it can be kept.                                     |
+| `POST /api/slices/:key/card`                    | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.             |
+| `GET /api/slice-cards?keys=A,B&team=`           | The cards and the position whys of those slices, and where each stands against its needed-by point.   |
+| `GET /api/features/:key/slicing`                | The feature's slices in order, its rough count and its fund note.                                     |
+| `POST /api/features/:key/rough-count`           | `{ low, high }`.                                                                                      |
+| `POST /api/features/:key/fund`                  | `{ range, assumptions, stopConditions }`.                                                             |
+| `POST /api/features/:key/slice-candidates`      | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                         |
+| `POST /api/features/:key/dismissed-suggestions` | `{ dismiss?: [name], restore?: [name] }`: one person's act; keeps the dismissed names on the feature. |
+| `POST /api/requests/summary`, `.../overlap`     | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.               |
 
 A write is refused with `writes_off` (409) where writing is off, `note_unreadable` (409) where a note is there that cannot be read, 403 from another site, and 400 for what is not in the form above (a date outside 2000 to 2100 says so in plain words).
 

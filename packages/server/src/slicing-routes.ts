@@ -1,6 +1,7 @@
 import { chooseTeam, type Deps } from '@rangefinder-dev/compose';
 import {
   AuthorityActSchema,
+  DismissedSuggestionsRequestSchema,
   type ErrorResponse,
   type FeatureSlicingResponse,
   FundRequestSchema,
@@ -20,6 +21,7 @@ import {
   readSliceCard,
   SlicingRequestError,
   sliceCardsFor,
+  writeDismissed,
   writeFund,
   writeRoughCount,
   writeSliceCard,
@@ -129,6 +131,13 @@ export function registerSlicingRoutes(app: Hono<Env>, options: SlicingRouteOptio
   app.post(
     '/api/features/:key/fund',
     writing(FundRequestSchema, (c, request) => writeFund(c.get('deps'), key(c), request, c.get('user'))),
+  );
+  // Suggested slices a person dismissed (or brought back): a note on the feature's own ticket.
+  app.post(
+    '/api/features/:key/dismissed-suggestions',
+    writing(DismissedSuggestionsRequestSchema, (c, request) =>
+      writeDismissed(c.get('deps'), key(c), request, c.get('user')),
+    ),
   );
   // The cards and the position whys of the slices a board shows, from one reading of each
   // ticket: read beside the board and never as part of it.

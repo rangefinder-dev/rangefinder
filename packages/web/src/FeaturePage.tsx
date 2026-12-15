@@ -5,11 +5,8 @@ import {
   MAX_FUND_LINE,
   MAX_FUND_LINES,
   MAX_FUND_RANGE,
-  MAX_OFFER_PASTE,
   MAX_ROUGH_COUNT,
   roughCountSaid,
-  type SliceCandidatesResponse,
-  SliceCandidatesResponseSchema,
   type SliceSummary,
   type Stage,
   workKindSaid,
@@ -26,6 +23,7 @@ import { FeatureDecisionRecords } from './FeatureDecisionRecords';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
+import { Suggestions } from './Suggestions';
 import { stageLabel } from './stage-label';
 import { ConfirmByTyping } from './ui/ConfirmByTyping';
 import { type DataColumn, DataTable } from './ui/DataTable';
@@ -323,127 +321,6 @@ function Fund({
             </button>
           </p>
         </form>
-      )}
-    </section>
-  );
-}
-
-/** Candidate slices, drafted by a model when a person asks: text to copy, and nothing is created. */
-function Candidates({ path, given }: { path: string; given: number }) {
-  const id = useId();
-  const [description, setDescription] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<SliceCandidatesResponse | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
-  const ask = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFailure(null);
-    try {
-      setAnswer(
-        await noteRequest(
-          `${path}/slice-candidates`,
-          SliceCandidatesResponseSchema,
-          description.trim() === '' ? {} : { description },
-        ),
-      );
-    } catch (error) {
-      setFailure(explainRefusal(error, SAID));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const copy = async (one: SliceCandidatesResponse['candidates'][number]) => {
-    const text = [one.title, one.outcome, ...(one.why ? [one.why] : [])].join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(one.id);
-    } catch {
-      setCopied(null);
-      setFailure('That could not be copied here: select the words and copy them.');
-    }
-  };
-  return (
-    <section>
-      <h2>Candidate slices</h2>
-      <p className="muted">
-        Ask the agent to suggest slices this feature does not have yet. It is given this feature's title, the
-        titles and intents of its {given} {given === 1 ? 'slice' : 'slices'}, and what you paste below.
-      </p>
-      <div className="spec-form">
-        <label htmlFor={`${id}-about`}>What is known about the feature, pasted (optional)</label>
-        <textarea
-          id={`${id}-about`}
-          rows={3}
-          maxLength={MAX_OFFER_PASTE}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </div>
-      <p>
-        <button type="button" className="button" aria-disabled={busy} onClick={ask}>
-          Suggest candidate slices
-        </button>
-        {busy && (
-          <span className="muted" role="status">
-            {' '}
-            Asking the agent
-          </span>
-        )}
-      </p>
-      {failure && (
-        <p role="alert" className="notice notice-error">
-          {failure}
-        </p>
-      )}
-      {answer && (
-        <>
-          <p className="muted">
-            Drafted by {answer.draftedBy} from this feature’s title, its {answer.given.slices}{' '}
-            {answer.given.slices === 1 ? 'slice' : 'slices'} and what you pasted. Rangefinder creates nothing:
-            copy a candidate into the tracker if you want it.
-          </p>
-          {answer.notices.map((notice) => (
-            <p key={notice} className="notice">
-              {notice}
-            </p>
-          ))}
-          {answer.candidates.length === 0 ? (
-            <p>The agent suggested no slice that the feature does not already have.</p>
-          ) : (
-            <ul className="spec-list" aria-label="Candidate slices">
-              {answer.candidates.map((one) => (
-                <li key={one.id}>
-                  {/* A model's words: text, and nothing else. */}
-                  <strong>{one.title}</strong>
-                  <br />
-                  <span>{one.outcome}</span>
-                  {one.why && (
-                    <>
-                      <br />
-                      <span className="muted">{one.why}</span>
-                    </>
-                  )}{' '}
-                  <button
-                    type="button"
-                    className="button"
-                    aria-label={`Copy: ${one.title}`}
-                    onClick={() => copy(one)}
-                  >
-                    Copy
-                  </button>
-                  {copied === one.id && (
-                    <span className="muted" role="status">
-                      {' '}
-                      Copied
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
       )}
     </section>
   );
@@ -791,10 +668,16 @@ export function FeaturePage() {
   useEffect(() => setWritten(null), [path]);
   const [added, setAdded] = useState<AddedSlice[]>([]);
   const [again, setAgain] = useState(0);
+  // The suggestion a person chose to use: the add-slice form opens with its words in it.
+  const [prefill, setPrefill] = useState<{ title: string; outcome: string; id: number } | null>(null);
+  const authoring = useAuthoring();
   const details = useSliceDetails(key, again);
   // Another feature: nothing of the last one stays.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the path is the feature
-  useEffect(() => setAdded([]), [path]);
+  useEffect(() => {
+    setAdded([]);
+    setPrefill(null);
+  }, [path]);
   const specifyOn = useModules()?.specify === true;
   const data = written ?? (state.status === 'loaded' ? state.data : null);
   usePageTitle(data ? `${data.feature.title} (${data.feature.key})` : 'Feature');
@@ -827,23 +710,42 @@ export function FeaturePage() {
         </p>
       ))}
       {!data.canWrite && <p className="muted">{SAID.writes_off}</p>}
-      <Panel title="Slices">
-        <FeatureSlices
-          key={path}
-          data={data}
-          added={added}
-          details={details.details}
-          failed={details.failed}
-          onChanged={() => setAgain((n) => n + 1)}
-        />
-        {data.slicesNotShown > 0 && (
-          <p className="muted">
-            {data.slicesNotShown} more {data.slicesNotShown === 1 ? 'slice' : 'slices'} of this feature{' '}
-            {data.slicesNotShown === 1 ? 'is' : 'are'} not listed.
-          </p>
+      {/* The real slices, and beside them (stacked on a narrow screen) what a model suggested: never mixed. */}
+      <div className="slicing-split">
+        <Panel title="Slices">
+          <FeatureSlices
+            key={path}
+            data={data}
+            added={added}
+            details={details.details}
+            failed={details.failed}
+            onChanged={() => setAgain((n) => n + 1)}
+          />
+          {data.slicesNotShown > 0 && (
+            <p className="muted">
+              {data.slicesNotShown} more {data.slicesNotShown === 1 ? 'slice' : 'slices'} of this feature{' '}
+              {data.slicesNotShown === 1 ? 'is' : 'are'} not listed.
+            </p>
+          )}
+          <AddSlice
+            featureKey={data.feature.key}
+            owningTeam={data.feature.owningTeam}
+            prefill={prefill}
+            onAdded={onAdded}
+          />
+        </Panel>
+        {specifyOn && (
+          <Suggestions
+            key={path}
+            path={path}
+            given={data.slices.filter((slice) => !slice.kind).length}
+            data={data}
+            authoring={authoring}
+            onWritten={setWritten}
+            onUse={(suggestion) => setPrefill((last) => ({ ...suggestion, id: (last?.id ?? 0) + 1 }))}
+          />
         )}
-        <AddSlice featureKey={data.feature.key} owningTeam={data.feature.owningTeam} onAdded={onAdded} />
-      </Panel>
+      </div>
       <RoughCount data={data} path={path} onWritten={setWritten} />
       <Fund data={data} path={path} onWritten={setWritten} />
       {/* Shape is part of Specify: with it off nothing is asked for and nothing is shown. */}
@@ -858,7 +760,6 @@ export function FeaturePage() {
           })}
         />
       )}
-      {specifyOn && <Candidates path={path} given={data.slices.filter((slice) => !slice.kind).length} />}
     </section>
   );
 }

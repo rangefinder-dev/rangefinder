@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useAuthoredAct, useAuthoring } from './authoring';
 import { createSlice } from './authoring-api';
 import { oneLine } from './note-api';
@@ -19,10 +19,16 @@ export interface AddedSlice {
 export function AddSlice({
   featureKey,
   owningTeam,
+  prefill,
   onAdded,
 }: {
   featureKey: string;
   owningTeam?: string | undefined;
+  /**
+   * Words to start the form with, from a suggestion a person chose to use: the form opens with them
+   * in it, for the person to edit. A new `id` is a new choice. Nothing is made until they save.
+   */
+  prefill?: { title: string; outcome: string; id: number } | null | undefined;
   onAdded: (slice: AddedSlice) => void;
 }) {
   const authoring = useAuthoring();
@@ -32,6 +38,26 @@ export function AddSlice({
   const [missing, setMissing] = useState<{ title?: string; outcome?: string }>({});
   const [last, setLast] = useState<string | null>(null);
   const act = useAuthoredAct();
+  const nameField = useRef<HTMLInputElement>(null);
+  const filled = useRef<number | null>(null);
+  const wanted = prefill?.id ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new choice (its id) fills the form once
+  useEffect(() => {
+    if (!prefill || wanted === filled.current) return;
+    filled.current = wanted;
+    setTitle(prefill.title.slice(0, 255));
+    setOutcome(prefill.outcome.slice(0, 500));
+    setMissing({});
+    setLast(null);
+    setOpen(true);
+  }, [wanted]);
+  // Once the form is drawn with a suggestion in it, the person is taken to it.
+  useEffect(() => {
+    if (open && wanted !== null && filled.current === wanted) {
+      nameField.current?.focus();
+      nameField.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [open, wanted]);
   if (!authoring) return null;
 
   const send = async (event: FormEvent) => {
@@ -73,6 +99,7 @@ export function AddSlice({
           {owningTeam !== undefined && <p>Owning team: {owningTeam}, the same as the feature.</p>}
           <FormField label="Name" error={missing.title}>
             <input
+              ref={nameField}
               type="text"
               maxLength={255}
               value={title}

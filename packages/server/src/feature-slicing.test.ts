@@ -13,7 +13,7 @@ import {
 } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
-import { FUND_MARKER, ROUGH_COUNT_MARKER } from './slicing.js';
+import { DISMISSED_MARKER, FUND_MARKER, ROUGH_COUNT_MARKER } from './slicing.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_TYPE = { 'content-type': 'application/json' };
@@ -400,4 +400,117 @@ test("a feature's page says its owning team where the tracker has one, and nothi
   const withTeam = await feature(sliced);
   expect(typeof withTeam.feature.owningTeam).toBe('string');
   expect(await feature(bare)).not.toHaveProperty('feature.owningTeam');
+});
+
+test("a dismissal is one person's act: a note on the feature's ticket holding normalised names, with who and when", async () => {
+  const { post, feature, notes, later } = setup();
+  const { sliced } = await later();
+  expect((await feature(sliced)).dismissed).toEqual([]);
+  const res = await post(`/api/features/${sliced}/dismissed-suggestions`, {
+    dismiss: ['  Show the TOTAL! ', 'Pay by card'],
+  });
+  expect(res.status).toBe(200);
+  const page = FeatureSlicingResponseSchema.parse(await res.json());
+  expect(page.dismissed).toEqual(['show the total', 'pay by card']);
+  expect(await feature(sliced)).toEqual(page);
+  expect(notes(sliced, DISMISSED_MARKER)[0]?.text.split('\n').slice(0, 3)).toEqual([
+    `Suggested slices of ${sliced} that a person dismissed: 2.`,
+    '- show the total',
+    '- pay by card',
+  ]);
+  // The other notes are left as they are.
+  expect(page.fund).toEqual((await feature(sliced)).fund);
+  for (const bad of [{}, { dismiss: ['???'] }, { dismiss: ['a'], by: 'x' }, { dismiss: [5] }])
+    expect(
+      (await post(`/api/features/${sliced}/dismissed-suggestions`, bad)).status,
+      JSON.stringify(bad),
+    ).toBe(400);
+});
+
+test('dismissing the same name again changes nothing; restoring takes a name out; earlier lists are kept, the last five', async () => {
+  const { post, feature, later, at, notes } = setup();
+  const { bare } = await later();
+  const path = `/api/features/${bare}/dismissed-suggestions`;
+  at('2026-11-21T09:00:00.000Z');
+  await post(path, { dismiss: ['One'] });
+  at('2026-11-22T09:00:00.000Z');
+  await post(path, { dismiss: ['one'] });
+  expect(notes(bare, DISMISSED_MARKER)).toHaveLength(1);
+  expect(notes(bare, DISMISSED_MARKER)[0]?.text).not.toContain('Earlier lists');
+  for (let n = 2; n <= 7; n += 1) {
+    at(`2026-11-2${n}T10:00:00.000Z`);
+    expect((await post(path, { dismiss: [`Name ${n}`] }, { 'x-test-user': `p${n}` })).status).toBe(200);
+  }
+  expect((await feature(bare)).dismissed).toEqual([
+    'one',
+    'name 2',
+    'name 3',
+    'name 4',
+    'name 5',
+    'name 6',
+    'name 7',
+  ]);
+  const text = notes(bare, DISMISSED_MARKER)[0]?.text ?? '';
+  expect(text.match(/^- 2026-11-2\d, Person p\d: \d+ names?\.$/gm)).toHaveLength(5);
+  expect(text).not.toContain('Ana Lima: 1 name');
+  const restored = FeatureSlicingResponseSchema.parse(
+    await (await post(path, { restore: ['NAME 3', 'never dismissed'] })).json(),
+  );
+  expect(restored.dismissed).not.toContain('name 3');
+  expect(restored.dismissed).toContain('name 4');
+  // Restoring what is not there changes nothing.
+  const count = notes(bare, DISMISSED_MARKER)[0]?.text;
+  await post(path, { restore: ['never dismissed'] });
+  expect(notes(bare, DISMISSED_MARKER)[0]?.text).toBe(count);
+});
+
+test('past forty names the oldest is let go, and it is said', async () => {
+  const { post, later } = setup();
+  const { bare } = await later();
+  const path = `/api/features/${bare}/dismissed-suggestions`;
+  let last: Response | null = null;
+  for (let n = 1; n <= 42; n += 1) {
+    last = await post(path, { dismiss: [`Suggestion number ${n}`] });
+    expect(last.status).toBe(200);
+  }
+  const page = FeatureSlicingResponseSchema.parse(await last?.json());
+  expect(page.dismissed).toHaveLength(40);
+  expect(page.dismissed[0]).toBe('suggestion number 3');
+  expect(page.notices).toContain('The oldest dismissed suggestion was let go to make room.');
+});
+
+test('a dismissed note that is damaged or newer is never written over; with writes off nothing is kept; another site is refused', async () => {
+  const { post, feature, notes, later, deps } = setup();
+  const { bare } = await later();
+  await deps.trackerWriter?.upsertFeatureNote?.(bare, {
+    marker: DISMISSED_MARKER,
+    text: `A newer one.\nRangefinder keeps this.\n${JSON.stringify({ version: 2, featureKey: bare, names: [] })}`,
+    actor: { id: 'x', name: 'X', email: 'x@example.test' },
+  });
+  const before = notes(bare, DISMISSED_MARKER)[0]?.text;
+  const page = await feature(bare);
+  expect(page.dismissed).toEqual([]);
+  expect(page.notices[0]).toContain('Rangefinder could not read');
+  const res = await post(`/api/features/${bare}/dismissed-suggestions`, { dismiss: ['a thing'] });
+  expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'note_unreadable']);
+  expect(notes(bare, DISMISSED_MARKER)[0]?.text).toBe(before);
+
+  const off = setup({ writes: false });
+  const key = (await off.later()).bare;
+  expect((await off.feature(key)).canWrite).toBe(false);
+  expect(
+    (await off.post(`/api/features/${key}/dismissed-suggestions`, { dismiss: ['a thing'] })).status,
+  ).toBe(409);
+  const fresh = setup();
+  const other = (await fresh.later()).bare;
+  expect(
+    (
+      await fresh.post(
+        `/api/features/${other}/dismissed-suggestions`,
+        { dismiss: ['a thing'] },
+        { 'sec-fetch-site': 'cross-site' },
+      )
+    ).status,
+  ).toBe(403);
+  expect((await fresh.feature(other)).dismissed).toEqual([]);
 });
