@@ -47,6 +47,8 @@ export interface PlacedSlice {
   stage: Stage;
   featureKey: string | null;
   rank: string | null;
+  /** The owning team, or null when the tracker has none: such a slice is shown, marked, never hidden. */
+  team?: string | null;
 }
 
 export interface FeatureToPlace {
@@ -70,6 +72,8 @@ export interface PlacedFeature<S extends PlacedSlice> {
   sliceCount: number;
   /** How many more than are listed. */
   slicesMore: number;
+  /** It has slices in this view and none of them has an owning team: the card says so, and says to set one in the tracker. */
+  unowned: boolean;
 }
 
 export interface PlacedFeatures<S extends PlacedSlice> {
@@ -102,7 +106,8 @@ const furthest = (columns: FeatureColumn[]): FeatureColumn | null =>
  * later, or whose own stage is Sliced or later, is sliced: it has no card, and each of its slices in
  * Sliced is a card of its own. A feature none of this can place, with no slice, is counted and never
  * guessed. A feature that has slices but none in the view (all out, or all another team's) is no
- * card: the board is the view's.
+ * card: the board is the view's. A slice with no owning team at all is not another team's: the
+ * view carries it, and a feature whose slices all have none keeps its card, flagged `unowned`.
  *
  * A slice still in Proposed or Selected, under a feature with a card, is listed on that card. One
  * that is on no card (its feature has been sliced, or is not read, or it has none) is a request card
@@ -161,6 +166,7 @@ export function placeFeatureCards<S extends PlacedSlice>(
       slices: left.slice(0, sliceCap),
       sliceCount: left.length,
       slicesMore: Math.max(0, left.length - sliceCap),
+      unowned: mine.length > 0 && mine.every((slice) => slice.team === null),
     });
   }
   const best = (one: PlacedFeature<S>): string | null =>

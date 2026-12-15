@@ -42,6 +42,7 @@ import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
 import { NewFeature } from './NewFeature';
+import { NO_OWNING_TEAM } from './no-owning-team';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
 import { Board as UiBoard } from './ui/Board';
@@ -459,6 +460,7 @@ function Cell({
   numbered = false,
   lead = null,
   level = 'h3',
+  after = null,
 }: {
   column: ColumnSpec;
   /** In the order the board is in. */
@@ -480,6 +482,8 @@ function Cell({
   lead?: ReactNode;
   /** Under the section's heading, or under a team's, which is a level higher. */
   level?: 'h3' | 'h4';
+  /** Drawn after the chips: the group of slices that have no owning team. */
+  after?: ReactNode;
 }) {
   const Label = level;
   const cap = useCap(cards);
@@ -532,6 +536,7 @@ function Cell({
         </ul>
       )}
       <ShowMore cap={cap} where={where} />
+      {after}
     </div>
   );
 }
@@ -576,6 +581,11 @@ function FeatureCardView({
       )}
       {card.slicesMore > 0 && (
         <p className="upstream-summary">{plural(card.slicesMore, 'more slice')} not listed here.</p>
+      )}
+      {card.unowned && (
+        <p className="upstream-summary upstream-unowned-note">
+          Its slices have no owning team: set Owning team in Jira.
+        </p>
       )}
       {card.basis === 'slices' && (
         <p className="upstream-summary">
@@ -901,7 +911,10 @@ function Board({ board }: { board: UpstreamResponse }) {
   };
   /** One column's cell: for Discovery, its feature cards then its requests; Committed is one numbered list. */
   const discoveryCell = (column: ColumnSpec) => {
-    const cards = inColumn(board.cards, column.id).filter(isShown).sort(compare);
+    const all = inColumn(board.cards, column.id).filter(isShown).sort(compare);
+    // Slices no team owns are not hidden and not mixed in: they are a marked group, so they get set.
+    const cards = all.filter((card) => card.team !== null);
+    const unowned = all.filter((card) => card.team === null);
     const here = features
       .filter((feature) => feature.stage === column.id && featureShown(feature))
       .sort(featureOrder);
@@ -913,7 +926,24 @@ function Board({ board }: { board: UpstreamResponse }) {
           ))}
         </ul>
       );
-    if (cards.length === 0 && lead === null) return <EmptyCell key={column.id} column={column} />;
+    if (all.length === 0 && lead === null) return <EmptyCell key={column.id} column={column} />;
+    const after =
+      unowned.length === 0 ? null : (
+        <div className="upstream-unowned">
+          <p className="upstream-unowned-note">{NO_OWNING_TEAM}</p>
+          <ul className="upstream-chips" aria-label={`${column.name}: no owning team`}>
+            {unowned.map((card) => (
+              <Chip
+                key={card.key}
+                card={card}
+                sayStage={saysStage(card.stage)}
+                rank={null}
+                next={card.key === nextKey}
+              />
+            ))}
+          </ul>
+        </div>
+      );
     return (
       <Cell
         key={column.id}
@@ -925,6 +955,7 @@ function Board({ board }: { board: UpstreamResponse }) {
         label={column.name}
         numbered={column.id === 'committed'}
         lead={lead}
+        after={after}
       />
     );
   };

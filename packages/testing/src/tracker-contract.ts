@@ -83,6 +83,19 @@ export function trackerContract(
       expect((await tracker.listSlices({ owningTeam: team.toUpperCase() })).slices).toEqual([]);
     });
 
+    test("includeUnowned adds the slices with no owning team to a team, and never another team's", async () => {
+      const tracker = await make(seed);
+      const withUnowned = (await tracker.listSlices({ owningTeam: team, includeUnowned: true })).slices;
+      expect(withUnowned.map((s) => s.key)).toEqual(
+        inFlight
+          .filter((s) => s.owningTeam === team || s.owningTeam === null)
+          .map((s) => s.key)
+          .sort(byKey),
+      );
+      // Without a team the flag changes nothing, and without the flag nothing changes.
+      expect((await tracker.listSlices({ includeUnowned: true })).slices.length).toBe(inFlight.length);
+    });
+
     // A century: every seeded release is inside it, whenever the test is run.
     const EVER = { withinDays: 36_500 };
     const everReleased = seed.slices.filter((s) => isReleased(s.stage) && s.updatedAt !== null);

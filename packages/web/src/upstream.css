@@ -382,3 +382,16 @@
   font-size: 0.85em;
   opacity: 0.85;
 }
+
+/* Slices with no owning team: a marked group, set apart from the team's own cards. */
+.upstream-unowned {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border, currentColor);
+}
+
+.upstream-unowned-note {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--warning, #8a5a00);
+}

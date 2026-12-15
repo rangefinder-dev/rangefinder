@@ -954,6 +954,25 @@ describe('blockers', () => {
   });
 });
 
+describe('slices with no owning team', () => {
+  test("includeUnowned adds the slices with no team to a team's list, and never another team's", async () => {
+    const extra = [
+      story('CLAIM-901', 'In Dev', { [TEAM_FIELD]: { name: 'night-shift' } }),
+      story('CLAIM-902', 'In Dev', { [TEAM_FIELD]: { name: 'sales' } }),
+      story('CLAIM-903', 'In Dev'),
+    ];
+    const { tracker } = make({ extraIssues: extra });
+    const strict = (await tracker.listSlices({ owningTeam: 'night-shift' })).slices.map((s) => s.key);
+    const wide = (await tracker.listSlices({ owningTeam: 'night-shift', includeUnowned: true })).slices.map(
+      (s) => s.key,
+    );
+    expect(strict).toContain('CLAIM-901');
+    expect(strict).not.toContain('CLAIM-903');
+    expect(wide).toEqual(expect.arrayContaining(['CLAIM-901', 'CLAIM-903']));
+    expect(wide).not.toContain('CLAIM-902');
+  });
+});
+
 describe('review findings', () => {
   test('a team sees its own slices even when other teams fill the limit', async () => {
     const others = [1, 2, 3, 4, 5].map((n) =>

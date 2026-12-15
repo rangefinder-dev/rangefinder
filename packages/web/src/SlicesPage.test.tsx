@@ -431,3 +431,16 @@ describe('SlicesPage', () => {
     expect(screen.getByText('No tasks yet')).toBeVisible();
   });
 });
+
+describe('slices with no owning team', () => {
+  it('are shown in a marked group, not hidden or mixed in', async () => {
+    const owned = { ...slice('CLAIM-1', 'in-build', photo, null, 'Owned one'), owningTeam: 'claims' };
+    const orphan = { ...slice('CLAIM-9', 'backlog', null, null, 'Nobody has this'), owningTeam: null };
+    mockFetch(jsonResponse(200, { slices: [owned, orphan], problems: [] }));
+    renderPage();
+    const marked = await screen.findByRole('region', { name: 'Slices with no owning team' });
+    expect(within(marked).getByText(/No owning team: set Owning team in Jira/)).toBeTruthy();
+    expect(within(marked).getByRole('link', { name: 'CLAIM-9' })).toBeTruthy();
+    expect(within(marked).queryByRole('link', { name: 'CLAIM-1' })).toBeNull();
+  });
+});

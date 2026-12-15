@@ -101,6 +101,7 @@ test('the default team in config filters the list when no team is asked for', as
     'END-1',
     'END-2',
     'RENEW-4',
+    'OPS-7',
     'RENEW-2',
   ]);
 });
@@ -505,6 +506,7 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'END-1',
     'END-2',
     'RENEW-4',
+    'OPS-7',
     'RENEW-2',
   ]);
   expect(await keysOf(app, '?team=sales')).toEqual([
@@ -519,13 +521,15 @@ test('?team= shows that team, whatever the default; ?team=* shows every team', a
     'END-1',
     'END-2',
     'RENEW-4',
+    'OPS-7',
     'RENEW-2',
   ]);
   const claims = await keysOf(app, '?team=claims');
   expect(claims.length).toBeGreaterThan(0);
   expect(claims).not.toContain('QUOTE-2');
   expect(await keysOf(app, '?team=*')).toEqual(everything);
-  expect(await keysOf(app, '?team=nobody')).toEqual([]);
+  // An unknown team still sees what no team owns, never another team's.
+  expect(await keysOf(app, '?team=nobody')).toEqual(['OPS-7']);
 });
 
 test('the board is for the team asked for', async () => {
