@@ -13,6 +13,7 @@ import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { explainRelease, ReleaseApiError, releaseApi } from './release-api';
 import { stageLabel } from './stage-label';
+import { PageHeader } from './ui/PageHeader';
 import './release-proof.css';
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -300,7 +301,7 @@ function ReleaseDecision({ releaseKey }: { releaseKey: string }) {
         </p>
       ))}
       {page.canDecide ? (
-        <div>
+        <div className="release-decide">
           <label htmlFor={`${id}-why`}>Why</label>
           <textarea id={`${id}-why`} ref={reason} rows={2} maxLength={1000} />
           {asked.length > 0 && (
@@ -373,7 +374,7 @@ function ReleaseFlag({ releaseKey }: { releaseKey: string }) {
 
 function Release({ release, withFlag }: { release: ReleaseRecordShown; withFlag: boolean }) {
   return (
-    <article className="release-record">
+    <article className="panel release-record">
       <h2>
         {release.url ? <a href={release.url}>{release.name}</a> : release.name}{' '}
         <span className="muted">{release.key}</span>
@@ -416,8 +417,8 @@ export function ReleaseRecordsPage() {
   usePageTitle('Releases');
   const { state } = useLoad(loadReleaseRecords);
   return (
-    <section>
-      <h1>Releases</h1>
+    <section className="page">
+      <PageHeader title="Releases" />
       {modules !== null && modules.release !== true ? (
         <p className="muted">Proof and release are switched off for this deployment (modules.release).</p>
       ) : state.status === 'loading' ? (

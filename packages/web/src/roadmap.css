@@ -4,32 +4,23 @@
  * each with its light value as a fallback. Everything is said in words; colour only backs them up.
  */
 
-.roadmap {
-  max-width: 760px;
-}
+/* The page is one column of blocks, spaced by .page; the roadmap's own blocks add no margins. */
 
 .roadmap-drawn {
-  margin: 0 0 var(--gap, 8px);
+  margin: 0 0 var(--gap, var(--space-2));
   font-weight: 600;
 }
 
 .roadmap-note {
-  margin: 0 0 var(--gap, 8px);
-}
-
-.roadmap-band {
-  margin-top: 20px;
-  padding-top: 12px;
-  border-top: 2px solid var(--text, #161a22);
+  margin: 0 0 var(--gap, var(--space-2));
 }
 
 .roadmap-band h2 {
-  margin: 0 0 2px;
-  font-size: 1.25rem;
+  margin: 0 0 var(--space-1);
 }
 
 .roadmap-explains {
-  margin: 0 0 10px;
+  margin: 0 0 var(--space-2);
 }
 
 .roadmap-empty {
@@ -38,13 +29,13 @@
 
 /* The slices with no place in the order follow the numbered ones, apart from them. */
 .roadmap-list + .roadmap-list-unplaced {
-  margin-top: var(--gap, 8px);
+  margin-top: var(--gap, var(--space-2));
 }
 
 .roadmap-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap, 8px);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr));
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -54,33 +45,33 @@
 .roadmap-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border, #dde1e7);
   border-radius: var(--radius, 6px);
-  background: var(--surface, #ffffff);
+  background: var(--bg);
   overflow-wrap: anywhere;
 }
 
 /* The place in the order is said by a number, in Now and Next: they are ordered lists. */
 ol.roadmap-list > .roadmap-item {
   counter-increment: roadmap;
-  padding-left: 40px;
+  padding-left: calc(var(--space-6) + var(--space-2));
   position: relative;
 }
 
 ol.roadmap-list > .roadmap-item::before {
   content: counter(roadmap) ".";
   position: absolute;
-  left: 12px;
-  top: 10px;
+  left: var(--space-3);
+  top: var(--space-2);
   color: var(--muted, #586172);
   font-variant-numeric: tabular-nums;
 }
 
 .roadmap-title {
   font-weight: 600;
-  font-size: 0.9375rem;
+  font-size: var(--fs-sub);
 }
 
 .roadmap-key {
@@ -94,20 +85,18 @@ ol.roadmap-list > .roadmap-item::before {
 }
 
 .roadmap-bare {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius, 6px);
   background: var(--warn-bg, #fff1d6);
   color: var(--warn, #7a4a00);
 }
 
 .roadmap-share {
-  margin-top: 24px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border, #dde1e7);
+  margin: 0;
 }
 
 .roadmap-share-line {
-  margin: 0 0 var(--gap, 8px);
+  margin: 0 0 var(--gap, var(--space-2));
   font-weight: 600;
 }
 
@@ -115,13 +104,13 @@ ol.roadmap-list > .roadmap-item::before {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--gap, 8px);
+  gap: var(--gap, var(--space-2));
 }
 
 .roadmap-keys {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-height: var(--control, 32px);
 }
 

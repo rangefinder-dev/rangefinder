@@ -26,6 +26,7 @@ import {
   type SettingsResponse,
   SettingsResponseSchema,
 } from './settings-contract';
+import { PageHeader } from './ui/PageHeader';
 
 /**
  * The settings an admin may change from the app, the vault of secrets, and the history of both.
@@ -948,7 +949,7 @@ function SettingSection({
   const heading = useRef<HTMLHeadingElement>(null);
   const allowed = setting.applies ? boundsOf(setting.key, bounds) : null;
   return (
-    <section className="setting" aria-labelledby={headingId}>
+    <section className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         {setting.label}
       </h2>
@@ -1100,7 +1101,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
   };
 
   return (
-    <section className="setting" aria-labelledby={headingId}>
+    <section className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Secrets
       </h2>
@@ -1331,7 +1332,7 @@ function ChangesSection({ version }: { version: number }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <section className="setting" aria-labelledby={headingId}>
+    <section className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Changes
       </h2>
@@ -1397,8 +1398,8 @@ export function SettingsPage() {
   const loaded = last.current;
   if (!loaded) {
     return (
-      <section>
-        <h1>Settings</h1>
+      <section className="page">
+        <PageHeader title="Settings" />
         {state.status === 'failed' ? (
           <LoadError error={state.error} onRetry={retry} />
         ) : (
@@ -1425,10 +1426,12 @@ export function SettingsPage() {
   };
 
   return (
-    <section>
-      <h1 tabIndex={-1} ref={heading}>
-        Settings
-      </h1>
+    <section className="page">
+      <header className="page-header">
+        <h1 tabIndex={-1} ref={heading}>
+          Settings
+        </h1>
+      </header>
       {/* Above the forms and never in place of them: what was last read, and what is typed, stay. */}
       {state.status === 'failed' && (
         <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />

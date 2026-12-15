@@ -8,6 +8,7 @@ import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
 import { Notices } from './Notices';
 import { heedNotice } from './slice-shown';
+import { PageHeader } from './ui/PageHeader';
 
 const DecisionSchema = z.object({
   decision: z.enum(['must-fix', 'comment', 'dismissed']),
@@ -376,7 +377,7 @@ const ANSWER_WORD = { yes: 'Yes', no: 'No', 'not known': 'Not known' } as const;
 function MergeConditions({ conditions }: { conditions: ReviewPageData['mergeConditions'] }) {
   if (conditions.length === 0) return null;
   return (
-    <section aria-label="Merge conditions">
+    <section className="panel" aria-label="Merge conditions">
       <h2>Merge conditions</h2>
       <p className="muted">
         What is known of the book&apos;s five conditions for merging. This is advice: Rangefinder never
@@ -402,7 +403,7 @@ function MergeConditions({ conditions }: { conditions: ReviewPageData['mergeCond
 function CommitPractice({ practice }: { practice: ReviewPageData['commitPractice'] }) {
   if (practice.length === 0) return null;
   return (
-    <section aria-label="How the work was committed">
+    <section className="panel" aria-label="How the work was committed">
       <h2>How the work was committed</h2>
       <p className="muted">
         Read from the commit titles of this pull request, which is all the code host gives. This is advice:
@@ -479,15 +480,15 @@ export function ReviewPage() {
   if (state.status === 'loading') return <Loading>Loading the review</Loading>;
   if (state.status === 'failed' && !fresh) {
     return state.error.status === 404 && state.error.code === 'not_found' ? (
-      <>
-        <h1>Review</h1>
+      <section className="page">
+        <PageHeader title="Review" />
         <p className="muted">Review is not switched on for this deployment.</p>
-      </>
+      </section>
     ) : (
-      <>
-        <h1>Review</h1>
+      <section className="page">
+        <PageHeader title="Review" />
         <LoadError error={state.error} onRetry={retry} />
-      </>
+      </section>
     );
   }
   if (!data) return null;
@@ -500,8 +501,8 @@ export function ReviewPage() {
   const runLabel = running ? 'Running the review' : review ? 'Run the review again' : 'Run the review';
 
   return (
-    <article>
-      <h1>{pullRequest.title}</h1>
+    <article className="page">
+      <PageHeader title={pullRequest.title} />
       <Notices />
       <p className="muted">
         {pullRequest.url ? (
@@ -516,7 +517,7 @@ export function ReviewPage() {
 
       {/* First: tests that look changed so that they pass. Found by rule; a person says if it is not so. */}
       {review && review.testsChanged.length > 0 && (
-        <section>
+        <section className="panel">
           <h2>Tests changed</h2>
           <p className="muted">
             Found by rule, with no model. A test changed so that the build passes is worth a look in itself.
@@ -535,7 +536,7 @@ export function ReviewPage() {
 
       {/* By the tier of the task: who is asked to look. Words only: nothing here asks anybody for a review. */}
       {data.route && data.route.lines.length > 0 && (
-        <section>
+        <section className="panel">
           <h2>Who is asked to look</h2>
           {data.route.lines.map((line, index) => (
             <p
@@ -609,7 +610,7 @@ export function ReviewPage() {
         </p>
       )}
       {review && review.rulesEdited.length > 0 && (
-        <section>
+        <section className="panel">
           <h2>This change edits its own rules</h2>
           <ul>
             {review.rulesEdited.map((file) => (
@@ -641,7 +642,7 @@ export function ReviewPage() {
             What the rules found (contracts touched, guards removed, tests that assert nothing, example
             coverage) is in the summary comment on the pull request.
           </p>
-          <section aria-label="Findings">
+          <section className="panel" aria-label="Findings">
             <h2>Findings, most serious first</h2>
             {findings.map((finding) => (
               <FindingCard
@@ -713,7 +714,7 @@ export function ReviewPage() {
             </details>
           )}
           {review.earlier.length > 0 && (
-            <section>
+            <section className="panel">
               <h2>Decided on an earlier version</h2>
               <ul>
                 {review.earlier.map((item) => (
