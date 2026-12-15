@@ -151,6 +151,169 @@ describe('a feature’s page', () => {
     expect(within(row).getByText('A member can claim by phone.')).toBeVisible();
   });
 
+  describe('with authoring on, editing, deleting and ordering slices', () => {
+    /** The page, then what each act answers; every act made is kept, in order. */
+    function authored(acts: Record<string, () => Response> = {}) {
+      const made: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+      const started = start(
+        (url, init) => {
+          const method = init?.method ?? 'GET';
+          if (method !== 'GET') {
+            made.push({ method, url, body: JSON.parse(String(init?.body)) });
+            return (acts[`${method} ${url}`] ?? (() => jsonResponse(200, { key: 'CLAIM-1' })))();
+          }
+          if (url.startsWith('/api/slices'))
+            return jsonResponse(
+              200,
+              slicesList([
+                summary('CLAIM-1', { intent: 'A member can claim for one item.', owningTeam: 'Claims' }),
+                summary('CLAIM-2', { intent: 'A member sees the status.', owningTeam: 'Claims' }),
+              ]),
+            );
+          return jsonResponse(200, pageOf());
+        },
+        false,
+        true,
+      );
+      return { ...started, made };
+    }
+    const rowKeys = () =>
+      within(screen.getByRole('table', { name: 'Slices of this feature' }))
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[0]?.textContent);
+
+    it('shows no edit, delete or move button where authoring is off', async () => {
+      start(answer(pageOf()));
+      await heading();
+      expect(screen.queryByRole('button', { name: /Edit|Delete|Move/ })).not.toBeInTheDocument();
+    });
+
+    it('edits the name and the outcome in the row, saves them with PATCH and shows them at once', async () => {
+      const { made } = authored();
+      await heading();
+      await screen.findByText('A member can claim for one item.');
+      await userEvent.click(screen.getByRole('button', { name: 'Edit CLAIM-1' }));
+      const name = screen.getByLabelText('Name of CLAIM-1');
+      const outcome = screen.getByLabelText('Outcome of CLAIM-1');
+      expect(name).toHaveValue('Make a claim, slice 1: claim for one item');
+      expect(outcome).toHaveValue('A member can claim for one item.');
+      await userEvent.clear(name);
+      await userEvent.type(name, 'Claim for one thing');
+      await userEvent.click(screen.getByRole('button', { name: 'Save CLAIM-1' }));
+      await screen.findByText('Claim for one thing');
+      expect(made).toEqual([
+        { method: 'PATCH', url: '/api/slices/CLAIM-1', body: { title: 'Claim for one thing' } },
+      ]);
+      expect(screen.queryByLabelText('Name of CLAIM-1')).not.toBeInTheDocument();
+    });
+
+    it("says the server's reason when an edit is refused, and keeps the form open", async () => {
+      authored({
+        'PATCH /api/slices/CLAIM-1': () =>
+          jsonResponse(403, {
+            error: 'not_allowed',
+            code: 'not_allowed',
+            reason: 'The tracker says your account may not do this. Nothing was changed.',
+          }),
+      });
+      await heading();
+      await userEvent.click(await screen.findByRole('button', { name: 'Edit CLAIM-1' }));
+      await userEvent.type(screen.getByLabelText('Name of CLAIM-1'), ' more');
+      await userEvent.click(screen.getByRole('button', { name: 'Save CLAIM-1' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('your account may not do this');
+      expect(screen.getByLabelText('Name of CLAIM-1')).toBeVisible();
+    });
+
+    it('deletes only after the key is typed exactly, sends it, and the row disappears', async () => {
+      const { made } = authored();
+      await heading();
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete CLAIM-1' }));
+      const confirm = screen.getByRole('button', { name: 'Delete slice' });
+      expect(confirm).toBeDisabled();
+      await userEvent.type(screen.getByLabelText('Type CLAIM-1 to confirm'), 'claim-1');
+      expect(confirm).toBeDisabled();
+      await userEvent.clear(screen.getByLabelText('Type CLAIM-1 to confirm'));
+      await userEvent.type(screen.getByLabelText('Type CLAIM-1 to confirm'), 'CLAIM-1');
+      await userEvent.click(confirm);
+      await waitFor(() => expect(rowKeys()).not.toContain('CLAIM-1'));
+      expect(made).toEqual([
+        { method: 'DELETE', url: '/api/slices/CLAIM-1', body: { confirmKey: 'CLAIM-1' } },
+      ]);
+      expect(rowKeys()).toContain('CLAIM-2');
+    });
+
+    it('keeps the row and says why when a delete is refused', async () => {
+      authored({
+        'DELETE /api/slices/CLAIM-1': () =>
+          jsonResponse(409, {
+            error: 'has_sub_tasks',
+            code: 'has_sub_tasks',
+            reason: 'The slice has tasks under it. Remove them in the tracker first; nothing was deleted.',
+          }),
+      });
+      await heading();
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete CLAIM-1' }));
+      await userEvent.type(screen.getByLabelText('Type CLAIM-1 to confirm'), 'CLAIM-1');
+      await userEvent.click(screen.getByRole('button', { name: 'Delete slice' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('has tasks under it');
+      expect(rowKeys()).toContain('CLAIM-1');
+    });
+
+    it('moves a slice up and down with buttons, disabled at the ends of the ordered slices, and shows the new order at once', async () => {
+      const { made } = authored();
+      await heading();
+      await screen.findByText('A member sees the status.');
+      expect(screen.getByRole('button', { name: 'Move up CLAIM-1' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Move down CLAIM-2' })).toBeDisabled();
+      // A slice with no place in the order cannot be moved.
+      expect(screen.queryByRole('button', { name: /Move .* CLAIM-9/ })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Move up CLAIM-2' }));
+      await waitFor(() => expect(rowKeys()).toEqual(['CLAIM-2', 'CLAIM-1', 'CLAIM-9']));
+      expect(made[0]).toEqual({
+        method: 'POST',
+        url: '/api/features/CLAIM-100/slices/order',
+        body: { key: 'CLAIM-2', before: 'CLAIM-1' },
+      });
+      await userEvent.click(screen.getByRole('button', { name: 'Move down CLAIM-2' }));
+      await waitFor(() => expect(rowKeys()).toEqual(['CLAIM-1', 'CLAIM-2', 'CLAIM-9']));
+      expect(made[1]?.body).toEqual({ key: 'CLAIM-2', after: 'CLAIM-1' });
+    });
+
+    it('leaves the order alone and says why when a move is refused', async () => {
+      authored({
+        'POST /api/features/CLAIM-100/slices/order': () =>
+          jsonResponse(409, {
+            error: 'rank_unavailable',
+            code: 'rank_unavailable',
+            reason: 'Rank is not available just now, so nothing was reordered.',
+          }),
+      });
+      await heading();
+      await userEvent.click(await screen.findByRole('button', { name: 'Move up CLAIM-2' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('nothing was reordered');
+      expect(rowKeys()).toEqual(['CLAIM-1', 'CLAIM-2', 'CLAIM-9']);
+    });
+
+    it('tells the add form which Owning team the new slice gets, and nothing when the feature has none', async () => {
+      start(
+        answer(pageOf({ feature: { key: 'CLAIM-100', title: 'Make a claim', owningTeam: 'Claims' } })),
+        false,
+        true,
+      );
+      await heading();
+      await userEvent.click(screen.getByRole('button', { name: 'Add a slice' }));
+      expect(screen.getByText('Owning team: Claims, the same as the feature.')).toBeVisible();
+    });
+
+    it('says no owning team when the feature has none', async () => {
+      start(answer(pageOf()), false, true);
+      await heading();
+      await userEvent.click(screen.getByRole('button', { name: 'Add a slice' }));
+      expect(screen.queryByText(/Owning team:/)).not.toBeInTheDocument();
+    });
+  });
+
   it('says so when a feature has no slices, how many are not listed, and when nothing is written yet', async () => {
     start(() => jsonResponse(200, pageOf({ slices: [], slicesNotShown: 0 })));
     await heading();

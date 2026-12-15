@@ -393,3 +393,11 @@ test('a team’s rough count in weeks says "small sample" when the rate rests on
   // Both ways are tried: one team is a small sample and one is not.
   expect(Object.values(said).sort()).toEqual([false, true]);
 });
+
+test("a feature's page says its owning team where the tracker has one, and nothing where it has none", async () => {
+  const { feature, later } = setup();
+  const { sliced, bare } = await later();
+  const withTeam = await feature(sliced);
+  expect(typeof withTeam.feature.owningTeam).toBe('string');
+  expect(await feature(bare)).not.toHaveProperty('feature.owningTeam');
+});

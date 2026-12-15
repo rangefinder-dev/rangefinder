@@ -653,7 +653,12 @@ export const MAX_FEATURE_SLICES = 200;
 export const FeatureSlicingResponseSchema = z.object({
   /** False where writing to the tracker is off, or the tracker keeps no notes on a feature. */
   canWrite: z.boolean(),
-  feature: z.object({ key: z.string().max(100), title: z.string().max(500) }),
+  feature: z.object({
+    key: z.string().max(100),
+    title: z.string().max(500),
+    /** The feature's Owning team, where the tracker says one: the team a new slice gets. */
+    owningTeam: z.string().max(200).optional(),
+  }),
   /** The feature's slices, those with a place in the tracker's order first, in that order. Read-only, and nobody is named. */
   slices: z
     .array(

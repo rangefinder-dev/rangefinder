@@ -552,7 +552,11 @@ async function featurePage(deps: FeatureDeps, feature: Feature): Promise<Feature
   ]);
   return {
     canWrite: canWriteFeature(deps),
-    feature: { key: feature.key, title: feature.title.slice(0, 500) },
+    feature: {
+      key: feature.key,
+      title: feature.title.slice(0, 500),
+      ...(feature.owningTeam ? { owningTeam: feature.owningTeam.slice(0, 200) } : {}),
+    },
     ...listed,
     fund: fund.note
       ? {

@@ -222,7 +222,13 @@ export class InMemoryTracker implements Tracker {
 
   async getFeature(key: string): Promise<Feature | null> {
     this.#maybeFail();
-    return structuredClone(this.#seed.features.find((f) => f.key === key) ?? null);
+    const feature = structuredClone(this.#seed.features.find((f) => f.key === key) ?? null);
+    if (feature && feature.owningTeam === undefined) {
+      // The sample's features hold no team themselves: it is the team their slices have.
+      const team = this.#seed.slices.find((s) => s.featureKey === key && s.owningTeam !== null)?.owningTeam;
+      if (team) feature.owningTeam = team;
+    }
+    return feature;
   }
 
   /** Every feature of the seed, with how many of the seed's slices are its own, at any stage. */

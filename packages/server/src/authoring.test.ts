@@ -61,6 +61,7 @@ describe('authoring routes', () => {
       ['POST', '/api/features/FEAT-1/slices', { title: 'T', outcome: 'O', clientToken: 'a' }],
       ['PATCH', '/api/slices/CLAIM-1', { title: 'T' }],
       ['DELETE', '/api/slices/CLAIM-1', { confirmKey: 'CLAIM-1' }],
+      ['POST', '/api/features/CLAIM/slices/order', { key: 'CLAIM-1', before: 'CLAIM-2' }],
     ] as const) {
       const res = await send(app, method, path, body);
       expect(res.status, `${method} ${path}`).toBe(404);
@@ -255,5 +256,83 @@ describe('authoring routes', () => {
     expect(third.status).toBe(429);
     expect((await third.json()).code).toBe('too_many_requests');
     expect(calls.createFeature).toBe(2);
+  });
+
+  describe('ordering the slices of a feature', () => {
+    const rankedOf = async (deps: Deps, feature: string) => {
+      const { slices } = await deps.tracker.listSlices({});
+      return slices
+        .filter((x) => x.featureKey === feature && x.rank !== null)
+        .sort((a, b) => (a.rank as string).localeCompare(b.rank as string))
+        .map((x) => x.key);
+    };
+
+    test('puts a slice before or after another of the same feature, with the person own credential', async () => {
+      const deps = compose(config(ON), {});
+      const app = createApp(deps);
+      const before = await rankedOf(deps, 'CLAIM');
+      expect(before.length).toBeGreaterThan(2);
+      const last = before[before.length - 1] as string;
+      const first = before[0] as string;
+      const res = await send(app, 'POST', '/api/features/CLAIM/slices/order', { key: last, before: first });
+      expect(res.status).toBe(200);
+      expect(AuthoredResponseSchema.parse(await res.json()).key).toBe(last);
+      expect((await rankedOf(deps, 'CLAIM'))[0]).toBe(last);
+      const back = await send(app, 'POST', '/api/features/CLAIM/slices/order', { key: last, after: first });
+      expect(back.status).toBe(200);
+      expect((await rankedOf(deps, 'CLAIM'))[1]).toBe(last);
+    });
+
+    test('refuses a slice of another feature, in words, and asks nothing of the tracker', async () => {
+      const deps = compose(config(ON), {});
+      const app = createApp(deps);
+      const own = (await rankedOf(deps, 'CLAIM'))[0] as string;
+      const other = (await rankedOf(deps, 'QUOTE'))[0] as string;
+      const before = await rankedOf(deps, 'QUOTE');
+      for (const body of [
+        { key: other, before: own },
+        { key: own, after: other },
+      ]) {
+        const res = await send(app, 'POST', '/api/features/CLAIM/slices/order', body);
+        expect(res.status).toBe(409);
+        const refused = AuthoringRefusedResponseSchema.parse(await res.json());
+        expect(refused.code).toBe('not_in_feature');
+        expect(refused.reason).toMatch(/not a slice of this feature/);
+      }
+      expect(await rankedOf(deps, 'QUOTE')).toEqual(before);
+    });
+
+    test('refuses a body that is not exactly one place, a slice put by itself, and a slice not found', async () => {
+      const app = createApp(compose(config(ON), {}));
+      for (const body of [
+        {},
+        { key: 'CLAIM-1' },
+        { key: 'CLAIM-1', before: 'CLAIM-2', after: 'CLAIM-3' },
+        { key: 'CLAIM-1', before: 'CLAIM-1' },
+        { key: 7, before: 'CLAIM-2' },
+      ]) {
+        const res = await send(app, 'POST', '/api/features/CLAIM/slices/order', body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+      }
+      const gone = await send(app, 'POST', '/api/features/CLAIM/slices/order', {
+        key: 'CLAIM-9999',
+        before: 'CLAIM-1',
+      });
+      expect(gone.status).toBe(404);
+    });
+
+    test('is refused from another site, when not signed in, and past perMinute', async () => {
+      const deps = compose(config({ ...ON, moves: { ...MOVES, perMinute: 1 } }), {});
+      const ranked = await rankedOf(deps, 'CLAIM');
+      const body = { key: ranked[1], before: ranked[0] };
+      const path = '/api/features/CLAIM/slices/order';
+      const app = createApp(deps, { moves: { now: () => 9_000 } });
+      expect((await send(app, 'POST', path, body, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+      const signedOut = createApp({ ...deps, identity: { identify: async () => null } });
+      expect((await send(signedOut, 'POST', path, body)).status).toBe(401);
+      expect((await send(app, 'POST', path, body)).status).toBe(200);
+      const second = await send(app, 'POST', path, { key: ranked[0], before: ranked[2] });
+      expect(second.status).toBe(429);
+    });
   });
 });
