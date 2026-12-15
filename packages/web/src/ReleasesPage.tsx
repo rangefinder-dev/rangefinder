@@ -26,6 +26,8 @@ import { DarkMark } from './SliceProof';
 import { ReleaseTesterLines, useTesterAnswers } from './SliceProofTester';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 import './release-proof.css';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -137,7 +139,7 @@ function Group({
 }) {
   const headingId = useId();
   return (
-    <section className={`release-group-box release-group-${group}`} aria-labelledby={headingId}>
+    <section className={`panel release-group-box release-group-${group}`} aria-labelledby={headingId}>
       <h2 id={headingId}>
         {RELEASE_GROUP_WORDS[group]} ({items.length})
       </h2>
@@ -346,7 +348,7 @@ function Decision({
     });
   };
   return (
-    <section className="release-decision">
+    <section className="panel release-decision">
       <h2>Decision</h2>
       {/* An act that was recorded while its line in a gate log could not be written. */}
       <Notices />
@@ -490,7 +492,7 @@ function Pack({
   const health = useHealthSignals(version.id);
   return (
     <>
-      <h1>Release {version.name}</h1>
+      <PageHeader title={`Release ${version.name}`} />
       <p className="muted">
         {version.released ? 'Released' : 'Not yet released'}
         {version.releaseDate ? `, ${version.releaseDate}` : ''}. A slice's evidence counts as complete in{' '}
@@ -529,8 +531,7 @@ function Pack({
         </ul>
       )}
       {pack.changedAfterProof.length > 0 && (
-        <>
-          <h2>Examples changed after they were proved</h2>
+        <Panel title="Examples changed after they were proved">
           <ul className="plain-list">
             {pack.changedAfterProof.map((slice) => (
               <li key={slice.key}>
@@ -540,70 +541,70 @@ function Pack({
               </li>
             ))}
           </ul>
-        </>
+        </Panel>
       )}
       {defects.known ? (
         (defects.fixed.length > 0 ||
           defects.open.length > 0 ||
           defects.deferred.length > 0 ||
           defects.deferredNotListed > 0) && (
-          <>
-            <h2>Defects</h2>
+          <Panel title="Defects">
             <Defects title="Fixed in this release" defects={defects.fixed} />
             <Defects title="In this release, still open" defects={defects.open} />
             <Defects title="Known and deferred" defects={defects.deferred} more={defects.deferredNotListed} />
-          </>
+          </Panel>
         )
       ) : (
         <p className="muted">Defects: n/a. The tracker is not set up to read defects.</p>
       )}
-      <h2>Documents</h2>
-      <p className="muted">
-        {pack.drawn
-          ? `Drawn on ${pack.drawn.at.slice(0, 10)} at ${pack.drawn.at.slice(11, 16)} UTC from ${pack.drawn.from}. None is written by hand. ${
-              pack.drawn.heldSeconds > 0
-                ? `A drawn copy is served again for up to ${pack.drawn.heldSeconds} seconds, so what is shown may be that much older than its source; nothing older is kept.`
-                : 'It is drawn again each time this page is read, and no copy is kept.'
-            }`
-          : 'Made from the tracker and source control each time this page is read. None is written by hand.'}
-      </p>
-      {DOCUMENTS.map(([field, title, name, about]) => (
-        <Document
-          key={field}
-          title={title}
-          about={about}
-          text={pack.documents[field]}
-          file={`${stem}-${name}.md`}
-        />
-      ))}
-      {pack.bySubject && (
-        <>
-          <h3>Release notes of each release</h3>
-          <p className="muted">
-            The change log and the test summary above are of this deployment. Release notes are of a release:
-            each is made from the slices of that release that are in this deployment, and is out once the
-            release flag is on for customers.
-            {pack.bySubject.inNoRelease.length > 0
-              ? ` No release holds: ${pack.bySubject.inNoRelease.join(', ')}.`
-              : ''}
-          </p>
-          {pack.bySubject.releases.map((release) => (
-            <Document
-              key={release.key}
-              title={`Release notes: ${release.name}`}
-              about={`${release.key}, ${release.slices.join(', ')}. ${
-                release.out === null
-                  ? 'Nothing is recorded of its flag.'
-                  : release.out
-                    ? 'Customers can see it.'
-                    : 'Customers cannot see it yet.'
-              }`}
-              text={release.releaseNotes}
-              file={`${fileStem(release.name)}-release-notes.md`}
-            />
-          ))}
-        </>
-      )}
+      <Panel title="Documents">
+        <p className="muted">
+          {pack.drawn
+            ? `Drawn on ${pack.drawn.at.slice(0, 10)} at ${pack.drawn.at.slice(11, 16)} UTC from ${pack.drawn.from}. None is written by hand. ${
+                pack.drawn.heldSeconds > 0
+                  ? `A drawn copy is served again for up to ${pack.drawn.heldSeconds} seconds, so what is shown may be that much older than its source; nothing older is kept.`
+                  : 'It is drawn again each time this page is read, and no copy is kept.'
+              }`
+            : 'Made from the tracker and source control each time this page is read. None is written by hand.'}
+        </p>
+        {DOCUMENTS.map(([field, title, name, about]) => (
+          <Document
+            key={field}
+            title={title}
+            about={about}
+            text={pack.documents[field]}
+            file={`${stem}-${name}.md`}
+          />
+        ))}
+        {pack.bySubject && (
+          <>
+            <h3>Release notes of each release</h3>
+            <p className="muted">
+              The change log and the test summary above are of this deployment. Release notes are of a
+              release: each is made from the slices of that release that are in this deployment, and is out
+              once the release flag is on for customers.
+              {pack.bySubject.inNoRelease.length > 0
+                ? ` No release holds: ${pack.bySubject.inNoRelease.join(', ')}.`
+                : ''}
+            </p>
+            {pack.bySubject.releases.map((release) => (
+              <Document
+                key={release.key}
+                title={`Release notes: ${release.name}`}
+                about={`${release.key}, ${release.slices.join(', ')}. ${
+                  release.out === null
+                    ? 'Nothing is recorded of its flag.'
+                    : release.out
+                      ? 'Customers can see it.'
+                      : 'Customers cannot see it yet.'
+                }`}
+                text={release.releaseNotes}
+                file={`${fileStem(release.name)}-release-notes.md`}
+              />
+            ))}
+          </>
+        )}
+      </Panel>
       <Decision pack={pack} onDecided={onDecided} />
     </>
   );
@@ -619,7 +620,7 @@ function OneRelease({ id }: { id: string }) {
   if (pack) return <Pack pack={pack} onDecided={(next) => setDecided({ id, pack: next })} />;
   return (
     <>
-      <h1>Release</h1>
+      <PageHeader title="Release" />
       {state.status === 'loading' && <Loading>Reading the release</Loading>}
       {state.status === 'failed' && (
         <div className="notice notice-error" role="alert">
@@ -641,7 +642,7 @@ function AllReleases() {
   usePageTitle('Releases');
   return (
     <>
-      <h1>Releases</h1>
+      <PageHeader title="Releases" />
       {state.status === 'loading' && <Loading>Reading the releases</Loading>}
       {state.status === 'failed' && (
         <div className="notice notice-error" role="alert">
@@ -676,13 +677,13 @@ export function ReleasesPage() {
   const { id } = useParams();
   const modules = useModules();
   return (
-    <section>
+    <section className="page">
       <p className="back">
         <Link to="/release">The Release board</Link>
       </p>
       {modules === null ? null : modules.release !== true ? (
         <>
-          <h1>Releases</h1>
+          <PageHeader title="Releases" />
           <p className="muted">Proof and release are switched off for this deployment (modules.release).</p>
         </>
       ) : id === undefined ? (

@@ -146,10 +146,14 @@ test('slices says so when there are none', async () => {
   );
   const t = io({});
   expect(await run(['slices', '--config', path], t.value)).toBe(0);
-  expect(t.out).toEqual(['No slices in flight']);
+  // Another team's slices are not listed; a slice with no owning team still is, so it cannot vanish.
+  expect(t.out).toHaveLength(1);
+  expect(t.out[0]).toMatch(/^OPS-7 /);
   const j = io({});
   expect(await run(['slices', '--json', '--config', path], j.value)).toBe(0);
-  expect(JSON.parse(j.out.join('\n'))).toEqual({ slices: [], problems: [] });
+  const listed = JSON.parse(j.out.join('\n')) as { slices: Array<{ key: string }>; problems: unknown[] };
+  expect(listed.slices.map((x) => x.key)).toEqual(['OPS-7']);
+  expect(listed.problems).toEqual([]);
 });
 
 test('unknown command exits 2 with usage', async () => {
@@ -262,9 +266,14 @@ test('--team chooses the team for slices and the board; "*" is every team', asyn
   const claims = await lines(['slices', '--team', 'claims']);
   expect(sales.some((l) => l.startsWith('QUOTE-2'))).toBe(true);
   expect(claims.some((l) => l.startsWith('QUOTE-2'))).toBe(false);
-  // A slice with no team belongs to neither, and is still there when every team is shown.
-  expect(sales.length + claims.length).toBeLessThan(all.length);
-  expect(await lines(['slices', '--team', 'nobody'])).toEqual(['No slices in flight']);
+  // A slice with no owning team belongs to neither team's own work, but is shown to both so it cannot vanish.
+  const unowned = (rows: string[]) => rows.filter((l) => l.startsWith('OPS-7'));
+  expect(unowned(sales)).toHaveLength(1);
+  expect(unowned(claims)).toHaveLength(1);
+  expect(unowned(all)).toHaveLength(1);
+  const nobody = await lines(['slices', '--team', 'nobody']);
+  expect(nobody).toHaveLength(1);
+  expect(nobody[0]).toMatch(/^OPS-7 /);
 
   const board = JSON.parse((await lines(['board', '--json', '--team', 'sales'])).join('\n'));
   const everyone = JSON.parse((await lines(['board', '--json', '--team', '*'])).join('\n'));

@@ -5,8 +5,10 @@ import { z } from 'zod';
 import { api } from './api';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { NewFeature } from './NewFeature';
+import { NO_OWNING_TEAM } from './no-owning-team';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
 
 const STORAGE_KEY = 'rangefinder.slices-view';
 const DEFAULT_STALE_DAYS = 30;
@@ -182,7 +184,7 @@ function SlicesView({ slices }: { slices: SliceSummary[] }) {
   useEffect(() => rememberView(view), [view]);
   const change = (changes: Partial<View>) => setView((current) => ({ ...current, ...changes }));
 
-  const { shown, staleHidden } = useMemo(() => {
+  const { shown: everyShown, staleHidden } = useMemo(() => {
     const needle = view.filter.trim().toLowerCase();
     const matching = needle === '' ? slices : slices.filter((slice) => matches(slice, needle));
     if (!view.hideStale) return { shown: matching, staleHidden: 0 };
@@ -191,6 +193,9 @@ function SlicesView({ slices }: { slices: SliceSummary[] }) {
     return { shown: fresh, staleHidden: matching.length - fresh.length };
   }, [slices, view.filter, view.hideStale, view.staleDays]);
 
+  // Slices no team owns are not hidden and not mixed in: they are a marked group of their own.
+  const shown = useMemo(() => everyShown.filter((slice) => slice.owningTeam !== null), [everyShown]);
+  const unowned = useMemo(() => everyShown.filter((slice) => slice.owningTeam === null), [everyShown]);
   const groups = useMemo(
     () => (view.groupBy === 'none' ? [] : groupSlices(shown, view.groupBy)),
     [shown, view.groupBy],
@@ -297,7 +302,7 @@ function SlicesView({ slices }: { slices: SliceSummary[] }) {
           </button>
         </p>
       )}
-      {shown.length === 0 && (
+      {everyShown.length === 0 && (
         <div className="notice">
           <p>No slices match</p>
           {filtering && (
@@ -326,6 +331,14 @@ function SlicesView({ slices }: { slices: SliceSummary[] }) {
             <SlicesTable slices={group.slices} label={`Slices: ${group.name}`} without={groupBy} />
           </details>
         ))}
+      {unowned.length > 0 && (
+        <section className="slices-unowned" aria-label="Slices with no owning team">
+          <h2 className="slices-unowned-heading">
+            {NO_OWNING_TEAM} · {counted(unowned.length)}
+          </h2>
+          <SlicesTable slices={unowned} label="Slices: no owning team" />
+        </section>
+      )}
     </>
   );
 }
@@ -337,8 +350,8 @@ export function SlicesPage() {
   usePageTitle('Slices in flight');
 
   return (
-    <section>
-      <h1>Slices in flight</h1>
+    <section className="page">
+      <PageHeader title="Slices in flight" />
       <NewFeature />
       {state.status === 'loading' && <Loading>Loading slices</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}

@@ -202,3 +202,46 @@ describe('placing the feature cards', () => {
     expect(selected).toBe(2);
   });
 });
+
+describe('slices with no owning team', () => {
+  const owned = (key: string, stage: Stage, featureKey: string | null, team: string | null): PlacedSlice => ({
+    key,
+    stage,
+    featureKey,
+    rank: null,
+    team,
+  });
+  const place = (features: ReturnType<typeof feature>[], all: PlacedSlice[], inView: PlacedSlice[]) =>
+    placeFeatureCards(
+      features.map((one) => ({
+        ...one,
+        slices: all.filter((s) => s.featureKey === one.feature.key).length,
+      })),
+      inView,
+      { cap: 200 },
+    );
+
+  test('a feature whose slices are all unowned keeps its card, flagged', () => {
+    const slices = [owned('S-1', 'proposed', 'F-1', null), owned('S-2', 'proposed', 'F-1', null)];
+    const { cards } = place([feature('F-1', 'proposed')], slices, slices);
+    expect(cards.map((c) => [c.feature.key, c.unowned])).toEqual([['F-1', true]]);
+    expect(cards[0]?.slices.map((s) => s.key)).toEqual(['S-1', 'S-2']);
+  });
+
+  test('a feature with some owned slices is not flagged', () => {
+    const slices = [owned('S-1', 'proposed', 'F-1', 'claims'), owned('S-2', 'proposed', 'F-1', null)];
+    const { cards } = place([feature('F-1', 'proposed')], slices, slices);
+    expect(cards.map((c) => c.unowned)).toEqual([false]);
+  });
+
+  test('a feature whose slices all belong to another team is still skipped', () => {
+    const other = [owned('S-1', 'proposed', 'F-1', 'sales')];
+    const { cards } = place([feature('F-1', 'proposed')], other, []);
+    expect(cards).toEqual([]);
+  });
+
+  test('a feature with no slices is never flagged', () => {
+    const { cards } = place([feature('F-1', 'proposed')], [], []);
+    expect(cards.map((c) => c.unowned)).toEqual([false]);
+  });
+});

@@ -84,9 +84,12 @@ export async function readFlight(
   keep?: SliceQuery['keep'],
   /** Also the slices released within so many days: see `SliceQuery.released`. Left out by every view but two. */
   released?: SliceQuery['released'],
+  /** With a team: also the slices that have no owning team at all, never another team's. */
+  options: { includeUnowned?: boolean } = {},
 ): Promise<FlightData> {
   const list = await tracker.listSlices({
     ...(team === null ? {} : { owningTeam: team }),
+    ...(team !== null && options.includeUnowned ? { includeUnowned: true } : {}),
     ...(keep === undefined ? {} : { keep }),
     ...(released === undefined ? {} : { released }),
   });
@@ -122,8 +125,9 @@ export async function readFlight(
 export function readFlightWithReleased(
   { tracker, config }: Pick<Deps, 'tracker' | 'config'>,
   team: string | null,
+  options: { includeUnowned?: boolean } = {},
 ): Promise<FlightData> {
-  return readFlight({ tracker }, team, undefined, { withinDays: config.board.releasedWithinDays });
+  return readFlight({ tracker }, team, undefined, { withinDays: config.board.releasedWithinDays }, options);
 }
 
 /**
@@ -136,7 +140,8 @@ export async function listSliceSummaries(
   team: string | null,
   released?: SliceQuery['released'],
 ): Promise<SlicesResponse> {
-  const flight = await readFlight(deps, team, undefined, released);
+  // The list a person works from also shows what no team owns, so that it cannot go missing.
+  const flight = await readFlight(deps, team, undefined, released, { includeUnowned: true });
   const slices: SliceSummary[] = flight.slices.map((slice) => ({
     ...slice,
     // A list needs titles and stages. The formatted intent is for the slice's own page, and can be large.

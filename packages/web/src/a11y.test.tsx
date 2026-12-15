@@ -106,7 +106,7 @@ describe('review minors: messages and accessibility', () => {
         <App />
       </MemoryRouter>,
     );
-    await waitFor(() => expect(screen.getByRole('banner')).toHaveTextContent('Signed in as Demo User'));
+    await waitFor(() => expect(screen.getAllByRole('banner')[0]).toHaveTextContent('Signed in as Demo User'));
   });
 
   it('shows what the tracker says is hidden, above the slices', async () => {

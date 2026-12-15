@@ -165,7 +165,7 @@ test('every other view asks for work in flight only, exactly as before', async (
 test('the list of summaries includes released slices only for a caller that asks, nearest to done first', async () => {
   const { tracker, asked } = sample();
   const listed = await listSliceSummaries({ tracker }, 'sales', { withinDays: 14 });
-  expect(asked).toEqual([{ owningTeam: 'sales', released: { withinDays: 14 } }]);
+  expect(asked).toEqual([{ owningTeam: 'sales', includeUnowned: true, released: { withinDays: 14 } }]);
   // Furthest along first: the closed slice, then the released one.
   expect(listed.slices[0]).toMatchObject({ key: 'QUOTE-7', stage: 'closed' });
   expect(listed.slices[1]).toMatchObject({ key: 'QUOTE-6', stage: 'released', progress: { total: 1 } });

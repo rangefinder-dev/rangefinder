@@ -32,6 +32,8 @@ import { RitualsSection } from './ReportingRituals';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 import './release-proof.css';
 import './reporting.css';
 
@@ -1182,8 +1184,8 @@ function Reporting() {
   const addLine = useCallback((text: string) => setAdded((held) => [...held, text]), []);
   const taken = useCallback(() => setAdded([]), []);
   return (
-    <section>
-      <h1>Reporting</h1>
+    <section className="page">
+      <PageHeader title="Reporting" />
       <p className="notice reporting-banner">{REPORT_BANNER}</p>
       <p className="muted">
         What is shown is read from the tracker and held for five minutes, so reading it again sooner costs the
@@ -1191,21 +1193,23 @@ function Reporting() {
         signed in can read any team's measures and report.
       </p>
       {state.status === 'loaded' && <DecisionsFirst report={state.data.report} />}
-      <h2>Flow</h2>
-      <FlowSection />
-      <RitualsSection onAdd={addLine} />
-      <CheckpointSection />
-      <GateCommentsSection />
-      <h2>Report</h2>
-      <ReportSection
-        state={state}
-        retry={retry}
-        typed={typed}
-        onTyped={setTyped}
-        onSince={setSince}
-        added={added}
-        onTaken={taken}
-      />
+      <Panel title="Flow">
+        <FlowSection />
+        <RitualsSection onAdd={addLine} />
+        <CheckpointSection />
+        <GateCommentsSection />
+      </Panel>
+      <Panel title="Report">
+        <ReportSection
+          state={state}
+          retry={retry}
+          typed={typed}
+          onTyped={setTyped}
+          onSince={setSince}
+          added={added}
+          onTaken={taken}
+        />
+      </Panel>
     </section>
   );
 }
@@ -1217,8 +1221,8 @@ export function ReportingPage() {
   if (modules === null) return null;
   if (modules.reporting !== true) {
     return (
-      <section>
-        <h1>Reporting</h1>
+      <section className="page">
+        <PageHeader title="Reporting" />
         <p className="muted">Reporting is switched off for this deployment (modules.reporting).</p>
       </section>
     );
