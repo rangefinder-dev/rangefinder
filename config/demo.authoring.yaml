@@ -1,0 +1,33 @@
+# The demo with authoring switched on (it needs moves): a person can make a feature, and add slices
+# to it, from the pages. Everything made is sample data held in memory: nothing leaves this machine,
+# and a restart puts it all back.
+# "demo: true" switches safety checks off. Never use it with a real tracker.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: true
+  boardSummary: true
+tracker:
+  kind: memory
+  # The sample data has no accounts to connect, so its moves are the one local person's, and the
+  # file has to say so. With a real tracker, leave useConfiguredAccount out: see docs/moves.md.
+  moves:
+    enabled: true
+    useConfiguredAccount: true
+  authoring:
+    enabled: true
+  # One more sample slice, shown from three stories (one per platform) that move together.
+  groupedSlice: true
+identity:
+  kind: local
+  user:
+    id: demo
+    name: Demo User
+    email: demo@example.com
+defaultTeam: null
+demo: true
+sourceControl:
+  kind: memory
