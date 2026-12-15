@@ -35,6 +35,7 @@ export const featureCard = (
   slices,
   sliceCount: slices.length,
   slicesMore: 0,
+  unowned: false,
   ...over,
 });
 

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { jsonResponse, mockFetch } from './test/fixtures';
-import { upstream } from './test/upstream-fixtures';
+import { card, featureCard, upstream } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
 
 const why = {
@@ -117,5 +117,32 @@ describe('slice cards on the upstream board', () => {
     await tick('Show tier and needed-by');
     expect(await screen.findByText('The slice cards could not be read just now.')).toBeVisible();
     expect(screen.getByRole('heading', { level: 2, name: 'Discovery' })).toBeVisible();
+  });
+});
+
+describe('slices with no owning team on the board', () => {
+  it('are a marked group, and a feature whose slices have none says so', async () => {
+    const loose = card('LOOSE-1', 'proposed', {
+      featureKey: null,
+      feature: null,
+      team: null,
+      title: 'Loose end',
+    });
+    const flagged = featureCard('F-NOBODY', 'Nobody has this feature', 'proposed', [], { unowned: true });
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/slice-cards')
+        ? jsonResponse(200, cards())
+        : jsonResponse(200, { ...upstream(), cards: [...upstream().cards, loose], features: [flagged] }),
+    );
+    render(
+      <MemoryRouter>
+        <UpstreamPage />
+      </MemoryRouter>,
+    );
+    const group = await screen.findByRole('list', { name: 'Proposed: no owning team' });
+    expect(group.textContent).toContain('Loose end');
+    expect(screen.getAllByText(/No owning team: set Owning team in Jira/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Its slices have no owning team/)).toBeTruthy();
   });
 });

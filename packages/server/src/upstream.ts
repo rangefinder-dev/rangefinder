@@ -39,7 +39,8 @@ export async function buildUpstream(
   team: string | null,
   options: { logError?: (error: unknown) => void } = {},
 ): Promise<UpstreamResponse> {
-  const flight = await readFlightWithReleased({ tracker, config }, team);
+  // A team's board also carries the slices no team owns: work never vanishes from it.
+  const flight = await readFlightWithReleased({ tracker, config }, team, { includeUnowned: true });
   const now = clock.now();
   const { staleAfterDays, releasedWithinDays, selectedLimit } = config.board;
 
@@ -102,6 +103,7 @@ export async function buildUpstream(
     slices: card.slices,
     sliceCount: card.sliceCount,
     slicesMore: card.slicesMore,
+    unowned: card.unowned,
   }));
   const solid = cards.filter((card) => !placed.onCards.has(card.key));
 

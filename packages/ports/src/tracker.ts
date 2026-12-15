@@ -18,6 +18,11 @@ export interface SliceQuery {
   /** Exact match on the single routing field. Omitted means every team. */
   owningTeam?: string;
   /**
+   * With `owningTeam`, also list the slices that have no owning team at all, so that work nobody
+   * owns is shown and never hidden by a team's view. Slices of another team are still left out.
+   */
+  includeUnowned?: boolean;
+  /**
    * Which slices to keep when there are more than the tracker will return. `newest` (the default)
    * keeps the most recently updated, as a board wants; `oldest` keeps the least recently updated, for
    * a caller looking for forgotten work. A tracker that never cuts its list ignores this.

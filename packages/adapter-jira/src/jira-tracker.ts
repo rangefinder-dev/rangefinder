@@ -609,7 +609,7 @@ export class JiraTracker implements Tracker {
         if (this.#ownKey(issue.key) !== issue.key || !isSliceIssueType(this.#config, typeName(issue)))
           return true;
         if (!this.#isReleased(issue) || updatedMs(issue) < since) return true;
-        if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
+        if (this.#outOfTeam(issue, query)) return true;
         found.push(issue);
         return true;
       },
@@ -657,7 +657,7 @@ export class JiraTracker implements Tracker {
       // The query already leaves these out. Checked again here, so that an answer looser than the
       // question cannot bring an ignored ticket back, or have it counted as unmapped.
       if (this.#isIgnored(issue)) return true;
-      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) return true;
+      if (this.#outOfTeam(issue, query)) return true;
       found.push(issue);
       return true;
     };
@@ -1385,7 +1385,7 @@ export class JiraTracker implements Tracker {
     const since = this.#now() - days * DAY_MS;
     const entries: Entry[] = [];
     for (const issue of scan.plain) {
-      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
+      if (this.#outOfTeam(issue, query)) continue;
       const updated = updatedMs(issue);
       if (!this.#isReleased(issue) || updated < since) continue;
       entries.push({ key: issue.key, updated, group: null, issue });
@@ -1409,7 +1409,7 @@ export class JiraTracker implements Tracker {
   #entries(scan: Scan, query: SliceQuery): Entry[] {
     const entries: Entry[] = [];
     for (const issue of scan.plain) {
-      if (query.owningTeam !== undefined && this.#team(issue) !== query.owningTeam) continue;
+      if (this.#outOfTeam(issue, query)) continue;
       // The query no longer leaves released work out, so it is left out here.
       if (this.#isReleased(issue)) continue;
       entries.push({ key: issue.key, updated: updatedMs(issue), group: null, issue });
@@ -1437,10 +1437,16 @@ export class JiraTracker implements Tracker {
       .slice(0, maxSlices);
   }
 
+  /** Another team's, for a view of one team; with `includeUnowned`, a ticket with no team at all is not. */
+  #outOfTeam(issue: Issue, query: SliceQuery): boolean {
+    if (query.owningTeam === undefined) return false;
+    const team = this.#team(issue);
+    return team !== query.owningTeam && !(query.includeUnowned === true && team === null);
+  }
+
   #wanted(group: Group, query: SliceQuery): boolean {
     return (
-      query.owningTeam === undefined ||
-      group.all.some((member) => this.#team(member.issue) === query.owningTeam)
+      query.owningTeam === undefined || group.all.some((member) => !this.#outOfTeam(member.issue, query))
     );
   }
 

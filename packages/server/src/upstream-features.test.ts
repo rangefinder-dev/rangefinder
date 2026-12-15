@@ -137,6 +137,27 @@ test('a team’s board has that team’s slices in Sliced and no other team’s 
   expect(board.features.map((card) => card.key)).toEqual(['F-ASK']);
 });
 
+test('a team’s board keeps slices with no owning team, and a feature whose slices all have none, flagged; another team’s stay out', async () => {
+  const withOrphans = seed();
+  withOrphans.features.push(
+    { key: 'F-ORPHAN', title: 'Nobody’s feature', url: null, stage: 'proposed' },
+    { key: 'F-SALES', title: 'Sales feature', url: null, stage: 'proposed' },
+  );
+  withOrphans.slices.push(
+    slice('S-20', 'proposed', { featureKey: 'F-ORPHAN', owningTeam: null }),
+    slice('S-21', 'proposed', { featureKey: null, owningTeam: null, title: 'Loose and unowned' }),
+    slice('S-22', 'proposed', { featureKey: 'F-SALES', owningTeam: 'sales' }),
+  );
+  const board = await setup({ seed: withOrphans }).upstream('?team=claims');
+  const orphan = board.features.find((card) => card.key === 'F-ORPHAN');
+  expect(orphan).toMatchObject({ unowned: true, sliceCount: 1 });
+  expect(board.cards.find((card) => card.key === 'S-21')).toMatchObject({ team: null });
+  // Another team's slice, and a feature whose only slices are another team's, are still out.
+  expect(board.cards.map((card) => card.key)).not.toContain('S-22');
+  expect(board.features.map((card) => card.key)).not.toContain('F-SALES');
+  expect(board.features.find((card) => card.key === 'F-ASK')?.unowned).toBe(false);
+});
+
 test('the features in Selected are counted against the limit: the book’s two until one is set, and it says which', async () => {
   const many = seed();
   many.features.push(

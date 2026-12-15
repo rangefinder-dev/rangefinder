@@ -190,7 +190,9 @@ export class InMemoryTracker implements Tracker {
       this.#seed.slices.filter(
         (s) =>
           (!isReleased(s.stage) || recent(s)) &&
-          (query.owningTeam === undefined || s.owningTeam === query.owningTeam),
+          (query.owningTeam === undefined ||
+            s.owningTeam === query.owningTeam ||
+            (query.includeUnowned === true && s.owningTeam === null)),
       ),
     );
     slices.sort((x, y) => x.key.localeCompare(y.key, 'en', { numeric: true }));
