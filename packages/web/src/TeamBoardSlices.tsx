@@ -16,6 +16,7 @@ import { useDropZones, useMoveCard } from './moves';
 import { stageLabel } from './stage-label';
 import { DefectCard } from './TeamBoardDefects';
 import { TrackerLink } from './TrackerLink';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
 
 /**
  * The slice board: the book's six columns (Committed, Specifying, Planning, In build, In testing,
@@ -225,27 +226,29 @@ export function SliceColumn({
   const here = slices.filter((card) => sliceColumnOf(card.stage) === column.stage);
   const mine = defects.filter((defect) => defectColumn(defect, showBacklog) === column.stage);
   return (
-    <section className="board-column" aria-labelledby={headingId} data-limit={column.state}>
-      <div className="board-column-body" {...zone(column.stage)}>
-        <h2 id={headingId}>{stageLabel(column.stage)}</h2>
-        <p className="board-count">{shown.here}</p>
-        {mine.length > 0 && (
-          <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: defects`}>
-            {mine.map((defect) => (
-              <DefectCard key={defect.key} defect={{ ...defect, stage: column.stage }} routing={true} />
-            ))}
-          </ul>
-        )}
-        {here.length > 0 && (
-          <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: slices`}>
-            {here.map((card) => (
-              <SliceCard key={card.key} card={card} />
-            ))}
-          </ul>
-        )}
-        {here.length === 0 && mine.length === 0 && <p className="board-empty">Nothing here</p>}
-      </div>
-    </section>
+    <UiBoardColumn
+      title={stageLabel(column.stage)}
+      count={shown.here}
+      headingId={headingId}
+      limit={column.state}
+      bodyProps={zone(column.stage)}
+    >
+      {mine.length > 0 && (
+        <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: defects`}>
+          {mine.map((defect) => (
+            <DefectCard key={defect.key} defect={{ ...defect, stage: column.stage }} routing={true} />
+          ))}
+        </ul>
+      )}
+      {here.length > 0 && (
+        <ul className="board-cards" aria-label={`${stageLabel(column.stage)}: slices`}>
+          {here.map((card) => (
+            <SliceCard key={card.key} card={card} />
+          ))}
+        </ul>
+      )}
+      {here.length === 0 && mine.length === 0 && <p className="board-empty">Nothing here</p>}
+    </UiBoardColumn>
   );
 }
 

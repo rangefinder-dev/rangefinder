@@ -40,6 +40,8 @@ import { OpenReleaseDefectsColumn } from './ReleaseOpenDefects';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
+import { Board as UiBoard } from './ui/Board';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
 import './release-board.css';
 
 type ReleaseStage = ReleaseSlice['stage'];
@@ -357,62 +359,68 @@ function Column({
   const defectsHere = column.stage === 'released' ? 0 : defectsAt(data, column.stage).all;
   const zone = useDropZones();
   return (
-    <section className="release-column" aria-labelledby={headingId}>
-      <div className="release-column-head">
-        <h2 id={headingId}>
-          {foldable ? (
-            <button
-              type="button"
-              className="board-fold"
-              aria-expanded={!folded}
-              aria-controls={bodyId}
-              onClick={() => onFold(!folded)}
-            >
-              {column.name}
-            </button>
-          ) : (
-            column.name
-          )}
-        </h2>
-        <span className="board-count">{column.count}</span>
-      </div>
-      <div id={bodyId} className="release-column-body" hidden={foldable && folded} {...zone(column.stage)}>
-        {!(foldable && folded) && (
-          <>
-            <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
-            <NotListed data={data} stage={column.stage} />
-          </>
-        )}
-        {foldable && folded ? null : shown.length === 0 ? (
-          // A column that holds only defects is not empty, and nor is one whose defects are counted
-          // and not listed: that one says how many, just above. Under a filter, nothing matching
-          // is still said, since what is not listed could not be looked through.
-          defects.length === 0 &&
-          (filtered || defectsHere === 0) && (
-            <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
-          )
-        ) : grouped ? (
-          byRepo(shown).map((group) => (
-            <div key={laneKey(group.repo)} className="release-group">
-              <h3>{repoName(group.repo)}</h3>
-              <Cards
-                slices={group.slices}
-                label={`${column.name}: ${repoName(group.repo)}`}
-                where={`${column.name}: ${repoName(group.repo)}`}
-                lane={group.repo}
-              />
-            </div>
-          ))
-        ) : (
-          // One list under a heading that stays in view: it is not cut, as a lane's cell is.
-          <ul className="board-cards" aria-label={`${column.name}: ${plural(shown.length, 'slice')}`}>
-            {shown.map((slice) => (
-              <Card key={slice.key} slice={slice} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
+    <UiBoardColumn
+      title={column.name}
+      headingId={headingId}
+      bodyId={bodyId}
+      folded={foldable && folded ? true : undefined}
+      bodyProps={zone(column.stage)}
+      head={
+        <div className="board-column-head">
+          <h2 id={headingId}>
+            {foldable ? (
+              <button
+                type="button"
+                className="board-fold"
+                aria-expanded={!folded}
+                aria-controls={bodyId}
+                onClick={() => onFold(!folded)}
+              >
+                {column.name}
+              </button>
+            ) : (
+              column.name
+            )}
+          </h2>
+          <span className="board-count">{column.count}</span>
+        </div>
+      }
+    >
+      {!(foldable && folded) && (
+        <>
+          <ReleaseDefectGroups defects={defects} column={column.name} routing={routing} level={3} />
+          <NotListed data={data} stage={column.stage} />
+        </>
+      )}
+      {foldable && folded ? null : shown.length === 0 ? (
+        // A column that holds only defects is not empty, and nor is one whose defects are counted
+        // and not listed: that one says how many, just above. Under a filter, nothing matching
+        // is still said, since what is not listed could not be looked through.
+        defects.length === 0 &&
+        (filtered || defectsHere === 0) && (
+          <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
+        )
+      ) : grouped ? (
+        byRepo(shown).map((group) => (
+          <div key={laneKey(group.repo)} className="release-group">
+            <h3>{repoName(group.repo)}</h3>
+            <Cards
+              slices={group.slices}
+              label={`${column.name}: ${repoName(group.repo)}`}
+              where={`${column.name}: ${repoName(group.repo)}`}
+              lane={group.repo}
+            />
+          </div>
+        ))
+      ) : (
+        // One list under a heading that stays in view: it is not cut, as a lane's cell is.
+        <ul className="board-cards" aria-label={`${column.name}: ${plural(shown.length, 'slice')}`}>
+          {shown.map((slice) => (
+            <Card key={slice.key} slice={slice} />
+          ))}
+        </ul>
+      )}
+    </UiBoardColumn>
   );
 }
 
@@ -716,7 +724,7 @@ function Release({ data }: { data: ReleaseResponse }) {
             onFold={foldLane}
           />
         ) : (
-          <div className="release-grid">
+          <UiBoard style={{ '--board-col-min': '17.5rem' } as CSSProperties}>
             {columns.map((column) => (
               <Column
                 key={column.stage}
@@ -732,7 +740,7 @@ function Release({ data }: { data: ReleaseResponse }) {
                 onFold={(folded) => fold(column.stage, folded)}
               />
             ))}
-          </div>
+          </UiBoard>
         )}
       </ScrollRegion>
       <p className="board-note">

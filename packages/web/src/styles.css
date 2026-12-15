@@ -24,6 +24,13 @@
   /* 13px at the browser's usual size, and it still follows a person's own text size setting. */
   --fs: 0.8125rem;
   --gap: 8px;
+  /* The spacing scale: every margin, padding and gap in the shared pieces is one of these. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
   /* The least height of anything pressed or typed in; larger where a finger does the pressing. */
   --control: 32px;
   color-scheme: light;
@@ -118,7 +125,7 @@ pre {
 
 .site-header-inner,
 .content {
-  max-width: 1240px;
+  max-width: 1400px;
   margin: 0 auto;
   padding: 0 24px;
 }
@@ -142,9 +149,10 @@ pre {
 /* Room for more links than there are today: they wrap onto a second line, never off the screen. */
 .site-nav {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   gap: 4px;
-  flex: 1 1 12rem;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -206,7 +214,7 @@ pre {
 
 /* A message about the whole app sits under the header, in line with the page. */
 p.notice.content {
-  width: min(1192px, 100% - 48px);
+  width: min(1352px, 100% - 48px);
   margin: 12px auto 0;
   padding: 8px 12px;
 }
@@ -797,6 +805,12 @@ td .blockers {
 
   .content {
     padding-top: 14px;
+  }
+
+  /* The links keep one row of their own and scroll sideways rather than wrapping under each other. */
+  .site-nav {
+    flex: 1 1 100%;
+    order: 3;
   }
 
   p.notice.content {

@@ -68,6 +68,8 @@ import {
 } from './TeamBoardTasks';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
+import { Board as UiBoard } from './ui/Board';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
 
 const STORAGE_KEY = 'rangefinder.board-view';
 const MAX_FILTER = 200;
@@ -293,38 +295,38 @@ function Column({
   const fold = shown.fold && { ...shown.fold, controls: bodyId };
   const zone = useDropZones();
   return (
-    <section
-      className="board-column"
-      aria-labelledby={headingId}
-      data-limit={column.state}
-      data-folded={folded}
+    <UiBoardColumn
+      title={name}
+      head={<ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />}
+      headingId={headingId}
+      bodyId={bodyId}
+      limit={column.state}
+      folded={folded}
+      bodyProps={zone(column.stage)}
     >
-      <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
-      <div id={bodyId} className="board-column-body" hidden={folded} {...zone(column.stage)}>
-        {/* Folded, its cards are not rendered at all. */}
-        {!folded && <DefectGroups kinds={defects} stage={column.stage} />}
-        {folded ? null : cards.length === 0 ? (
-          !quiet && defectsIn(defects, column.stage) === 0 && <p className="board-empty">Nothing here</p>
-        ) : grouped ? (
-          byFeature(cards).map((group) => (
-            <div key={group.key} className="board-group">
-              <h3>{group.name}</h3>
-              <ul className="board-cards" aria-label={`${name}: ${group.name}`}>
-                {group.cards.map((card) => (
-                  <Card key={card.key} card={card} />
-                ))}
-              </ul>
-            </div>
-          ))
-        ) : (
-          <ul className="board-cards" aria-label={`${name}: ${plural(cards.length, 'slice')}`}>
-            {cards.map((card) => (
-              <Card key={card.key} card={card} />
-            ))}
-          </ul>
-        )}
-      </div>
-    </section>
+      {/* Folded, its cards are not rendered at all. */}
+      {!folded && <DefectGroups kinds={defects} stage={column.stage} />}
+      {folded ? null : cards.length === 0 ? (
+        !quiet && defectsIn(defects, column.stage) === 0 && <p className="board-empty">Nothing here</p>
+      ) : grouped ? (
+        byFeature(cards).map((group) => (
+          <div key={group.key} className="board-group">
+            <h3>{group.name}</h3>
+            <ul className="board-cards" aria-label={`${name}: ${group.name}`}>
+              {group.cards.map((card) => (
+                <Card key={card.key} card={card} />
+              ))}
+            </ul>
+          </div>
+        ))
+      ) : (
+        <ul className="board-cards" aria-label={`${name}: ${plural(cards.length, 'slice')}`}>
+          {cards.map((card) => (
+            <Card key={card.key} card={card} />
+          ))}
+        </ul>
+      )}
+    </UiBoardColumn>
   );
 }
 
@@ -762,10 +764,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
               onShowBacklog={showBacklog}
             />
           ) : (
-            <div
-              className="board-grid"
-              style={narrow ? undefined : trackStyle(columns, 210, 'minmax(210px, 1fr)')}
-            >
+            <UiBoard style={narrow ? undefined : trackStyle(columns, 210, 'minmax(210px, 1fr)')}>
               {columns.map((column) =>
                 asTasks ? (
                   <TaskColumn
@@ -790,7 +789,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
                   />
                 ),
               )}
-            </div>
+            </UiBoard>
           )}
         </ScrollRegion>
         {!narrow && view.walkOpen && <WalkPanel id={walkId} onClose={closeWalk} />}
@@ -984,7 +983,7 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
       <div className="board-split">
         <ScrollRegion label="Board columns">
           {narrow ? (
-            <div className="board-grid">
+            <UiBoard>
               {columns.map((shown) => (
                 <SliceColumn
                   key={shown.column.stage}
@@ -994,7 +993,7 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
                   showBacklog={view.showBacklog}
                 />
               ))}
-            </div>
+            </UiBoard>
           ) : (
             <SliceRows
               board={board}

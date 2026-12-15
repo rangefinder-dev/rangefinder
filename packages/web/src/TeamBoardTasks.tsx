@@ -23,6 +23,7 @@ import { useDropZones, useMoveCard } from './moves';
 import { stageLabel } from './stage-label';
 import { DefectGroups, type DefectKind, DefectLanes, defectsIn } from './TeamBoardDefects';
 import { TrackerLink } from './TrackerLink';
+import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
 
 /** A slice as a row of the board: the slice, and those of its tasks the filter lets through. */
 export interface TaskLane {
@@ -377,44 +378,49 @@ export function TaskColumn({
   const here = lanes.filter((lane) => laneHasCardIn(lane, stage));
   const fold = shown.fold && { ...shown.fold, controls: bodyId };
   return (
-    <section className="board-column" aria-labelledby={headingId} data-limit={shown.column.state}>
-      <ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />
-      <div id={bodyId} className="board-column-body" hidden={isFolded(shown)} {...zone(stage)}>
-        {/* Folded, its cards are not rendered at all. */}
-        {!isFolded(shown) && <DefectGroups kinds={defects} stage={stage} />}
-        {isFolded(shown)
-          ? null
-          : here.length === 0
-            ? !quiet && defectsIn(defects, stage) === 0 && <p className="board-empty">Nothing here</p>
-            : here.map((lane) => {
-                const feature = featureName(lane.card);
-                return (
-                  <div key={lane.card.key} className="board-group">
-                    <h3>
-                      <Link className="board-key" to={slicePath(lane.card.key)}>
-                        {lane.card.key}
-                      </Link>{' '}
-                      <span>{lane.card.title}</span>
-                    </h3>
-                    <p className="board-group-facts">
-                      {workKindSaid(lane.card) && (
-                        <span className="board-feature">{workKindSaid(lane.card)}</span>
-                      )}
-                      {feature !== null && <span className="board-feature">{feature}</span>}
-                      {/* The wide layout says this in the lane heading; here there is no lane to say it. */}
-                      <span className="board-lane-summary">Slice {stageInWords(lane.card.stage)}</span>
-                      {/* A slice with no tasks says so on its one card, just below. */}
-                      {!hasNoTasks(lane.card) && (
-                        <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
-                      )}
-                      <SliceFacts card={lane.card} notes={notesIn.get(lane.card.key) === stage} />
-                    </p>
-                    <Cell lane={lane} stage={stage} />
-                  </div>
-                );
-              })}
-      </div>
-    </section>
+    <UiBoardColumn
+      title={stageLabel(stage)}
+      head={<ColumnHead shown={{ ...shown, fold }} countBy={countBy} headingId={headingId} />}
+      headingId={headingId}
+      bodyId={bodyId}
+      limit={shown.column.state}
+      folded={isFolded(shown) ? true : undefined}
+      bodyProps={zone(stage)}
+    >
+      {/* Folded, its cards are not rendered at all. */}
+      {!isFolded(shown) && <DefectGroups kinds={defects} stage={stage} />}
+      {isFolded(shown)
+        ? null
+        : here.length === 0
+          ? !quiet && defectsIn(defects, stage) === 0 && <p className="board-empty">Nothing here</p>
+          : here.map((lane) => {
+              const feature = featureName(lane.card);
+              return (
+                <div key={lane.card.key} className="board-group">
+                  <h3>
+                    <Link className="board-key" to={slicePath(lane.card.key)}>
+                      {lane.card.key}
+                    </Link>{' '}
+                    <span>{lane.card.title}</span>
+                  </h3>
+                  <p className="board-group-facts">
+                    {workKindSaid(lane.card) && (
+                      <span className="board-feature">{workKindSaid(lane.card)}</span>
+                    )}
+                    {feature !== null && <span className="board-feature">{feature}</span>}
+                    {/* The wide layout says this in the lane heading; here there is no lane to say it. */}
+                    <span className="board-lane-summary">Slice {stageInWords(lane.card.stage)}</span>
+                    {/* A slice with no tasks says so on its one card, just below. */}
+                    {!hasNoTasks(lane.card) && (
+                      <span className="board-lane-summary">{laneSummary(lane, showBacklog)}</span>
+                    )}
+                    <SliceFacts card={lane.card} notes={notesIn.get(lane.card.key) === stage} />
+                  </p>
+                  <Cell lane={lane} stage={stage} />
+                </div>
+              );
+            })}
+    </UiBoardColumn>
   );
 }
 
