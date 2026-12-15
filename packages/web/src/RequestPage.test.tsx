@@ -185,12 +185,12 @@ describe('the way to it', () => {
   it('the Upstream board links to it where Specify is on, and says nothing of it where it is off', async () => {
     localStorage.clear();
     await show(true);
-    expect(screen.getByRole('link', { name: 'Look at a new request' })).toHaveAttribute('href', '/request');
+    expect(screen.getByRole('link', { name: 'New request' })).toHaveAttribute('href', '/request');
   });
 
   it('with Specify off there is no such link', async () => {
     localStorage.clear();
     await show(false);
-    expect(screen.queryByRole('link', { name: 'Look at a new request' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New request' })).not.toBeInTheDocument();
   });
 });

@@ -47,6 +47,8 @@ import { stageLabel } from './stage-label';
 import { useTeam } from './team';
 import { Board as UiBoard } from './ui/Board';
 import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
+import { IconButton } from './ui/IconButton';
+import { Menu } from './ui/Menu';
 import './upstream.css';
 
 /**
@@ -790,6 +792,7 @@ function Board({ board }: { board: UpstreamResponse }) {
   // which teams have more slices shaped and not started than the limit. Each is read beside the
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;
+  const hiddenByView = (view.showProposed ? 0 : 1) + (view.showReleased ? 0 : 1);
   const shapingKeys = specifyOn
     ? everyCard
         .filter((card) => card.stage === 'being-sliced' || card.stage === 'committed')
@@ -983,12 +986,6 @@ function Board({ board }: { board: UpstreamResponse }) {
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}
         </p>
       ))}
-      {/* Before anything is committed to: a request pasted, summarised and held against what exists. */}
-      {specifyOn && (
-        <p className="board-note">
-          <Link to="/request">Look at a new request</Link>
-        </p>
-      )}
       {/* The name form: one count and a filter, never a line on each card. It advises. */}
       {board.names && (
         <p className="board-lede">
@@ -1007,11 +1004,6 @@ function Board({ board }: { board: UpstreamResponse }) {
       {board.improvement && <ImprovementLines improvement={board.improvement} />}
       {/* Where the rows stack there is no Released heading to carry it. */}
       {narrow && undecidedLine !== null && <p className="board-lede">{undecidedLine}</p>}
-      {/* For the replenishment meeting: what to claim from Committed next, and how many slice slots are free. Read-only. */}
-      <p className="board-note">
-        <Link to="/replenishment">Replenishment view</Link>: Committed in rank order beside the team's free
-        slice slots.
-      </p>
       {/* Where the rows stack there are no column headings to carry the counts: they are listed here. */}
       {narrow && (
         <ul className="upstream-counts" aria-label="What each column holds">
@@ -1026,7 +1018,7 @@ function Board({ board }: { board: UpstreamResponse }) {
       {/* The same line the Committed heading carries on a wide screen. */}
       {narrow && committedLine !== null && <p className="upstream-top-next">{committedLine}</p>}
       <Problems problems={board.problems} />
-      <div className="board-controls">
+      <div className="toolbar">
         <span className="board-control">
           <label htmlFor={filterId}>Filter</label>
           <input
@@ -1037,51 +1029,6 @@ function Board({ board }: { board: UpstreamResponse }) {
             onChange={(event) => setView({ ...view, filter: event.target.value })}
           />
         </span>
-        <span className="board-control">
-          {/* "All", not a list of the rows in view: every row folds, those the filter left out too. */}
-          <button
-            type="button"
-            className="button"
-            onClick={() => setView({ ...view, collapsed: ALL_FOLDED })}
-          >
-            Collapse all teams
-          </button>
-          <button type="button" className="button" onClick={() => setView({ ...view, collapsed: NO_FOLDS })}>
-            Expand all teams
-          </button>
-        </span>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showProposed}
-            onChange={(event) => setView({ ...view, showProposed: event.target.checked })}
-          />
-          Show proposed, selected and sliced
-        </label>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showReleased}
-            onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
-          />
-          Show released
-        </label>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showWhys}
-            onChange={(event) => setView({ ...view, showWhys: event.target.checked })}
-          />
-          Show why each is here
-        </label>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showCards}
-            onChange={(event) => setView({ ...view, showCards: event.target.checked })}
-          />
-          Show tier and needed-by
-        </label>
         {ranked && (
           <fieldset className="board-control board-choice">
             <legend>Order</legend>
@@ -1098,11 +1045,59 @@ function Board({ board }: { board: UpstreamResponse }) {
             ))}
           </fieldset>
         )}
+        {/* "All", not a list of the rows in view: every row folds, those the filter left out too. */}
+        <span className="board-control">
+          <IconButton
+            name="Collapse all teams"
+            direction="collapse"
+            onClick={() => setView({ ...view, collapsed: ALL_FOLDED })}
+          />
+          <IconButton
+            name="Expand all teams"
+            direction="expand"
+            onClick={() => setView({ ...view, collapsed: NO_FOLDS })}
+          />
+        </span>
         {filtered && (
           <span className="board-control board-shown" role="status">
             Showing {shown.size} of {plural(onPage.length, 'slice')}
           </span>
         )}
+        <span className="spacer" />
+        <Menu label={hiddenByView === 0 ? 'View' : `View (${hiddenByView} hidden)`}>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showProposed}
+              onChange={(event) => setView({ ...view, showProposed: event.target.checked })}
+            />
+            Show proposed, selected and sliced
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showReleased}
+              onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
+            />
+            Show released
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showWhys}
+              onChange={(event) => setView({ ...view, showWhys: event.target.checked })}
+            />
+            Show why each is here
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showCards}
+              onChange={(event) => setView({ ...view, showCards: event.target.checked })}
+            />
+            Show tier and needed-by
+          </label>
+        </Menu>
       </div>
       {/* Always said, in words: a board that looks ordered must not be read as a priority it is not.
           A status, so that a change of order is announced to someone who cannot see the rows move. */}
@@ -1254,13 +1249,28 @@ function MovesNote() {
 
 export function UpstreamPage() {
   const { query } = useTeam();
+  const specifyOn = useModules()?.specify === true;
   const load = useCallback(() => api.getUpstream(query), [query]);
   const { state, retry } = useLoad(load);
   usePageTitle('Upstream');
   return (
     <section className="board-page">
-      <h1>Upstream</h1>
-      <NewFeature />
+      <NewFeature
+        heading="Upstream"
+        actions={
+          <>
+            {specifyOn && (
+              <Link className="button" to="/request">
+                New request
+              </Link>
+            )}
+            {/* For the replenishment meeting: Committed in rank order beside the team's free slice slots. */}
+            <Link className="button" to="/replenishment">
+              Replenishment
+            </Link>
+          </>
+        }
+      />
       {state.status === 'loading' && <Loading>Loading the upstream board</Loading>}
       {state.status === 'failed' && <BoardLoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&

@@ -51,7 +51,12 @@ async function start(answer: unknown = cards(), status = 200) {
     fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.startsWith(prefix));
   return { asked };
 }
-const tick = (name: string) => userEvent.click(screen.getByRole('checkbox', { name }));
+/** The view tick boxes live in the View menu: open it (once), then tick. */
+const tick = async (name: string) => {
+  const menu = screen.getByRole('button', { name: /^View/ });
+  if (menu.getAttribute('aria-expanded') !== 'true') await userEvent.click(menu);
+  await userEvent.click(screen.getByRole('checkbox', { name }));
+};
 
 beforeEach(() => {
   localStorage.clear();
