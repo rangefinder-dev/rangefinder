@@ -2,10 +2,11 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthoringContext } from './authoring';
 import { forgetEverything } from './cache';
 import { FeaturePage } from './FeaturePage';
 import { ModulesContext } from './modules';
-import { jsonResponse, mockFetch } from './test/fixtures';
+import { jsonResponse, mockFetch, sliceSummary } from './test/fixtures';
 
 const PATH = '/api/features/CLAIM-100/slicing';
 const pageOf = (over: Record<string, unknown> = {}) => ({
@@ -32,16 +33,18 @@ const fund = {
   earlier: [],
 };
 
-function start(handler: (url: string, init?: RequestInit) => Response, specify = false) {
+function start(handler: (url: string, init?: RequestInit) => Response, specify = false, authoring = false) {
   const fetchMock = mockFetch();
   fetchMock.mockImplementation(async (input, init) => handler(String(input), init));
   render(
     <MemoryRouter initialEntries={['/features/CLAIM-100']}>
-      <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, specify } as never}>
-        <Routes>
-          <Route path="/features/:key" element={<FeaturePage />} />
-        </Routes>
-      </ModulesContext.Provider>
+      <AuthoringContext.Provider value={authoring}>
+        <ModulesContext.Provider value={{ plan: false, review: false, boardSummary: true, specify } as never}>
+          <Routes>
+            <Route path="/features/:key" element={<FeaturePage />} />
+          </Routes>
+        </ModulesContext.Provider>
+      </AuthoringContext.Provider>
     </MemoryRouter>,
   );
   const posts = () =>
@@ -57,21 +60,95 @@ beforeEach(() => {
   forgetEverything();
 });
 
+const summary = (key: string, over: Record<string, unknown> = {}) => ({
+  ...sliceSummary,
+  key,
+  featureKey: 'CLAIM-100',
+  ...over,
+});
+/** The feature's slices as the list of slices says them: outcome (intent) and Owning team. */
+const slicesList = (list: unknown[] = []) => ({ slices: list, problems: [] });
+/** Answers the slicing page, and the list of slices beside it. */
+const answer =
+  (page: unknown, list: unknown[] = []) =>
+  (url: string) =>
+    url.startsWith('/api/slices') ? jsonResponse(200, slicesList(list)) : jsonResponse(200, page);
+
 describe('a feature’s page', () => {
-  it('lists the feature’s slices in the tracker’s order, each with its stage, read-only, from one request', async () => {
-    const { fetchMock } = start(() => jsonResponse(200, pageOf()));
+  it('lists the feature’s slices in one table: key as a link, name, outcome, stage and owning team, with unowned ones in it', async () => {
+    const { fetchMock } = start(
+      answer(pageOf(), [
+        summary('CLAIM-1', { intent: 'A member can claim for one item.', owningTeam: 'Claims' }),
+        summary('CLAIM-2', { intent: '', owningTeam: null }),
+      ]),
+    );
     await heading();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(PATH);
-    const list = screen.getByRole('list', { name: 'Slices of this feature' });
-    const items = within(list).getAllByRole('listitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      'CLAIM-1 Make a claim, slice 1: claim for one item In build',
-      'CLAIM-2 Make a claim, slice 2: see the status Planning',
-      'CLAIM-9 Try the photo library Backlog Spike No place in the order',
+    const table = await screen.findByRole('table', { name: 'Slices of this feature' });
+    await within(table).findByText('Claims');
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([PATH, '/api/slices?team=*']);
+    const rows = within(table)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent),
+      );
+    expect(rows).toEqual([
+      [
+        'CLAIM-1',
+        'Make a claim, slice 1: claim for one item',
+        'A member can claim for one item.',
+        'In build',
+        'Claims',
+      ],
+      ['CLAIM-2', 'Make a claim, slice 2: see the status', 'Not written', 'Planning', 'No owning team'],
+      ['CLAIM-9', 'Try the photo library Spike', 'Not known', 'Backlog No place in the order', 'Not known'],
     ]);
-    expect(within(list).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
-    expect(within(list).queryByRole('button')).not.toBeInTheDocument();
+    expect(within(table).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(within(table).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a slice' })).not.toBeInTheDocument();
+  });
+
+  it('still lists every slice, with the stage, when the list of slices cannot be read', async () => {
+    start((url) =>
+      url.startsWith('/api/slices') ? jsonResponse(500, { error: 'x' }) : jsonResponse(200, pageOf()),
+    );
+    await heading();
+    const table = await screen.findByRole('table', { name: 'Slices of this feature' });
+    expect(within(table).getAllByRole('row')).toHaveLength(4);
+    expect(await screen.findByText(/outcomes and owning teams could not be read/)).toBeVisible();
+  });
+
+  it('with authoring on, adds a slice and lists it under the feature at once', async () => {
+    let added = false;
+    const { posts } = start(
+      (url, init) => {
+        if (init?.method === 'POST') {
+          added = true;
+          return jsonResponse(200, { key: 'CLAIM-50' });
+        }
+        if (url.startsWith('/api/slices')) return jsonResponse(200, slicesList());
+        // The tracker's search lags behind the write: the new slice is not in the reread yet.
+        return jsonResponse(200, pageOf());
+      },
+      false,
+      true,
+    );
+    await heading();
+    await userEvent.click(screen.getByRole('button', { name: 'Add a slice' }));
+    await userEvent.type(screen.getByLabelText('Name'), 'Claim by phone');
+    await userEvent.type(screen.getByLabelText('Outcome, in one line'), 'A member can claim by phone.');
+    await userEvent.click(screen.getByRole('button', { name: 'Save slice' }));
+    const link = await screen.findByRole('link', { name: 'CLAIM-50' });
+    expect(added).toBe(true);
+    expect(posts()[0]).toMatchObject({
+      url: '/api/features/CLAIM-100/slices',
+      body: { title: 'Claim by phone', outcome: 'A member can claim by phone.' },
+    });
+    const row = link.closest('tr') as HTMLElement;
+    expect(within(row).getByText('Claim by phone')).toBeVisible();
+    expect(within(row).getByText('A member can claim by phone.')).toBeVisible();
   });
 
   it('says so when a feature has no slices, how many are not listed, and when nothing is written yet', async () => {

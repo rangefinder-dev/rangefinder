@@ -10,11 +10,14 @@ import {
   roughCountSaid,
   type SliceCandidatesResponse,
   SliceCandidatesResponseSchema,
+  type SliceSummary,
   type Stage,
   workKindSaid,
 } from '@rangefinder-dev/core/model';
-import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { type AddedSlice, AddSlice } from './AddSlice';
+import { api } from './api';
 import { CopyPrompt } from './CopyPrompt';
 import { forgetAfterWrite } from './cache';
 import { FeatureDecisionRecords } from './FeatureDecisionRecords';
@@ -22,6 +25,8 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
 import { stageLabel } from './stage-label';
+import { DataTable } from './ui/DataTable';
+import { Panel } from './ui/Panel';
 
 /*
  * A feature's page: its slices in the tracker's order, read-only, and the notes kept on the
@@ -441,6 +446,125 @@ function Candidates({ path, given }: { path: string; given: number }) {
   );
 }
 
+type ListedSlice = FeatureSlicingResponse['slices'][number];
+
+/**
+ * What the list of slices says of each slice of this feature, by key: its outcome and Owning team.
+ * Read beside the feature's own list, which is whole; a slice this list lacks says "Not known".
+ */
+function useSliceDetails(featureKey: string, again: number) {
+  const load = useCallback(() => {
+    void again;
+    return api.listSlices('?team=*');
+  }, [again]);
+  const { state } = useLoad(load);
+  const last = useRef<Map<string, SliceSummary> | null>(null);
+  if (state.status === 'loaded') {
+    last.current = new Map(
+      state.data.slices.filter((slice) => slice.featureKey === featureKey).map((slice) => [slice.key, slice]),
+    );
+  }
+  return { details: last.current, failed: state.status === 'failed' };
+}
+
+function FeatureSlices({
+  data,
+  added,
+  details,
+  failed,
+}: {
+  data: FeatureSlicingResponse;
+  added: AddedSlice[];
+  details: Map<string, SliceSummary> | null;
+  failed: boolean;
+}) {
+  const listed = new Set(data.slices.map((slice) => slice.key));
+  const rows: Array<ListedSlice & { newOutcome?: string }> = [
+    ...data.slices,
+    // Made a moment ago and not yet in the tracker's search: shown from what was sent.
+    ...added
+      .filter((one) => !listed.has(one.key))
+      .map((one) => ({
+        key: one.key,
+        title: one.title,
+        stage: '',
+        ranked: true,
+        newOutcome: one.outcome,
+      })),
+  ];
+  const unknown = <span className="muted">Not known</span>;
+  return (
+    <div className="feature-slices">
+      {rows.length > 0 && (
+        <p className="muted">
+          In the tracker's order. To change the order or a slice's stage, use the boards or the tracker.
+        </p>
+      )}
+      {failed && (
+        <p className="muted">
+          The outcomes and owning teams could not be read just now; the slices are all here.
+        </p>
+      )}
+      <DataTable
+        caption="Slices of this feature"
+        empty="This feature has no slices yet."
+        rows={rows}
+        rowKey={(slice) => slice.key}
+        columns={[
+          {
+            key: 'key',
+            header: 'Slice',
+            render: (slice) => <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link>,
+          },
+          {
+            key: 'name',
+            header: 'Name',
+            render: (slice) => (
+              <>
+                {slice.title}
+                {slice.kind && <> {workKindSaid(slice)}</>}
+              </>
+            ),
+          },
+          {
+            key: 'outcome',
+            header: 'Outcome',
+            render: (slice) => {
+              if (slice.newOutcome !== undefined) return slice.newOutcome;
+              const found = details?.get(slice.key);
+              if (!found) return unknown;
+              return found.intent.trim() === '' ? <span className="muted">Not written</span> : found.intent;
+            },
+          },
+          {
+            key: 'stage',
+            header: 'Stage',
+            render: (slice) =>
+              slice.stage === '' ? (
+                <span className="muted">Not read yet</span>
+              ) : (
+                <>
+                  <span className="pill">{stageLabel(slice.stage as Stage)}</span>
+                  {!slice.ranked && <span className="muted"> No place in the order</span>}
+                </>
+              ),
+          },
+          {
+            key: 'team',
+            header: 'Owning team',
+            render: (slice) => {
+              if (slice.newOutcome !== undefined) return unknown;
+              const found = details?.get(slice.key);
+              if (!found) return unknown;
+              return found.owningTeam ?? <strong>No owning team</strong>;
+            },
+          },
+        ]}
+      />
+    </div>
+  );
+}
+
 export function FeaturePage() {
   const { key = '' } = useParams();
   const path = `/api/features/${encodeURIComponent(key)}`;
@@ -450,9 +574,22 @@ export function FeaturePage() {
   // Another feature: nothing of the last one stays.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the path is the feature
   useEffect(() => setWritten(null), [path]);
+  const [added, setAdded] = useState<AddedSlice[]>([]);
+  const [again, setAgain] = useState(0);
+  const details = useSliceDetails(key, again);
+  // Another feature: nothing of the last one stays.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the path is the feature
+  useEffect(() => setAdded([]), [path]);
   const specifyOn = useModules()?.specify === true;
   const data = written ?? (state.status === 'loaded' ? state.data : null);
   usePageTitle(data ? `${data.feature.title} (${data.feature.key})` : 'Feature');
+
+  // A slice was made: show it now, then read the feature and the list of slices again.
+  const onAdded = (slice: AddedSlice) => {
+    setAdded((list) => [...list, slice]);
+    setAgain((n) => n + 1);
+    noteRequest(`${path}/slicing`, FeatureSlicingResponseSchema).then(setWritten, () => {});
+  };
 
   if (data === null) {
     return state.status === 'failed' ? (
@@ -475,34 +612,16 @@ export function FeaturePage() {
         </p>
       ))}
       {!data.canWrite && <p className="muted">{SAID.writes_off}</p>}
-      <section>
-        <h2>Slices</h2>
-        {data.slices.length === 0 ? (
-          <p className="muted">This feature has no slices yet.</p>
-        ) : (
-          <>
-            <p className="muted">
-              In the tracker's order. To change the order or a slice's stage, use the boards or the tracker.
-            </p>
-            <ol className="plain-list" aria-label="Slices of this feature">
-              {data.slices.map((slice) => (
-                <li key={slice.key}>
-                  <Link to={`/slices/${encodeURIComponent(slice.key)}`}>{slice.key}</Link> {slice.title}{' '}
-                  <span className="pill">{stageLabel(slice.stage as Stage)}</span>
-                  {slice.kind && <> {workKindSaid(slice)}</>}
-                  {!slice.ranked && <span className="muted"> No place in the order</span>}
-                </li>
-              ))}
-            </ol>
-          </>
-        )}
+      <Panel title="Slices">
+        <FeatureSlices data={data} added={added} details={details.details} failed={details.failed} />
         {data.slicesNotShown > 0 && (
           <p className="muted">
             {data.slicesNotShown} more {data.slicesNotShown === 1 ? 'slice' : 'slices'} of this feature{' '}
             {data.slicesNotShown === 1 ? 'is' : 'are'} not listed.
           </p>
         )}
-      </section>
+        <AddSlice featureKey={data.feature.key} onAdded={onAdded} />
+      </Panel>
       <RoughCount data={data} path={path} onWritten={setWritten} />
       <Fund data={data} path={path} onWritten={setWritten} />
       {/* Shape is part of Specify: with it off nothing is asked for and nothing is shown. */}

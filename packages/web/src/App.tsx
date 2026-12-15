@@ -2,6 +2,7 @@ import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiError, api } from './api';
+import { AuthoringContext } from './authoring';
 import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
@@ -94,6 +95,8 @@ export function App() {
   /** Whether hand-off to an agent is switched on: a slice's page asks about it only then. */
   const [handoffOn, setHandoffOn] = useState(false);
   const [cloudHandoffOn, setCloudHandoffOn] = useState(false);
+  /** Whether people may make features and slices here: the forms are drawn only then. */
+  const [authoringOn, setAuthoringOn] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -125,6 +128,7 @@ export function App() {
         setHasMap(me.environmentMap === true);
         setHandoffOn(me.handoff === true);
         setCloudHandoffOn(me.cloudHandoff === true);
+        setAuthoringOn(me.authoring === true);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -139,124 +143,128 @@ export function App() {
 
   return (
     <ModulesContext.Provider value={modules}>
-      <MovesEnabledContext.Provider value={movesEnabled}>
-        <HandoffEnabledContext.Provider value={handoffOn}>
-          <CloudHandoffEnabledContext.Provider value={cloudHandoffOn}>
-            <TeamProvider>
-              <header className="site-header">
-                <div className="site-header-inner">
-                  <Link to="/" className="brand">
-                    Rangefinder
-                  </Link>
-                  <nav aria-label="Main" className="site-nav">
-                    {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
-                    <Link
-                      to="/"
-                      aria-current={pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined}
-                    >
-                      Slices
+      <AuthoringContext.Provider value={authoringOn}>
+        <MovesEnabledContext.Provider value={movesEnabled}>
+          <HandoffEnabledContext.Provider value={handoffOn}>
+            <CloudHandoffEnabledContext.Provider value={cloudHandoffOn}>
+              <TeamProvider>
+                <header className="site-header">
+                  <div className="site-header-inner">
+                    <Link to="/" className="brand">
+                      Rangefinder
                     </Link>
-                    {modules?.boardSummary &&
-                      BOARD_LINKS.map(([to, label]) => (
-                        <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
-                          {label}
+                    <nav aria-label="Main" className="site-nav">
+                      {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
+                      <Link
+                        to="/"
+                        aria-current={
+                          pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined
+                        }
+                      >
+                        Slices
+                      </Link>
+                      {modules?.boardSummary &&
+                        BOARD_LINKS.map(([to, label]) => (
+                          <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
+                            {label}
+                          </Link>
+                        ))}
+                      {/* On with the boards unless modules.roadmap says otherwise: the same list, redrawn. */}
+                      {modules !== null && roadmapOn(modules) && (
+                        <Link to="/roadmap" aria-current={pathname === '/roadmap' ? 'page' : undefined}>
+                          Roadmap
                         </Link>
-                      ))}
-                    {/* On with the boards unless modules.roadmap says otherwise: the same list, redrawn. */}
-                    {modules !== null && roadmapOn(modules) && (
-                      <Link to="/roadmap" aria-current={pathname === '/roadmap' ? 'page' : undefined}>
-                        Roadmap
+                      )}
+                      {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
+                      {modules?.reporting === true && (
+                        <Link to="/reporting" aria-current={pathname === '/reporting' ? 'page' : undefined}>
+                          Reporting
+                        </Link>
+                      )}
+                      {/* Only where Operate is on: with it off there is no tab and nothing is asked. */}
+                      {modules?.operate === true && (
+                        <Link to="/changes" aria-current={pathname === '/changes' ? 'page' : undefined}>
+                          What changed
+                        </Link>
+                      )}
+                      {modules?.operate === true && (
+                        <Link to="/toil" aria-current={pathname === '/toil' ? 'page' : undefined}>
+                          Toil
+                        </Link>
+                      )}
+                      {/* Only where the config file holds an environment map. */}
+                      {hasMap && (
+                        <Link to="/systems" aria-current={pathname === '/systems' ? 'page' : undefined}>
+                          Environments
+                        </Link>
+                      )}
+                      {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
+                      <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
+                        Settings
                       </Link>
+                    </nav>
+                    <TeamPicker />
+                    <RefreshControl />
+                    <ThemeControl />
+                    {userName !== null && (
+                      <span className="user-name">
+                        <span className="visually-hidden">Signed in as </span>
+                        {userName}
+                      </span>
                     )}
-                    {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
-                    {modules?.reporting === true && (
-                      <Link to="/reporting" aria-current={pathname === '/reporting' ? 'page' : undefined}>
-                        Reporting
-                      </Link>
-                    )}
-                    {/* Only where Operate is on: with it off there is no tab and nothing is asked. */}
-                    {modules?.operate === true && (
-                      <Link to="/changes" aria-current={pathname === '/changes' ? 'page' : undefined}>
-                        What changed
-                      </Link>
-                    )}
-                    {modules?.operate === true && (
-                      <Link to="/toil" aria-current={pathname === '/toil' ? 'page' : undefined}>
-                        Toil
-                      </Link>
-                    )}
-                    {/* Only where the config file holds an environment map. */}
-                    {hasMap && (
-                      <Link to="/systems" aria-current={pathname === '/systems' ? 'page' : undefined}>
-                        Environments
-                      </Link>
-                    )}
-                    {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
-                    <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
-                      Settings
-                    </Link>
-                  </nav>
-                  <TeamPicker />
-                  <RefreshControl />
-                  <ThemeControl />
-                  {userName !== null && (
-                    <span className="user-name">
-                      <span className="visually-hidden">Signed in as </span>
-                      {userName}
-                    </span>
-                  )}
-                </div>
-              </header>
-              {meFailed && (
-                <p role="alert" className="notice notice-warning content">
-                  Rangefinder could not find out what is switched on here, so some tabs and sections may be
-                  missing: {meFailed}.{' '}
-                  <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
-                    Try again
-                  </button>
-                </p>
-              )}
-              <main className="content" tabIndex={-1} ref={mainRef}>
-                <Routes>
-                  <Route path="/" element={<SlicesPage />} />
-                  <Route path="/slices/:key" element={<SlicePage />} />
-                  <Route path="/board" element={<ColumnBoardPage />} />
-                  <Route path="/upstream" element={<UpstreamPage />} />
-                  <Route path="/replenishment" element={<ReplenishmentPage />} />
-                  {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
-                  <Route path="/features" element={<Navigate to="/upstream" replace />} />
-                  {/* One feature: its slices in order, its rough count and how it was funded. */}
-                  <Route path="/features/:key" element={<FeaturePage />} />
-                  {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
-                  <Route path="/deployment" element={<DeploymentBoardPage />} />
-                  <Route path="/release" element={<ReleasePage />} />
-                  {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
-                  {/* A release as an issue of its own, with its slices, forecast and flag. */}
-                  <Route path="/release-records" element={<ReleaseRecordsPage />} />
-                  <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
-                  <Route path="/releases" element={<ReleasesPage />} />
-                  <Route path="/releases/:id" element={<ReleasesPage />} />
-                  <Route path="/walk" element={<BoardPage />} />
-                  <Route path="/roadmap" element={<RoadmapPage />} />
-                  {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
-                  <Route path="/request" element={<RequestPage />} />
-                  <Route path="/reporting" element={<ReportingPage />} />
-                  <Route path="/changes" element={<ChangesPage />} />
-                  {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
-                  <Route path="/incidents/:key" element={<IncidentPage />} />
-                  {/* The toil list: how often each toil item has happened lately. Operate's. */}
-                  <Route path="/toil" element={<ToilPage />} />
-                  {/* The environment map, as the config file gives it. Read-only. */}
-                  <Route path="/systems" element={<SystemsPage />} />
-                  <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Routes>
-              </main>
-            </TeamProvider>
-          </CloudHandoffEnabledContext.Provider>
-        </HandoffEnabledContext.Provider>
-      </MovesEnabledContext.Provider>
+                  </div>
+                </header>
+                {meFailed && (
+                  <p role="alert" className="notice notice-warning content">
+                    Rangefinder could not find out what is switched on here, so some tabs and sections may be
+                    missing: {meFailed}.{' '}
+                    <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
+                      Try again
+                    </button>
+                  </p>
+                )}
+                <main className="content" tabIndex={-1} ref={mainRef}>
+                  <Routes>
+                    <Route path="/" element={<SlicesPage />} />
+                    <Route path="/slices/:key" element={<SlicePage />} />
+                    <Route path="/board" element={<ColumnBoardPage />} />
+                    <Route path="/upstream" element={<UpstreamPage />} />
+                    <Route path="/replenishment" element={<ReplenishmentPage />} />
+                    {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
+                    <Route path="/features" element={<Navigate to="/upstream" replace />} />
+                    {/* One feature: its slices in order, its rough count and how it was funded. */}
+                    <Route path="/features/:key" element={<FeaturePage />} />
+                    {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
+                    <Route path="/deployment" element={<DeploymentBoardPage />} />
+                    <Route path="/release" element={<ReleasePage />} />
+                    {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+                    {/* A release as an issue of its own, with its slices, forecast and flag. */}
+                    <Route path="/release-records" element={<ReleaseRecordsPage />} />
+                    <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
+                    <Route path="/releases" element={<ReleasesPage />} />
+                    <Route path="/releases/:id" element={<ReleasesPage />} />
+                    <Route path="/walk" element={<BoardPage />} />
+                    <Route path="/roadmap" element={<RoadmapPage />} />
+                    {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
+                    <Route path="/request" element={<RequestPage />} />
+                    <Route path="/reporting" element={<ReportingPage />} />
+                    <Route path="/changes" element={<ChangesPage />} />
+                    {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
+                    <Route path="/incidents/:key" element={<IncidentPage />} />
+                    {/* The toil list: how often each toil item has happened lately. Operate's. */}
+                    <Route path="/toil" element={<ToilPage />} />
+                    {/* The environment map, as the config file gives it. Read-only. */}
+                    <Route path="/systems" element={<SystemsPage />} />
+                    <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Routes>
+                </main>
+              </TeamProvider>
+            </CloudHandoffEnabledContext.Provider>
+          </HandoffEnabledContext.Provider>
+        </MovesEnabledContext.Provider>
+      </AuthoringContext.Provider>
     </ModulesContext.Provider>
   );
 }
