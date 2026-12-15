@@ -1,7 +1,9 @@
 import type { EnvironmentMapPage } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { api } from './api';
-import { LoadError, Loading, useLoad, usePageTitle } from './load';
+import { LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /**
  * The environment map: which of the team's environments talks to a stand-in for another team's
@@ -13,42 +15,43 @@ function TheMap({ map }: { map: EnvironmentMapPage }) {
     <>
       <p>Kept by: {map.owner}.</p>
       <p className="muted">{map.changed}</p>
-      <table className="slices-table" aria-label="Environments">
-        <thead>
-          <tr>
-            <th scope="col">Environment</th>
-            <th scope="col">Talks to</th>
-            <th scope="col">Which system</th>
-            <th scope="col">How its test data is marked</th>
-            <th scope="col">Who owns the slot</th>
-            <th scope="col">Available</th>
-          </tr>
-        </thead>
-        <tbody>
-          {map.environments.map((one) => (
-            <tr key={one.name}>
-              <th scope="row">{one.name}</th>
-              <td>
-                {one.talksTo}
-                {one.standInChecked !== null && `. ${one.standInChecked}`}
-              </td>
-              <td>{one.system}</td>
-              <td>{one.dataIdentifier}</td>
-              <td>{one.slotOwner}</td>
-              <td>{one.available}</td>
+      <TableRegion label="Environments">
+        <table aria-label="Environments">
+          <thead>
+            <tr>
+              <th scope="col">Environment</th>
+              <th scope="col">Talks to</th>
+              <th scope="col">Which system</th>
+              <th scope="col">How its test data is marked</th>
+              <th scope="col">Who owns the slot</th>
+              <th scope="col">Available</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {map.environments.map((one) => (
+              <tr key={one.name}>
+                <th scope="row">{one.name}</th>
+                <td>
+                  {one.talksTo}
+                  {one.standInChecked !== null && `. ${one.standInChecked}`}
+                </td>
+                <td>{one.system}</td>
+                <td>{one.dataIdentifier}</td>
+                <td>{one.slotOwner}</td>
+                <td>{one.available}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableRegion>
       {map.findings.length > 0 && (
-        <>
-          <h2>Pointed out</h2>
+        <Panel title="Pointed out">
           <ul aria-label="Pointed out">
             {map.findings.map((finding) => (
               <li key={finding}>{finding}</li>
             ))}
           </ul>
-        </>
+        </Panel>
       )}
       <p className="muted">
         Keeping a stand-in honest (checking it against the real system on a schedule) is the team's own job:
@@ -63,8 +66,8 @@ export function SystemsPage() {
   const load = useCallback(() => api.getSystems(), []);
   const { state, retry } = useLoad(load);
   return (
-    <section>
-      <h1>Environment map</h1>
+    <section className="page">
+      <PageHeader title="Environment map" />
       {state.status === 'loading' && <Loading>Loading the environment map</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' &&

@@ -5,6 +5,8 @@ import { api } from './api';
 import { utcTime } from './BoardTopRow';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /**
  * The replenishment view, for the replenishment meeting: Committed in rank order beside the team's
@@ -39,8 +41,6 @@ function shapingWords(slice: Line): string {
 const more = (n: number): string => `${n} more ${n === 1 ? 'is' : 'are'} not listed.`;
 
 function View({ view }: { view: Replenishment }) {
-  const committedId = useId();
-  const slotsId = useId();
   const { committed, slots } = view;
   return (
     <>
@@ -56,9 +56,8 @@ function View({ view }: { view: Replenishment }) {
           {view.shapedAhead?.limit} the book suggests. Shaping further ahead is waste.
         </p>
       ))}
-      <div className="replenishment">
-        <section aria-labelledby={committedId}>
-          <h2 id={committedId}>Committed, in {committed.ranked ? 'rank' : 'key'} order</h2>
+      <div className="panel-grid">
+        <Panel title={`Committed, in ${committed.ranked ? 'rank' : 'key'} order`}>
           {committed.slices.length === 0 ? (
             <p className="muted">Nothing is in Committed.</p>
           ) : (
@@ -72,16 +71,15 @@ function View({ view }: { view: Replenishment }) {
               {committed.claimedByOthers === 1 ? 'is' : 'are'} not listed.
             </p>
           )}
-        </section>
-        <section aria-labelledby={slotsId}>
-          <h2 id={slotsId}>Slice slots</h2>
+        </Panel>
+        <Panel title="Slice slots">
           <p>
             {slots.limit === null
               ? `${slots.used} slices. No limit is set.`
               : `${slots.used} of ${slots.limit} slices between Specifying and In testing${slots.limitSuggested ? ', the suggested limit' : ''}. ${slots.free} ${slots.free === 1 ? 'slot' : 'slots'} free.`}
           </p>
           <p className="muted">A slice that is proved gives its slot back.</p>
-        </section>
+        </Panel>
       </div>
       <p className="muted">
         {view.shapedRead
@@ -107,8 +105,8 @@ export function ReplenishmentPage() {
   const load = useCallback(() => api.getReplenishment(query, shaped), [query, shaped]);
   const { state, retry } = useLoad(load);
   return (
-    <section>
-      <h1>Replenishment</h1>
+    <section className="page">
+      <PageHeader title="Replenishment" />
       <p className="muted">
         For the replenishment meeting: what to claim from Committed next, and how many slots are free. The
         same order as the <Link to="/upstream">Upstream board</Link>.

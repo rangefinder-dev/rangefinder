@@ -7,6 +7,8 @@ import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { dayOf, explainRefusal, noteRequest } from './note-api';
 import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /**
  * The toil list: work done by hand again and again, and how often each has happened lately. The
@@ -65,7 +67,7 @@ function Again({ item, query, onDone }: { item: Item; query: string; onDone: (pa
     );
   };
   return (
-    <form onSubmit={submit} className="board-control">
+    <form onSubmit={submit} className="controls toil-again">
       <label htmlFor={noteId}>What happened to {item.key} (optional)</label>{' '}
       <input
         id={noteId}
@@ -100,10 +102,8 @@ function Team({
   query: string;
   onDone: (page: ToilPageData) => void;
 }) {
-  const headingId = useId();
   return (
-    <section aria-labelledby={headingId}>
-      <h2 id={headingId}>{name}</h2>
+    <Panel title={name}>
       <ul className="plain-list">
         {items.map((item) => (
           <li key={item.key}>
@@ -120,7 +120,7 @@ function Team({
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   );
 }
 
@@ -135,8 +135,7 @@ function Create({ create }: { create: ToilPageData['create'] }) {
     }
   };
   return (
-    <section>
-      <h2>A new toil item</h2>
+    <Panel title="A new toil item">
       <p>{create.how}</p>
       <pre>{create.text}</pre>
       <p>
@@ -145,7 +144,7 @@ function Create({ create }: { create: ToilPageData['create'] }) {
         </button>{' '}
         <span role="status">{said}</span>
       </p>
-    </section>
+    </Panel>
   );
 }
 
@@ -210,8 +209,8 @@ export function ToilPage() {
     setWritten(null);
   }, [path]);
   return (
-    <section>
-      <h1>Toil</h1>
+    <section className="page">
+      <PageHeader title="Toil" />
       <p className="muted">
         Work done by hand, again and again. Each time it happens again, say so here: the list then shows what
         is worth removing first.

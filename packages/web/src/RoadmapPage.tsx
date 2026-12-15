@@ -25,6 +25,7 @@ import { api } from './api';
 import { LoadError, Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
 import './roadmap.css';
 
 const KEYS_STORAGE = 'rangefinder.roadmap.keys';
@@ -64,7 +65,7 @@ function Band({
 }) {
   const headingId = useId();
   return (
-    <section className={`roadmap-band roadmap-band-${name}`} aria-labelledby={headingId}>
+    <section className={`panel roadmap-band roadmap-band-${name}`} aria-labelledby={headingId}>
       <h2 id={headingId}>{ROADMAP_HEADINGS[name]}</h2>
       <p className="muted roadmap-explains">{roadmapBandSays(roadmap, name)}</p>
       {roadmapBandNotes(roadmap, name).map((note) => (
@@ -238,7 +239,7 @@ function Drawn({ roadmap }: { roadmap: RoadmapResponse }) {
         </ul>
       </Band>
 
-      <section className="roadmap-share" aria-label="Copies to share">
+      <section className="panel roadmap-share" aria-label="Copies to share">
         <p className="roadmap-share-line">{ROADMAP_SHARE_LINE}</p>
         <div className="roadmap-actions">
           <button type="button" className="button" onClick={() => void copy()}>
@@ -263,8 +264,8 @@ function Roadmap() {
   const load = useCallback(() => api.getRoadmap(query), [query]);
   const { state, retry } = useLoad(load);
   return (
-    <section className="roadmap">
-      <h1>Roadmap</h1>
+    <section className="page roadmap">
+      <PageHeader title="Roadmap" />
       <p className="muted">
         What is being built, what is next, and what has been cut into slices or asked for. Nothing is kept: it
         is drawn from the tracker each time this page is opened.
@@ -283,8 +284,8 @@ export function RoadmapPage() {
   if (modules === null) return null;
   if (!roadmapOn(modules)) {
     return (
-      <section>
-        <h1>Roadmap</h1>
+      <section className="page">
+        <PageHeader title="Roadmap" />
         <p className="muted">The roadmap is switched off for this deployment (modules.roadmap).</p>
       </section>
     );

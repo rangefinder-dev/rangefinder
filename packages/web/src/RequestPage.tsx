@@ -5,10 +5,13 @@ import {
   type RequestSummaryResponse,
   RequestSummaryResponseSchema,
 } from '@rangefinder-dev/core/model';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { usePageTitle } from './load';
 import { useModules } from './modules';
 import { explainRefusal, noteRequest } from './note-api';
+import { FormField } from './ui/FormField';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /*
  * A new request, before anyone commits to it: pasted, then summarised on one page in the book's
@@ -93,7 +96,6 @@ function Part({ value }: { value: string | null }) {
 export function RequestPage() {
   usePageTitle('A new request');
   const on = useModules()?.specify === true;
-  const id = useId();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -119,8 +121,8 @@ export function RequestPage() {
   };
 
   return (
-    <section>
-      <h1>A new request</h1>
+    <section className="page">
+      <PageHeader title="A new request" />
       {!on ? (
         <p className="notice">
           Drafting from a request is part of Specify, which is switched off here (modules.specify).
@@ -133,48 +135,46 @@ export function RequestPage() {
             agent. What comes back is a draft for you to read and copy: nothing is kept, and Rangefinder
             creates nothing.
           </p>
-          <div className="spec-form">
-            <label htmlFor={`${id}-text`}>The request, pasted</label>
-            <textarea
-              id={`${id}-text`}
-              rows={8}
-              maxLength={MAX_OFFER_PASTE}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </div>
-          <p>
-            <button
-              type="button"
-              className="button"
-              aria-disabled={busy || empty}
-              onClick={() => ask('summary')}
-            >
-              Summarise on one page
-            </button>{' '}
-            <button
-              type="button"
-              className="button"
-              aria-disabled={busy || empty}
-              onClick={() => ask('overlap')}
-            >
-              Look for overlap
-            </button>
-            {busy && (
-              <span className="muted" role="status">
-                {' '}
-                Asking the agent
-              </span>
-            )}
-          </p>
+          <Panel>
+            <FormField label="The request, pasted">
+              <textarea
+                rows={8}
+                maxLength={MAX_OFFER_PASTE}
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+              />
+            </FormField>
+            <p className="controls">
+              <button
+                type="button"
+                className="button"
+                aria-disabled={busy || empty}
+                onClick={() => ask('summary')}
+              >
+                Summarise on one page
+              </button>{' '}
+              <button
+                type="button"
+                className="button"
+                aria-disabled={busy || empty}
+                onClick={() => ask('overlap')}
+              >
+                Look for overlap
+              </button>
+              {busy && (
+                <span className="muted" role="status">
+                  Asking the agent
+                </span>
+              )}
+            </p>
+          </Panel>
           {failure && (
             <p role="alert" className="notice notice-error">
               {failure}
             </p>
           )}
           {summary && (
-            <section>
-              <h2>Summary</h2>
+            <Panel title="Summary">
               <p className="muted">Drafted by {summary.draftedBy}. Nothing is kept: copy what you want.</p>
               {summary.notices.map((notice) => (
                 <p key={notice} className="notice">
@@ -192,11 +192,10 @@ export function RequestPage() {
               <p>
                 <CopyButton text={summaryText(summary.summary)} label="Copy the whole summary" />
               </p>
-            </section>
+            </Panel>
           )}
           {overlap && (
-            <section>
-              <h2>Overlap</h2>
+            <Panel title="Overlap">
               <p className="muted">
                 The agent was given the titles of {overlap.given.features}{' '}
                 {overlap.given.features === 1 ? 'feature' : 'features'} and {overlap.given.slices}{' '}
@@ -223,7 +222,7 @@ export function RequestPage() {
                   ))}
                 </ul>
               )}
-            </section>
+            </Panel>
           )}
         </>
       )}

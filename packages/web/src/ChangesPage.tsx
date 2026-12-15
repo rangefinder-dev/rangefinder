@@ -13,6 +13,8 @@ import { useCacheStatus } from './cache';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { useTeam } from './team';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 const WINDOW_LABELS: Record<ChangeWindow, string> = { '24h': '24 hours', '3d': '3 days', '7d': '7 days' };
 const when = (line: ChangeLine): string =>
@@ -47,45 +49,48 @@ function Listed({ changes }: { changes: ChangesResponse }) {
   const at = changes.oldestReadingAt;
   return (
     <>
-      <p className="muted">
-        Oldest reading: {at.slice(0, 10)} {at.slice(11, 16)} UTC.{' '}
-        {changes.historyHeldMinutes === null
-          ? 'Every kind is read each time this page asks.'
-          : `Moves to Released come from the tracker's history of status changes, which is held for up to ${changes.historyHeldMinutes} minute${changes.historyHeldMinutes === 1 ? '' : 's'}, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks.`}{' '}
-        Refresh reads all of it again, at most once a minute.
-      </p>
-      {changes.notes.length > 0 && (
-        <ul aria-label="About this reading" className="muted">
-          {changes.notes.map((note) => (
-            <li key={note}>{note}</li>
-          ))}
-        </ul>
-      )}
-      {changes.lines.length === 0 ? (
-        <p>Nothing was found in this window.</p>
-      ) : (
-        <ul aria-label="Changes, newest first" className="spec-list">
-          {changes.lines.map((line) => (
-            <li key={`${line.at}:${line.kind}:${line.what}:${line.about ?? ''}`}>
-              <span className="key">{when(line)}</span> <strong>{CHANGE_KIND_WORDS[line.kind]}.</strong>{' '}
-              {line.what}
-              {line.about !== null && <>. {line.about}</>}. <Out line={line} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {changes.notShown > 0 && (
-        <p>
-          {changes.notShown} older change{changes.notShown === 1 ? ' is' : 's are'} not shown.
+      <Panel>
+        <p className="muted">
+          Oldest reading: {at.slice(0, 10)} {at.slice(11, 16)} UTC.{' '}
+          {changes.historyHeldMinutes === null
+            ? 'Every kind is read each time this page asks.'
+            : `Moves to Released come from the tracker's history of status changes, which is held for up to ${changes.historyHeldMinutes} minute${changes.historyHeldMinutes === 1 ? '' : 's'}, so a move may be that much behind. Merges, releases and flag steps are read each time this page asks.`}{' '}
+          Refresh reads all of it again, at most once a minute.
         </p>
-      )}
-      <h2>What this page cannot see</h2>
-      <ul aria-label="What this page cannot see">
-        {changes.cannotSee.map((one) => (
-          <li key={one}>{one}</li>
-        ))}
-      </ul>
-      <p>
+        {changes.notes.length > 0 && (
+          <ul aria-label="About this reading" className="muted">
+            {changes.notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
+        {changes.lines.length === 0 ? (
+          <p>Nothing was found in this window.</p>
+        ) : (
+          <ul aria-label="Changes, newest first" className="spec-list">
+            {changes.lines.map((line) => (
+              <li key={`${line.at}:${line.kind}:${line.what}:${line.about ?? ''}`}>
+                <span className="key">{when(line)}</span> <strong>{CHANGE_KIND_WORDS[line.kind]}.</strong>{' '}
+                {line.what}
+                {line.about !== null && <>. {line.about}</>}. <Out line={line} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {changes.notShown > 0 && (
+          <p>
+            {changes.notShown} older change{changes.notShown === 1 ? ' is' : 's are'} not shown.
+          </p>
+        )}
+      </Panel>
+      <Panel title="What this page cannot see">
+        <ul aria-label="What this page cannot see">
+          {changes.cannotSee.map((one) => (
+            <li key={one}>{one}</li>
+          ))}
+        </ul>
+      </Panel>
+      <p className="controls">
         <button type="button" className="button" onClick={() => void copy()}>
           Copy as Markdown
         </button>{' '}
@@ -109,8 +114,8 @@ function Changes() {
   }, [window, query, refreshes]);
   const { state, retry } = useLoad(load);
   return (
-    <section>
-      <h1>What changed recently</h1>
+    <section className="page">
+      <PageHeader title="What changed recently" />
       <p className="muted">
         When something goes wrong, the first question. Merges to the main line, releases, recorded flag steps
         and moves to Released, read from the tracker and source control. It lists changes, never people.
@@ -144,8 +149,8 @@ export function ChangesPage() {
   if (modules === null) return null;
   if (modules.operate !== true) {
     return (
-      <section>
-        <h1>What changed recently</h1>
+      <section className="page">
+        <PageHeader title="What changed recently" />
         <p className="muted">Operate is switched off for this deployment (modules.operate).</p>
       </section>
     );
