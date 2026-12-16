@@ -31,8 +31,15 @@ export const TrackerMovesConfigSchema = z.strictObject({
       clientId: z.string().min(1).max(200),
       /** The NAME of the environment variable that holds the client secret, never the secret. */
       clientSecretEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/),
-      /** The site's id. The operator's choice and checked, never taken from what Atlassian answers. */
-      cloudId: z.string().regex(/^[A-Za-z0-9-]{8,100}$/),
+      /**
+       * The site's id. Left out, it is read from the site `tracker.baseUrl` names (its public
+       * /_edge/tenant_info), so it is still the operator's site and never what a grant says. Written
+       * here, it is used as it is: for a site that does not answer that.
+       */
+      cloudId: z
+        .string()
+        .regex(/^[A-Za-z0-9-]{8,100}$/)
+        .optional(),
       /**
        * Exactly the callback the app was registered with: an https origin, or http://localhost for one
        * person's own machine, then /api/connection/oauth/callback. Left out, it is `server.publicUrl`
@@ -95,6 +102,11 @@ export interface AtlassianOAuth {
   refresh(refreshToken: string): Promise<OAuthGrant>;
   /** The ids of the sites the access token covers. */
   sites(accessToken: string): Promise<string[]>;
+  /**
+   * The id of the one site this deployment uses: the config's, or the configured site's own answer,
+   * asked once and kept. Rejects with PortUnavailableError('tracker') when it cannot be found out.
+   */
+  cloudId(): Promise<string>;
 }
 
 export interface PersonCredential {

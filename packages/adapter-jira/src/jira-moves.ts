@@ -276,7 +276,6 @@ export class JiraMoves implements TrackerMoves {
   readonly #fetch: typeof fetch;
   readonly oauth: AtlassianOAuth | null;
   /** The base for requests made with an OAuth access token. Fixed from the config, never from an answer. */
-  readonly #gateway: string | null;
   readonly #rank: () => Promise<RankSource>;
   readonly #names: () => Promise<JiraNames>;
   readonly #groupingsOf: JiraMovesOptions['groupings'];
@@ -297,7 +296,6 @@ export class JiraMoves implements TrackerMoves {
     this.#fetch = options.fetch ?? fetch;
     const oauthConfig = config.moves.oauth;
     this.oauth = options.oauth && oauthConfig ? options.oauth : null;
-    this.#gateway = this.oauth && oauthConfig ? atlassianGateway(oauthConfig.cloudId) : null;
     this.#rank = options.rank;
     this.#names = options.names;
     this.#groupingsOf = options.groupings;
@@ -1690,7 +1688,9 @@ export class JiraMoves implements TrackerMoves {
     try {
       // An OAuth access token goes to the gateway for the configured site; a pasted token to the site.
       const base =
-        authorization.startsWith('Bearer ') && this.#gateway !== null ? this.#gateway : this.#config.baseUrl;
+        authorization.startsWith('Bearer ') && this.oauth !== null
+          ? atlassianGateway(await this.oauth.cloudId())
+          : this.#config.baseUrl;
       response = await this.#fetch(`${base}${path}`, {
         method,
         headers: {
