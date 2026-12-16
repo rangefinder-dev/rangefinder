@@ -15,6 +15,7 @@ export const connected = (over: Partial<ConnectionResponse> = {}): ConnectionRes
   needsReconnect: false,
   unavailable: null,
   otherEmailAllowed: false,
+  oauthAvailable: false,
   connectedPeople: null,
   ...over,
 });

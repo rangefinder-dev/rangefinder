@@ -1396,6 +1396,31 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json<ConnectionResponse>(await moves.test(c.get('deps'), c.get('user'), sent.body));
   });
+  // Connecting with Atlassian's own sign-in. Start is a write like the rest; the callback is the one
+  // route reached by the browser's own navigation, and `state` stands in for the cross-site rule.
+  app.post('/api/connection/oauth/start', async (c) => {
+    if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(moves.oauthStart(c.get('deps'), c.get('user'), sent.body));
+  });
+  app.get('/api/connection/oauth/callback', async (c) => {
+    if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    try {
+      await moves.oauthCallback(c.get('deps'), c.get('user'), {
+        code: c.req.query('code'),
+        state: c.req.query('state'),
+      });
+      return c.redirect('/settings#connection', 302);
+    } catch (error) {
+      // Back to the page with a word from our own fixed list, never anything Atlassian sent.
+      if (error instanceof MovesRequestError) {
+        const word = typeof error.body.error === 'string' ? error.body.error : 'oauth_refused';
+        return c.redirect(`/settings?oauth_error=${encodeURIComponent(word)}#connection`, 302);
+      }
+      throw error;
+    }
+  });
   app.delete('/api/connection', async (c) => {
     if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
     const sent = await settingsWrite(c);

@@ -44,6 +44,7 @@ const URGENT: readonly string[] = ['Highest', 'High'];
  * its own.
  */
 export class InMemoryTrackerMoves implements TrackerMoves {
+  readonly oauth = null;
   readonly #seed: TrackerSeed;
   readonly #store: MemoryStore;
   readonly #comments: Array<{ key: string; text: string }> = [];

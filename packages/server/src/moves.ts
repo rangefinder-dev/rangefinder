@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   asciiLower,
   type Deps,
@@ -48,6 +49,7 @@ import {
   type MoveMember,
   MoveRefusedError,
   type MoveTo,
+  OAuthRefusedError,
   type PersonCredential,
   PortUnavailableError,
   type TrackerMovesConfig,
@@ -77,13 +79,25 @@ import { ITEM_KEY } from './incidents.js';
  */
 
 /** What a person's own row holds, sealed. Nothing outside this file reads it. */
-const KeptConnectionSchema = z.strictObject({
+const KeptTokenSchema = z.strictObject({
   v: z.literal(1),
   email: z.string().min(1).max(254),
   token: z.string().min(1).max(2000),
   displayName: z.string().max(200),
   accountId: z.string().max(200),
 });
+/** A grant from Atlassian's own sign-in: the short-lived access token, and the refresh token behind it. */
+const KeptOAuthSchema = z.strictObject({
+  v: z.literal(2),
+  accessToken: z.string().min(1).max(20_000),
+  /** Milliseconds since the epoch. */
+  accessTokenExpiresAt: z.number().int(),
+  refreshToken: z.string().min(1).max(20_000),
+  email: z.string().max(254).nullable(),
+  displayName: z.string().max(200),
+  accountId: z.string().max(200),
+});
+const KeptConnectionSchema = z.union([KeptTokenSchema, KeptOAuthSchema]);
 type KeptConnection = z.infer<typeof KeptConnectionSchema>;
 
 /** What a pasted API token may look like: one line of printable ASCII, of a believable length. */
@@ -177,6 +191,10 @@ const STATUS: Record<MoveRefusal, 400 | 403 | 404 | 409 | 429 | 502> = {
 };
 const CONNECTION_STATUS: Record<ConnectionRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
   moves_off: 404,
+  oauth_not_set_up: 404,
+  oauth_state: 400,
+  oauth_refused: 400,
+  oauth_wrong_site: 400,
   no_store: 409,
   store_unavailable: 503,
   bad_token: 400,
@@ -351,6 +369,13 @@ function causeOf(error: PortUnavailableError): string | null {
 const actor = (user: User) => ({ name: user.name, email: user.email });
 const PURPOSE = 'person-tracker' as const;
 const WINDOW_MS = 60_000;
+/** How long a sign-in has to come back: ten minutes. */
+const OAUTH_FLOW_MS = 600_000;
+const MAX_FLOWS = 1000;
+/** A grant with less than this left is refreshed before it is used. */
+const REFRESH_BEFORE_MS = 60_000;
+/** What Atlassian's authorisation code may look like: one line of URL-safe characters. */
+const OAUTH_CODE = /^[A-Za-z0-9._~-]{1,2000}$/;
 /**
  * Reads made as a person (the priorities a defect may be given) have a bound of their own, this
  * many times the bound on moves: opening a few controls must not use up the moves a person has.
@@ -389,6 +414,10 @@ export class Moves {
   readonly #readAsSlice = new Map<string, { slice: true; at: number }>();
   /** What each person's moves asked of Jira lately, in requests: when, and how many. Newest last. */
   readonly #calls = new Map<string, Array<{ at: number; calls: number }>>();
+  /** Sign-ins begun and not yet come back, by their `state`. In memory only, never stored. */
+  readonly #flows = new Map<string, { userId: string; at: number }>();
+  /** One refresh at a time for one person: their refresh token rotates. */
+  readonly #refreshing = new Map<string, Promise<string>>();
 
   constructor(live: Live, options: MovesOptions = {}) {
     this.#live = live;
@@ -416,6 +445,7 @@ export class Moves {
       needsReconnect: false,
       unavailable: null,
       otherEmailAllowed: false,
+      oauthAvailable: false,
       connectedPeople: null,
     };
     if (!moves) return off;
@@ -432,6 +462,7 @@ export class Moves {
       ...off,
       enabled: true,
       otherEmailAllowed: moves.allowOtherAccountEmail,
+      oauthAvailable: deps.trackerMoves?.oauth != null,
       connectedPeople: people,
     };
     const held = this.#held(user);
@@ -439,7 +470,7 @@ export class Moves {
       return {
         ...base,
         connected: !held.refused,
-        via: 'token',
+        via: held.kept.v === 2 ? 'oauth' : 'token',
         displayName: held.kept.displayName,
         needsReconnect: held.refused,
       };
@@ -487,7 +518,7 @@ export class Moves {
       if (!own(account.email)) throw refusedConnection('email_mismatch');
     }
     const kept: KeptConnection = {
-      v: 1,
+      v: 1 as const,
       email,
       token: sent.data.token,
       displayName: account.displayName.slice(0, 200),
@@ -509,7 +540,7 @@ export class Moves {
     this.#count(user, 'connection');
     const tracker = this.#tracker(deps);
     try {
-      await tracker.whoAmI(tracker.tokenCredential({ email: held.kept.email, token: held.kept.token }));
+      await tracker.whoAmI(await this.#keptCredential(deps, user, held.kept));
       this.#guarded(() => store.people.mark(user.id, PURPOSE, false));
     } catch (error) {
       if (error instanceof MoveRefusedError) this.#guarded(() => store.people.mark(user.id, PURPOSE, true));
@@ -519,6 +550,82 @@ export class Moves {
       } else throw error;
     }
     return this.connection(deps, user);
+  }
+
+  /** Where Atlassian's own sign-in begins: the address to send the browser to. */
+  oauthStart(deps: Deps, user: User, body: unknown): { redirect: string } {
+    this.#need();
+    const oauth = this.#oauth(deps);
+    if (!EmptyBodySchema.safeParse(body).success) throw badRequest();
+    this.#store();
+    this.#count(user, 'connection');
+    const now = this.#now();
+    for (const [state, flow] of this.#flows) if (now - flow.at > OAUTH_FLOW_MS) this.#flows.delete(state);
+    if (this.#flows.size >= MAX_FLOWS) {
+      const oldest = this.#flows.keys().next().value;
+      if (oldest !== undefined) this.#flows.delete(oldest);
+    }
+    const state = randomBytes(24).toString('base64url');
+    this.#flows.set(state, { userId: user.id, at: now });
+    return { redirect: oauth.authorizeUrl(state) };
+  }
+
+  /**
+   * Where Atlassian sends the browser back. The one route reached by a navigation, so `state` stands
+   * in for the cross-site rule: it must be one issued to this same signed-in person, once, lately.
+   */
+  async oauthCallback(deps: Deps, user: User, query: { code?: string; state?: string }): Promise<void> {
+    const moves = this.#need();
+    const oauth = this.#oauth(deps);
+    const store = this.#store();
+    const flow = typeof query.state === 'string' ? this.#flows.get(query.state) : undefined;
+    // Used up whatever follows: a state is good for one callback.
+    if (typeof query.state === 'string') this.#flows.delete(query.state);
+    if (!flow || flow.userId !== user.id || this.#now() - flow.at > OAUTH_FLOW_MS) {
+      throw refusedConnection('oauth_state');
+    }
+    // Atlassian sent no code: the person said no there, or it failed. Nothing to keep.
+    if (typeof query.code !== 'string' || !OAUTH_CODE.test(query.code))
+      throw refusedConnection('oauth_refused');
+    this.#count(user, 'connection');
+    const tracker = this.#tracker(deps);
+    const gone = (error: unknown): never => {
+      if (error instanceof OAuthRefusedError || error instanceof MoveRefusedError) {
+        throw refusedConnection('oauth_refused');
+      }
+      if (error instanceof PortUnavailableError) {
+        this.#logError(error);
+        throw refusedConnection('jira_unavailable');
+      }
+      throw error;
+    };
+    let grant: Awaited<ReturnType<typeof oauth.exchange>>;
+    let account: Awaited<ReturnType<typeof tracker.whoAmI>>;
+    try {
+      grant = await oauth.exchange(query.code);
+      // The site is the operator's choice, checked: a grant for another site is thrown away.
+      const sites = await oauth.sites(grant.accessToken);
+      if (!sites.includes(moves.oauth?.cloudId ?? '')) throw refusedConnection('oauth_wrong_site');
+      account = await tracker.whoAmI({ authorization: async () => `Bearer ${grant.accessToken}` });
+    } catch (error) {
+      if (error instanceof MovesRequestError) throw error;
+      return gone(error);
+    }
+    const own = (address: string) => asciiLower(address) === asciiLower(user.email);
+    if (!moves.allowOtherAccountEmail) {
+      if (account.email === null) throw refusedConnection('email_unknown');
+      if (!own(account.email)) throw refusedConnection('email_mismatch');
+    }
+    const kept: KeptConnection = {
+      v: 2 as const,
+      accessToken: grant.accessToken,
+      accessTokenExpiresAt: this.#now() + grant.expiresInSeconds * 1000,
+      refreshToken: grant.refreshToken,
+      email: account.email,
+      displayName: account.displayName.slice(0, 200),
+      accountId: account.accountId.slice(0, 200),
+    };
+    this.#guarded(() => store.people.set(user.id, PURPOSE, JSON.stringify(kept), actor(user)));
   }
 
   /** Removes the person's own connection. There is no way to name anyone else's. */
@@ -1146,6 +1253,63 @@ export class Moves {
     return deps.trackerMoves;
   }
 
+  #oauth(deps: Deps): NonNullable<NonNullable<Deps['trackerMoves']>['oauth']> {
+    const oauth = deps.trackerMoves?.oauth;
+    if (!oauth) throw refusedConnection('oauth_not_set_up');
+    return oauth;
+  }
+
+  /** What a kept connection acts with: the pasted token, or the grant, refreshed when it has run out. */
+  async #keptCredential(deps: Deps, user: User, kept: KeptConnection): Promise<PersonCredential> {
+    if (kept.v === 1) return this.#tracker(deps).tokenCredential({ email: kept.email, token: kept.token });
+    return { authorization: async () => `Bearer ${await this.#accessToken(deps, user)}` };
+  }
+
+  /**
+   * The person's access token, refreshed first when it has under a minute left. Refresh tokens
+   * rotate: each use gives a new one and ends the old, so one refresh at a time for one person, and
+   * the new row is written before the new access token is used.
+   */
+  #accessToken(deps: Deps, user: User): Promise<string> {
+    const running = this.#refreshing.get(user.id);
+    if (running) return running;
+    const work = this.#openAccessToken(deps, user).finally(() => this.#refreshing.delete(user.id));
+    this.#refreshing.set(user.id, work);
+    return work;
+  }
+
+  async #openAccessToken(deps: Deps, user: User): Promise<string> {
+    const held = this.#held(user);
+    if (held.state !== 'kept' || held.kept.v !== 2 || held.refused)
+      throw new MoveRefusedError('reconnect_needed');
+    const kept = held.kept;
+    if (kept.accessTokenExpiresAt - this.#now() > REFRESH_BEFORE_MS) return kept.accessToken;
+    const oauth = deps.trackerMoves?.oauth;
+    const store = this.#live.store;
+    if (!oauth || !store) throw new MoveRefusedError('reconnect_needed');
+    let grant: Awaited<ReturnType<typeof oauth.refresh>>;
+    try {
+      grant = await oauth.refresh(kept.refreshToken);
+    } catch (error) {
+      // Atlassian says the grant is over: remembered, so the page says to connect again.
+      if (error instanceof OAuthRefusedError) {
+        this.#refusedByJira(user);
+        throw new MoveRefusedError('reconnect_needed');
+      }
+      // Anything else (Atlassian is down) is not the grant's fault: nothing is marked or thrown away.
+      throw error;
+    }
+    const next: KeptConnection = {
+      ...kept,
+      accessToken: grant.accessToken,
+      accessTokenExpiresAt: this.#now() + grant.expiresInSeconds * 1000,
+      refreshToken: grant.refreshToken,
+    };
+    // Written before the new access token is used: the old refresh token no longer works.
+    this.#guarded(() => store.people.set(user.id, PURPOSE, JSON.stringify(next), actor(user)));
+    return next.accessToken;
+  }
+
   #store(): Store {
     const store = this.#live.store;
     if (!store) throw refusedConnection('no_store');
@@ -1204,7 +1368,7 @@ export class Moves {
     const held = this.#held(user);
     if (held.state === 'kept') {
       if (held.refused) throw refusedMove('reconnect_needed');
-      return this.#tracker(deps).tokenCredential({ email: held.kept.email, token: held.kept.token });
+      return this.#keptCredential(deps, user, held.kept);
     }
     if (held.state === 'unreadable') throw refusedMove('reconnect_needed');
     // Set by compose only with local identity: on a shared server it is always null.

@@ -1,6 +1,8 @@
 # Design note: connecting with Atlassian sign-in (OAuth 3LO)
 
-**Not built.** Today a person connects by pasting an API token ([moves.md](moves.md)). This note says how a connection through Atlassian's own sign-in would be added, so that whoever builds it changes the connection and nothing else. Everything said here about Atlassian's side is from memory of its documentation and must be checked against it before any of this is built.
+**Built (RAN-26), not yet tried against a real Atlassian site.** How to set it up is in [oauth.md](oauth.md). This is the design it was built from. Atlassian's side was checked against its documentation in December 2026; nothing has run against the real service, so the first real sign-in is the test.
+
+What changed from this note when it was built: the Atlassian app is optional per deployment (`tracker.moves.oauth`); extra scopes are a config list, because Jira Software's rank route takes granular scopes and a classic-scope grant does not cover it; `redirectUri` can be set apart from `server.publicUrl` so that one person's own machine can use `http://localhost`; PKCE is not used, as Atlassian's documentation does not offer it for 3LO (the secret and a one-use `state` bound to the person guard the flow).
 
 ## Why it would be worth doing
 
