@@ -8,6 +8,7 @@ const options = {
   clientSecret: SECRET,
   redirectUri: 'https://rf.example/api/connection/oauth/callback',
   extraScopes: ['write:issue:jira-software'],
+  siteUrl: 'https://rf.atlassian.net',
 };
 
 function client(answer: (url: string, init: RequestInit) => Response | Promise<Response>) {
@@ -106,5 +107,37 @@ describe('Atlassian OAuth (3LO)', () => {
 
   test('requests made with a grant go to the gateway for the one site', () => {
     expect(atlassianGateway('abc')).toBe('https://api.atlassian.com/ex/jira/abc');
+  });
+});
+
+describe('the site id', () => {
+  const ID = '11111111-2222-3333-4444-555555555555';
+
+  test('a configured id is used as it is, and the site is not asked', async () => {
+    const { oauth, requests } = client(() => new Response('{}'));
+    const configured = new AtlassianOAuthClient({ ...options, cloudId: ID });
+    expect(await configured.cloudId()).toBe(ID);
+    expect(requests).toEqual([]);
+    void oauth;
+  });
+
+  test('otherwise it is read from the configured site, once, with no credential and no redirect', async () => {
+    const { oauth, requests } = client(() => Response.json({ cloudId: ID }));
+    expect(await oauth.cloudId()).toBe(ID);
+    expect(await oauth.cloudId()).toBe(ID);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://rf.atlassian.net/_edge/tenant_info');
+    expect(new Headers(requests[0]?.init.headers).get('authorization')).toBeNull();
+    expect(requests[0]?.init.redirect).toBe('error');
+  });
+
+  test('an answer that is not an id, or no answer, is an outage that is tried again next time', async () => {
+    let answer: () => Response = () => Response.json({ cloudId: 'not an id!' });
+    const { oauth } = client(() => answer());
+    await expect(oauth.cloudId()).rejects.toBeInstanceOf(PortUnavailableError);
+    answer = () => new Response('nope', { status: 404 });
+    await expect(oauth.cloudId()).rejects.toBeInstanceOf(PortUnavailableError);
+    answer = () => Response.json({ cloudId: ID });
+    expect(await oauth.cloudId()).toBe(ID);
   });
 });

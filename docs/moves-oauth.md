@@ -43,10 +43,10 @@ tracker:
     oauth:
       clientId: "..." # not a secret
       clientSecretEnv: RANGEFINDER_ATLASSIAN_CLIENT_SECRET # the NAME of a variable
-      cloudId: "..." # the site's id; must be the site tracker.baseUrl names
+      cloudId: "..." # optional; left out, read from the site tracker.baseUrl names
 ```
 
-`cloudId` in the file, and not taken from Atlassian's answer at connect time, so that the site a person's token is used against is the operator's choice and is checked, not discovered.
+The site is the operator's choice and is checked, never discovered from a grant: `cloudId` is the file's, or, left out, what the site `tracker.baseUrl` names says its own id is (its public `/_edge/tenant_info`, asked with no credential). It is never taken from Atlassian's answer at connect time.
 
 ## Scopes
 

@@ -25,6 +25,7 @@ const GrantSchema = z.object({
   refresh_token: z.string().min(1).max(20_000),
   expires_in: z.number().int().min(1).max(86_400),
 });
+const TenantSchema = z.object({ cloudId: z.string().regex(/^[A-Za-z0-9-]{8,100}$/) });
 const SitesSchema = z.array(z.object({ id: z.string().min(1).max(200) }));
 
 export interface AtlassianOAuthOptions {
@@ -34,6 +35,10 @@ export interface AtlassianOAuthOptions {
   /** Exactly what the app was registered with. */
   redirectUri: string;
   extraScopes: readonly string[];
+  /** The site's id, when the config names it. */
+  cloudId?: string;
+  /** The configured Jira site (an origin): where the id is read from when the config does not name it. */
+  siteUrl: string;
   fetch?: typeof fetch;
 }
 
@@ -46,7 +51,11 @@ export class AtlassianOAuthClient implements AtlassianOAuth {
   readonly #options: AtlassianOAuthOptions;
   readonly #fetch: typeof fetch;
 
+  /** The id, once it is known. A failure is not kept: the next ask tries again. */
+  #cloudId: string | null;
+
   constructor(options: AtlassianOAuthOptions) {
+    this.#cloudId = options.cloudId ?? null;
     this.#options = options;
     this.#fetch = options.fetch ?? fetch;
   }
@@ -73,6 +82,20 @@ export class AtlassianOAuthClient implements AtlassianOAuth {
 
   refresh(refreshToken: string): Promise<OAuthGrant> {
     return this.#token({ grant_type: 'refresh_token', refresh_token: refreshToken });
+  }
+
+  async cloudId(): Promise<string> {
+    if (this.#cloudId !== null) return this.#cloudId;
+    // The configured site's own public answer. No credential is sent, and no redirect is followed.
+    const answer = await this.#send(`${this.#options.siteUrl}/_edge/tenant_info`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const parsed = TenantSchema.safeParse(this.#okBody(answer));
+    if (!parsed.success)
+      throw this.#unavailable('The Jira site did not say its id: set cloudId in the config');
+    this.#cloudId = parsed.data.cloudId;
+    return parsed.data.cloudId;
   }
 
   async sites(accessToken: string): Promise<string[]> {

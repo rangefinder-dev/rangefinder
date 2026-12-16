@@ -23,7 +23,7 @@ tracker:
     oauth:
       clientId: "..." # not a secret
       clientSecretEnv: RANGEFINDER_ATLASSIAN_CLIENT_SECRET # the NAME of a variable
-      cloudId: "..." # the site's id; the grant must cover this site
+      # cloudId: "..." # optional: the site's id. Left out, it is read from tracker.baseUrl
       redirectUri: https://rangefinder.example/api/connection/oauth/callback # or leave out and set server.publicUrl
       extraScopes: [] # see below
 ```
@@ -33,7 +33,7 @@ A store is needed (each person's grant is kept there, sealed, as a pasted token 
 ## What happens
 
 - The person presses the button; Rangefinder makes a random one-use `state` tied to them and sends the browser to Atlassian.
-- Atlassian sends the browser back with a code. Rangefinder requires that the same person is signed in, that the `state` is theirs, unused and under ten minutes old, then exchanges the code, checks that the grant covers the configured site (any other site's grant is thrown away), asks Jira who the account is, and applies the same email rule as for a pasted token (`allowOtherAccountEmail`).
+- Atlassian sends the browser back with a code. Rangefinder requires that the same person is signed in, that the `state` is theirs, unused and under ten minutes old, then exchanges the code, checks that the grant covers the site `tracker.baseUrl` names (any other site's grant is thrown away), asks Jira who the account is, and applies the same email rule as for a pasted token (`allowOtherAccountEmail`).
 - Requests made with a grant go to `https://api.atlassian.com/ex/jira/<cloudId>/...`, never to the site's own address.
 - The access token lasts about an hour. Rangefinder refreshes it inside the person's own request. Refresh tokens rotate, so one refresh runs at a time for one person and the new refresh token is written before the new access token is used. A refresh Atlassian refuses (the grant was withdrawn, or unused for 90 days) marks the connection "reconnect needed". A refresh that fails because Atlassian is down changes nothing.
 - Nothing refreshes in the background.
@@ -55,3 +55,7 @@ Jira Software's rank route is not covered by the classic scopes: Atlassian gives
 ## What is not proven
 
 Nothing here has run against real Atlassian. The first real sign-in is the test: check the consent screen, the cloud id check, a move, a refresh after an hour, and the withdrawal.
+
+### The site's id
+
+You do not need to look up `cloudId`. Left out, Rangefinder asks the configured site, `<tracker.baseUrl>/_edge/tenant_info`, which answers publicly with its id (no credential is sent, and a redirect is not followed), and keeps the answer for as long as it runs. If the site cannot be asked (a custom domain that does not answer), write `cloudId` in the config and it is used as it is.

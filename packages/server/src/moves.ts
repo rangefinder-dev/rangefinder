@@ -621,7 +621,7 @@ export class Moves {
       grant = await oauth.exchange(query.code);
       // The site is the operator's choice, checked: a grant for another site is thrown away.
       const sites = await oauth.sites(grant.accessToken);
-      if (!sites.includes(moves.oauth?.cloudId ?? '')) throw refusedConnection('oauth_wrong_site');
+      if (!sites.includes(await oauth.cloudId())) throw refusedConnection('oauth_wrong_site');
       account = await tracker.whoAmI({ authorization: async () => `Bearer ${grant.accessToken}` });
     } catch (error) {
       if (error instanceof MovesRequestError) throw error;

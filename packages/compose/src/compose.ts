@@ -774,6 +774,8 @@ function makeBareTracker(
                 ? {
                     oauth: new AtlassianOAuthClient({
                       clientId: moves.oauth.clientId,
+                      ...(moves.oauth.cloudId ? { cloudId: moves.oauth.cloudId } : {}),
+                      siteUrl: tracker.baseUrl,
                       clientSecret: secret(
                         env,
                         moves.oauth.clientSecretEnv,

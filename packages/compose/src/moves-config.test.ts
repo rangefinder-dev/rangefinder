@@ -265,3 +265,21 @@ test('connecting with GitHub needs a callback and a store, and names its secret 
 test('a public address stands in for the callback', () => {
   expect(problems(gh(ghAuth, { store, server: { publicUrl: 'https://rf.example' } }))).toBe('');
 });
+
+test('the Jira site’s id may be left out: it is read from tracker.baseUrl', () => {
+  const { cloudId: _left, ...withoutId } = oauth;
+  const callback = 'https://rf.example/api/connection/oauth/callback';
+  expect(
+    problems(
+      raw({ tracker: jira({ enabled: true, oauth: { ...withoutId, redirectUri: callback } }), store }),
+    ),
+  ).toBe('');
+  expect(
+    problems(
+      raw({
+        tracker: jira({ enabled: true, oauth: { ...oauth, cloudId: 'x', redirectUri: callback } }),
+        store,
+      }),
+    ),
+  ).toContain('cloudId');
+});

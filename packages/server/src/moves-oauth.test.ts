@@ -84,6 +84,9 @@ class FakeAtlassian implements AtlassianOAuth {
   async sites(): Promise<string[]> {
     return this.sitesAnswer;
   }
+  async cloudId(): Promise<string> {
+    return CLOUD;
+  }
   #mint(account: string): OAuthGrant {
     this.#n += 1;
     const grant = {
