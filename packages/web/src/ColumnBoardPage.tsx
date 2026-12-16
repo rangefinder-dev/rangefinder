@@ -70,6 +70,8 @@ import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 import { Board as UiBoard } from './ui/Board';
 import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
+import { IconButton } from './ui/IconButton';
+import { Menu } from './ui/Menu';
 
 const STORAGE_KEY = 'rangefinder.board-view';
 const MAX_FILTER = 200;
@@ -655,7 +657,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
       <Problems problems={board.problems} />
       {/* The top row, above the lanes: open production incidents and the build. It comes with the board. */}
       <BoardTopRow row={board.topRow} />
-      <div className="board-controls">
+      <div className="toolbar">
         <span className="board-control">
           <label htmlFor={filterId}>Filter</label>
           <input
@@ -680,47 +682,11 @@ function Board({ board }: { board: BoardColumnsResponse }) {
             </label>
           ))}
         </fieldset>
-        {!asTasks && (
-          <label className="board-control">
-            <input
-              type="checkbox"
-              checked={view.groupByFeature}
-              onChange={(event) => setView({ ...view, groupByFeature: event.target.checked })}
-            />
-            Swim lanes by feature
-          </label>
-        )}
         {(taskRows || sliceLanes) && (
           <span className="board-control">
             {/* "All", not a list of the lanes in view: every lane folds, however many there are. */}
-            <button type="button" className="button" onClick={() => setFolds(ALL_FOLDED)}>
-              Collapse all
-            </button>
-            <button type="button" className="button" onClick={() => setFolds(NO_FOLDS)}>
-              Expand all
-            </button>
-          </span>
-        )}
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showBacklog}
-            onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
-          />
-          Show backlog
-        </label>
-        {!narrow && (
-          <span className="board-control">
-            <button
-              type="button"
-              className="button"
-              ref={walkButton}
-              aria-expanded={view.walkOpen}
-              aria-controls={view.walkOpen ? walkId : undefined}
-              onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
-            >
-              Walk the board
-            </button>
+            <IconButton name="Collapse all" direction="collapse" onClick={() => setFolds(ALL_FOLDED)} />
+            <IconButton name="Expand all" direction="expand" onClick={() => setFolds(NO_FOLDS)} />
           </span>
         )}
         {needle !== '' && (
@@ -732,6 +698,39 @@ function Board({ board }: { board: BoardColumnsResponse }) {
               ` · ${hiddenMatches} ${hiddenMatches === 1 ? 'match' : 'matches'} in backlog, not shown`}
           </span>
         )}
+        <span className="spacer" />
+        {!narrow && (
+          <button
+            type="button"
+            className="button"
+            ref={walkButton}
+            aria-expanded={view.walkOpen}
+            aria-controls={view.walkOpen ? walkId : undefined}
+            onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
+          >
+            Walk the board
+          </button>
+        )}
+        <Menu label={view.showBacklog ? 'View' : 'View (1 hidden)'}>
+          {!asTasks && (
+            <label>
+              <input
+                type="checkbox"
+                checked={view.groupByFeature}
+                onChange={(event) => setView({ ...view, groupByFeature: event.target.checked })}
+              />
+              Swim lanes by feature
+            </label>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showBacklog}
+              onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
+            />
+            Show backlog
+          </label>
+        </Menu>
       </div>
       {narrow && (
         <WalkSection
@@ -922,7 +921,7 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
       ))}
       <Problems problems={board.problems} />
       <BoardTopRow row={board.topRow} />
-      <div className="board-controls">
+      <div className="toolbar">
         <span className="board-control">
           <label htmlFor={filterId}>Filter</label>
           <input
@@ -933,34 +932,35 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
             onChange={(event) => setView({ ...view, filter: event.target.value })}
           />
         </span>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showBacklog}
-            onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
-          />
-          Show backlog
-        </label>
-        {!narrow && (
-          <span className="board-control">
-            <button
-              type="button"
-              className="button"
-              ref={walkButton}
-              aria-expanded={view.walkOpen}
-              aria-controls={view.walkOpen ? walkId : undefined}
-              onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
-            >
-              Walk the board
-            </button>
-          </span>
-        )}
         {needle !== '' && (
           <span className="board-control board-shown" role="status">
             Showing {slices.length} of {plural(board.cards.length, 'slice')}
             {board.defects.length > 0 && ` · ${defects.length} of ${plural(board.defects.length, 'defect')}`}
           </span>
         )}
+        <span className="spacer" />
+        {!narrow && (
+          <button
+            type="button"
+            className="button"
+            ref={walkButton}
+            aria-expanded={view.walkOpen}
+            aria-controls={view.walkOpen ? walkId : undefined}
+            onClick={() => setView({ ...view, walkOpen: !view.walkOpen })}
+          >
+            Walk the board
+          </button>
+        )}
+        <Menu label={view.showBacklog ? 'View' : 'View (1 hidden)'}>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showBacklog}
+              onChange={(event) => setView({ ...view, showBacklog: event.target.checked })}
+            />
+            Show backlog
+          </label>
+        </Menu>
       </div>
       {narrow && (
         <WalkSection

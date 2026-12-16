@@ -3,7 +3,7 @@ import './ui.css';
 
 /**
  * A button that opens a small panel of controls under it. Closes on Escape, on a click elsewhere,
- * and when focus leaves it. The controls stay in the page, so a label is found whether or not it is open.
+ * and when focus leaves it. Closed is a style, so the controls stay in the page.
  */
 export function Menu({ label, children }: { label: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -29,9 +29,7 @@ export function Menu({ label, children }: { label: string; children: ReactNode }
         {label}
         <span aria-hidden="true" className="menu-caret" />
       </button>
-      <div className="menu-panel" hidden={!open}>
-        {children}
-      </div>
+      <div className={open ? 'menu-panel' : 'menu-panel menu-closed'}>{children}</div>
     </div>
   );
 }

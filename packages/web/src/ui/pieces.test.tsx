@@ -1,7 +1,9 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type DataColumn, DataTable } from './DataTable';
 import { FormField } from './FormField';
+import { Menu } from './Menu';
 import { PageHeader } from './PageHeader';
 import { Panel } from './Panel';
 
@@ -61,5 +63,32 @@ describe('the shared pieces', () => {
       <DataTable caption="Slices" columns={columns} rows={[]} rowKey={(row) => row.key} empty="None" />,
     );
     expect(screen.getByText('None')).toBeVisible();
+  });
+});
+
+describe('Menu', () => {
+  it('opens on its button, and closes on Escape and on a click elsewhere', async () => {
+    render(
+      <div>
+        <Menu label="View">
+          <label>
+            <input type="checkbox" /> Show a thing
+          </label>
+        </Menu>
+        <button type="button">elsewhere</button>
+      </div>,
+    );
+    const button = screen.getByRole('button', { name: 'View' });
+    const panel = screen.getByRole('checkbox', { name: 'Show a thing' }).closest('.menu-panel');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(panel).toHaveClass('menu-closed');
+    await userEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(panel).not.toHaveClass('menu-closed');
+    await userEvent.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole('button', { name: 'elsewhere' }));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 });
