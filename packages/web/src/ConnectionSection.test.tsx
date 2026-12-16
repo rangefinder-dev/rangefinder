@@ -2,7 +2,7 @@ import { CONNECTION_REFUSALS } from '@rangefinder-dev/core/model';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConnectionSection } from './ConnectionSection';
 import { jsonResponse, mockFetch } from './test/fixtures';
 import { connected, renderWithMoves, routedFetch, unconnected } from './test/moves-fixtures';
@@ -289,5 +289,59 @@ describe('a setting the file keeps to itself while moves are on', () => {
     expect(screen.queryByText(/Does not apply here/)).not.toBeInTheDocument();
     const section = screen.getByRole('region', { name: 'Labels that say a stage' });
     expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+  });
+});
+
+describe('connecting with Atlassian', () => {
+  const stubLocation = (over: Record<string, unknown>) => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign, search: '', hash: '', ...over });
+    return assign;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is offered only when the server says an app is set up, and goes to Atlassian only', async () => {
+    const assign = stubLocation({});
+    const routes = routedFetch({ '/api/connection': unconnected({ oauthAvailable: true }) });
+    routes.on(
+      'POST',
+      '/api/connection/oauth/start',
+      jsonResponse(200, { redirect: 'https://auth.atlassian.com/authorize?state=s' }),
+    );
+    renderWithMoves(<ConnectionSection />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect with Atlassian' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://auth.atlassian.com/authorize?state=s'));
+    expect(routes.sent).toEqual([
+      { method: 'POST', path: '/api/connection/oauth/start', body: {}, contentType: 'application/json' },
+    ]);
+  });
+
+  it('does not follow an address that is not Atlassian’s sign-in', async () => {
+    const assign = stubLocation({});
+    const routes = routedFetch({ '/api/connection': unconnected({ oauthAvailable: true }) });
+    routes.on(
+      'POST',
+      '/api/connection/oauth/start',
+      jsonResponse(200, { redirect: 'https://evil.example/authorize?state=s' }),
+    );
+    renderWithMoves(<ConnectionSection />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect with Atlassian' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('has no such button without an app, and says why a sign-in came back refused', async () => {
+    stubLocation({ search: '?oauth_error=oauth_wrong_site' });
+    routedFetch({ '/api/connection': unconnected() });
+    renderWithMoves(<ConnectionSection />);
+    expect(await screen.findByText(CONNECTION_REFUSALS.oauth_wrong_site)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect with Atlassian' })).toBeNull();
+  });
+
+  it('shows a connected person who signed in with Atlassian, and what to do when it is withdrawn', async () => {
+    stubLocation({});
+    routedFetch({ '/api/connection': connected({ via: 'oauth', connected: false, needsReconnect: true }) });
+    renderWithMoves(<ConnectionSection />);
+    expect(await screen.findByText(/Connect with Atlassian again/)).toBeInTheDocument();
   });
 });

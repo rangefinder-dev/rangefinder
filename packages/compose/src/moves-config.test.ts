@@ -183,3 +183,50 @@ test('authoring is off by default, and switching it on needs moves on too', () =
     RangefinderConfigSchema.safeParse(withAuthoring({ enabled: true, extra: 1 }, { enabled: true })).success,
   ).toBe(false);
 });
+
+const oauth = {
+  clientId: 'client-1',
+  clientSecretEnv: 'ATLASSIAN_SECRET',
+  cloudId: '11111111-2222-3333-4444-555555555555',
+};
+
+test('connecting with Atlassian needs a callback, a store and a Jira tracker, and names its secret only', () => {
+  const withOauth = (extra: Record<string, unknown> = {}) =>
+    raw({ tracker: jira({ enabled: true, oauth: { ...oauth, ...extra } }), store });
+  expect(problems(withOauth())).toContain('tracker.moves.oauth.redirectUri: is needed');
+  expect(problems(withOauth({ redirectUri: 'https://rf.example/api/connection/oauth/callback' }))).toBe('');
+  expect(problems(withOauth({ redirectUri: 'http://localhost:4400/api/connection/oauth/callback' }))).toBe(
+    '',
+  );
+  expect(problems(withOauth({ redirectUri: 'http://rf.example/api/connection/oauth/callback' }))).toContain(
+    'redirectUri',
+  );
+  expect(problems(withOauth({ redirectUri: 'https://rf.example/elsewhere' }))).toContain('redirectUri');
+  expect(problems(withOauth({ clientSecret: 'a-secret-pasted-in-the-file' }))).not.toBe('');
+  expect(
+    problems(
+      raw({
+        tracker: jira({ enabled: true, oauth }),
+        store,
+        server: { host: '0.0.0.0', port: 4400, publicUrl: 'https://rf.example' },
+      }),
+    ),
+  ).toBe('');
+});
+
+test('connecting with Atlassian builds a client from the secret the environment holds, and refuses to start without it', () => {
+  const config = RangefinderConfigSchema.parse(
+    raw({
+      tracker: jira({
+        enabled: true,
+        oauth: { ...oauth, redirectUri: 'https://rf.example/api/connection/oauth/callback' },
+      }),
+      store,
+    }),
+  );
+  expect(() => makeTracker(config, env)).toThrow(/ATLASSIAN_SECRET/);
+  const made = makeTracker(config, { ...env, ATLASSIAN_SECRET: 'MARKER-client-secret-9c9c' });
+  expect(made.trackerMoves?.oauth).not.toBeNull();
+  const without = RangefinderConfigSchema.parse(raw({ tracker: jira({ enabled: true }), store }));
+  expect(makeTracker(without, env).trackerMoves?.oauth).toBeNull();
+});

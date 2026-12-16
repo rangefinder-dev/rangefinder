@@ -10,6 +10,7 @@ import {
 } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import {
+  AtlassianOAuthClient,
   apiTokenCredential,
   JiraMoves,
   JiraReleaseRecords,
@@ -762,6 +763,21 @@ function makeBareTracker(
               names: () => reader.names(),
               groupings: (keys, options) => reader.storyGroupings(keys, options),
               locks,
+              ...(moves.oauth
+                ? {
+                    oauth: new AtlassianOAuthClient({
+                      clientId: moves.oauth.clientId,
+                      clientSecret: secret(
+                        env,
+                        moves.oauth.clientSecretEnv,
+                        'tracker.moves.oauth.clientSecretEnv',
+                      ),
+                      redirectUri:
+                        moves.oauth.redirectUri ?? `${config.server.publicUrl}/api/connection/oauth/callback`,
+                      extraScopes: moves.oauth.extraScopes,
+                    }),
+                  }
+                : {}),
             })
           : null,
         // Given only the site's own names, as the reader reads them: no credential is passed to it.

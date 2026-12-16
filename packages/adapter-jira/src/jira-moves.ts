@@ -21,6 +21,7 @@ import {
   stageIndex,
 } from '@rangefinder-dev/core';
 import {
+  type AtlassianOAuth,
   type CallBudget,
   groupPlanDigest,
   type MoveDone,
@@ -36,6 +37,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
+import { atlassianGateway } from './atlassian-oauth.js';
 import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig, recognisedAs } from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
@@ -215,6 +217,12 @@ class Metered implements PersonCredential {
 export interface JiraMovesOptions {
   fetch?: typeof fetch;
   /**
+   * With `tracker.moves.oauth`: the client, built from the config file's own values. A request
+   * made with its access token goes to Atlassian's gateway for the configured site, never to the
+   * site's own address.
+   */
+  oauth?: AtlassianOAuth;
+  /**
    * Whether rank can be relied on just now, and which field holds it: the tracker's own answer
    * (`Tracker.rankSource`), made from what it last read. Asking it sends nothing as the person.
    */
@@ -266,6 +274,9 @@ const taskStage = (stage: Stage): Stage => (stage === 'planning' ? 'ready' : sta
 export class JiraMoves implements TrackerMoves {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
+  readonly oauth: AtlassianOAuth | null;
+  /** The base for requests made with an OAuth access token. Fixed from the config, never from an answer. */
+  readonly #gateway: string | null;
   readonly #rank: () => Promise<RankSource>;
   readonly #names: () => Promise<JiraNames>;
   readonly #groupingsOf: JiraMovesOptions['groupings'];
@@ -284,6 +295,9 @@ export class JiraMoves implements TrackerMoves {
     }
     this.#config = config;
     this.#fetch = options.fetch ?? fetch;
+    const oauthConfig = config.moves.oauth;
+    this.oauth = options.oauth && oauthConfig ? options.oauth : null;
+    this.#gateway = this.oauth && oauthConfig ? atlassianGateway(oauthConfig.cloudId) : null;
     this.#rank = options.rank;
     this.#names = options.names;
     this.#groupingsOf = options.groupings;
@@ -1664,6 +1678,8 @@ export class JiraMoves implements TrackerMoves {
     } catch (error) {
       // The bound on requests, said by our own wrapper: nothing of a credential is in it.
       if (error instanceof MoveRefusedError && error.code === 'too_many_requests') throw error;
+      // Atlassian could not be asked to refresh: not the same as the credential being refused.
+      if (error instanceof PortUnavailableError) throw error;
       // Why is not said: what a credential fails with may hold part of it.
       throw new MoveRefusedError('reconnect_needed');
     }
@@ -1672,7 +1688,10 @@ export class JiraMoves implements TrackerMoves {
     }
     let response: Response;
     try {
-      response = await this.#fetch(`${this.#config.baseUrl}${path}`, {
+      // An OAuth access token goes to the gateway for the configured site; a pasted token to the site.
+      const base =
+        authorization.startsWith('Bearer ') && this.#gateway !== null ? this.#gateway : this.#config.baseUrl;
+      response = await this.#fetch(`${base}${path}`, {
         method,
         headers: {
           Authorization: authorization,

@@ -455,7 +455,7 @@ A position why now keeps its earlier ones in the readable part of its note as we
 
 ## Later: signing in with Atlassian instead of pasting a token
 
-The moves ask a `PersonCredential` for the authorisation of each request and know nothing of what is behind it. An OAuth (3LO) connection can be added as another kind of credential without the moves changing: [moves-oauth.md](moves-oauth.md) is the design note. It is not built.
+The moves ask a `PersonCredential` for the authorisation of each request and know nothing of what is behind it. An OAuth (3LO) connection can be added as another kind of credential without the moves changing: [moves-oauth.md](moves-oauth.md) is the design note. It is built: see [oauth.md](oauth.md).
 
 ## Not yet proved
 
@@ -476,3 +476,5 @@ The moves ask a `PersonCredential` for the authorisation of each request and kno
 ## The claim gates
 
 `two-active-slices` is now the slice limit, asked when a slice that has not started is claimed (moved from Committed into Specifying) by a team that already has as many slices from Specifying to In testing as its limit. `too-big` and the right-size question are asked at the same move. `column-limit` no longer reads `board.claimedLimit`; that setting is the team's slice limit. All of them ask for a comment and never prevent the move.
+
+A person can also connect with Atlassian's own sign-in instead of pasting a token, where the config file has an OAuth app for it: see [oauth.md](oauth.md).

@@ -1,4 +1,8 @@
-import { type ConnectionResponse, ConnectionResponseSchema } from '@rangefinder-dev/core/model';
+import {
+  CONNECTION_REFUSALS,
+  type ConnectionResponse,
+  ConnectionResponseSchema,
+} from '@rangefinder-dev/core/model';
 import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
 import { forgetAfterWrite } from './cache';
 import { MovesEnabledContext } from './moves';
@@ -47,6 +51,44 @@ async function ask(method: 'GET' | 'PUT' | 'POST' | 'DELETE', path: string, body
     : { ok: false, message: 'The server answered in a way this page does not understand: reload.' };
 }
 
+/** Atlassian's own sign-in begins at one address: the server's answer is followed only if it is that. */
+const ATLASSIAN_SIGN_IN = 'https://auth.atlassian.com/authorize?';
+
+/** Back from Atlassian's sign-in with a word of our own: the fixed phrase for it, and nothing else. */
+function oauthErrorFromAddress(): string | null {
+  const word = new URLSearchParams(window.location.search).get('oauth_error');
+  if (word === null || !Object.hasOwn(CONNECTION_REFUSALS, word)) return null;
+  return CONNECTION_REFUSALS[word as keyof typeof CONNECTION_REFUSALS];
+}
+
+type Started = { ok: true; redirect: string } | { ok: false; message: string };
+
+async function start(): Promise<Started> {
+  let response: Response;
+  try {
+    response = await fetch('/api/connection/oauth/start', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    return { ok: false, message: 'Rangefinder could not be reached.' };
+  }
+  const answer = (await response.json().catch(() => undefined)) as
+    | { redirect?: unknown; message?: unknown }
+    | undefined;
+  if (response.ok && typeof answer?.redirect === 'string' && answer.redirect.startsWith(ATLASSIAN_SIGN_IN)) {
+    return { ok: true, redirect: answer.redirect };
+  }
+  return {
+    ok: false,
+    message:
+      typeof answer?.message === 'string' && answer.message.length <= 400
+        ? answer.message
+        : 'That did not work: nothing was changed.',
+  };
+}
+
 export function ConnectionSection() {
   const enabled = useContext(MovesEnabledContext);
   // The one line there is where moves are off. Nothing is asked of the server, and nothing is offered.
@@ -78,6 +120,7 @@ function Connection() {
   const [busy, setBusy] = useState(false);
   const [tested, setTested] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [signInError] = useState(oauthErrorFromAddress);
 
   useEffect(() => {
     void attempt;
@@ -118,6 +161,19 @@ function Connection() {
     then?.(done.connection);
   };
 
+  const signIn = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const started = await start();
+    if (started.ok) {
+      window.location.assign(started.redirect);
+      return;
+    }
+    setBusy(false);
+    setError(started.message);
+  };
+
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -137,7 +193,8 @@ function Connection() {
     );
   };
 
-  const viaToken = connection?.via === 'token';
+  const viaToken = connection?.via === 'token' || connection?.via === 'oauth';
+  const viaOauth = connection?.via === 'oauth';
   const canPaste =
     connection !== null &&
     connection.unavailable === null &&
@@ -186,13 +243,20 @@ function Connection() {
       )}
       {viaToken && connection.needsReconnect && (
         <p className="notice notice-warning">
-          Jira no longer accepts the connection as {connection.displayName ?? 'your Jira account'}: the token
-          was revoked or has run out. Paste a new one to connect again.
+          Jira no longer accepts the connection as {connection.displayName ?? 'your Jira account'}:{' '}
+          {viaOauth
+            ? 'the sign-in was withdrawn or has not been used for too long. Connect with Atlassian again.'
+            : 'the token was revoked or has run out. Paste a new one to connect again.'}
         </p>
       )}
       {connection !== null && !viaToken && connection.needsReconnect && (
         <p className="notice notice-warning">
           What was kept of your connection can no longer be read. Paste your token to connect again.
+        </p>
+      )}
+      {signInError !== null && (
+        <p className="notice notice-warning" role="alert">
+          {signInError}
         </p>
       )}
       {tested !== null && <p role="status">{tested}</p>}
@@ -215,7 +279,12 @@ function Connection() {
           )}{' '}
           {confirming ? (
             <>
-              <span>Disconnect? Rangefinder forgets the token, and you can no longer move work here. </span>
+              <span>
+                Disconnect? Rangefinder forgets {viaOauth ? 'the sign-in' : 'the token'}, and you can no
+                longer move work here.
+                {viaOauth &&
+                  ' To withdraw it at Atlassian too, remove the app in your Atlassian account.'}{' '}
+              </span>
               <button
                 type="button"
                 className="button"
@@ -244,6 +313,17 @@ function Connection() {
               Disconnect
             </button>
           )}
+        </p>
+      )}
+      {canPaste && connection.oauthAvailable && (
+        <p>
+          <button type="button" className="button" aria-disabled={busy} onClick={() => void signIn()}>
+            Connect with Atlassian
+          </button>{' '}
+          <span className="muted">
+            You sign in at Atlassian and allow Rangefinder to act as you in Jira. You can withdraw it in your
+            Atlassian account.
+          </span>
         </p>
       )}
       {canPaste && (

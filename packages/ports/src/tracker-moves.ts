@@ -21,6 +21,39 @@ export const TrackerMovesConfigSchema = z.strictObject({
   useConfiguredAccount: z.boolean().default(false),
   /** The most moves, and checks of a connection, one person may make in a minute. */
   perMinute: z.number().int().min(1).max(600).default(60),
+  /**
+   * Let a person connect with Atlassian's own sign-in (OAuth 2.0, 3LO) instead of pasting an API
+   * token. The app is registered by whoever runs the deployment (docs/oauth.md).
+   */
+  oauth: z
+    .strictObject({
+      /** Not a secret. */
+      clientId: z.string().min(1).max(200),
+      /** The NAME of the environment variable that holds the client secret, never the secret. */
+      clientSecretEnv: z.string().regex(/^[A-Z_][A-Z0-9_]*$/),
+      /** The site's id. The operator's choice and checked, never taken from what Atlassian answers. */
+      cloudId: z.string().regex(/^[A-Za-z0-9-]{8,100}$/),
+      /**
+       * Exactly the callback the app was registered with: an https origin, or http://localhost for one
+       * person's own machine, then /api/connection/oauth/callback. Left out, it is `server.publicUrl`
+       * with that path.
+       */
+      redirectUri: z
+        .string()
+        .regex(
+          /^(?:https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?)\/api\/connection\/oauth\/callback$/,
+        )
+        .optional(),
+      /**
+       * Scopes asked for besides the four every connection needs. Jira Software's rank route takes
+       * granular scopes of its own, so ask for them here only where rank is used.
+       */
+      extraScopes: z
+        .array(z.string().regex(/^[a-z:_-]{3,80}$/))
+        .max(20)
+        .default([]),
+    })
+    .optional(),
 });
 export type TrackerMovesConfig = z.infer<typeof TrackerMovesConfigSchema>;
 
@@ -33,6 +66,36 @@ export type TrackerMovesConfig = z.infer<typeof TrackerMovesConfigSchema>;
  */
 /** The marker of a gate note a person wrote themselves, apart from the gate log Rangefinder keeps. */
 export const PERSON_GATE_MARKER = 'gate-comment';
+
+/** What Atlassian gave for a code or a refresh token. Secrets: held only by the code that keeps them. */
+export interface OAuthGrant {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+}
+
+/** Atlassian refused the code or the refresh token: the grant is over, or was never good. */
+export class OAuthRefusedError extends Error {
+  constructor() {
+    super('Atlassian did not accept the grant');
+    this.name = 'OAuthRefusedError';
+  }
+}
+
+/**
+ * Connecting with Atlassian's own sign-in. Everything fixed (the client, the secret, the callback,
+ * the scopes, the two hosts) is the implementation's, from the config file; nothing here takes an
+ * address. Rejects with OAuthRefusedError when Atlassian refuses a code or refresh token, and with
+ * PortUnavailableError('tracker') when Atlassian cannot be reached or fails.
+ */
+export interface AtlassianOAuth {
+  /** Where to send the browser. `state` is the caller's own, one use. */
+  authorizeUrl(state: string): string;
+  exchange(code: string): Promise<OAuthGrant>;
+  refresh(refreshToken: string): Promise<OAuthGrant>;
+  /** The ids of the sites the access token covers. */
+  sites(accessToken: string): Promise<string[]>;
+}
 
 export interface PersonCredential {
   /** The value of the Authorization header for one request. Asked afresh for every request. */
@@ -252,6 +315,8 @@ export interface MoveTo {
  * has accepted the write a method resolves, whatever becomes of reading the issue back.
  */
 export interface TrackerMoves {
+  /** Null unless `tracker.moves.oauth` is in the config file. */
+  readonly oauth: AtlassianOAuth | null;
   /**
    * A token a person pasted, with the address of the account it belongs to, as a credential: how
    * such a token is sent is the tracker's own business. Nothing is asked of the tracker by this.

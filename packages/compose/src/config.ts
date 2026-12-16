@@ -692,6 +692,30 @@ export const RangefinderConfigSchema = z
             "must be true for the sample data: it has no accounts for a person to connect, so its moves are the one local person's",
         });
       }
+      if (moves.oauth) {
+        if (moves.oauth.redirectUri === undefined && config.server.publicUrl === undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tracker', 'moves', 'oauth', 'redirectUri'],
+            message:
+              'is needed when server.publicUrl is not set: it is the callback the Atlassian app was registered with',
+          });
+        }
+        if (config.tracker.kind !== 'jira') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tracker', 'moves', 'oauth'],
+            message: 'is for a Jira tracker only',
+          });
+        }
+        if (!config.store) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tracker', 'moves', 'oauth'],
+            message: "needs a store: each person's grant is kept there, sealed",
+          });
+        }
+      }
       if (!moves.useConfiguredAccount && !config.store) {
         ctx.addIssue({
           code: 'custom',

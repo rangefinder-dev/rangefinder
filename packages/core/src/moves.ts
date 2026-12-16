@@ -431,8 +431,8 @@ export const ConnectionResponseSchema = z.object({
   enabled: z.boolean(),
   /** Whether this person can move work now. */
   connected: z.boolean(),
-  /** How: their own token, or (one person's own machine) the account the config names. */
-  via: z.enum(['token', 'configured-account', 'sample-data']).nullable().default(null),
+  /** How: Atlassian's own sign-in, their own token, or (one person's own machine) the account the config names. */
+  via: z.enum(['token', 'oauth', 'configured-account', 'sample-data']).nullable().default(null),
   /** The tracker's name for the account connected. */
   displayName: z.string().max(200).nullable().default(null),
   /** True when the tracker has since refused the credential: it must be connected again. */
@@ -441,6 +441,8 @@ export const ConnectionResponseSchema = z.object({
   unavailable: z.string().max(300).nullable().default(null),
   /** Whether an account with another email than the person's may be connected. */
   otherEmailAllowed: z.boolean().default(false),
+  /** Whether "Connect with Atlassian" is offered: the config file has an OAuth app for it. */
+  oauthAvailable: z.boolean().default(false),
   /** For admins only: how many people are connected. Null for anyone else. */
   connectedPeople: z.number().int().min(0).nullable().default(null),
 });
@@ -457,6 +459,10 @@ export const CONNECTION_REFUSALS = {
   email_unknown:
     'Jira did not say which email address that account has, so it cannot be matched with the one you signed in with.',
   jira_unavailable: 'Jira could not be reached to check the token. Nothing was saved.',
+  oauth_not_set_up: 'Connecting with Atlassian is not set up here.',
+  oauth_state: 'That sign-in did not start from here, was already used, or took too long. Start it again.',
+  oauth_refused: 'Atlassian did not complete the sign-in. Nothing was saved.',
+  oauth_wrong_site: 'That grant is not for the Jira site this deployment uses. Nothing was saved.',
   not_connected: 'You have no connection to remove.',
   connection_unreadable: 'Your connection could not be read. Connect again.',
   too_many_requests: 'Too many attempts in a short time: wait a minute and try again.',

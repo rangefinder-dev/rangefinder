@@ -1,3 +1,4 @@
+export * from './atlassian-oauth.js';
 export * from './config.js';
 export * from './jira-authoring.js';
 export * from './jira-moves.js';
