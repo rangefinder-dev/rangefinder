@@ -42,6 +42,8 @@ import { TrackerLink } from './TrackerLink';
 import { useTeam } from './team';
 import { Board as UiBoard } from './ui/Board';
 import { BoardColumn as UiBoardColumn } from './ui/BoardColumn';
+import { IconButton } from './ui/IconButton';
+import { Menu } from './ui/Menu';
 import './release-board.css';
 
 type ReleaseStage = ReleaseSlice['stage'];
@@ -652,7 +654,7 @@ function Release({ data }: { data: ReleaseResponse }) {
           {data.released.notListed === 1 ? 'is' : 'are'} not.
         </p>
       )}
-      <div className="board-controls">
+      <div className="toolbar">
         <span className="board-control">
           <label htmlFor={filterId}>Filter</label>
           <input
@@ -663,41 +665,21 @@ function Release({ data }: { data: ReleaseResponse }) {
             onChange={(event) => setView({ ...view, filter: event.target.value })}
           />
         </span>
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.groupByRepo}
-            onChange={(event) => setView({ ...view, groupByRepo: event.target.checked })}
-          />
-          Group by repo
-        </label>
         {inLanes && (
           <span className="board-control">
             {/* "All", not a list of the lanes in view: every lane folds, those the filter left out too. */}
-            <button
-              type="button"
-              className="button"
+            <IconButton
+              name="Collapse all"
+              direction="collapse"
               onClick={() => setView({ ...view, collapsedLanes: ALL_FOLDED })}
-            >
-              Collapse all
-            </button>
-            <button
-              type="button"
-              className="button"
+            />
+            <IconButton
+              name="Expand all"
+              direction="expand"
               onClick={() => setView({ ...view, collapsedLanes: NO_FOLDS })}
-            >
-              Expand all
-            </button>
+            />
           </span>
         )}
-        <label className="board-control">
-          <input
-            type="checkbox"
-            checked={view.showReleased}
-            onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
-          />
-          Show released
-        </label>
         {filtered && (
           <span className="board-control board-shown" role="status">
             Showing {shown.length} of {plural(onBoard.length, 'slice')}
@@ -705,6 +687,25 @@ function Release({ data }: { data: ReleaseResponse }) {
               ` · ${shownDefects.length} of ${plural(data.defects.length, 'defect')}`}
           </span>
         )}
+        <span className="spacer" />
+        <Menu label={view.showReleased ? 'View' : 'View (1 hidden)'}>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.groupByRepo}
+              onChange={(event) => setView({ ...view, groupByRepo: event.target.checked })}
+            />
+            Group by repo
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={view.showReleased}
+              onChange={(event) => setView({ ...view, showReleased: event.target.checked })}
+            />
+            Show released
+          </label>
+        </Menu>
       </div>
       <ScrollRegion label="Release columns">
         {inLanes ? (

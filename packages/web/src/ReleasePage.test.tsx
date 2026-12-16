@@ -279,7 +279,8 @@ describe('the release board', () => {
     const { container } = await renderRelease();
     const classes = [...container.querySelectorAll('[class]')].map((el) => el.getAttribute('class'));
     expect(classes.join(' ')).not.toMatch(/pass|fail|success|danger|error|green|red\b|good|bad/);
-    expect(screen.queryAllByRole('button')).toEqual([]);
+    // The one button is the View menu, which only changes what is shown.
+    expect(screen.queryAllByRole('button').map((button) => button.textContent)).toEqual(['View']);
     expect(screen.getByText(/nothing on this page releases anything or moves a ticket/)).toBeVisible();
   });
 
