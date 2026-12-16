@@ -2,7 +2,7 @@ import { MOVE_PHRASES } from '@rangefinder-dev/core/model';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { TeamProvider } from './team';
 import { boardColumns, card, defect, sliceBoardColumns } from './test/board-fixtures';
@@ -86,6 +86,48 @@ describe('with moves on and no connection', () => {
     expect(await screen.findByText(/Jira no longer accepts your connection/)).toBeVisible();
     expect(screen.getByRole('link', { name: 'Connect your Jira account' })).toBeVisible();
     expect(anyMoveButton()).not.toBeInTheDocument();
+  });
+});
+
+describe('connecting again from the board', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('offers one click to Atlassian where an app is set up, going to Atlassian only', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    const routes = await board(unconnected({ needsReconnect: true, oauthAvailable: true }));
+    routes.on(
+      'POST',
+      '/api/connection/oauth/start',
+      jsonResponse(200, { redirect: 'https://auth.atlassian.com/authorize?state=s' }),
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Connect with Atlassian again' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://auth.atlassian.com/authorize?state=s'));
+    expect(screen.getByRole('link', { name: 'Other ways to connect' })).toHaveAttribute(
+      'href',
+      '/settings#connection',
+    );
+  });
+
+  it('says once that a sign-in ends soon, keeps the controls, and offers the same click', async () => {
+    await board(
+      connected({
+        via: 'oauth',
+        oauthAvailable: true,
+        lapsesSoon: true,
+        lapsesAt: '2027-01-05T00:00:00.000Z',
+      }),
+    );
+    expect(await screen.findByText(/Your Atlassian sign-in ends on/)).toBeVisible();
+    expect(screen.getAllByText(/Your Atlassian sign-in ends on/)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Connect with Atlassian again' })).toBeVisible();
+    expect(await moveTargetsOf('CLAIM-1')).toContain('Backlog');
+  });
+
+  it('says nothing about lapsing when it is not soon', async () => {
+    await board(connected({ via: 'oauth', oauthAvailable: true, lapsesAt: '2027-03-05T00:00:00.000Z' }));
+    await moveTargetsOf('CLAIM-1');
+    expect(screen.queryByText(/sign-in ends on/)).not.toBeInTheDocument();
   });
 });
 

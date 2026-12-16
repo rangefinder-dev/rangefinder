@@ -38,6 +38,12 @@ A store is needed (each person's grant is kept there, sealed, as a pasted token 
 - The access token lasts about an hour. Rangefinder refreshes it inside the person's own request. Refresh tokens rotate, so one refresh runs at a time for one person and the new refresh token is written before the new access token is used. A refresh Atlassian refuses (the grant was withdrawn, or unused for 90 days) marks the connection "reconnect needed". A refresh that fails because Atlassian is down changes nothing.
 - Nothing refreshes in the background.
 
+## When it ends, and connecting again (RAN-27)
+
+Atlassian ends a refresh token that has gone 90 days unused. Rangefinder keeps when each grant was last given or renewed, and says on the connection page, and at the top of a board, when a sign-in ends within 14 days unless it is used. Moving work renews it. Nothing renews it in the background, and nothing is sent to anyone: the person finds out when they next look.
+
+When a grant has been refused, the board and the page both offer "Connect with Atlassian again" as one click. A pasted token's end is not something Jira shows, so nothing is said about when one ends; a refused token is said as before. A GitHub grant will say the same, in the same fields, when per-person GitHub sign-in is built (RAN-28).
+
 ## Disconnecting and withdrawing
 
 Disconnect in Rangefinder forgets the grant. Atlassian offers no way for a server to revoke it, and a site admin cannot revoke a person's grant either: to withdraw it fully, the person removes the app in their Atlassian account. The page says so.

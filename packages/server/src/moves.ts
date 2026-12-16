@@ -93,6 +93,8 @@ const KeptOAuthSchema = z.strictObject({
   /** Milliseconds since the epoch. */
   accessTokenExpiresAt: z.number().int(),
   refreshToken: z.string().min(1).max(20_000),
+  /** When the grant was last given or renewed, in milliseconds. Left out of a row kept before this was told. */
+  renewedAt: z.number().int().optional(),
   email: z.string().max(254).nullable(),
   displayName: z.string().max(200),
   accountId: z.string().max(200),
@@ -374,6 +376,10 @@ const OAUTH_FLOW_MS = 600_000;
 const MAX_FLOWS = 1000;
 /** A grant with less than this left is refreshed before it is used. */
 const REFRESH_BEFORE_MS = 60_000;
+/** Atlassian ends a refresh token that has gone this long unused: ninety days. */
+const GRANT_IDLE_MS = 90 * 86_400_000;
+/** The page and the boards warn from this long before. */
+const LAPSE_WARNING_MS = 14 * 86_400_000;
 /** What Atlassian's authorisation code may look like: one line of URL-safe characters. */
 const OAUTH_CODE = /^[A-Za-z0-9._~-]{1,2000}$/;
 /**
@@ -443,6 +449,8 @@ export class Moves {
       via: null,
       displayName: null,
       needsReconnect: false,
+      lapsesAt: null,
+      lapsesSoon: false,
       unavailable: null,
       otherEmailAllowed: false,
       oauthAvailable: false,
@@ -467,12 +475,20 @@ export class Moves {
     };
     const held = this.#held(user);
     if (held.state === 'kept') {
+      // A grant lapses ninety days after it was last renewed; a row from before that was recorded is
+      // reckoned from its access token, the latest time it is known to have been good.
+      const lapsing =
+        held.kept.v === 2 && !held.refused
+          ? (held.kept.renewedAt ?? held.kept.accessTokenExpiresAt) + GRANT_IDLE_MS
+          : null;
       return {
         ...base,
         connected: !held.refused,
         via: held.kept.v === 2 ? 'oauth' : 'token',
         displayName: held.kept.displayName,
         needsReconnect: held.refused,
+        lapsesAt: lapsing === null ? null : new Date(lapsing).toISOString(),
+        lapsesSoon: lapsing !== null && lapsing - this.#now() < LAPSE_WARNING_MS,
       };
     }
     if (held.state === 'unreadable') return { ...base, needsReconnect: true };
@@ -621,6 +637,7 @@ export class Moves {
       accessToken: grant.accessToken,
       accessTokenExpiresAt: this.#now() + grant.expiresInSeconds * 1000,
       refreshToken: grant.refreshToken,
+      renewedAt: this.#now(),
       email: account.email,
       displayName: account.displayName.slice(0, 200),
       accountId: account.accountId.slice(0, 200),
@@ -1304,6 +1321,7 @@ export class Moves {
       accessToken: grant.accessToken,
       accessTokenExpiresAt: this.#now() + grant.expiresInSeconds * 1000,
       refreshToken: grant.refreshToken,
+      renewedAt: this.#now(),
     };
     // Written before the new access token is used: the old refresh token no longer works.
     this.#guarded(() => store.people.set(user.id, PURPOSE, JSON.stringify(next), actor(user)));

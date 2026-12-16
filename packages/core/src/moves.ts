@@ -437,6 +437,13 @@ export const ConnectionResponseSchema = z.object({
   displayName: z.string().max(200).nullable().default(null),
   /** True when the tracker has since refused the credential: it must be connected again. */
   needsReconnect: z.boolean().default(false),
+  /**
+   * When an Atlassian sign-in lapses if it is not used again (an ISO time), or null: a pasted
+   * token's end is not something Jira lets us see. Using the connection renews it.
+   */
+  lapsesAt: z.string().max(40).nullable().default(null),
+  /** True when it lapses within two weeks: the page, and the boards, then say so. */
+  lapsesSoon: z.boolean().default(false),
   /** Why nobody can connect here, when moves are on and that is so: no store, say. */
   unavailable: z.string().max(300).nullable().default(null),
   /** Whether an account with another email than the person's may be connected. */

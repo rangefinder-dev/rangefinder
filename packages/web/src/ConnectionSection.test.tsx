@@ -344,4 +344,27 @@ describe('connecting with Atlassian', () => {
     renderWithMoves(<ConnectionSection />);
     expect(await screen.findByText(/Connect with Atlassian again/)).toBeInTheDocument();
   });
+
+  it('says when a sign-in ends if it is soon, and offers to connect again', async () => {
+    stubLocation({});
+    routedFetch({
+      '/api/connection': connected({
+        via: 'oauth',
+        oauthAvailable: true,
+        lapsesSoon: true,
+        lapsesAt: '2027-01-05T00:00:00.000Z',
+      }),
+    });
+    renderWithMoves(<ConnectionSection />);
+    expect(await screen.findByText(/This sign-in ends on .*2027 unless you use it/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Connect with Atlassian again' })).toBeVisible();
+  });
+
+  it('says nothing about an end for a pasted token, which Jira does not let us see', async () => {
+    stubLocation({});
+    routedFetch({ '/api/connection': connected({ via: 'token' }) });
+    renderWithMoves(<ConnectionSection />);
+    await screen.findByText(/Connected as/);
+    expect(screen.queryByText(/sign-in ends/)).toBeNull();
+  });
 });

@@ -16,6 +16,8 @@ export const connected = (over: Partial<ConnectionResponse> = {}): ConnectionRes
   unavailable: null,
   otherEmailAllowed: false,
   oauthAvailable: false,
+  lapsesAt: null,
+  lapsesSoon: false,
   connectedPeople: null,
   ...over,
 });

@@ -363,6 +363,40 @@ describe('connecting with Atlassian', () => {
     expect(refused.body).toMatchObject({ connected: false, needsReconnect: true, via: 'oauth' });
   });
 
+  test('says when a sign-in lapses, warns inside two weeks, and using it renews it', async () => {
+    const h = harness();
+    await h.signIn(ADA, ADA_ACCOUNT);
+    const day = 86_400_000;
+    const fresh = (await h.as(ADA).call('GET', '/api/connection')).body;
+    expect(fresh.lapsesSoon).toBe(false);
+    expect(Date.parse(fresh.lapsesAt) - h.now.at).toBe(90 * day);
+    h.now.at += 80 * day;
+    const soon = (await h.as(ADA).call('GET', '/api/connection')).body;
+    expect(soon).toMatchObject({ connected: true, lapsesSoon: true });
+    // Using it refreshes the grant, which gives a new refresh token and a new ninety days.
+    await h.as(ADA).call('POST', '/api/connection/test', {});
+    const renewed = (await h.as(ADA).call('GET', '/api/connection')).body;
+    expect(renewed.lapsesSoon).toBe(false);
+    expect(Date.parse(renewed.lapsesAt) - h.now.at).toBe(90 * day);
+  });
+
+  test('has no end to show once refused, or for a person who has no sign-in', async () => {
+    const h = harness();
+    expect((await h.as(BOB).call('GET', '/api/connection')).body).toMatchObject({
+      lapsesAt: null,
+      lapsesSoon: false,
+    });
+    await h.signIn(ADA, ADA_ACCOUNT);
+    h.now.at += 2 * 3600_000;
+    h.atlassian.refreshFails = 'refused';
+    await h.as(ADA).call('POST', '/api/connection/test', {});
+    expect((await h.as(ADA).call('GET', '/api/connection')).body).toMatchObject({
+      needsReconnect: true,
+      lapsesAt: null,
+      lapsesSoon: false,
+    });
+  });
+
   test('disconnecting deletes the grant', async () => {
     const h = harness();
     await h.signIn(ADA, ADA_ACCOUNT);
