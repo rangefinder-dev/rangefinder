@@ -4,6 +4,7 @@ import {
   ConnectionResponseSchema,
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useContext, useEffect, useId, useRef, useState } from 'react';
+import { beginAtlassianSignIn } from './atlassian-sign-in';
 import { forgetAfterWrite } from './cache';
 import { MovesEnabledContext } from './moves';
 
@@ -51,9 +52,6 @@ async function ask(method: 'GET' | 'PUT' | 'POST' | 'DELETE', path: string, body
     : { ok: false, message: 'The server answered in a way this page does not understand: reload.' };
 }
 
-/** Atlassian's own sign-in begins at one address: the server's answer is followed only if it is that. */
-const ATLASSIAN_SIGN_IN = 'https://auth.atlassian.com/authorize?';
-
 /** Back from Atlassian's sign-in with a word of our own: the fixed phrase for it, and nothing else. */
 function oauthErrorFromAddress(): string | null {
   const word = new URLSearchParams(window.location.search).get('oauth_error');
@@ -61,32 +59,9 @@ function oauthErrorFromAddress(): string | null {
   return CONNECTION_REFUSALS[word as keyof typeof CONNECTION_REFUSALS];
 }
 
-type Started = { ok: true; redirect: string } | { ok: false; message: string };
-
-async function start(): Promise<Started> {
-  let response: Response;
-  try {
-    response = await fetch('/api/connection/oauth/start', {
-      method: 'POST',
-      headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: '{}',
-    });
-  } catch {
-    return { ok: false, message: 'Rangefinder could not be reached.' };
-  }
-  const answer = (await response.json().catch(() => undefined)) as
-    | { redirect?: unknown; message?: unknown }
-    | undefined;
-  if (response.ok && typeof answer?.redirect === 'string' && answer.redirect.startsWith(ATLASSIAN_SIGN_IN)) {
-    return { ok: true, redirect: answer.redirect };
-  }
-  return {
-    ok: false,
-    message:
-      typeof answer?.message === 'string' && answer.message.length <= 400
-        ? answer.message
-        : 'That did not work: nothing was changed.',
-  };
+/** A date as the person reads it, in their own locale and time zone. */
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 export function ConnectionSection() {
@@ -165,13 +140,10 @@ function Connection() {
     if (busy) return;
     setBusy(true);
     setError(null);
-    const started = await start();
-    if (started.ok) {
-      window.location.assign(started.redirect);
-      return;
-    }
+    const message = await beginAtlassianSignIn();
+    if (message === null) return;
     setBusy(false);
-    setError(started.message);
+    setError(message);
   };
 
   const save = (event: FormEvent) => {
@@ -240,6 +212,12 @@ function Connection() {
       )}
       {viaToken && connection.connected && (
         <p>Connected as {connection.displayName ?? 'your Jira account'}.</p>
+      )}
+      {connection?.lapsesSoon && connection.lapsesAt !== null && (
+        <p className="notice notice-warning">
+          This sign-in ends on {formatDate(connection.lapsesAt)} unless you use it before then: moving work
+          from a board renews it. Or connect with Atlassian again now.
+        </p>
       )}
       {viaToken && connection.needsReconnect && (
         <p className="notice notice-warning">
@@ -315,10 +293,12 @@ function Connection() {
           )}
         </p>
       )}
-      {canPaste && connection.oauthAvailable && (
+      {connection !== null && connection.unavailable === null && connection.oauthAvailable && (
         <p>
           <button type="button" className="button" aria-disabled={busy} onClick={() => void signIn()}>
-            Connect with Atlassian
+            {viaOauth || connection.needsReconnect
+              ? 'Connect with Atlassian again'
+              : 'Connect with Atlassian'}
           </button>{' '}
           <span className="muted">
             You sign in at Atlassian and allow Rangefinder to act as you in Jira. You can withdraw it in your

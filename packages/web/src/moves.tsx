@@ -32,6 +32,7 @@ import {
   useState,
 } from 'react';
 import { Link } from 'react-router';
+import { beginAtlassianSignIn } from './atlassian-sign-in';
 import { forgetAfterWrite, refreshEverything, remembered } from './cache';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
@@ -283,7 +284,53 @@ function ConnectLine({ connection }: { connection: ConnectionResponse }) {
       {connection.needsReconnect
         ? 'Jira no longer accepts your connection, so you cannot move work from here. '
         : 'To move work from here, as yourself: '}
-      <Link to="/settings#connection">Connect your Jira account</Link>
+      {connection.oauthAvailable && <SignInButton again={connection.needsReconnect} />}{' '}
+      <Link to="/settings#connection">
+        {connection.oauthAvailable ? 'Other ways to connect' : 'Connect your Jira account'}
+      </Link>
+    </p>
+  );
+}
+
+/** One click to Atlassian's sign-in, from the board itself. A failure is said in words of ours, beside it. */
+function SignInButton({ again }: { again: boolean }) {
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        aria-disabled={busy}
+        onClick={() => {
+          if (busy) return;
+          setBusy(true);
+          setMessage(null);
+          void beginAtlassianSignIn().then((said) => {
+            if (said === null) return;
+            setBusy(false);
+            setMessage(said);
+          });
+        }}
+      >
+        {again ? 'Connect with Atlassian again' : 'Connect with Atlassian'}
+      </button>
+      {message !== null && <span role="alert"> {message}</span>}
+    </>
+  );
+}
+
+/** Connected, but the sign-in ends soon unless it is used: said once, with the one click to renew it. */
+function LapseLine({ connection }: { connection: ConnectionResponse }) {
+  return (
+    <p className="notice move-connect">
+      Your Atlassian sign-in ends on{' '}
+      {new Date(connection.lapsesAt ?? 0).toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      })}{' '}
+      unless it is used before then: moving work renews it. <SignInButton again />
     </p>
   );
 }
@@ -582,7 +629,12 @@ export function MovesBoard({
       </>
     );
   }
-  return <MoverContext.Provider value={live}>{children}</MoverContext.Provider>;
+  return (
+    <>
+      {connection.lapsesSoon && connection.lapsesAt !== null && <LapseLine connection={connection} />}
+      <MoverContext.Provider value={live}>{children}</MoverContext.Provider>
+    </>
+  );
 }
 
 /**
