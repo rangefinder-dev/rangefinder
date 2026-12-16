@@ -437,6 +437,24 @@
     left: 0;
     right: auto;
   }
+
+  /* A menu at the right edge of the header keeps opening leftwards, or it runs off the screen. */
+  .user-menu .menu-panel {
+    left: auto;
+    right: 0;
+  }
+}
+
+.user-menu {
+  margin-left: auto;
+}
+
+.user-menu .menu-panel > * {
+  justify-content: space-between;
+}
+
+.user-menu .menu-panel a[aria-current="page"] {
+  font-weight: 600;
 }
 
 a.button {
