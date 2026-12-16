@@ -74,7 +74,7 @@ No other setting the app can change steers what a move writes: the limits, the r
 
 ## Connecting your Jira account
 
-Everyone who is signed in has a **Connections** page (a tab beside Settings, shown only where moves are on), with a section called **Your Jira connection**: see it, test it, connect again, remove it. It was on the Settings page before RAN-32; Settings now only points to it. A GitHub section will join it when per-person GitHub sign-in is built (RAN-28).
+Everyone who is signed in has a **Connections** page (a tab beside Settings, shown only where moves are on), with a section called **Your Jira connection**: see it, test it, connect again, remove it. It was on the Settings page before RAN-32; Settings now only points to it. Where `sourceControl.userAuth` is set it also has **Your GitHub connection** ([docs/github.md](github.md#letting-people-connect-their-own-github-account)), and the tab is there for that alone when moves are off.
 
 1. Make an API token in your Atlassian account: Account settings, Security, API tokens.
 2. Paste it into "Your Atlassian API token" and press Connect.

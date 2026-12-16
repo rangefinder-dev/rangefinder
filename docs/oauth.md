@@ -42,7 +42,7 @@ A store is needed (each person's grant is kept there, sealed, as a pasted token 
 
 Atlassian ends a refresh token that has gone 90 days unused. Rangefinder keeps when each grant was last given or renewed, and says on the connection page, and at the top of a board, when a sign-in ends within 14 days unless it is used. Moving work renews it. Nothing renews it in the background, and nothing is sent to anyone: the person finds out when they next look.
 
-When a grant has been refused, the board and the page both offer "Connect with Atlassian again" as one click. A pasted token's end is not something Jira shows, so nothing is said about when one ends; a refused token is said as before. A GitHub grant will say the same, in the same fields, when per-person GitHub sign-in is built (RAN-28).
+When a grant has been refused, the board and the page both offer "Connect with Atlassian again" as one click. A pasted token's end is not something Jira shows, so nothing is said about when one ends; a refused token is said as before. A GitHub sign-in says the same, in the same fields (docs/github.md).
 
 ## Disconnecting and withdrawing
 

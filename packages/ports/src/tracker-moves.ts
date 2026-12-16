@@ -77,7 +77,7 @@ export interface OAuthGrant {
 /** Atlassian refused the code or the refresh token: the grant is over, or was never good. */
 export class OAuthRefusedError extends Error {
   constructor() {
-    super('Atlassian did not accept the grant');
+    super('The grant was not accepted');
     this.name = 'OAuthRefusedError';
   }
 }

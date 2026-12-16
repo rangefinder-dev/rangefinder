@@ -244,6 +244,37 @@ describe('in the app', () => {
     ).toHaveAttribute('aria-current', 'page');
   });
 
+  it('where only GitHub sign-in is set up, the tab is there and holds the GitHub section', async () => {
+    vi.stubGlobal('location', { ...window.location, search: '', hash: '' });
+    const { App } = await import('./App');
+    const routes = routedFetch({
+      '/api/me': { ...me(), githubSignIn: true },
+      '/api/teams': { teams: [], defaultTeam: null },
+      '/api/settings': settings,
+      '/api/connection/github': {
+        available: true,
+        connected: false,
+        login: null,
+        needsReconnect: false,
+        lapsesAt: null,
+        lapsesSoon: false,
+        unavailable: null,
+        connectedPeople: null,
+      },
+    });
+    render(
+      <MemoryRouter initialEntries={['/connections']}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('region', { name: 'Your GitHub connection' })).toBeVisible();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Connections' }),
+    ).toBeVisible();
+    expect(routes.asked).not.toContain('/api/connection');
+    vi.unstubAllGlobals();
+  });
+
   it('with moves on, Settings points to it and no longer holds the section', async () => {
     const routes = await open(me({ enabled: true }));
     await waitFor(() => expect(screen.getAllByRole('link', { name: 'Connections' })).toHaveLength(2));

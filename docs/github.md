@@ -9,6 +9,7 @@ Rangefinder reads pull requests and files from the repositories you list, and no
    - a **GitHub App** that Rangefinder acts as: see [Using a GitHub App](#using-a-github-app).
 
    Comments are written as that account or app, and say on whose behalf.
+
 2. The list of repositories, as `owner/name`.
 
 For a fine-grained token: read access to **Contents** and **Metadata**, and read and write access to **Pull requests** (read is enough if you never use `--publish`).
@@ -49,10 +50,11 @@ A GitHub App is an identity of its own: no person's account is behind it, an org
    - **Pull requests**: read and write (read is enough if you never use `--publish`)
 
    **Issues** is not needed. Rangefinder writes its summary as a comment on the pull request's conversation, and GitHub takes the "Pull requests" permission for that. No organisation or account permission is needed, and no event subscription.
+
 3. **A private key.** On the app's page, under "Private keys", choose "Generate a private key". GitHub downloads a `.pem` file once. That file is the secret: keep it where your other secrets live.
 4. **An installation.** On the app's page choose "Install App", pick the organisation (or account), and choose "Only select repositories" with the ones listed in `repos`. Where you are not an owner of the organisation, GitHub turns this into a request that an owner has to approve; nothing works until they have.
 
-The **client ID** and **client secret** shown on the app's page are for signing people in through GitHub, which Rangefinder does not do yet. They are not used here. The client secret is not a token and is not the private key: put in either's place, GitHub answers 401.
+The **client ID** and **client secret** shown on the app's page are for signing people in through GitHub: see [Letting people connect their own GitHub account](#letting-people-connect-their-own-github-account). They are not used for the app's own access. The client secret is not a token and is not the private key: put in either's place, GitHub answers 401.
 
 ### What goes in the config
 
@@ -120,3 +122,41 @@ A comment is treated as Rangefinder's only if it carries Rangefinder's marker **
 ## Not yet proved
 
 The adapter is tested against a stand-in for GitHub's API. It has not been run against GitHub itself; that includes acting as a GitHub App, where the addresses asked for and the shape of the answers are taken from GitHub's documentation. GitHub Enterprise Server is not supported yet: its API lives under a path (`/api/v3`), and `apiUrl` accepts an origin only. The three reads added for risk tiers (the commits of a path, the reviewers asked, the reviews left) are written from memory of GitHub's REST API and have been run only against the stand-in.
+
+## Letting people connect their own GitHub account
+
+With `userAuth`, each person can sign in with GitHub from the **Connections** page. Rangefinder then keeps that person's own GitHub sign-in, sealed in the store, and can say who is connected, check it, and remove it. This step only keeps and renews the sign-in: writing comments on a pull request as the person comes next (RAN-28), and until then comments are written as the token or app above.
+
+It uses the **same GitHub App** as above, through its user access tokens. A person's token can do no more than both the app and the person may do.
+
+### What to add to the app
+
+1. On the app's page, under "Identifying and authorizing users", set the **callback URL** to `https://your-rangefinder/api/connection/github/callback` (for a try on your own machine, `http://localhost:4400/api/connection/github/callback`).
+2. Leave "Expire user authorization tokens" **on**. Tokens then last eight hours and are renewed by Rangefinder with a refresh token that lasts six months. (An app with expiry off gives tokens that never end: that works, and says nothing about lapsing.)
+3. Make a **client secret** on the same page. Keep it with your other secrets.
+4. Under "Account permissions" none are needed. The repository permissions are the ones in [What to create](#what-to-create).
+
+### What goes in the config
+
+```yaml
+sourceControl:
+  kind: github
+  app: { ... } # as above
+  repos: [your-org/claims-service]
+  userAuth:
+    clientId: Iv23liXXXXXXXXXXXXXX # "Client ID" on the app's page: not a secret
+    clientSecretEnv: RANGEFINDER_GITHUB_CLIENT_SECRET # the NAME of the variable holding the client secret
+    redirectUri: https://your-rangefinder/api/connection/github/callback # optional with server.publicUrl
+```
+
+| Setting           | Meaning                                                                                                                                                               |
+| :---------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clientId`        | The app's "Client ID". Not the App ID, and not a secret.                                                                                                              |
+| `clientSecretEnv` | The **name** of the environment variable holding the client secret.                                                                                                   |
+| `redirectUri`     | Exactly the callback registered on the app: https (or `http://localhost`), then `/api/connection/github/callback`. Left out, it is `server.publicUrl` plus that path. |
+
+A store is needed (each person's sign-in is kept there, sealed, and no admin can read it). Sign-in is always to github.com's own sign-in address; the client secret goes only in the body of a request to GitHub's token address.
+
+### What people see
+
+The Connections page has a **Your GitHub connection** section: connect, test, connect again (when GitHub has withdrawn the sign-in, or ahead of the six months), and disconnect. Disconnecting forgets the sign-in here; to withdraw it at GitHub too, the person removes the app in their GitHub settings. An admin sees only how many people are connected.

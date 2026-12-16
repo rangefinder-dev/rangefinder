@@ -24,6 +24,7 @@ import type {
   FlowResponse,
   GateCommentsResponse,
   GateLogResponse,
+  GithubConnectionResponse,
   HandoffView,
   IncidentPage,
   MeResponse,
@@ -96,6 +97,7 @@ import { buildChanges, FreshAsks } from './changes.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
+import { GithubConnections, GithubRequestError } from './github-connection.js';
 import { discardHandoff, HandoffRequestError, readHandoffView, startHandoff } from './handoff.js';
 import { checkCloudHandoff, readCloudHandoffView, startCloudHandoff } from './handoff-cloud.js';
 import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
@@ -325,7 +327,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
-    if (error instanceof MovesRequestError) return c.json(error.body, error.status);
+    if (error instanceof MovesRequestError || error instanceof GithubRequestError) {
+      return c.json(error.body, error.status);
+    }
     // The same for making a feature or a slice: a code and a sentence of our own, never Jira's words.
     if (error instanceof AuthoringRequestError) return c.json(error.body, error.status);
     // Something not written for a slice shown from several stories: a word and its fixed phrase.
@@ -448,6 +452,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.
       ...(c.get('deps').trackerAuthoring ? { authoring: true } : {}),
+      ...(c.get('deps').githubUserAuth ? { githubSignIn: true as const } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
       ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
@@ -1338,6 +1343,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 
   const moves = new Moves(live, { ...options.moves, logError });
+  const github = new GithubConnections(live, {
+    logError,
+    ...(options.moves?.now ? { now: options.moves.now } : {}),
+  });
   /**
    * Whether a request says it was made by a page of another site. A browser says where a request
    * comes from in `Sec-Fetch-Site` and `Origin`; one that says "another site", or names an origin
@@ -1420,6 +1429,43 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       }
       throw error;
     }
+  });
+  // The person's own GitHub sign-in. Like Atlassian's: the callback is the one route reached by the
+  // browser's own navigation, and `state` stands in for the cross-site rule. Nothing here writes to GitHub.
+  app.get('/api/connection/github', (c) =>
+    c.json<GithubConnectionResponse>(github.connection(c.get('deps'), c.get('user'))),
+  );
+  app.post('/api/connection/github/start', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    if (!z.strictObject({}).safeParse(sent.body).success)
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json(github.start(c.get('deps'), c.get('user')));
+  });
+  app.get('/api/connection/github/callback', async (c) => {
+    try {
+      await github.callback(c.get('deps'), c.get('user'), {
+        code: c.req.query('code'),
+        state: c.req.query('state'),
+      });
+      return c.redirect('/connections#github', 302);
+    } catch (error) {
+      // Back to the page with a word from our own fixed list, never anything GitHub sent.
+      if (error instanceof GithubRequestError) {
+        return c.redirect(`/connections?github_error=${encodeURIComponent(error.body.error)}#github`, 302);
+      }
+      throw error;
+    }
+  });
+  app.post('/api/connection/github/test', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<GithubConnectionResponse>(await github.test(c.get('deps'), c.get('user')));
+  });
+  app.delete('/api/connection/github', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json<GithubConnectionResponse>(github.disconnect(c.get('deps'), c.get('user')));
   });
   app.delete('/api/connection', async (c) => {
     if (!moves.enabled) return c.json<ErrorResponse>({ error: 'not_found' }, 404);

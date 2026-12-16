@@ -558,3 +558,36 @@ export async function readMainLineBuild(
     mergedWhileRed: looked.slice(0, firstRed).reverse(),
   };
 }
+
+/** What GitHub gave for one person's sign-in. A GitHub App's user tokens expire; an OAuth App's do not (nulls). */
+export interface GithubGrant {
+  accessToken: string;
+  /** Null when the token does not expire. */
+  expiresInSeconds: number | null;
+  /** Null when the token does not expire. */
+  refreshToken: string | null;
+  refreshTokenExpiresInSeconds: number | null;
+}
+
+/** The GitHub account behind a person's token, as GitHub names it. */
+export interface GithubAccount {
+  login: string;
+  id: string;
+  /** Null when the account has no display name. */
+  name: string | null;
+}
+
+/**
+ * Signing a person in through GitHub, for the GitHub App named in the config. The client secret is
+ * held by the implementation and goes nowhere but GitHub's token address. A code or token GitHub
+ * refuses rejects with OAuthRefusedError; GitHub being unreachable or failing, with
+ * PortUnavailableError('source-control').
+ */
+export interface GithubUserAuth {
+  /** Where to send the browser. `state` is the caller's own, one use. */
+  authorizeUrl(state: string): string;
+  exchange(code: string): Promise<GithubGrant>;
+  refresh(refreshToken: string): Promise<GithubGrant>;
+  /** The account the access token belongs to. */
+  whoAmI(accessToken: string): Promise<GithubAccount>;
+}

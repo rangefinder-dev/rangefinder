@@ -230,3 +230,38 @@ test('connecting with Atlassian builds a client from the secret the environment 
   const without = RangefinderConfigSchema.parse(raw({ tracker: jira({ enabled: true }), store }));
   expect(makeTracker(without, env).trackerMoves?.oauth).toBeNull();
 });
+
+const gh = (userAuth: unknown, extra: Record<string, unknown> = {}) =>
+  raw({
+    tracker: { kind: 'none' },
+    sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/app'], userAuth },
+    ...extra,
+  });
+const ghAuth = { clientId: 'Iv23liabc123', clientSecretEnv: 'GITHUB_CLIENT_SECRET' };
+
+test('connecting with GitHub needs a callback and a store, and names its secret only', () => {
+  expect(problems(gh(ghAuth, { store }))).toContain('sourceControl.userAuth.redirectUri: is needed');
+  expect(problems(gh(ghAuth))).toContain('sourceControl.userAuth: needs a store');
+  const callback = 'https://rf.example/api/connection/github/callback';
+  expect(problems(gh({ ...ghAuth, redirectUri: callback }, { store }))).toBe('');
+  expect(
+    problems(
+      gh({ ...ghAuth, redirectUri: 'http://localhost:4400/api/connection/github/callback' }, { store }),
+    ),
+  ).toBe('');
+  // The callback is this server's own path, over https (or localhost).
+  expect(
+    problems(gh({ ...ghAuth, redirectUri: 'http://rf.example/api/connection/github/callback' }, { store })),
+  ).toContain('userAuth.redirectUri');
+  expect(problems(gh({ ...ghAuth, redirectUri: 'https://rf.example/elsewhere' }, { store }))).toContain(
+    'userAuth.redirectUri',
+  );
+  // A secret pasted where the variable's name belongs is refused, and is not repeated.
+  const pasted = problems(gh({ ...ghAuth, clientSecretEnv: 'ghs_secret-value.123' }, { store }));
+  expect(pasted).toContain('clientSecretEnv');
+  expect(pasted).not.toContain('ghs_secret-value.123');
+});
+
+test('a public address stands in for the callback', () => {
+  expect(problems(gh(ghAuth, { store, server: { publicUrl: 'https://rf.example' } }))).toBe('');
+});
