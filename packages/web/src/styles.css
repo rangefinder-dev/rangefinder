@@ -1095,3 +1095,32 @@ td.key {
   font-size: 1rem;
   color: var(--warning, #8a5a00);
 }
+
+.next-action {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--accent, currentColor);
+  border-radius: 6px;
+}
+.next-action p {
+  margin: 0.25rem 0;
+}
+.next-title {
+  font-size: 1.15em;
+  font-weight: 600;
+}
+.slice-group {
+  border-top: 1px solid var(--border, #8884);
+  padding: 0.25rem 0;
+}
+.slice-group > summary {
+  cursor: pointer;
+}
+.slice-group > summary h2 {
+  display: inline;
+  font-size: 1.1em;
+}
+.slice-group-body {
+  padding: 0.5rem 0 1rem;
+  max-width: 60rem;
+}
