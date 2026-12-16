@@ -218,7 +218,7 @@ describe('in the app', () => {
     modules: { plan: false, review: false, boardSummary: true },
     ...(moves ? { moves } : {}),
   });
-  const open = async (meBody: unknown) => {
+  const open = async (meBody: unknown, path = '/settings') => {
     const { App } = await import('./App');
     const routes = routedFetch({
       '/api/me': meBody,
@@ -227,25 +227,40 @@ describe('in the app', () => {
       '/api/connection': unconnected(),
     });
     render(
-      <MemoryRouter initialEntries={['/settings']}>
+      <MemoryRouter initialEntries={[path]}>
         <App />
       </MemoryRouter>,
     );
-    await screen.findByRole('heading', { level: 1, name: 'Settings' });
+    await screen.findByRole('heading', { level: 1, name: path === '/settings' ? 'Settings' : 'Connections' });
     return routes;
   };
 
-  it('the Settings page has the section for everyone, once the server says moves are on', async () => {
-    const routes = await open(me({ enabled: true }));
+  it('the Connections page has the section for everyone, once the server says moves are on', async () => {
+    const routes = await open(me({ enabled: true }), '/connections');
     expect(await screen.findByRole('region', { name: 'Your Jira connection' })).toBeVisible();
     expect(routes.asked).toContain('/api/connection');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Connections' }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
-  it('and one line, with nothing asked, where the server does not say so', async () => {
+  it('with moves on, Settings points to it and no longer holds the section', async () => {
+    const routes = await open(me({ enabled: true }));
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Connections' })).toHaveLength(2));
+    expect(screen.queryByRole('region', { name: 'Your Jira connection' })).not.toBeInTheDocument();
+    expect(routes.asked).not.toContain('/api/connection');
+  });
+
+  it('where the server does not say so, there is no tab, no pointer and nothing asked', async () => {
     const routes = await open(me());
     await waitFor(() => expect(routes.asked).toContain('/api/settings'));
-    expect(screen.getByText(/Moving work from the boards is not switched on here/)).toBeVisible();
-    expect(screen.queryByRole('region', { name: 'Your Jira connection' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Connections' })).not.toBeInTheDocument();
+    expect(routes.asked).not.toContain('/api/connection');
+  });
+
+  it('on its own address with moves off, the page is one line and asks nothing', async () => {
+    const routes = await open(me(), '/connections');
+    expect(await screen.findByText(/Moving work from the boards is not switched on here/)).toBeVisible();
     expect(routes.asked).not.toContain('/api/connection');
   });
 });

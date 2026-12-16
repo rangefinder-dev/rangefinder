@@ -285,7 +285,7 @@ function ConnectLine({ connection }: { connection: ConnectionResponse }) {
         ? 'Jira no longer accepts your connection, so you cannot move work from here. '
         : 'To move work from here, as yourself: '}
       {connection.oauthAvailable && <SignInButton again={connection.needsReconnect} />}{' '}
-      <Link to="/settings#connection">
+      <Link to="/connections#connection">
         {connection.oauthAvailable ? 'Other ways to connect' : 'Connect your Jira account'}
       </Link>
     </p>

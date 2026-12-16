@@ -1411,12 +1411,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         code: c.req.query('code'),
         state: c.req.query('state'),
       });
-      return c.redirect('/settings#connection', 302);
+      return c.redirect('/connections#connection', 302);
     } catch (error) {
       // Back to the page with a word from our own fixed list, never anything Atlassian sent.
       if (error instanceof MovesRequestError) {
         const word = typeof error.body.error === 'string' ? error.body.error : 'oauth_refused';
-        return c.redirect(`/settings?oauth_error=${encodeURIComponent(word)}#connection`, 302);
+        return c.redirect(`/connections?oauth_error=${encodeURIComponent(word)}#connection`, 302);
       }
       throw error;
     }

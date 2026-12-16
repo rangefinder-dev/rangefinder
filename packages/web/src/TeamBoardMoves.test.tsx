@@ -75,7 +75,7 @@ describe('with moves on and no connection', () => {
   it('the controls are absent and one line near the top links to where to connect', async () => {
     await board(unconnected());
     const link = await screen.findByRole('link', { name: 'Connect your Jira account' });
-    expect(link).toHaveAttribute('href', '/settings#connection');
+    expect(link).toHaveAttribute('href', '/connections#connection');
     expect(anyMoveButton()).not.toBeInTheDocument();
     expect(document.querySelector('[draggable="true"]')).toBeNull();
     expect(screen.getAllByText(/Connect your Jira account/)).toHaveLength(1);
@@ -105,7 +105,7 @@ describe('connecting again from the board', () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://auth.atlassian.com/authorize?state=s'));
     expect(screen.getByRole('link', { name: 'Other ways to connect' })).toHaveAttribute(
       'href',
-      '/settings#connection',
+      '/connections#connection',
     );
   });
 

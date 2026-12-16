@@ -83,7 +83,7 @@ export function ItemMove({
     return (
       <p className="notice move-connect">
         To move this {noun} from here, as yourself:{' '}
-        <Link to="/settings#connection">Connect your Jira account</Link>
+        <Link to="/connections#connection">Connect your Jira account</Link>
       </p>
     );
   }

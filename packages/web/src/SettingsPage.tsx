@@ -2,16 +2,18 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from 'react';
+import { Link } from 'react-router';
 import { ApiError } from './api';
-import { ConnectionSection } from './ConnectionSection';
 import { forgetAfterWrite } from './cache';
 import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
+import { MovesEnabledContext } from './moves';
 import {
   type AuditResponse,
   AuditResponseSchema,
@@ -1380,6 +1382,7 @@ const readSettings = () => call('GET', '/api/settings', SettingsResponseSchema);
 
 export function SettingsPage() {
   usePageTitle('Settings');
+  const moves = useContext(MovesEnabledContext);
   const { state, retry } = useLoad(readSettings);
   /** What the last change answered with, until the page next reads from the server. */
   const [fresh, setFresh] = useState<{ over: unknown; now: SettingsResponse } | null>(null);
@@ -1441,8 +1444,11 @@ export function SettingsPage() {
         These settings can be changed here by an admin, and take effect at once. Everything else, such as who
         the admins are and what Rangefinder connects to, is set only in the config file.
       </p>
-      {/* For everyone who is signed in, and about nobody but the person looking. */}
-      <ConnectionSection />
+      {moves && (
+        <p className="muted">
+          Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
+        </p>
+      )}
       {!data.store.configured &&
         (data.demo ? (
           <p className="notice">

@@ -249,7 +249,7 @@ describe('connecting with Atlassian', () => {
     const h = harness();
     const { done } = await h.signIn(ADA, ADA_ACCOUNT);
     expect(done.status).toBe(302);
-    expect(done.location).toBe('/settings#connection');
+    expect(done.location).toBe('/connections#connection');
     const seen = await h.as(ADA).call('GET', '/api/connection');
     expect(seen.body).toMatchObject({
       connected: true,
@@ -278,7 +278,7 @@ describe('connecting with Atlassian', () => {
     h.atlassian.codes.set('c1', ADA_ACCOUNT);
     // Bob completes Ada's sign-in.
     const stolen = await h.as(BOB).call('GET', `/api/connection/oauth/callback?code=c1&state=${state}`);
-    expect(stolen.location).toBe('/settings?oauth_error=oauth_state#connection');
+    expect(stolen.location).toBe('/connections?oauth_error=oauth_state#connection');
     expect((await h.as(BOB).call('GET', '/api/connection')).body.connected).toBe(false);
     // The state was used up by that attempt: Ada cannot use it either.
     const late = await h.as(ADA).call('GET', `/api/connection/oauth/callback?code=c1&state=${state}`);
