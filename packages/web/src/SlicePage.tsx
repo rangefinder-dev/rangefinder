@@ -19,6 +19,7 @@ import { SliceGateLog } from './SliceGateLog';
 import { SliceHandoff } from './SliceHandoff';
 import { SliceIntent } from './SliceIntent';
 import { SliceLearn } from './SliceLearn';
+import { NextCard, nextAction, StageGroup } from './SliceNext';
 import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
 import { SlicePrompts } from './SlicePrompts';
@@ -207,6 +208,7 @@ function SliceDetail({
   // read a specification and is showing it, with where each example came from. With the module
   // off, with no specification yet, or when that section cannot be read, the list stays.
   const [specificationShown, setSpecificationShown] = useState(false);
+  const next = nextAction(slice.stage, slice.blockers);
   return (
     <article>
       <h1>
@@ -280,179 +282,186 @@ function SliceDetail({
         )}
       </dl>
 
-      {/*
-        Two columns on a wide screen, one on a narrow one: what the slice is for on the left, the
-        work on it on the right.
-      */}
-      <div className="slice-columns">
-        <div className="slice-column">
-          <section>
-            <h2>Intent</h2>
-            <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
-          </section>
+      <NextCard action={next} />
 
-          {/* What is kept of the shaping: links, and two names. Not there unless Specify is on. */}
-          <SliceShape
+      <StageGroup id="shape" title="Shaping" open={next.group === 'shape'}>
+        <section>
+          <h3>Intent</h3>
+          <SliceIntent intent={slice.intent} blocks={slice.intentBlocks} />
+        </section>
+
+        {/* What is kept of the shaping: links, and two names. Not there unless Specify is on. */}
+        <SliceShape
+          sliceKey={slice.key}
+          onRecorded={() => {
+            noteRecorded();
+            // The ready conditions under Specification take two from the shape: read them again.
+            setShapeChanges((count) => count + 1);
+          }}
+        />
+      </StageGroup>
+
+      <StageGroup id="order" title="Order and claim" open={next.group === 'order'}>
+        {/* Why the slice is where it is in the order: a person's one line, kept on the ticket. */}
+        <SlicePositionWhy
+          sliceKey={slice.key}
+          onRecorded={() => setRecorded((count) => count + 1)}
+          onCard={(read) => setCard({ key: slice.key, read })}
+          onAuthority={(read) => setAuthority({ key: slice.key, read })}
+        />
+        {/* The slice card: tier, needed-by point, size and what was deferred. It arrives with the why above. */}
+        {card?.key === slice.key && (
+          <SliceCard
             sliceKey={slice.key}
-            onRecorded={() => {
-              noteRecorded();
-              // The ready conditions under Specification take two from the shape: read them again.
-              setShapeChanges((count) => count + 1);
-            }}
-          />
-
-          <SliceSpecification
-            // Made again when the shape changes, so that what it shows of the conditions is read
-            // afresh. What a person has typed there is held for the tab, and comes back.
-            key={`specification-${shapeChanges}`}
-            sliceKey={slice.key}
-            onRecorded={noteRecorded}
-            onShown={setSpecificationShown}
-          />
-          {specificationShown && <SlicePrompts sliceKey={slice.key} />}
-          <section hidden={specificationShown}>
-            <h2>Examples</h2>
-            {slice.examples.length === 0 ? (
-              <p className="muted">No examples agreed yet</p>
-            ) : (
-              <ul className="examples">
-                {slice.examples.map((example) => (
-                  <li key={example.id}>
-                    <dl className="example">
-                      <dt>Given</dt>
-                      <dd>
-                        <LinkedText text={example.given} />
-                      </dd>
-                      <dt>When</dt>
-                      <dd>
-                        <LinkedText text={example.when} />
-                      </dd>
-                      <dt>Then</dt>
-                      <dd>
-                        <LinkedText text={example.then} />
-                      </dd>
-                    </dl>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Proof, the flag and the dark marker. Not there unless the release module is on. */}
-          <SliceProof sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
-          {/* Learn: what it is expected to show, and the decision. Part of the release module. */}
-          <SliceLearn sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
-
-          {/* Why the slice is where it is in the order: a person's one line, kept on the ticket. */}
-          <SlicePositionWhy
-            sliceKey={slice.key}
+            given={card.read}
             onRecorded={() => setRecorded((count) => count + 1)}
-            onCard={(read) => setCard({ key: slice.key, read })}
-            onAuthority={(read) => setAuthority({ key: slice.key, read })}
           />
-          {/* The slice card: tier, needed-by point, size and what was deferred. It arrives with the why above. */}
-          {card?.key === slice.key && (
-            <SliceCard
-              sliceKey={slice.key}
-              given={card.read}
-              onRecorded={() => setRecorded((count) => count + 1)}
-            />
-          )}
+        )}
 
-          {/* Authority agreed at commitment: only for a slice that has been committed. */}
-          {stageIndex(slice.stage) >= stageIndex('committed') && authority?.key === slice.key && (
-            <SliceAuthority
-              sliceKey={slice.key}
-              given={authority.read}
-              onRecorded={() => setRecorded((count) => count + 1)}
-            />
-          )}
+        {/* Authority agreed at commitment: only for a slice that has been committed. */}
+        {stageIndex(slice.stage) >= stageIndex('committed') && authority?.key === slice.key && (
+          <SliceAuthority
+            sliceKey={slice.key}
+            given={authority.read}
+            onRecorded={() => setRecorded((count) => count + 1)}
+          />
+        )}
+      </StageGroup>
 
-          <SliceGateLog sliceKey={slice.key} version={recorded} />
-        </div>
-        <div className="slice-column">
-          <section>
-            <h2>Tasks</h2>
-            <Problems problems={problems} headingLevel={3} />
-            {tasks.length === 0 ? (
-              <p className="muted">No tasks yet</p>
-            ) : (
-              <TableRegion label="Tasks">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Task</th>
-                      <th scope="col">Title</th>
-                      <th scope="col">Stage</th>
-                      <th scope="col">Repo</th>
-                      {/* The tier each task was created with, where any task carries one. */}
-                      {tasks.some((task) => task.risk !== undefined) && <th scope="col">Risk</th>}
-                      {/* Only for a slice shown from several stories, one for each platform. */}
-                      {tasks.some((task) => task.platform !== undefined) && <th scope="col">Platform</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {tasks.map((task) => (
-                      <tr key={task.key}>
-                        <td className="key">
-                          <TrackerLink url={task.url} name={task.key}>
-                            {task.key}
-                          </TrackerLink>
-                        </td>
+      <StageGroup id="specify" title="Specifying" open={next.group === 'specify'}>
+        <SliceSpecification
+          // Made again when the shape changes, so that what it shows of the conditions is read
+          // afresh. What a person has typed there is held for the tab, and comes back.
+          key={`specification-${shapeChanges}`}
+          sliceKey={slice.key}
+          onRecorded={noteRecorded}
+          onShown={setSpecificationShown}
+        />
+        {specificationShown && <SlicePrompts sliceKey={slice.key} />}
+        <section hidden={specificationShown}>
+          <h2>Examples</h2>
+          {slice.examples.length === 0 ? (
+            <p className="muted">No examples agreed yet</p>
+          ) : (
+            <ul className="examples">
+              {slice.examples.map((example) => (
+                <li key={example.id}>
+                  <dl className="example">
+                    <dt>Given</dt>
+                    <dd>
+                      <LinkedText text={example.given} />
+                    </dd>
+                    <dt>When</dt>
+                    <dd>
+                      <LinkedText text={example.when} />
+                    </dd>
+                    <dt>Then</dt>
+                    <dd>
+                      <LinkedText text={example.then} />
+                    </dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </StageGroup>
+
+      <StageGroup id="plan" title="Plan and tasks" open={next.group === 'plan'}>
+        <section>
+          <h3>Tasks</h3>
+          <Problems problems={problems} headingLevel={3} />
+          {tasks.length === 0 ? (
+            <p className="muted">No tasks yet</p>
+          ) : (
+            <TableRegion label="Tasks">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Task</th>
+                    <th scope="col">Title</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Repo</th>
+                    {/* The tier each task was created with, where any task carries one. */}
+                    {tasks.some((task) => task.risk !== undefined) && <th scope="col">Risk</th>}
+                    {/* Only for a slice shown from several stories, one for each platform. */}
+                    {tasks.some((task) => task.platform !== undefined) && <th scope="col">Platform</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {tasks.map((task) => (
+                    <tr key={task.key}>
+                      <td className="key">
+                        <TrackerLink url={task.url} name={task.key}>
+                          {task.key}
+                        </TrackerLink>
+                      </td>
+                      <td>
+                        <LinkedText text={task.title} />
+                        {task.blockers.length > 0 && (
+                          <Blockers
+                            blockers={task.blockers}
+                            label={`What is in the way of ${task.key}`}
+                            lead="Blocked by"
+                          />
+                        )}
+                      </td>
+                      <td>
+                        <StagePill stage={task.stage} />
+                      </td>
+                      <td>{task.repo ?? <span className="muted">None</span>}</td>
+                      {tasks.some((one) => one.risk !== undefined) && (
                         <td>
-                          <LinkedText text={task.title} />
-                          {task.blockers.length > 0 && (
-                            <Blockers
-                              blockers={task.blockers}
-                              label={`What is in the way of ${task.key}`}
-                              lead="Blocked by"
-                            />
+                          {task.risk === undefined ? (
+                            <span className="muted">Not said</span>
+                          ) : (
+                            `${task.risk.charAt(0).toUpperCase()}${task.risk.slice(1)}`
                           )}
                         </td>
+                      )}
+                      {tasks.some((one) => one.platform !== undefined) && (
                         <td>
-                          <StagePill stage={task.stage} />
+                          {task.platform ?? <span className="muted">None</span>}
+                          {task.under !== undefined && `, under ${task.under}`}
                         </td>
-                        <td>{task.repo ?? <span className="muted">None</span>}</td>
-                        {tasks.some((one) => one.risk !== undefined) && (
-                          <td>
-                            {task.risk === undefined ? (
-                              <span className="muted">Not said</span>
-                            ) : (
-                              `${task.risk.charAt(0).toUpperCase()}${task.risk.slice(1)}`
-                            )}
-                          </td>
-                        )}
-                        {tasks.some((one) => one.platform !== undefined) && (
-                          <td>
-                            {task.platform ?? <span className="muted">None</span>}
-                            {task.under !== undefined && `, under ${task.under}`}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </TableRegion>
-            )}
-          </section>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableRegion>
+          )}
+        </section>
 
-          <SlicePullRequests sliceKey={slice.key} />
+        <SliceHandoff
+          sliceKey={slice.key}
+          tasks={tasks.map((task) => ({ key: task.key, title: task.title, repo: task.repo }))}
+          onRecorded={() => setRecorded((count) => count + 1)}
+        />
 
-          <SliceHandoff
-            sliceKey={slice.key}
-            tasks={tasks.map((task) => ({ key: task.key, title: task.title, repo: task.repo }))}
-            onRecorded={() => setRecorded((count) => count + 1)}
-          />
+        <SliceCloudHandoff
+          sliceKey={slice.key}
+          tasks={tasks.map((task) => ({ key: task.key, title: task.title, repo: task.repo }))}
+          onRecorded={() => setRecorded((count) => count + 1)}
+        />
 
-          <SliceCloudHandoff
-            sliceKey={slice.key}
-            tasks={tasks.map((task) => ({ key: task.key, title: task.title, repo: task.repo }))}
-            onRecorded={() => setRecorded((count) => count + 1)}
-          />
+        <SlicePlan sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+      </StageGroup>
 
-          <SlicePlan sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
-        </div>
-      </div>
+      <StageGroup id="build" title="Building" open={next.group === 'build'}>
+        <SlicePullRequests sliceKey={slice.key} />
+      </StageGroup>
+
+      <StageGroup id="prove" title="Proof and learning" open={next.group === 'prove'}>
+        {/* Proof, the flag and the dark marker. Not there unless the release module is on. */}
+        <SliceProof sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+        {/* Learn: what it is expected to show, and the decision. Part of the release module. */}
+        <SliceLearn sliceKey={slice.key} onRecorded={() => setRecorded((count) => count + 1)} />
+      </StageGroup>
+
+      <StageGroup id="history" title="History" open={false}>
+        <SliceGateLog sliceKey={slice.key} version={recorded} />
+      </StageGroup>
     </article>
   );
 }
