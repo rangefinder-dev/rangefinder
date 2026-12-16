@@ -24,6 +24,7 @@ export * from './flow.js';
 export * from './fortnight.js';
 export * from './gate-answer.js';
 export * from './gates.js';
+export * from './github-connection.js';
 export * from './guidance-files.js';
 export * from './handoff.js';
 export * from './improvement.js';

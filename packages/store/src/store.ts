@@ -46,7 +46,7 @@ export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
  * What a person's own value is for. Apart from the purposes of the vault's secrets on purpose: no
  * setting can name one of these, and nothing an admin can list or set is ever one.
  */
-export const PERSON_PURPOSES = ['person-tracker'] as const;
+export const PERSON_PURPOSES = ['person-tracker', 'person-github'] as const;
 export type PersonPurpose = (typeof PERSON_PURPOSES)[number];
 export const isPersonPurpose = (value: unknown): value is PersonPurpose =>
   typeof value === 'string' && (PERSON_PURPOSES as readonly string[]).includes(value);

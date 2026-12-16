@@ -6,6 +6,7 @@ import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-
 import {
   GitHubConfigError,
   GitHubSourceControl,
+  GithubUserAuthClient,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
 import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
@@ -81,7 +82,7 @@ import type {
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
-import { noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
+import { type GithubUserAuth, noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { FixVersionDeployments } from './fix-version-deployments.js';
@@ -107,6 +108,11 @@ export interface Deps {
    * no credential: each act is given the credential of the person who asked for it.
    */
   trackerAuthoring?: TrackerAuthoring | null;
+  /**
+   * Null (or absent) unless `sourceControl.userAuth` is set: signing a person in through the GitHub
+   * App. It holds the app's client secret and no person's token.
+   */
+  githubUserAuth?: GithubUserAuth | null;
   /**
    * The account the config names for the tracker, as a credential a move may use. Only ever set
    * for one person on their own machine (`tracker.moves.useConfiguredAccount` with local
@@ -211,6 +217,7 @@ export function compose(
         }
       : {}),
     sourceControl: makeSourceControl(config, env),
+    githubUserAuth: makeGithubUserAuth(config, env),
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
     identity: makeIdentity(config),
@@ -862,6 +869,16 @@ function makeCloudDispatch(config: RangefinderConfig, env: Env): AgentDispatch |
     }
     throw error;
   }
+}
+
+function makeGithubUserAuth(config: RangefinderConfig, env: Env): GithubUserAuth | null {
+  const source = config.sourceControl;
+  if (source.kind !== 'github' || source.userAuth === undefined) return null;
+  return new GithubUserAuthClient({
+    clientId: source.userAuth.clientId,
+    clientSecret: secret(env, source.userAuth.clientSecretEnv, 'sourceControl.userAuth.clientSecretEnv'),
+    redirectUri: source.userAuth.redirectUri ?? `${config.server.publicUrl}/api/connection/github/callback`,
+  });
 }
 
 function secret(env: Env, name: string, setting: string): string {

@@ -859,6 +859,23 @@ export const RangefinderConfigSchema = z
         message: 'the review module needs source control: set "sourceControl"',
       });
     }
+    if (config.sourceControl.kind === 'github' && config.sourceControl.userAuth) {
+      if (config.sourceControl.userAuth.redirectUri === undefined && config.server.publicUrl === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sourceControl', 'userAuth', 'redirectUri'],
+          message:
+            'is needed when server.publicUrl is not set: it is the callback the GitHub App was registered with',
+        });
+      }
+      if (!config.store) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['sourceControl', 'userAuth'],
+          message: "needs a store: each person's sign-in is kept there, sealed",
+        });
+      }
+    }
     if (config.defaultTeam && config.tracker.kind === 'none') {
       ctx.addIssue({
         code: 'custom',

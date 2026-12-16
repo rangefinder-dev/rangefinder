@@ -83,6 +83,25 @@ const AppSchema = z
   });
 export type GitHubAppConfig = z.infer<typeof AppSchema>;
 
+/** The app's client id and the NAME of the variable holding its client secret. Neither is a key. */
+const UserAuthSchema = z.strictObject({
+  /** "Client ID" on the app's page (Iv...). */
+  clientId: z.string().regex(/^[A-Za-z0-9._-]{4,100}$/, 'must be the app’s client id'),
+  clientSecretEnv: EnvNameSchema,
+  /**
+   * Exactly what the app has as its callback address: an https origin, or http://localhost, then
+   * /api/connection/github/callback. Left out, it is server.publicUrl plus that path.
+   */
+  redirectUri: z
+    .string()
+    .regex(
+      /^(https:\/\/[^/?#\s]+|http:\/\/localhost(:\d{1,5})?)\/api\/connection\/github\/callback$/,
+      'must be an https address (or http://localhost) ending in /api/connection/github/callback',
+    )
+    .optional(),
+});
+export type GitHubUserAuthConfig = z.infer<typeof UserAuthSchema>;
+
 const ONE_CREDENTIAL = 'give either tokenEnv (a ready-made token) or app (a GitHub App)';
 
 /** How to reach GitHub, and the only repositories Rangefinder may look at there. */
@@ -105,6 +124,11 @@ export const GitHubConfigSchema = z
       .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/, 'must be a GitHub login')
       .nullable()
       .default(null),
+    /**
+     * Signing people in through the GitHub App, so that what Rangefinder writes can be written as them
+     * (docs/github.md). Left out, nobody connects a GitHub account.
+     */
+    userAuth: UserAuthSchema.optional(),
     /** owner/name, exactly these. Any other repository is treated as not found and is never requested. */
     repos: ReposSchema,
     apiVersion: z

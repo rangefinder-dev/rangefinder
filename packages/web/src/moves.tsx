@@ -47,6 +47,8 @@ import { TrackerLink } from './TrackerLink';
 
 /** Whether the config file lets people move work: what /api/me said. False until it has, and where it has not. */
 export const MovesEnabledContext = createContext<boolean>(false);
+/** Whether people may connect their own GitHub account here (`sourceControl.userAuth`). */
+export const GithubSignInContext = createContext<boolean>(false);
 
 /** What is being moved: one issue, where it stands, and what kind of card it is. */
 export interface MoveIssue {
