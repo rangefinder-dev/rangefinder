@@ -31,6 +31,7 @@ import { ToilPage } from './ToilPage';
 import { TeamPicker, TeamProvider } from './team';
 import { ThemeControl } from './theme';
 import { UpstreamPage } from './UpstreamPage';
+import { Menu } from './ui/Menu';
 
 /**
  * The views of the board, in the order they are read. All of them are part of the board module.
@@ -212,20 +213,29 @@ export function App() {
                             Connections
                           </Link>
                         )}
+                      </nav>
+                      {/* The team, the refresh, the theme and Settings: one menu, under the person's name. */}
+                      <Menu
+                        className="user-menu"
+                        label={
+                          userName === null ? (
+                            'Menu'
+                          ) : (
+                            <>
+                              <span className="visually-hidden">Signed in as </span>
+                              {userName}
+                            </>
+                          )
+                        }
+                      >
+                        <TeamPicker />
+                        <RefreshControl />
+                        <ThemeControl />
                         {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                         <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                           Settings
                         </Link>
-                      </nav>
-                      <TeamPicker />
-                      <RefreshControl />
-                      <ThemeControl />
-                      {userName !== null && (
-                        <span className="user-name">
-                          <span className="visually-hidden">Signed in as </span>
-                          {userName}
-                        </span>
-                      )}
+                      </Menu>
                     </div>
                   </header>
                   {meFailed && (

@@ -425,7 +425,7 @@ describe('the Reporting page', () => {
       </MemoryRouter>,
     );
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    await within(nav).findByRole('link', { name: 'Settings' });
+    await within(nav).findByRole('link', { name: 'Slices' });
     expect(within(nav).queryByRole('link', { name: 'Reporting' })).not.toBeInTheDocument();
     first.unmount();
     forgetEverything();
