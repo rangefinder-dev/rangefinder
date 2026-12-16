@@ -639,21 +639,23 @@ function Board({ board }: { board: BoardColumnsResponse }) {
 
   return (
     <MovesBoard board="team" data={board} columnOf={sliceColumn} advice={advice}>
-      <p className="board-lede">
-        {opening.defects !== '' && `${opening.defects} `}
-        {board.defectsPastBoard > 0 && (
-          <>
-            <PastBoard count={board.defectsPastBoard} />{' '}
-          </>
-        )}
-        {opening.rest}
-      </p>
-      {/* The book: a team has one or two active slices. Said when a team has more. It advises. */}
-      {board.activeSlices?.teams.map((one) => (
-        <p key={one.team ?? ''} className="board-lede upstream-over-limit">
-          {activeSlicesWords(one, board.activeSlices?.limit ?? 0, true)}
+      <div className="board-status">
+        <p className="board-lede">
+          {opening.defects !== '' && `${opening.defects} `}
+          {board.defectsPastBoard > 0 && (
+            <>
+              <PastBoard count={board.defectsPastBoard} />{' '}
+            </>
+          )}
+          {opening.rest}
         </p>
-      ))}
+        {/* The book: a team has one or two active slices. Said when a team has more. It advises. */}
+        {board.activeSlices?.teams.map((one) => (
+          <p key={one.team ?? ''} className="board-lede upstream-over-limit">
+            {activeSlicesWords(one, board.activeSlices?.limit ?? 0, true)}
+          </p>
+        ))}
+      </div>
       <Problems problems={board.problems} />
       {/* The top row, above the lanes: open production incidents and the build. It comes with the board. */}
       <BoardTopRow row={board.topRow} />
@@ -889,36 +891,39 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
         return card && !card.owningTeam && team !== null && team !== '*' ? team : null;
       }}
     >
-      <p className="board-lede">
-        {opening.defects !== '' && `${opening.defects} `}
-        {board.defectsPastBoard > 0 && (
-          <>
-            <PastBoard count={board.defectsPastBoard} />{' '}
-          </>
+      <div className="board-status">
+        <p className="board-lede">
+          {opening.defects !== '' && `${opening.defects} `}
+          {board.defectsPastBoard > 0 && (
+            <>
+              <PastBoard count={board.defectsPastBoard} />{' '}
+            </>
+          )}
+          {opening.rest}
+        </p>
+        {use !== null && <p className="board-lede">Slice limit: {use}.</p>}
+        {board.defectShare?.advice != null && <p className="board-lede">{board.defectShare.advice}</p>}
+        {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length >
+          1 && (
+          <p className="board-lede upstream-over-limit">
+            {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length}{' '}
+            urgent defects are open. One urgent item at a time may go past a limit; the second is for the team
+            to decide.
+          </p>
         )}
-        {opening.rest}
-      </p>
-      {use !== null && <p className="board-lede">Slice limit: {use}.</p>}
-      {board.defectShare?.advice != null && <p className="board-lede">{board.defectShare.advice}</p>}
-      {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length > 1 && (
-        <p className="board-lede upstream-over-limit">
-          {board.defects.filter((defect) => defect.urgent && defectColumn(defect, true) !== null).length}{' '}
-          urgent defects are open. One urgent item at a time may go past a limit; the second is for the team
-          to decide.
-        </p>
-      )}
-      {board.committed !== undefined && board.committed.claimedByOthers > 0 && (
-        <p className="board-note">
-          {plural(board.committed.claimedByOthers, 'slice')} on the Committed list{' '}
-          {board.committed.claimedByOthers === 1 ? 'has' : 'have'} been claimed by another team and{' '}
-          {board.committed.claimedByOthers === 1 ? 'is' : 'are'} not shown here.
-        </p>
-      )}
-      {board.activeSlices?.teams.map((one) => (
-        <p key={one.team ?? ''} className="board-lede upstream-over-limit">
-          {activeSlicesWords(one, one.limit ?? board.activeSlices?.limit ?? 0, true)}
-        </p>
-      ))}
+        {board.committed !== undefined && board.committed.claimedByOthers > 0 && (
+          <p className="board-note">
+            {plural(board.committed.claimedByOthers, 'slice')} on the Committed list{' '}
+            {board.committed.claimedByOthers === 1 ? 'has' : 'have'} been claimed by another team and{' '}
+            {board.committed.claimedByOthers === 1 ? 'is' : 'are'} not shown here.
+          </p>
+        )}
+        {board.activeSlices?.teams.map((one) => (
+          <p key={one.team ?? ''} className="board-lede upstream-over-limit">
+            {activeSlicesWords(one, one.limit ?? board.activeSlices?.limit ?? 0, true)}
+          </p>
+        ))}
+      </div>
       <Problems problems={board.problems} />
       <BoardTopRow row={board.topRow} />
       <div className="toolbar">

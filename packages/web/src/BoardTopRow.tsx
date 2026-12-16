@@ -88,17 +88,19 @@ function Build({ build }: { build: TopRow['build'] }) {
       {build.repos
         .filter((repo) => repo.mergedWhileRed.length > 0)
         .map((repo) => (
-          <ul
-            key={repo.repo}
-            className="plain-list"
-            aria-label={`Commits that reached the main line while red in ${repo.repo}`}
-          >
-            {repo.mergedWhileRed.map((merge) => (
-              <li key={`${merge.at} ${merge.title}`}>
-                {merge.title} ({utcTime(merge.at)})
-              </li>
-            ))}
-          </ul>
+          <div key={repo.repo}>
+            <p className="muted">Reached the main line while red in {repo.repo}:</p>
+            <ul
+              className="plain-list"
+              aria-label={`Commits that reached the main line while red in ${repo.repo}`}
+            >
+              {repo.mergedWhileRed.map((merge) => (
+                <li key={`${merge.at} ${merge.title}`}>
+                  {merge.title} ({utcTime(merge.at)})
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
       {operate &&
         build.repos
