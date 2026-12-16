@@ -69,7 +69,7 @@ Reordering uses Jira Software's agile API. Whether the classic scopes above cove
 4. **Which site.** The server asks Atlassian which sites the grant covers and requires `tracker.moves.oauth.cloudId` to be among them. A grant for some other site is thrown away.
 5. **Who.** `/myself` through the API address, and the same email rule as for a pasted token (`allowOtherAccountEmail`).
 6. **Keep.** Sealed in the person's own row, exactly where the API token is kept today.
-7. The browser is sent back to `/settings#connection`.
+7. The browser is sent back to `/connections#connection`.
 
 Disconnecting deletes the row. Whether Atlassian offers a way to revoke the grant from the server's side is to be checked; if not, the section tells the person where to remove it in their Atlassian account.
 

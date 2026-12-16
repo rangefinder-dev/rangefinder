@@ -6,6 +6,7 @@ import { AuthoringContext } from './authoring';
 import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
+import { ConnectionsPage } from './ConnectionsPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
 import { CloudHandoffEnabledContext } from './cloud-handoff-enabled';
 import { DeploymentBoardPage } from './DeploymentBoardPage';
@@ -198,6 +199,15 @@ export function App() {
                           Environments
                         </Link>
                       )}
+                      {/* Only where moves are on: with them off there is nothing to connect. */}
+                      {movesEnabled && (
+                        <Link
+                          to="/connections"
+                          aria-current={pathname === '/connections' ? 'page' : undefined}
+                        >
+                          Connections
+                        </Link>
+                      )}
                       {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
                       <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                         Settings
@@ -256,6 +266,7 @@ export function App() {
                     {/* The environment map, as the config file gives it. Read-only. */}
                     <Route path="/systems" element={<SystemsPage />} />
                     <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+                    <Route path="/connections" element={<ConnectionsPage />} />
                     <Route path="/settings" element={<SettingsPage />} />
                     <Route path="*" element={<NotFoundPage />} />
                   </Routes>

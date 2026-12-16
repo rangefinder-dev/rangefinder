@@ -7,7 +7,7 @@ With `tracker.moves` left out of the config file, nothing here applies. What is 
 - Rangefinder moves no ticket, and no board shows any control, line or hint about moving.
 - The routes that move (`/api/issues/...`) and the routes that write a connection answer 404, as any address that does not exist does.
 - `tracker.stageLabels` can be changed on the Settings page, as before.
-- **Two things are new all the same.** The Settings page has one line saying that moving work is not switched on. And `GET /api/connection` answers `{"enabled": false, ...}` for anyone signed in, where before it was a 404: the page asks it to know there is nothing to offer. It says nothing about anybody.
+- **Two things are new all the same.** The Connections page has one line saying that moving work is not switched on. And `GET /api/connection` answers `{"enabled": false, ...}` for anyone signed in, where before it was a 404: the page asks it to know there is nothing to offer. It says nothing about anybody.
 - The store moves to schema version 4 the first time the new version starts, whether or not moves are on: see "Upgrading".
 
 ## The rules
@@ -74,7 +74,7 @@ No other setting the app can change steers what a move writes: the limits, the r
 
 ## Connecting your Jira account
 
-Everyone who is signed in has a section on the Settings page called **Your Jira connection**.
+Everyone who is signed in has a **Connections** page (a tab beside Settings, shown only where moves are on), with a section called **Your Jira connection**: see it, test it, connect again, remove it. It was on the Settings page before RAN-32; Settings now only points to it. A GitHub section will join it when per-person GitHub sign-in is built (RAN-28).
 
 1. Make an API token in your Atlassian account: Account settings, Security, API tokens.
 2. Paste it into "Your Atlassian API token" and press Connect.
@@ -85,7 +85,7 @@ Everyone who is signed in has a section on the Settings page called **Your Jira 
 
 **When it is unsealed.** In the server's memory, for the length of one request of your own, and at no other time:
 
-- each time a page of yours asks `GET /api/connection`, which every board does once when it opens and the Settings page does: the row is opened to read the Jira display name kept beside the token, and the token is not used;
+- each time a page of yours asks `GET /api/connection`, which every board does once when it opens and the Connections page does: the row is opened to read the Jira display name kept beside the token, and the token is not used;
 - each time you press Test the connection, make a move, reorder, change a priority, or open a defect's list of priorities: the token is then sent to Jira, and only to Jira.
 
 Nothing unseals it on a schedule or for anybody else's request.
