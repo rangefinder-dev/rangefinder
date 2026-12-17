@@ -15,19 +15,52 @@ export interface NextAction {
  * What a person would do next, from the slice's stage alone. It names the part of the page to look at
  * and nothing more: whether to wait, chase or go round a blocker stays a person's call.
  */
-export function nextAction(stage: Stage, blockers: readonly Blocker[]): NextAction {
+export interface WhatIsThere {
+  /** The intent has words in it. */
+  intent: boolean;
+  examples: number;
+  tasks: number;
+  /** Tasks that are in build or later. */
+  started: number;
+}
+
+export function nextAction(
+  stage: Stage,
+  blockers: readonly Blocker[],
+  there: WhatIsThere = { intent: true, examples: 0, tasks: 0, started: 0 },
+): NextAction {
   const upTo = (name: Stage) => stageIndex(stage) <= stageIndex(name);
   let action: NextAction;
   if (upTo('being-sliced')) {
-    action = { title: 'Agree what the slice is for, and what is in and out', group: 'shape' };
+    action = there.intent
+      ? { title: 'Agree what is in and out of the slice', group: 'shape' }
+      : { title: 'Say what the slice is for: it has no intent yet', group: 'shape' };
   } else if (upTo('committed')) {
     action = { title: 'Put the slice in order, then a team claims it', group: 'order' };
   } else if (upTo('specifying')) {
-    action = { title: 'Write the examples and name the tester', group: 'specify' };
+    action =
+      there.examples === 0
+        ? { title: 'Write the examples: none are agreed yet', group: 'specify' }
+        : {
+            title: `${there.examples} ${there.examples === 1 ? 'example is' : 'examples are'} agreed: name the tester and settle the specification`,
+            group: 'specify',
+          };
   } else if (upTo('ready')) {
-    action = { title: 'Agree how it will be built, and break it into tasks', group: 'plan' };
+    action =
+      there.tasks === 0
+        ? { title: 'Agree how it will be built, and break it into tasks', group: 'plan' }
+        : {
+            title: `${there.tasks} ${there.tasks === 1 ? 'task is' : 'tasks are'} made: start building`,
+            group: 'build',
+          };
   } else if (upTo('in-review')) {
-    action = { title: 'Build the tasks, and review the pull requests', group: 'build' };
+    action =
+      there.tasks === 0
+        ? { title: 'A slice in build has no tasks: break it into tasks', group: 'plan' }
+        : {
+            title: `${there.started} of ${there.tasks} tasks started: build them, and review the pull requests`,
+            group: 'build',
+          };
   } else if (upTo('in-testing')) {
     action = { title: 'Prove it against the examples', group: 'prove' };
   } else if (upTo('released')) {
