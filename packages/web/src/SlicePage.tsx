@@ -208,7 +208,12 @@ function SliceDetail({
   // read a specification and is showing it, with where each example came from. With the module
   // off, with no specification yet, or when that section cannot be read, the list stays.
   const [specificationShown, setSpecificationShown] = useState(false);
-  const next = nextAction(slice.stage, slice.blockers);
+  const next = nextAction(slice.stage, slice.blockers, {
+    intent: slice.intent.trim() !== '' || slice.intentBlocks.length > 0,
+    examples: slice.examples.length,
+    tasks: tasks.length,
+    started: tasks.filter((task) => stageIndex(task.stage) >= stageIndex('in-build')).length,
+  });
   return (
     <article>
       <h1>
