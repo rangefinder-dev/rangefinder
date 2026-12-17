@@ -46,7 +46,7 @@ It points things out; people decide. It never approves or merges, and it never m
 
 **Start with [the guide](docs/guide.md).** Then: [configuration](docs/configuration.md), [settings, admins and the vault](docs/settings.md), [Jira](docs/jira.md), [preparing a Jira project, and using Rangefinder on itself](docs/jira-bootstrap.md), [GitHub](docs/github.md), [walk the board](docs/board.md), [the roadmap](docs/roadmap.md), [reporting](docs/reporting.md), [audit](docs/audit.md), [Microsoft Teams](docs/teams.md), [specify](docs/specify.md), [shape](docs/shape.md), [slicing](docs/slicing.md), [proof and release](docs/release.md), [learn](docs/learn.md), [operate](docs/operate.md), [first diagnosis](docs/diagnosis.md), [hand to agent](docs/handoff.md), [systems you do not control](docs/systems.md), [documentation](docs/documentation.md), [plan check](docs/plan-check.md), [review](docs/review.md), [agents and model APIs](docs/agents.md), [deploying](docs/deploy.md), [sign-in](docs/sign-in.md), [how the code is laid out](docs/architecture.md), [design and roadmap](docs/design/).
 
-Not yet proved: the Jira, GitHub, Confluence, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
+**Status:** early. Not yet proved: the Jira, GitHub, Confluence, chat and identity-proxy adapters are tested against stand-ins and have not been run against the real systems, and no real agent has been run. Each guide says what to expect on first contact.
 
 ## See it
 
@@ -78,3 +78,7 @@ Ports and adapters: `core` (the model and pure rules), `ports` (interfaces), mod
 ## Configuration
 
 A YAML or JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/configuration.md](docs/configuration.md) and `config/demo.yaml`. Unknown settings are rejected, and start-up fails with the name of any setting that is wrong. Client settings live outside this repository.
+
+## Licence and contributing
+
+MIT: see [LICENSE](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
