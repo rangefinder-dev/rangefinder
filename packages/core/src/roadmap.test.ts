@@ -198,7 +198,7 @@ test('a slice is in exactly one band, or counted in exactly one place', () => {
   const open = slices.length + proposedOnly.length - 3 * 2;
   const underLater = bands.later.reduce((sum, one) => sum + one.slices, 0);
   expect(now.length + next.length + sliced.length + underLater + bands.proposedElsewhere).toBe(open);
-  // Everything from Specifying to Proved is claimed, and Deployed is not out yet: they are all now.
+  // Everything from Shaping to Proved is claimed, and Deployed is not out yet: they are all now.
   expect(now).toHaveLength(3 * 9);
   expect(next).toHaveLength(3 * 1);
   expect(sliced).toHaveLength(3);

@@ -64,7 +64,7 @@ function setup(
   const moving = async (key: string, team: string | null = null) => {
     const slice = (await slices()).find((one) => one.key === key);
     if (!slice) throw new Error(`no slice ${key}`);
-    return brokenGates(deps, { slice, stage: 'specifying', team, sitting: false });
+    return brokenGates(deps, { slice, stage: 'shaping', team, sitting: false });
   };
   return { deps, app, slices, inBuild, moving };
 }
@@ -114,7 +114,7 @@ test('the registry holds the same gates by the same ids, now guarding the claim 
   expect(there).toContain('too-big');
 });
 
-test('two-active-slices: a claim when the team already has as many slices from Specifying to In testing as its limit asks for a comment, and says why', async () => {
+test('two-active-slices: a claim when the team already has as many slices from Planning to In testing as its limit asks for a comment, and says why', async () => {
   // Every limit of a column lifted, so that only the gate under test speaks.
   const board = { limits: { ready: null, 'in-build': null, 'in-testing': null } };
   const probe = setup({ board });
@@ -135,14 +135,14 @@ test('two-active-slices: a claim when the team already has as many slices from S
   expect(await one.moving(b.key, 'claims')).toEqual([]);
   const two = setup({
     board,
-    stages: { ...rest, [a.key]: 'specifying', [b.key]: 'in-testing', [c.key]: 'committed' },
+    stages: { ...rest, [a.key]: 'planning', [b.key]: 'in-testing', [c.key]: 'committed' },
   });
   expect(await two.moving(c.key, 'claims')).toEqual([
     {
       id: 'two-active-slices',
       name: 'More slices than the slice limit',
       reason:
-        'The team claims already has 2 slices from Specifying to In testing. The suggested slice limit is 2: this would be one more.',
+        'The team claims already has 2 slices from Planning to In testing. The suggested slice limit is 2: this would be one more.',
     },
   ]);
   // A slice at Proved has given its slot back: the claim is not asked.
@@ -154,7 +154,7 @@ test('two-active-slices: a claim when the team already has as many slices from S
   // The limit is the setting's; null asks nothing.
   const off = setup({
     board: { ...board, sliceLimit: null },
-    stages: { ...rest, [a.key]: 'specifying', [b.key]: 'in-testing', [c.key]: 'committed' },
+    stages: { ...rest, [a.key]: 'planning', [b.key]: 'in-testing', [c.key]: 'committed' },
   });
   expect(await off.moving(c.key, 'claims')).toEqual([]);
   const strict = setup({
@@ -162,7 +162,7 @@ test('two-active-slices: a claim when the team already has as many slices from S
     stages: { ...rest, [a.key]: 'in-build', [b.key]: 'committed', [c.key]: 'committed' },
   });
   expect((await strict.moving(b.key, 'claims'))[0]?.reason).toBe(
-    'The team claims already has 1 slice from Specifying to In testing. The team’s slice limit is 1: this would be one more.',
+    'The team claims already has 1 slice from Planning to In testing. The team’s slice limit is 1: this would be one more.',
   );
 });
 
@@ -185,7 +185,7 @@ test('too-big: a slice marked too big moving into In build asks for a comment; o
   expect(await none.moving(a.key)).toEqual([]);
 });
 
-test('the Team board and the walk point out a team with more slices from Specifying to In testing than its limit; with the limit null they say nothing', async () => {
+test('the Team board and the walk point out a team with more slices from Planning to In testing than its limit; with the limit null they say nothing', async () => {
   const probe = setup();
   const claims = (await probe.slices()).filter(
     (s) =>

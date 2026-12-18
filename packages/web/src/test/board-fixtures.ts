@@ -339,6 +339,7 @@ export const sliceBoardColumns = (): BoardColumnsResponse => ({
   staleAfterDays: 3,
   columns: [
     sliceColumn('committed', 1),
+    sliceColumn('shaping', 0),
     sliceColumn('specifying', 1),
     sliceColumn('ready', 1, { limit: 2, state: 'under' }),
     sliceColumn('in-build', 3, { defects: 1, defectsUrgent: 1 }),

@@ -1033,11 +1033,11 @@ describe('shape on the upstream board', () => {
     expect(screen.queryByText(/Designer:/)).not.toBeInTheDocument();
   });
 
-  it('says when a team has more slices shaped and not started than the limit: from the board’s own answer with Specify off', async () => {
+  it('says when a team has more slices in Shaping and Specifying than the limit: from the board’s own answer with Specify off', async () => {
     await start({ board: { ...sixColumns(), shaped: over('sales') } });
     expect(
       screen.getByText(
-        '3 slices for sales are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+        '3 slices for sales are in Shaping and Specifying. The shaping limit is 2: finish one before shaping another.',
       ),
     ).toBeVisible();
   });
@@ -1046,7 +1046,7 @@ describe('shape on the upstream board', () => {
     const fetchMock = await start({ specify: true, ahead: over(null) });
     expect(
       await screen.findByText(
-        '3 slices with no team are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+        '3 slices with no team are in Shaping and Specifying. The shaping limit is 2: finish one before shaping another.',
       ),
     ).toBeVisible();
     expect(asked(fetchMock, '/api/shaped-ahead')).toEqual(['/api/shaped-ahead']);
@@ -1055,7 +1055,7 @@ describe('shape on the upstream board', () => {
   it('with nobody over the limit nothing is said', async () => {
     await start({ specify: true });
     await waitFor(() => expect(screen.getByText(/Designer:/)).toBeVisible());
-    expect(screen.queryByText(/shaped and not started/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/in Shaping and Specifying/)).not.toBeInTheDocument();
   });
 });
 

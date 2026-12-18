@@ -52,6 +52,7 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
         'being-sliced',
         'sliced',
         'committed',
+        'shaping',
         'specifying',
         'planning',
         // Not a slice's stages, but one a tracker still puts a slice at is not left with no move.
@@ -62,7 +63,7 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
         'in-testing',
         'proved',
       ],
-      to: ['backlog', 'specifying', 'planning', 'in-build', 'in-testing', 'proved'],
+      to: ['backlog', 'shaping', 'specifying', 'planning', 'in-build', 'in-testing', 'proved'],
     },
     {
       kinds: ['task', 'defect'],
@@ -72,6 +73,7 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
         'being-sliced',
         'sliced',
         'committed',
+        'shaping',
         'specifying',
         'planning',
         'ready',
@@ -87,7 +89,17 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
   upstream: [
     {
       kinds: ['slice'],
-      from: ['backlog', 'proposed', 'being-sliced', 'sliced', 'committed', 'specifying', 'planning', 'ready'],
+      from: [
+        'backlog',
+        'proposed',
+        'being-sliced',
+        'sliced',
+        'committed',
+        'shaping',
+        'specifying',
+        'planning',
+        'ready',
+      ],
       to: ['proposed', 'being-sliced', 'sliced', 'committed'],
     },
     { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },

@@ -59,6 +59,7 @@ const STAGE_SAID: Record<Stage, string> = {
   'being-sliced': 'Selected',
   sliced: 'Sliced',
   committed: 'Committed',
+  shaping: 'Shaping',
   specifying: 'Specifying',
   planning: 'Planning',
   ready: 'Ready',

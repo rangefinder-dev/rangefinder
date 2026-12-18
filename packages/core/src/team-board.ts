@@ -1,7 +1,7 @@
 import { isNotStarted, limitColumn, type Stage, sliceStage, stageIndex } from './stage.js';
 
 /**
- * The Team board as the book draws it: Committed, Specifying, Planning, In build, In testing and
+ * The Team board as the book draws it: Committed, Shaping, Specifying, Planning, In build, In testing and
  * Proved. The cards are slices and defects; a task is never a card here (the old task view is
  * `board.countBy: task`, off unless asked for). `ready` is the id Planning has always had here:
  * `board.limits.ready` is its limit, and it is the column a task or a defect at Ready was counted in.
@@ -10,6 +10,7 @@ import { isNotStarted, limitColumn, type Stage, sliceStage, stageIndex } from '.
  */
 export const TEAM_BOARD_COLUMNS = [
   'committed',
+  'shaping',
   'specifying',
   'ready',
   'in-build',
@@ -40,6 +41,8 @@ export function sliceColumnOf(stage: Stage): TeamBoardColumn | null {
 export function defectColumnOf(stage: Stage): TeamBoardColumn | null {
   if (isNotStarted(stage)) return 'committed';
   switch (stage) {
+    // A defect skips Shaping: one a tracker puts there is read as Specifying.
+    case 'shaping':
     case 'specifying':
     case 'planning':
     case 'ready':
@@ -58,13 +61,22 @@ export function defectColumnOf(stage: Stage): TeamBoardColumn | null {
 }
 
 /**
- * Whether a slice at this stage holds one of its team's slots: from Specifying to In testing. At
- * Proved it is done for the team, and its slot is free.
+ * Whether a slice at this stage holds one of its team's slice slots: from Planning to In testing,
+ * the slices being built. In Shaping and Specifying it holds a shaping slot instead
+ * (`usesShapingSlot`). At Proved it is done for the team, and its slot is free.
  */
 export function usesSliceSlot(stage: Stage): boolean {
   const read = sliceStage(stage);
-  return stageIndex(read) >= stageIndex('specifying') && stageIndex(read) <= stageIndex('in-testing');
+  return stageIndex(read) >= stageIndex('planning') && stageIndex(read) <= stageIndex('in-testing');
 }
+
+/** Whether a slice at this stage holds one of its team's shaping slots: in Shaping or Specifying. */
+export function usesShapingSlot(stage: Stage): boolean {
+  return stage === 'shaping' || stage === 'specifying';
+}
+
+/** The book's number for the shaping limit: one, so one slice is prepared while another is built. */
+export const SHAPING_LIMIT_SUGGESTED = 1;
 
 /** The book's number: one or two to start with. A suggestion, in use until a team sets its own. */
 export const SLICE_LIMIT_SUGGESTED = 2;

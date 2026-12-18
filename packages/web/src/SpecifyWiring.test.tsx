@@ -210,12 +210,12 @@ describe('the slice page, when the shape changes', () => {
   });
 });
 
-describe('the walk of the board, on slices shaped and not started', () => {
+describe('the walk of the board, on the shaping limit', () => {
   it('says nothing when the server says nothing of them', async () => {
     mockFetch(jsonResponse(200, board));
     renderBoard();
     await screen.findByText(board.summary.headline);
-    expect(screen.queryByRole('heading', { name: 'Shaped and not started' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Shaping limit' })).not.toBeInTheDocument();
   });
 
   it('points out a team with more than the limit, names the slices with links to their pages, and says it only advises', async () => {
@@ -230,10 +230,10 @@ describe('the walk of the board, on slices shaped and not started', () => {
       }),
     );
     renderBoard();
-    const heading = await screen.findByRole('heading', { name: 'Shaped and not started' });
+    const heading = await screen.findByRole('heading', { name: 'Shaping limit' });
     const section = heading.closest('section') as HTMLElement;
     expect(section).toHaveTextContent(
-      '3 slices for sales are shaped and not started. More than 2 is shaping too far ahead: start one before shaping another.',
+      '3 slices for sales are in Shaping and Specifying. The shaping limit is 2: finish one before shaping another.',
     );
     expect(
       Array.from(section.querySelectorAll('a')).map((link) => [link.textContent, link.getAttribute('href')]),

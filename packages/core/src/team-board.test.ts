@@ -9,14 +9,16 @@ import {
   sliceColumnOf,
   TEAM_BOARD_COLUMNS,
   urgentExceptionWords,
+  usesShapingSlot,
   usesSliceSlot,
 } from './team-board.js';
 
 const NO_LIMITS = { sliceLimit: undefined, claimedLimit: {}, activeSlicesLimit: undefined } as const;
 
-test('the Team board has six columns, Committed first; Planning keeps the id it always had', () => {
+test('the Team board has seven columns, Committed first; Planning keeps the id it always had', () => {
   expect(TEAM_BOARD_COLUMNS).toEqual([
     'committed',
+    'shaping',
     'specifying',
     'ready',
     'in-build',
@@ -79,19 +81,13 @@ test('every stage is placed or left off the board on purpose', () => {
   }
 });
 
-test('a slice has a slot from Specifying to In testing, and Proved frees it', () => {
+test('a slice has a build slot from Planning to In testing, Proved frees it, and Shaping and Specifying take the shaping slot', () => {
   const used = STAGES.filter(usesSliceSlot);
-  expect(used).toEqual([
-    'specifying',
-    'planning',
-    'ready',
-    'in-build',
-    'in-review',
-    'handover',
-    'in-testing',
-  ]);
+  expect(used).toEqual(['planning', 'ready', 'in-build', 'in-review', 'handover', 'in-testing']);
   expect(usesSliceSlot('proved')).toBe(false);
   expect(usesSliceSlot('committed')).toBe(false);
+  expect(usesSliceSlot('specifying')).toBe(false);
+  expect(STAGES.filter(usesShapingSlot)).toEqual(['shaping', 'specifying']);
 });
 
 test('the slice limit: a team’s own, then the one for every team, then the retired settings, then the book’s suggestion', () => {

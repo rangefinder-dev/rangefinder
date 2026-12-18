@@ -42,7 +42,7 @@ interface Work {
 }
 
 /**
- * Whether a piece of work is an active slice: a slice from Specifying to In testing, which is what
+ * Whether a piece of work is an active slice: a slice from Planning to In testing, which is what
  * the slice limit counts. A spike or enabling work is not a slice.
  */
 export const isActiveSlice = (work: Pick<Work, 'stage' | 'kind'>): boolean =>

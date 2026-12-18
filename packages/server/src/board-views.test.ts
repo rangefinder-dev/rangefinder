@@ -196,6 +196,7 @@ test('the column board has every stage but released and closed, in workflow orde
     'being-sliced',
     'sliced',
     'committed',
+    'shaping',
     'specifying',
     'ready',
     'in-build',
@@ -310,9 +311,10 @@ test('a column counts what the board config counts, against its limit, and says 
     limit: 1,
     state: 'over',
   });
-  // The slice board has the six columns the book draws, and no In review or Handover.
+  // The slice board has the seven columns the book draws, and no In review or Handover.
   expect(slices.columns.map((column) => column.stage)).toEqual([
     'committed',
+    'shaping',
     'specifying',
     'ready',
     'in-build',

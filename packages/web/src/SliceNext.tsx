@@ -37,6 +37,12 @@ export function nextAction(
       : { title: 'Say what the slice is for: it has no intent yet', group: 'shape' };
   } else if (upTo('committed')) {
     action = { title: 'Put the slice in order, then a team claims it', group: 'order' };
+  } else if (upTo('shaping')) {
+    action = {
+      title:
+        'Draw the screens and the solution design, and link them: the designer and technical lead are named on the card',
+      group: 'specify',
+    };
   } else if (upTo('specifying')) {
     action =
       there.examples === 0

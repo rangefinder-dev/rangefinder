@@ -656,7 +656,7 @@ export class Moves {
   }
 
   /**
-   * The signed-in person claims a slice for a team: a move to Specifying that also writes the owning
+   * The signed-in person claims a slice for a team: a move to Shaping (to Specifying where Jira has no Shaping status) that also writes the owning
    * team and the slice owner, with their own connection. The owner is who is signed in; nothing in
    * the request can say another. Every gate, question and list of stories of a move applies.
    */
@@ -665,7 +665,17 @@ export class Moves {
     const sent = ClaimBodySchema.safeParse(body);
     if (!sent.success) throw notAMove(body);
     const { team, ...rest } = sent.data;
-    return this.move(deps, user, key, { ...rest, toStage: 'specifying' }, { team, owner: user.name });
+    // A Jira whose workflow has no Shaping status (it is optional) takes the claim to Specifying, as it
+    // did before the stage existed; the claim is never stopped for want of a status that was not asked for.
+    const tracker = this.#live.file.tracker;
+    const hasShaping = tracker.kind !== 'jira' || Object.values(tracker.statusMap).includes('shaping');
+    return this.move(
+      deps,
+      user,
+      key,
+      { ...rest, toStage: hasShaping ? 'shaping' : 'specifying' },
+      { team, owner: user.name },
+    );
   }
 
   async move(

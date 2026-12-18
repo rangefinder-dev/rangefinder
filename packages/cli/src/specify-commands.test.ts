@@ -232,8 +232,8 @@ describe('rangefinder check, of Specify', () => {
         identity: { kind: 'local', user: { id: 'u', name: 'Ada', email: 'ada@example.test' } },
       }),
     );
-    // The one line that names the module is the shaped limit's, which counts nothing while it is off.
-    const rest = text.replace('Note: board.shapedLimit counts nothing while modules.specify is off.', '');
+    // The one line that names Specifying is the shaping limit's: a stage of the board, not the module.
+    const rest = text.replace(/^.*Shaping limit:.*$/m, '');
     expect(rest).not.toMatch(/[Ss]pecif|documents|Confluence/);
   });
 

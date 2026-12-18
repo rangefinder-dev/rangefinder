@@ -136,6 +136,7 @@ describe('moving a card from the keyboard', () => {
     await board();
     expect(await moveTargetsOf('CLAIM-1')).toEqual([
       'Backlog',
+      'Shaping',
       'Specifying',
       'Planning',
       'In testing',
@@ -357,8 +358,8 @@ describe('dragging a card', () => {
     await moveButton('CLAIM-3');
     const slices = screen.getByRole('region', { name: 'Slices' });
     fireEvent.dragStart(within(slices).getByText('Slice CLAIM-3').closest('li') as HTMLElement);
-    // In build is the fourth cell of the row.
-    fireEvent.drop(slices.querySelectorAll('.board-lane-cell')[3] as HTMLElement);
+    // In build is the fifth cell of the row.
+    fireEvent.drop(slices.querySelectorAll('.board-lane-cell')[4] as HTMLElement);
     await waitFor(() => expect(routes.sent).toHaveLength(1));
     expect(screen.queryByText(/This takes/)).not.toBeInTheDocument();
   });
@@ -504,7 +505,7 @@ describe('no move on a stray key press', () => {
     const routes = await board();
     routes.on('POST', '/api/issues/QUOTE-2/move', now('QUOTE-2', 'in-testing'));
     (await moveButton('QUOTE-2')).focus();
-    await userEvent.keyboard('{Enter}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
+    await userEvent.keyboard('{Enter}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
     expect(routes.sent).toEqual([
       {
         method: 'POST',
@@ -940,8 +941,8 @@ describe('claiming a slice from Committed', () => {
 
   it('asks first, says the owner is the person, and sends only the team to the claim route', async () => {
     const routes = await claimBoard();
-    routes.on('POST', '/api/slices/QUOTE-1/claim', now('QUOTE-1', 'specifying'));
-    await chooseMove('QUOTE-1', 'Specifying');
+    routes.on('POST', '/api/slices/QUOTE-1/claim', now('QUOTE-1', 'shaping'));
+    await chooseMove('QUOTE-1', 'Shaping');
     expect(routes.sent).toEqual([]);
     expect(screen.getByText(/claims/)).toBeInTheDocument();
     expect(screen.getByText(/you as the slice owner/)).toBeInTheDocument();
@@ -969,7 +970,7 @@ describe('claiming a slice from Committed', () => {
         taken: { team: 'sales', by: null, at: null },
       }),
     );
-    await chooseMove('QUOTE-1', 'Specifying');
+    await chooseMove('QUOTE-1', 'Shaping');
     await userEvent.click(screen.getByRole('button', { name: 'Claim it' }));
     expect(await screen.findByText(/sales has already claimed/)).toBeInTheDocument();
   });

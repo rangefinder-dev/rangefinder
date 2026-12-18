@@ -29,6 +29,7 @@ describe('what to do next on a slice', () => {
     const none = { intent: false, examples: 0, tasks: 0, started: 0 };
     expect(nextAction('proposed', [], none).title).toMatch(/no intent yet/);
     expect(nextAction('proposed', [], { ...none, intent: true }).title).toMatch(/in and out/);
+    expect(nextAction('shaping', []).title).toMatch(/^Draw the screens and the solution design/);
     expect(nextAction('specifying', [], { ...none, examples: 2 }).title).toMatch(/^2 examples are agreed/);
     expect(nextAction('planning', [], { ...none, tasks: 3 })).toMatchObject({ group: 'build' });
     expect(nextAction('in-build', [], { ...none, tasks: 3, started: 1 }).title).toMatch(

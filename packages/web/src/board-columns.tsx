@@ -9,6 +9,7 @@ import { stageLabel } from './stage-label';
  * added to the workflow later is therefore off this board until it is put on this list.
  */
 export const TEAM_STAGES = [
+  'shaping',
   'specifying',
   // The column that Ready was, called Planning: the server counts and limits a slice in Planning
   // here, and a task or a defect at Ready is in it (see `limitColumn`).

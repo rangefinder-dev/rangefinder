@@ -45,12 +45,12 @@ export const ReplenishmentSchema = z.object({
     claimedByOthers: z.number().int().min(0).default(0),
   }),
   /**
-   * The team's slice slots: the slice limit less the slices from Specifying to In testing. A slice
+   * The team's slice slots: the slice limit less the slices from Planning to In testing. A slice
    * that reaches Proved frees its slot. Where no limit is set there is no number of free slots.
    */
   slots: z.object({
     limit: z.number().int().min(1).nullable(),
-    /** Slices from Specifying to In testing. */
+    /** Slices from Planning to In testing. */
     used: z.number().int().min(0),
     /** The limit less the use, never below nought. Null with no limit. */
     free: z.number().int().min(0).nullable(),

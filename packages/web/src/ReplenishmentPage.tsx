@@ -52,8 +52,8 @@ function View({ view }: { view: Replenishment }) {
       ))}
       {view.shapedAhead?.teams.map((one) => (
         <p key={one.team ?? ''} className="board-note">
-          {one.team ?? 'Slices with no team'}: {one.count} slices are shaped and not started, more than the{' '}
-          {view.shapedAhead?.limit} the book suggests. Shaping further ahead is waste.
+          {one.team ?? 'Slices with no team'}: {one.count} slices are in Shaping and Specifying, more than the{' '}
+          shaping limit of {view.shapedAhead?.limit}. Shaping further ahead is waste.
         </p>
       ))}
       <div className="panel-grid">

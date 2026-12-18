@@ -374,16 +374,13 @@ function checkConfig(parts: CheckParts): CheckSection {
         'Note: In review has no limit (board.limits.in-review). The book suggests the team sets one; there is no suggested number for it.',
       );
     }
-    // The limit on slices shaped and not started: said, with that it only advises.
+    // The shaping limit: said, with that it only advises.
     const shaped = config.board.shapedLimit;
     lines.push(
       shaped === null
-        ? 'Note: board.shapedLimit is null, so slices shaped and not started are not counted and nothing is said of them.'
-        : `Shaped and not started: a team with more than ${shaped} slices shaped and not started is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 2 ? '; 2 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
+        ? 'Note: board.shapedLimit is null, so slices in Shaping and Specifying are not counted and nothing is said of them.'
+        : `Shaping limit: a team with more than ${shaped} ${shaped === 1 ? 'slice' : 'slices'} in Shaping and Specifying together is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 1 ? '; 1 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
     );
-    if (shaped !== null && config.modules.specify !== true) {
-      lines.push('Note: board.shapedLimit counts nothing while modules.specify is off.');
-    }
     // The slice limit and the name form: each said, with what it does and that nothing is refused.
     const { sliceLimit, activeSlicesLimit } = config.board;
     const resolved = resolveSliceLimit(null, config.board);
@@ -805,8 +802,8 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     const optional = OPTIONAL_STAGES.filter((stage) => !got(stage));
     // A workflow that says "proposed" has no need of a plain backlog as well.
     // Ready, In review and Handover are a task's and a defect's stages: a slice never stands at them.
-    // Specifying, Planning, Proved and Deployed each have a line of their own below, as Sliced has.
-    const SLICE_FALLBACKS: readonly Stage[] = ['specifying', 'planning', 'proved', 'deployed'];
+    // Shaping, Specifying, Planning, Proved and Deployed each have a line of their own below, as Sliced has.
+    const SLICE_FALLBACKS: readonly Stage[] = ['shaping', 'specifying', 'planning', 'proved', 'deployed'];
     const empty = STAGES.filter(
       (stage) =>
         !reached.has(stage) &&
@@ -832,6 +829,11 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     }
     // A Jira that cannot say specifying, planning or proved is not wrong either: the slice reads as the
     // stage before it that the site can say, and what depends on the stage said is said here.
+    if (!reached.has('shaping')) {
+      lines.push(
+        'Shaping has no Jira status here, so a claimed slice reads as the stage before it that has a status or a label (or as Specifying, if that has one), and the Shaping column of the Team board stays empty: docs/jira-setup.md.',
+      );
+    }
     if (!reached.has('specifying')) {
       lines.push(
         'Specifying has no Jira status here, so a slice that is being specified reads as the stage before it that has a status or a label, and the Specifying column of the Team board stays empty: docs/jira-setup.md.',

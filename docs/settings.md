@@ -158,8 +158,8 @@ A person who is not an admin gets 403. With no store, a change gets 409 `no_stor
 
 ## Slice limit and the slice board
 
-- `board.sliceLimit`: the most slices a team may have from Specifying to In testing at once (a slice at Proved gives its slot back). One number for every team, or a map from team name to number. Left out, the book's two is used and every page says it is a suggestion. `null` is no limit. It advises and asks for a comment at the claim; it never prevents.
+- `board.sliceLimit`: the most slices a team may have from Planning to In testing at once (a slice at Proved gives its slot back). One number for every team, or a map from team name to number. Left out, the book's two is used and every page says it is a suggestion. `null` is no limit. It advises and asks for a comment at the claim; it never prevents.
 - `board.claimedLimit` is read as a team's own slice limit. `board.activeSlicesLimit` is retired and still read as the number for every team; `rangefinder check` says so.
-- `board.countBy` is `slice` by default: the slice board has six columns (Committed, Specifying, Planning, In build, In testing, Proved), with slices and defects as the cards. The older view of tasks is `board.countBy: task`, kept as a setting; nothing else about it changed.
-- The limits suggested when none is set are Planning 2 and In testing 2, with the slice limit 2. Specifying and In build are covered by the slice limit. A limit a team set before (Planning 6, In build 4, In testing 3, say) is honoured and is not called a suggestion.
+- `board.countBy` is `slice` by default: the slice board has seven columns (Committed, Shaping, Specifying, Planning, In build, In testing, Proved), with slices and defects as the cards. The older view of tasks is `board.countBy: task`, kept as a setting; nothing else about it changed.
+- The limits suggested when none is set are Planning 2 and In testing 2, with the slice limit 2 and the shaping limit 1. Shaping and Specifying are covered by the shaping limit, In build by the slice limit. A limit a team set before (Planning 6, In build 4, In testing 3, say) is honoured and is not called a suggestion.
 - A claim writes the owning team and the slice owner in Jira: see `tracker.owningTeamField` and `tracker.sliceOwnerField` in [jira.md](jira.md).

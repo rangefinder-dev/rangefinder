@@ -101,7 +101,7 @@ const GONE_OUT: readonly ColumnId[] = ['released', 'closed'];
 
 /**
  * Where each stage is drawn. Backlog (the tracker says no more than "not ready") is with what has
- * been asked for; everything from specifying to proved is Claimed (a slice leaves Committed when a
+ * been asked for; everything from shaping to proved is Claimed (a slice leaves Committed when a
  * team claims it), and each chip there says which. Deployed is a column of its own: every part is in
  * production, dark, and the slice waits to be switched on. Every stage is named, so one added later
  * does not compile until it has been given a column: nothing is ever drawn under a column that
@@ -113,6 +113,7 @@ const COLUMN_OF: Record<Stage, ColumnId> = {
   'being-sliced': 'being-sliced',
   sliced: 'sliced',
   committed: 'committed',
+  shaping: 'claimed',
   specifying: 'claimed',
   planning: 'claimed',
   // Not a slice's stage, and read as planning where a tracker still has one there.
@@ -789,7 +790,7 @@ function Board({ board }: { board: UpstreamResponse }) {
         ? whys.found
         : NO_WHYS;
   // Shape, only where the Specify module is on: who is shaping the slices in Being shaped, and
-  // which teams have more slices shaped and not started than the limit. Each is read beside the
+  // which teams have more slices in Shaping and Specifying than the limit. Each is read beside the
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;
   const hiddenByView = (view.showProposed ? 0 : 1) + (view.showReleased ? 0 : 1);
@@ -980,7 +981,7 @@ function Board({ board }: { board: UpstreamResponse }) {
           This tracker does not list features, so a feature nobody has sliced yet is not shown.
         </p>
       )}
-      {/* The book: no more than two slices shaped and not started. Said when a team has more. It advises. */}
+      {/* The book: the shaping limit. Said when a team has more. It advises. */}
       {aheadOver.map((one) => (
         <p key={one.team ?? ''} className="board-lede upstream-over-limit">
           {shapedAheadWords(one, ahead?.limit ?? 0, true)}

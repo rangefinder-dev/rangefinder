@@ -33,6 +33,7 @@ import {
   suggestTeam,
   type Task,
   TEAM_BOARD_COLUMNS,
+  usesShapingSlot,
   usesSliceSlot,
 } from '@rangefinder-dev/core';
 import { defectCard, type ReadDefectsOptions, readBoardDefects, urgentFirst } from './defects.js';
@@ -293,7 +294,7 @@ export async function buildBoardColumns(
 
   const active = activeSlices(flight.slices, (owner) => resolveSliceLimit(owner, config.board).limit);
   const slot = resolveSliceLimit(team, config.board);
-  // The gate's own definition: a slice (never a spike or enabling work) from Specifying to In testing, the team's.
+  // The gate's own definition: a slice (never a spike or enabling work) from Planning to In testing, the team's.
   const used = flight.slices.filter(
     (slice) => isActiveSlice(slice) && (team === null || slice.owningTeam === team),
   ).length;
@@ -313,7 +314,7 @@ export async function buildBoardColumns(
       ? {
           defectShare: defectShareAdvice({
             defects: columns
-              .filter((column) => usesSliceSlot(column.stage))
+              .filter((column) => usesSliceSlot(column.stage) || usesShapingSlot(column.stage))
               .reduce((sum, column) => sum + column.defects, 0),
             slices: used,
           }),

@@ -71,7 +71,7 @@ test('Committed is listed in rank order, numbered, beside the slice slots: the l
   expect(JSON.stringify(view)).not.toMatch(/Demo User|assignee|designer/);
 });
 
-test('slots free are the slice limit less the slices from Specifying to In testing; a slice at Proved frees its slot', async () => {
+test('slots free are the slice limit less the slices from Planning to In testing; a slice at Proved frees its slot', async () => {
   const stages = ['specifying', 'ready', 'in-build', 'in-testing', 'proved'] as const;
   const { get } = setup({ countBy: 'slice', sliceLimit: 3 }, (all) =>
     all.map((slice, n) =>

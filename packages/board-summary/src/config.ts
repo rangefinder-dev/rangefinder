@@ -65,7 +65,7 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   releasedWithinDays: z.number().int().min(1).max(90).default(14),
   /**
-   * The most slices each team may have claimed (specifying to proved) at once, by team name: the
+   * The most slices each team may have claimed (shaping to proved) at once, by team name: the
    * book's slice limit, one or two a team, which lives on the team's own board. The Upstream board
    * does not count it (a finished slice waits in Claimed until it is deployed). A team with no
    * entry has no limit. Only ever set in the file.
@@ -87,12 +87,12 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   upstreamLimit: z.number().int().min(1).max(1000).nullable().default(null),
   /**
-   * The most slices one team may have shaped and not started: sitting in Ready, or meeting every
-   * ready condition, and not yet in build. The book's number is two, because shaping far ahead is
-   * waste. More is pointed out on the Upstream board and in the walk of the board; it advises and
-   * is no gate. Null turns the advice off.
+   * The shaping limit: the most slices one team may have in Shaping and Specifying together. The
+   * book's number is one, so one slice is prepared while another is built, because shaping far
+   * ahead is waste. More is pointed out on the Upstream board and in the walk of the board; it
+   * advises and is no gate. Null turns the advice off.
    */
-  shapedLimit: z.number().int().min(1).max(1000).nullable().default(2),
+  shapedLimit: z.number().int().min(1).max(1000).nullable().default(1),
   /**
    * How many of the first slices of Committed count as "near the top" for improvement work (the
    * book's chapter 5). Only used with `improvementAgeWeeks`. Only ever set in the file.
@@ -112,7 +112,7 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   activeSlicesLimit: z.number().int().min(1).max(1000).nullable().optional(),
   /**
-   * The slice limit: the most slices a team may have from Specifying to In testing at once (Proved
+   * The slice limit: the most slices a team may have from Planning to In testing at once (Proved
    * frees the slot). One number for every team, or a number for each team named, one or two. Left
    * out, the book's two is in use and the board says it is a suggestion. Null: no limit. It advises
    * and asks for a comment at the claim; it never prevents. `claimedLimit` is read as a team's own

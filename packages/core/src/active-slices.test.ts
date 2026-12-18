@@ -8,7 +8,7 @@ const slice = (key: string, team: string | null, stage = 'in-build', kind?: 'spi
   ...(kind ? { kind } : {}),
 });
 
-test('active slices are the slices from Specifying to In testing, counted for each team; only a team with more than the limit is pointed out', () => {
+test('active slices are the slices from Planning to In testing, counted for each team; only a team with more than the limit is pointed out', () => {
   const found = activeSlices(
     [
       slice('A-1', 'claims'),

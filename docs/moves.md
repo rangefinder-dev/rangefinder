@@ -143,9 +143,9 @@ A card can be dragged to another column, and every card has a small **Move** but
 
 | Board    | Which cards  | From                                                                 | To                                                                   |
 | :------- | :----------- | :------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| Team     | slice        | backlog and every stage up to proved                                 | Backlog, Specifying, Planning, In build, In testing, Proved          |
+| Team     | slice        | backlog and every stage up to proved                                 | Backlog, Shaping, Specifying, Planning, In build, In testing, Proved |
 | Team     | task, defect | backlog and every stage up to proved                                 | Backlog, Planning, In build, In review, Handover, In testing, Proved |
-| Upstream | slice        | backlog, proposed, selected, sliced, committed, specifying, planning | Proposed, Selected, Sliced, Committed                                |
+| Upstream | slice        | backlog, proposed, selected, sliced, committed, shaping, specifying, planning | Proposed, Selected, Sliced, Committed                                |
 | Upstream | slice        | released, closed                                                     | Released, Closed                                                     |
 | Release  | slice        | proved, deployed, released                                           | Proved, Deployed, Released                                           |
 | Release  | defect       | proved, deployed                                                     | Proved, Deployed                                                     |
@@ -266,7 +266,7 @@ Each gate says why in one sentence made from what was read: "Planning already ho
 
 **Spikes and enabling work.** The ready-conditions gate never asks about one: a spike has no examples. The column-limit gate asks about one as it does about any slice, since it fills a column like any work.
 
-**What is not a gate.** The limit on slices shaped and not started (`board.shapedLimit`, two unless set) advises only, in this version: no move is asked for a comment because of it. It is pointed out on the Upstream board and in the walk ([shape.md](shape.md)). A gate may follow.
+**What is not a gate.** The shaping limit, on slices in Shaping and Specifying (`board.shapedLimit`, one unless set) advises only, in this version: no move is asked for a comment because of it. It is pointed out on the Upstream board and in the walk ([shape.md](shape.md)). A gate may follow.
 
 **The registry.** The gates are a small list in `packages/server/src/gates.ts`. Others are meant to follow (to Released without a release decision). The ten above exist today, in the order of the flow: into Planning, into a column, into Committed (one), into In build (two), to Released and on (three), and an incident to its done stage (one), and handing work to an agent (one, which is not a move).
 

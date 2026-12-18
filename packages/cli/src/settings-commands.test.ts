@@ -90,7 +90,7 @@ test('settings export prints the values in use as YAML that fits the config file
       releasedWithinDays: 14,
       upstreamLimit: 4,
       selectedLimit: null,
-      shapedLimit: 2,
+      shapedLimit: 1,
     },
   });
   // It says which of them were changed in the app, as comments.

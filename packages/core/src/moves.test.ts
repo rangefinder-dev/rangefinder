@@ -87,6 +87,7 @@ describe('moveTargets', () => {
   it('lists the Team board columns a card could go to, never its own', () => {
     expect(moveTargets('team', 'in-build')).toEqual([
       'backlog',
+      'shaping',
       'specifying',
       'planning',
       'in-testing',
