@@ -19,21 +19,21 @@ A slice is something a user can use when it is released. A task is one change in
 
 A slice has twelve stages, five of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
 
-| Stage        | What a slice there means                                                                               | Needed?                        | Jira status category |
-| :----------- | :----------------------------------------------------------------------------------------------------- | :----------------------------- | :------------------- |
-| `proposed`   | Someone has asked for it. Nothing has been promised.                                                   | Optional (upstream)            | To do                |
-| `selected`   | The prioritisation session agreed it is worth slicing. While here it is sliced.                        | Optional (upstream)            | To do                |
-| `sliced`     | Its slices are named and in order. None is promised.                                                   | Optional (upstream)            | To do                |
-| `committed`  | Sliced, sized as a range, funded, with a needed-by point.                                              | Optional (upstream)            | To do                |
-| `shaping` | A team has claimed it, and its designer and technical lead are drawing its screens and solution design. A slice with nothing to design passes through the same day. A defect skips it. | If your workflow has it | In progress |
-| `specifying` | The slice is shaped; a team is writing what it must do: examples, out of scope, open questions.          | If your workflow has it        | In progress          |
-| `planning`   | Specified and challenged; the team is planning the tasks and can start. This is what Ready used to be. | If your workflow has it        | In progress          |
-| `in-build`   | Being built, reviewed and merged. Cycle time starts at planning, or here where there is no planning.   | Yes                            | In progress          |
-| `in-testing` | The tester is proving it against its examples, in a test environment.                                  | Yes                            | In progress          |
-| `proved`     | Proved. Done for the team. Cycle time and throughput stop here.                                        | Yes                            | **Done**             |
-| `deployed`   | Every part is in production, dark, behind a flag that is off. With the release owner.                  | If you deploy ahead of release | Done                 |
-| `released`   | Users can use it.                                                                                      | Yes                            | Done                 |
-| `closed`     | Reviewed against what was expected.                                                                    | Optional (upstream)            | Done                 |
+| Stage        | What a slice there means                                                                                                                                                               | Needed?                        | Jira status category |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------- | :------------------- |
+| `proposed`   | Someone has asked for it. Nothing has been promised.                                                                                                                                   | Optional (upstream)            | To do                |
+| `selected`   | The prioritisation session agreed it is worth slicing. While here it is sliced.                                                                                                        | Optional (upstream)            | To do                |
+| `sliced`     | Its slices are named and in order. None is promised.                                                                                                                                   | Optional (upstream)            | To do                |
+| `committed`  | Sliced, sized as a range, funded, with a needed-by point.                                                                                                                              | Optional (upstream)            | To do                |
+| `shaping`    | A team has claimed it, and its designer and technical lead are drawing its screens and solution design. A slice with nothing to design passes through the same day. A defect skips it. | If your workflow has it        | In progress          |
+| `specifying` | The slice is shaped; a team is writing what it must do: examples, out of scope, open questions.                                                                                        | If your workflow has it        | In progress          |
+| `planning`   | Specified and challenged; the team is planning the tasks and can start. This is what Ready used to be.                                                                                 | If your workflow has it        | In progress          |
+| `in-build`   | Being built, reviewed and merged. Cycle time starts at planning, or here where there is no planning.                                                                                   | Yes                            | In progress          |
+| `in-testing` | The tester is proving it against its examples, in a test environment.                                                                                                                  | Yes                            | In progress          |
+| `proved`     | Proved. Done for the team. Cycle time and throughput stop here.                                                                                                                        | Yes                            | **Done**             |
+| `deployed`   | Every part is in production, dark, behind a flag that is off. With the release owner.                                                                                                  | If you deploy ahead of release | Done                 |
+| `released`   | Users can use it.                                                                                                                                                                      | Yes                            | Done                 |
+| `closed`     | Reviewed against what was expected.                                                                                                                                                    | Optional (upstream)            | Done                 |
 
 `backlog` is also a stage: not ready to start, and Jira says no more than that. It is needed, and it is a To do status.
 
@@ -116,7 +116,7 @@ The book's upstream board has eight columns in two sections of four, and Rangefi
 | Selected  | Agreed worth slicing. While here it is sliced.                        | `selected` (older files say `being-shaped` or `being-sliced`: still read) |
 | Sliced    | Its slices are named and in order. None is promised.                  | `sliced`                                                                  |
 | Committed | A slice sized as a range, funded, with a needed-by point.             | `committed`                                                               |
-| Claimed   | A team has taken the slice. It stays until its last part is deployed. | `shaping`, `specifying`, `planning`, `in-build`, `in-testing`, `proved`              |
+| Claimed   | A team has taken the slice. It stays until its last part is deployed. | `shaping`, `specifying`, `planning`, `in-build`, `in-testing`, `proved`   |
 | Deployed  | Every part is in production, dark: ready to switch on.                | `deployed`                                                                |
 | Released  | Users can use it.                                                     | `released`                                                                |
 | Closed    | Reviewed against what was expected, and a decision made.              | `closed`                                                                  |

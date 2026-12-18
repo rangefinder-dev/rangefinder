@@ -141,14 +141,14 @@ A card can be dragged to another column, and every card has a small **Move** but
 
 **Only between two columns of one board, for that kind of issue.** A move must be one that some one board has columns for, for a card of that kind:
 
-| Board    | Which cards  | From                                                                 | To                                                                   |
-| :------- | :----------- | :------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| Team     | slice        | backlog and every stage up to proved                                 | Backlog, Shaping, Specifying, Planning, In build, In testing, Proved |
-| Team     | task, defect | backlog and every stage up to proved                                 | Backlog, Planning, In build, In review, Handover, In testing, Proved |
+| Board    | Which cards  | From                                                                          | To                                                                   |
+| :------- | :----------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| Team     | slice        | backlog and every stage up to proved                                          | Backlog, Shaping, Specifying, Planning, In build, In testing, Proved |
+| Team     | task, defect | backlog and every stage up to proved                                          | Backlog, Planning, In build, In review, Handover, In testing, Proved |
 | Upstream | slice        | backlog, proposed, selected, sliced, committed, shaping, specifying, planning | Proposed, Selected, Sliced, Committed                                |
-| Upstream | slice        | released, closed                                                     | Released, Closed                                                     |
-| Release  | slice        | proved, deployed, released                                           | Proved, Deployed, Released                                           |
-| Release  | defect       | proved, deployed                                                     | Proved, Deployed                                                     |
+| Upstream | slice        | released, closed                                                              | Released, Closed                                                     |
+| Release  | slice        | proved, deployed, released                                                    | Proved, Deployed, Released                                           |
+| Release  | defect       | proved, deployed                                                              | Proved, Deployed                                                     |
 
 A slice is never in review or in handover: those two, and Ready, are a task's and a defect's. A move of a slice to Ready, In review or Handover (a script written for the old stages, say) is read as a move to Planning, In build or In testing, and the page and the reply say so.
 

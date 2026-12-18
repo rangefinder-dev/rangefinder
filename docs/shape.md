@@ -135,15 +135,15 @@ Two kinds of work the boards recognise beside a slice:
 
 They are real work, so the boards show them. They are not slices, so the rules about slices do not hold them.
 
-| Where                  | What happens                                                                                                                           |
-| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
-| Recognised             | By a Jira issue type or a label, set in the config file: `tracker.workKinds` ([jira.md](jira.md), "Spikes and enabling work").         |
-| On the boards          | Shown where a slice would be, with a plain marker in words: "Spike", "Enabling work". On the Upstream, Team and Release boards.        |
-| Column limits          | Counted like any work, and the column-limit gate asks about them like any slice.                                                       |
-| Ready conditions       | Not held to them. The ready-conditions gate never asks (a spike has no examples), the walk does not list them, and their page says so. |
-| Shaping limit          | Not counted.                                                                                                                           |
-| Reporting              | Counted apart from slices: see [reporting.md](reporting.md), "Spikes and enabling work".                                               |
-| Roadmap                | Not listed and not counted: the roadmap is of what users will be able to do.                                                           |
+| Where            | What happens                                                                                                                           |
+| :--------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| Recognised       | By a Jira issue type or a label, set in the config file: `tracker.workKinds` ([jira.md](jira.md), "Spikes and enabling work").         |
+| On the boards    | Shown where a slice would be, with a plain marker in words: "Spike", "Enabling work". On the Upstream, Team and Release boards.        |
+| Column limits    | Counted like any work, and the column-limit gate asks about them like any slice.                                                       |
+| Ready conditions | Not held to them. The ready-conditions gate never asks (a spike has no examples), the walk does not list them, and their page says so. |
+| Shaping limit    | Not counted.                                                                                                                           |
+| Reporting        | Counted apart from slices: see [reporting.md](reporting.md), "Spikes and enabling work".                                               |
+| Roadmap          | Not listed and not counted: the roadmap is of what users will be able to do.                                                           |
 
 The sample data has one of each: `CLAIM-15`, a spike, and `CLAIM-16`, enabling work.
 
@@ -165,7 +165,7 @@ The model is given the label and the address of each link, as text. It is never 
 | `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                            |
 | `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                              |
 | `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                   |
-| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                     |
+| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                  |
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
