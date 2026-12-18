@@ -836,8 +836,13 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
     const slicesHere = slices.filter((card) => sliceColumnOf(card.stage) === stage).length;
     const defectsHere = defects.filter((defect) => defectColumn(defect, view.showBacklog) === stage).length;
     const here = defectsText(column, defectsHere, plural(slicesHere, 'slice'));
-    // These two are held by the team's slice limit, which is on the Slices row: said, so no column looks unlimited by mistake.
-    const note = stage === 'specifying' || stage === 'in-build' ? 'covered by the slice limit' : undefined;
+    // These are held by a limit that is counted across columns, on the Slices row: said, so no column looks unlimited by mistake.
+    const note =
+      stage === 'shaping' || stage === 'specifying'
+        ? 'covered by the shaping limit'
+        : stage === 'in-build'
+          ? 'covered by the slice limit'
+          : undefined;
     const said: ShownColumn = note === undefined ? { column, here } : { column, here, note };
     if (narrow) {
       return {
@@ -885,8 +890,8 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
       data={board}
       columnOf={(stage) => sliceColumnOf(stage) ?? stage}
       claim={(issue, toStage) => {
-        // Only a slice of Committed that no team has, on a board for one team, moved to Specifying.
-        if (issue.kind !== 'slice' || issue.stage !== 'committed' || toStage !== 'specifying') return null;
+        // Only a slice of Committed that no team has, on a board for one team, moved to Shaping.
+        if (issue.kind !== 'slice' || issue.stage !== 'committed' || toStage !== 'shaping') return null;
         const card = board.cards.find((one) => one.key === issue.key);
         return card && !card.owningTeam && team !== null && team !== '*' ? team : null;
       }}

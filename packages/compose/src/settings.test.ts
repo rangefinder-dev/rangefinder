@@ -322,7 +322,7 @@ test('the effective values can be written out in the shape of the config file', 
       releasedWithinDays: 14,
       upstreamLimit: 4,
       selectedLimit: null,
-      shapedLimit: 2,
+      shapedLimit: 1,
     },
     tracker: { defects: { urgentPriorities: ['Highest', 'High'] }, stageLabels: {} },
   });

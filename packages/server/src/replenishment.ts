@@ -38,7 +38,7 @@ export async function buildReplenishment(
   const { tracker, config, clock } = deps;
   // Slots are slices, so no defect is read here: they hold none.
   const flight = await readFlight({ tracker }, team);
-  // The team's slots: the slice limit less the slices from Specifying to In testing. Proved frees one.
+  // The team's slots: the slice limit less the slices from Planning to In testing. Proved frees one.
   const resolved = resolveSliceLimit(team, config.board);
   const used = flight.slices.filter(
     (slice) => isActiveSlice(slice) && (team === null || slice.owningTeam === team),

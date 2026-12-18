@@ -53,10 +53,11 @@ export const FORECAST_HORIZON_WEEKS = 104;
 export const MAX_FORECAST_ITEMS = 20;
 
 /**
- * The columns a team works in: what is counted and aged in them. Specifying is one, with no limit:
- * nothing can set one on it yet. `ready` is the Planning column.
+ * The columns a team works in: what is counted and aged in them. Shaping and Specifying are two, with
+ * no limit of their own: the shaping limit covers both. `ready` is the Planning column.
  */
 export const FLOW_COLUMNS = [
+  'shaping',
   'specifying',
   'ready',
   'in-build',

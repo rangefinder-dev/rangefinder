@@ -316,19 +316,30 @@ const learnDecisionGate: SliceGate = {
 };
 
 /**
- * The stages the claim questions are asked at: Specifying, where a claim lands, and In build, where
- * a tracker that has no Specifying status takes it straight. Whether a move is a claim at all is
+ * The stages the claim questions are asked at: Shaping, where a claim lands, Specifying, where a
+ * tracker that has no Shaping status takes it, and In build, where one that has neither takes it
+ * straight. Whether a move is a claim at all is
  * the slice's own: one that has already started is moving on, and the slice limit is not asked of it.
  */
-export const isClaimStage = (stage: Stage): boolean => stage === 'specifying' || stage === 'in-build';
+export const isClaimStage = (stage: Stage): boolean =>
+  stage === 'shaping' || stage === 'specifying' || stage === 'in-build';
+
+/** A team is the same team whatever the case it is written in: the tracker's option and the setting need not agree on it. */
+const sameTeam =
+  (team: string | null) =>
+  (name: string | null | undefined): boolean =>
+    (name ?? null) === null || team === null
+      ? (name ?? null) === team
+      : name?.trim().toLowerCase() === team.trim().toLowerCase();
 
 /**
- * The slice limit, asked at the claim: a slice that has not started and is claimed (moved into
- * Specifying, or past it) by a team that already has as many slices from Specifying to In testing as
- * its slice limit. The book's number is two, a suggestion until a team sets its own (`board.sliceLimit`,
+ * The slice limit, asked at the claim: a slice that has not started is claimed (moved into Shaping,
+ * or past it) by a team whose build slots are already as full as its slice limit: as many slices from
+ * Planning to In testing. The book's number is two, a suggestion until a team sets its own (`board.sliceLimit`,
  * or `board.claimedLimit` for one team, or the retired `board.activeSlicesLimit`). Counted as the Team
  * board counts them: never a spike or enabling work, and never the slice that is moving. A slice at
- * Proved has given its slot back.
+ * Proved has given its slot back. The slices a team is preparing in Shaping and Specifying are held
+ * by the shaping limit instead.
  *
  * It asks at the claim and says an exception is for a person to explain. A slice found sitting in
  * a column is not asked: which of a team's slices came in last is not what it knows, and a team
@@ -345,13 +356,8 @@ const activeSlicesGate: SliceGate = {
     const team = at.team ?? at.slice.owningTeam ?? null;
     const { limit, suggested } = resolveSliceLimit(team, deps.config.board);
     if (limit === null) return null;
-    // A team is the same team whatever the case it is written in: the tracker's option and the
-    // setting need not agree on it.
-    const same = (name: string | null | undefined): boolean =>
-      (name ?? null) === null || team === null
-        ? (name ?? null) === team
-        : name?.trim().toLowerCase() === team.trim().toLowerCase();
-    // Every team's slices are read, and the claiming team's picked out here: the board's own
+    const same = sameTeam(team);
+    // Every team's slices are read, and the team's picked out here: the board's own
     // team view matches the name as written, and the gate must not.
     const active = (await reading.slices(null)).filter(
       (slice) =>
@@ -362,7 +368,7 @@ const activeSlicesGate: SliceGate = {
     ).length;
     if (active < limit) return null;
     const who = team === null ? 'Slices with no team already have' : `The team ${team} already has`;
-    const held = `${active} ${active === 1 ? 'slice' : 'slices'} from Specifying to In testing`;
+    const held = `${active} ${active === 1 ? 'slice' : 'slices'} from Planning to In testing`;
     return `${who} ${held}. ${suggested ? 'The suggested' : 'The team’s'} slice limit is ${limit}: this would be one more.`;
   },
 };

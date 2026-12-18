@@ -4,8 +4,9 @@ import { z } from 'zod';
  * The stages, in board order (left to right): the book's slice status line, Proposed to Closed,
  * and three that only a task or a defect has.
  *
- * - The slice's line is: proposed, selected (`being-sliced`), sliced, committed, specifying,
- *   planning, in build, in testing, proved, deployed, released, closed.
+ * - The slice's line is: proposed, selected (`being-sliced`), sliced, committed, shaping, specifying,
+ *   planning, in build, in testing, proved, deployed, released, closed. Shaping sits between Committed
+ *   and Specifying: claiming a slice moves it there.
  * - `ready`, `in-review` and `handover` are not stages of a slice any more. A task or a defect
  *   still has them (Ready is its To do), and a slice that a tracker or an old setting puts there
  *   is read as the stage that took its place: see `sliceStage`.
@@ -25,8 +26,11 @@ export const STAGES = [
   // feature's card is gone from the board by now, and each slice has a card of its own, naming it.
   'sliced',
   'committed',
-  // Claimed: a team has taken the slice and is writing down what it must do (its examples, a named
-  // tester), then agreeing how it will be built. Specifying comes first.
+  // Claimed: a team has taken the slice, and its designer and technical lead draw its screens and
+  // solution design. A slice with nothing to design passes through the same day. A defect skips it.
+  'shaping',
+  // Shaped: the team writes down what the slice must do (its examples, a named tester), then
+  // agrees how it will be built.
   'specifying',
   'planning',
   // A task's or a defect's To do. For a slice, `ready` reads as `planning`.
@@ -132,19 +136,19 @@ export function isTeamDone(stage: Stage): boolean {
 }
 
 /**
- * Before specifying: backlog and the upstream board's stages ahead of delivery. Work there has not
+ * Before shaping: backlog and the upstream board's stages ahead of delivery. Work there has not
  * been claimed, so it is never stuck or stale and no limit of the team's counts it.
  */
 export function isNotStarted(stage: Stage): boolean {
-  return stageIndex(stage) < stageIndex('specifying');
+  return stageIndex(stage) < stageIndex('shaping');
 }
 
 /**
- * Claimed, as the book's board means it: a team has taken the slice, from specifying until it is
+ * Claimed, as the book's board means it: a team has taken the slice, from shaping until it is
  * proved. Deployed work has left the team, and released work has left.
  */
 export function isClaimed(stage: Stage): boolean {
-  return stageIndex(stage) >= stageIndex('specifying') && stageIndex(stage) <= stageIndex('proved');
+  return stageIndex(stage) >= stageIndex('shaping') && stageIndex(stage) <= stageIndex('proved');
 }
 
 /** What `isClaimed` was called before the board's columns were renamed: the same answer. */

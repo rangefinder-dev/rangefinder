@@ -22,6 +22,7 @@ test("the book's slice status line is in order, and the task stages that are not
     'being-sliced',
     'sliced',
     'committed',
+    'shaping',
     'specifying',
     'planning',
     'ready',
@@ -151,8 +152,9 @@ test('for a slice, ready reads as planning, in review as in build and handover a
   }
 });
 
-test('claimed is specifying to proved: a team has taken the slice and it has not been deployed', () => {
+test('claimed is shaping to proved: a team has taken the slice and it has not been deployed', () => {
   expect(STAGES.filter(isClaimed)).toEqual([
+    'shaping',
     'specifying',
     'planning',
     'ready',

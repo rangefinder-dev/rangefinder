@@ -111,7 +111,7 @@ const BoardResponseSchema = z.object({
   specify: BoardSpecifySchema.optional(),
   /** Only where moves are on: the slices sitting past a gate with no comment recorded for it. */
   gates: BoardGatesSchema.optional(),
-  /** Only when a team has more slices shaped and not started than the limit: those teams. */
+  /** Only when a team has more slices in Shaping and Specifying than the limit: those teams. */
   shaped: ShapedAheadSchema.optional(),
   /** Only with Specify on: linked documents never checked against the code or the system, or not lately. */
   links: BoardLinkChecksSchema.optional(),
@@ -241,7 +241,7 @@ function NotReady({ specify, level }: { specify: NonNullable<BoardResponse['spec
 }
 
 /**
- * Teams with more slices shaped and not started than the limit: the book's "shaping far ahead is
+ * Teams with more slices in Shaping and Specifying than the limit: the book's "shaping far ahead is
  * waste". Words and links only: it advises, it is no gate, and there is nothing in it to press.
  */
 function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['shaped']>; level: Level }) {
@@ -249,7 +249,7 @@ function ShapedAhead({ shaped, level }: { shaped: NonNullable<BoardResponse['sha
   if (limit === null || shaped.teams.length === 0) return null;
   return (
     <section>
-      <Heading level={level}>Shaped and not started</Heading>
+      <Heading level={level}>Shaping limit</Heading>
       <ul className="plain-list">
         {shaped.teams.map((one) => (
           <li key={one.team ?? ''}>

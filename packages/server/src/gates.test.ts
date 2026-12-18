@@ -193,25 +193,25 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
   const lifted = { countBy: 'slice', limits: { ready: null, 'in-build': null } };
   const REASON = (team: string, limit: number) =>
     new RegExp(
-      `^The team ${team} already has \\d+ slices? from Specifying to In testing\\. The team’s slice limit is ${limit}: this would be one more\\.$`,
+      `^The team ${team} already has \\d+ slices? from Planning to In testing\\. The team’s slice limit is ${limit}: this would be one more\\.$`,
     );
 
   test('a slice claimed by a team already at its limit is asked, and the reason names the team and its limit; a comment lets it go ahead', async () => {
     const { move, stageOf } = make({ board: { ...lifted, claimedLimit: { claims: 2 } } });
     // CLAIM-20 is Committed: it has not been claimed, and the move would claim it.
-    const asked = await move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
+    const asked = await move('CLAIM-20', { toStage: 'shaping', rightSize: 'yes' });
     expect(asked.status).toBe(409);
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
     expect(asked.body.gates[0].reason).toMatch(REASON('claims', 2));
     expect(await stageOf('CLAIM-20')).toBe('committed');
     const done = await move('CLAIM-20', {
-      toStage: 'specifying',
+      toStage: 'shaping',
       rightSize: 'yes',
       comment: WHY,
       gates: ['two-active-slices'],
     });
     expect(done.status).toBe(200);
-    expect(await stageOf('CLAIM-20')).toBe('specifying');
+    expect(await stageOf('CLAIM-20')).toBe('shaping');
   });
 
   /**
@@ -291,12 +291,12 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
 
   test('the retired activeSlicesLimit and the one number sliceLimit are read too, and a team’s own entry wins', async () => {
     const retired = make({ board: { ...lifted, activeSlicesLimit: 1 } });
-    const asked = await retired.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
+    const asked = await retired.move('CLAIM-20', { toStage: 'shaping', rightSize: 'yes' });
     expect(asked.body.gates.map((held: Body) => held.id)).toEqual(['two-active-slices']);
     expect(asked.body.gates[0].reason).toMatch(REASON('claims', 1));
     const own = make({ board: { ...lifted, sliceLimit: 1, claimedLimit: { claims: 2 } } });
     expect(
-      (await own.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' })).body.gates[0].reason,
+      (await own.move('CLAIM-20', { toStage: 'shaping', rightSize: 'yes' })).body.gates[0].reason,
     ).toMatch(REASON('claims', 2));
   });
 
@@ -308,7 +308,7 @@ describe('the slice limit, per team: claimedLimit is read as a team’s own limi
     expect(one.status).toBe(200);
     expect(one.body.gates ?? []).toEqual([]);
     const off = make({ board: { ...lifted, sliceLimit: null, claimedLimit: {} } });
-    const asked = await off.move('CLAIM-20', { toStage: 'specifying', rightSize: 'yes' });
+    const asked = await off.move('CLAIM-20', { toStage: 'shaping', rightSize: 'yes' });
     expect((asked.body.gates ?? []).map((held: Body) => held.id)).not.toContain('two-active-slices');
   });
 

@@ -634,7 +634,7 @@ export const BoardColumnsResponseSchema = z.object({
    * In testing, and where the limit came from. `suggested` is true when nobody set it.
    */
   /**
-   * Said by the slice board: the defects and the slices in progress (Specifying to In testing), and a
+   * Said by the slice board: the defects and the slices in progress (Planning to In testing), and a
    * line of advice when defects are more. Advice only.
    */
   defectShare: DefectShareSchema.optional(),

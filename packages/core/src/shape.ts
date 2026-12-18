@@ -497,8 +497,8 @@ export type ShapesResponse = z.infer<typeof ShapesResponseSchema>;
 export const MAX_SHAPED_READ = 30;
 
 /**
- * Slices shaped and not started, by team: those sitting in Ready, and those before it that meet
- * every ready condition. More than `limit` for a team is pointed out. Advice: nothing is blocked.
+ * Slices a team has in Shaping and Specifying, by team. More than `limit` (the shaping limit) for a
+ * team is pointed out. Advice: nothing is blocked.
  */
 export const ShapedAheadSchema = z.object({
   /** `board.shapedLimit`. Null when the advice is off: nothing is then counted. */
@@ -509,7 +509,7 @@ export const ShapedAheadSchema = z.object({
       z.object({
         team: z.string().min(1).nullable(),
         count: z.number().int().min(1),
-        /** The slices counted, nearest to build first: at most 20 are named. */
+        /** The slices counted, furthest along first: at most 20 are named. */
         keys: z.array(z.string().min(1).max(100)).max(20),
         over: z.boolean(),
       }),
@@ -527,5 +527,5 @@ export function shapedAheadWords(
   allTeams: boolean,
 ): string {
   const who = !allTeams ? '' : one.team === null ? ' with no team' : ` for ${one.team}`;
-  return `${one.count} slices${who} are shaped and not started. More than ${limit} is shaping too far ahead: start one before shaping another.`;
+  return `${one.count} slices${who} are in Shaping and Specifying. The shaping limit is ${limit}: finish one before shaping another.`;
 }

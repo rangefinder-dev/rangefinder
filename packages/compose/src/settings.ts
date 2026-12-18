@@ -174,9 +174,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
   }),
   define({
     key: 'board.shapedLimit',
-    label: 'Limit on slices shaped and not started',
+    label: 'Shaping limit: slices in Shaping and Specifying',
     description:
-      'The most slices one team may have shaped and not started before it is pointed out; empty means it is not pointed out.',
+      'The most slices one team may have in Shaping and Specifying together before it is pointed out; empty means it is not pointed out.',
     schema: board.shapedLimit.unwrap(),
     read: (config) => ({ value: config.board.shapedLimit }),
     write: (config, shapedLimit) => ({ ...config, board: { ...config.board, shapedLimit } }),

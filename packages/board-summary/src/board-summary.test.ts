@@ -61,7 +61,7 @@ describe('config', () => {
       claimedLimit: {},
       // Not set: the book's two features in Selected is a suggestion, and the board says so.
       selectedLimit: null,
-      shapedLimit: 2,
+      shapedLimit: 1,
       improvementTopN: 3,
       improvementAgeWeeks: null,
       // Right-sizing at the pull: the one question, asked where moves are on.
@@ -674,8 +674,8 @@ describe("the book's upstream stages", () => {
     expect(text).not.toContain('being-sliced');
   });
 
-  it("the limit on slices shaped and not started is the book's two unless set, a positive whole number, or null for no advice", () => {
-    expect(BoardSummaryConfigSchema.parse({}).shapedLimit).toBe(2);
+  it("the limit on slices shaped and not started is the book's one unless set, a positive whole number, or null for no advice", () => {
+    expect(BoardSummaryConfigSchema.parse({}).shapedLimit).toBe(1);
     expect(BoardSummaryConfigSchema.parse({ shapedLimit: 3 }).shapedLimit).toBe(3);
     expect(BoardSummaryConfigSchema.parse({ shapedLimit: null }).shapedLimit).toBeNull();
     for (const bad of [0, -1, 1.5, '2', 1001]) {

@@ -102,6 +102,7 @@ describe('the Team board with a card for each task', () => {
   it('names the seven stages once across the top, and gives each slice a lane', async () => {
     await renderBoard();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Shaping',
       'Specifying',
       'Planning',
       'In build',
@@ -318,6 +319,7 @@ describe('the Team board with a card for each task', () => {
     await renderBoard();
     const counts = screen.getAllByRole('heading', { level: 2 }).map((h) => h.parentElement?.textContent);
     expect(counts).toEqual([
+      'Shaping0 tasks',
       'Specifying0 tasks',
       'Planning1 task listed, 1 not listed, 1 slice with no tasks · 2 of 6 tasks1 more counted is not shown here: 1 beyond those listed for each slice',
       'In build4 tasks listed, 1 not listed · 5 of 4 tasks, over limit1 more counted is not shown here: 1 beyond those listed for each slice',

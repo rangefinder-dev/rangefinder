@@ -108,20 +108,19 @@ They advise like the others, and like the others they are read by the gate into 
 Shaping happens at two depths, and each has its own limit.
 
 - **First depth: features in Selected.** While a feature is in Selected it is sliced, with the rough design and direction. The limit on that is the Upstream board's own: one or two features in Selected (`board.selectedLimit`, suggested 2 until it is set). Over it, the board says slicing runs ahead of delivery. See [board.md](board.md).
-- **Second depth: a committed slice being prepared for the team**, with a designer and a technical lead named on its card. That is the limit below: slices shaped in detail and not started. It is kept as it was.
+- **Second depth: a slice a team has claimed**, in Shaping on its board, with a designer and a technical lead named on its card. That is the shaping limit below.
 
-**An open question, kept and not guessed at.** This limit (`board.shapedLimit`, "no more than two slices shaped and not started") was written before the board's Selected column existed. Whether the book's chapter 7 still says it in these words, or has folded it into the limit on Selected, was not checked: the book is not available where this was built. It is kept as it is, and the question is for the owner to answer against the chapter.
+The book now puts shaping on the team's own board, after the claim: the slice moves from Committed to Shaping, and its designer and technical lead are the team's own. The limit is the shaping limit below.
 
-## No more than two shaped and not started
+## The shaping limit
 
-The book: shaping far ahead is waste. No more than two slices shaped and not started.
+The book: shaping far ahead is waste. The shaping limit is the number of slices a team has in Shaping and Specifying together: one, so that one slice is prepared while another is built. Raise it to two only if the build often waits for a ready slice.
 
-- **What is counted.** A Committed slice that meets all eight ready conditions: shaped and specified, and not yet claimed by a team. They are counted for each owning team, and slices with no team together. A claimed slice (Specifying to Proved) is never counted, and a spike or enabling work never is. Shaping runs beside the upstream columns, one slice ahead of the team: the slice that will be claimed next is being shaped while the team builds this one.
-- **An open question for the owner, not guessed at.** Should a claimed slice still in Specifying that meets every ready condition count too? It is shaped and has not started building, so it could. It does not count now: the count is of Committed slices only. If the answer is yes, the change is one filter in `packages/server/src/shaped-ahead.ts`.
-- **Where it is said.** A team with more than the limit is pointed out on the Upstream board, above the columns, and in Walk the board under "Shaped and not started", with the slices named. `rangefinder check` says the limit in force in its config section; it has no board section that reads the tracker, so it counts nothing.
+- **What is counted.** Slices of one team in Shaping and Specifying, from their stages alone: nothing is read from notes, so it works with `modules.specify` off. A slice in Committed has not been claimed and is not counted; one in Planning or later is held by the slice limit instead. A spike or enabling work never counts.
+- **Where it is said.** A team with more than the limit is pointed out on the Upstream board, above the columns, and in Walk the board under "Shaped and not started" (its heading is kept), with the slices named. `rangefinder check` says the limit in force in its config section; it has no board section that reads the tracker, so it counts nothing.
 - **It advises. It is not a gate in this version.** No move is asked for a comment because of it and nothing is refused. A gate may follow.
-- **The number.** `board.shapedLimit`, a whole number from 1 to 1000, default 2: the book's. `null` turns the advice off, and nothing is then counted or read. It can be changed from the Settings page like the other limits.
-- **What it costs.** Whether a slice is shaped is known only from its notes, so with `modules.specify` on, the notes of Committed slices are read: at most 30 slices, in the order of Committed, four at a time; the rest are counted as not looked at and are not in the count. With the module off nothing can be known to be shaped, so nothing is counted and nothing is read. So that `GET /api/upstream` still reads no notes, the Upstream page asks for this beside the board (`GET /api/shaped-ahead`).
+- **The number.** `board.shapedLimit`, a whole number from 1 to 1000, default 1: the book's. `null` turns the advice off, and nothing is then counted. It can be changed from the Settings page like the other limits.
+- **What it costs.** Nothing is read for the limit itself: it counts stages. (The Replenishment view still reads the notes of Committed slices, to show which meet the ready conditions, when asked for; that reading counts for nothing.)
 
 ## Slicing comes before it
 
@@ -136,15 +135,15 @@ Two kinds of work the boards recognise beside a slice:
 
 They are real work, so the boards show them. They are not slices, so the rules about slices do not hold them.
 
-| Where                  | What happens                                                                                                                           |
-| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
-| Recognised             | By a Jira issue type or a label, set in the config file: `tracker.workKinds` ([jira.md](jira.md), "Spikes and enabling work").         |
-| On the boards          | Shown where a slice would be, with a plain marker in words: "Spike", "Enabling work". On the Upstream, Team and Release boards.        |
-| Column limits          | Counted like any work, and the column-limit gate asks about them like any slice.                                                       |
-| Ready conditions       | Not held to them. The ready-conditions gate never asks (a spike has no examples), the walk does not list them, and their page says so. |
-| Shaped and not started | Not counted.                                                                                                                           |
-| Reporting              | Counted apart from slices: see [reporting.md](reporting.md), "Spikes and enabling work".                                               |
-| Roadmap                | Not listed and not counted: the roadmap is of what users will be able to do.                                                           |
+| Where            | What happens                                                                                                                           |
+| :--------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| Recognised       | By a Jira issue type or a label, set in the config file: `tracker.workKinds` ([jira.md](jira.md), "Spikes and enabling work").         |
+| On the boards    | Shown where a slice would be, with a plain marker in words: "Spike", "Enabling work". On the Upstream, Team and Release boards.        |
+| Column limits    | Counted like any work, and the column-limit gate asks about them like any slice.                                                       |
+| Ready conditions | Not held to them. The ready-conditions gate never asks (a spike has no examples), the walk does not list them, and their page says so. |
+| Shaping limit    | Not counted.                                                                                                                           |
+| Reporting        | Counted apart from slices: see [reporting.md](reporting.md), "Spikes and enabling work".                                               |
+| Roadmap          | Not listed and not counted: the roadmap is of what users will be able to do.                                                           |
 
 The sample data has one of each: `CLAIM-15`, a spike, and `CLAIM-16`, enabling work.
 
@@ -166,7 +165,7 @@ The model is given the label and the address of each link, as text. It is never 
 | `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                            |
 | `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                              |
 | `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                   |
-| `GET /api/shaped-ahead?team=`   | Slices shaped and not started, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                     |
+| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                  |
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
@@ -175,7 +174,7 @@ Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1`
 ## Not built
 
 - **A "draft solution design" offer from a model.** Rangefinder asks no model to draft a solution design, a design or a decision record. The Shape section and the feature's page offer a prompt to copy into your own agent instead ([documentation.md](documentation.md), "Prompts to copy").
-- **A gate on shaped and not started.** It advises only.
+- **A gate on the shaping limit.** It advises only.
 - **Reading a link.** No page behind a link is fetched, checked or summarised, and a link that no longer answers is not noticed.
 - **Recognising spikes and enabling work anywhere but Jira and the sample data.**
 - **A time box on a spike.** Rangefinder knows that a ticket is a spike, not how long it was given or whether that has run out.

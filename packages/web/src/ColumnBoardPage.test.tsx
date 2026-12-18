@@ -54,6 +54,7 @@ describe('the Team board with a card for each slice', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/board/columns');
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Shaping',
       'Specifying',
       'Planning',
       'In build',
@@ -506,7 +507,15 @@ describe('the slice board', () => {
   it('has the six columns of the book, in order, and no In review or Handover', async () => {
     await renderSliceBoard();
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.slice(0, 12))).toEqual(
-      expect.arrayContaining(['Committed', 'Specifying', 'Planning', 'In build', 'In testing', 'Proved']),
+      expect.arrayContaining([
+        'Committed',
+        'Shaping',
+        'Specifying',
+        'Planning',
+        'In build',
+        'In testing',
+        'Proved',
+      ]),
     );
     expect(screen.queryByRole('heading', { level: 2, name: /In review|Handover/ })).not.toBeInTheDocument();
   });
@@ -547,9 +556,10 @@ describe('the slice board', () => {
     expect(screen.getByText(/3 of 2 slices, over limit/)).toBeVisible();
   });
 
-  it('names the columns the slice limit covers', async () => {
+  it('names the columns the shaping limit and the slice limit cover', async () => {
     await renderSliceBoard();
-    expect(screen.getAllByText('covered by the slice limit')).toHaveLength(2);
+    expect(screen.getAllByText('covered by the shaping limit')).toHaveLength(2);
+    expect(screen.getAllByText('covered by the slice limit')).toHaveLength(1);
   });
 });
 

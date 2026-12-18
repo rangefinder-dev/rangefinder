@@ -22,7 +22,11 @@ const DAY_MS = 86_400_000;
  * slice in build or later is in someone's hands.
  */
 const notStarted = (stage: Stage): boolean =>
-  isNotStarted(stage) || stage === 'specifying' || stage === 'planning' || stage === 'ready';
+  isNotStarted(stage) ||
+  stage === 'shaping' ||
+  stage === 'specifying' ||
+  stage === 'planning' ||
+  stage === 'ready';
 
 /**
  * How one person looks at the list. Each setting falls back on its own, so one bad value (an older

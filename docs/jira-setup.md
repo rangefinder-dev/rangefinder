@@ -19,20 +19,21 @@ A slice is something a user can use when it is released. A task is one change in
 
 A slice has twelve stages, five of them optional and the upstream board's own. Each Jira status is mapped to one stage in `tracker.statusMap`; several statuses may share a stage. The names are yours: only the meaning matters.
 
-| Stage        | What a slice there means                                                                               | Needed?                        | Jira status category |
-| :----------- | :----------------------------------------------------------------------------------------------------- | :----------------------------- | :------------------- |
-| `proposed`   | Someone has asked for it. Nothing has been promised.                                                   | Optional (upstream)            | To do                |
-| `selected`   | The prioritisation session agreed it is worth slicing. While here it is sliced.                        | Optional (upstream)            | To do                |
-| `sliced`     | Its slices are named and in order. None is promised.                                                   | Optional (upstream)            | To do                |
-| `committed`  | Sliced, sized as a range, funded, with a needed-by point.                                              | Optional (upstream)            | To do                |
-| `specifying` | A team has claimed it and is writing what it must do: examples, out of scope, open questions.          | If your workflow has it        | In progress          |
-| `planning`   | Specified and challenged; the team is planning the tasks and can start. This is what Ready used to be. | If your workflow has it        | In progress          |
-| `in-build`   | Being built, reviewed and merged. Cycle time starts at planning, or here where there is no planning.   | Yes                            | In progress          |
-| `in-testing` | The tester is proving it against its examples, in a test environment.                                  | Yes                            | In progress          |
-| `proved`     | Proved. Done for the team. Cycle time and throughput stop here.                                        | Yes                            | **Done**             |
-| `deployed`   | Every part is in production, dark, behind a flag that is off. With the release owner.                  | If you deploy ahead of release | Done                 |
-| `released`   | Users can use it.                                                                                      | Yes                            | Done                 |
-| `closed`     | Reviewed against what was expected.                                                                    | Optional (upstream)            | Done                 |
+| Stage        | What a slice there means                                                                                                                                                               | Needed?                        | Jira status category |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------- | :------------------- |
+| `proposed`   | Someone has asked for it. Nothing has been promised.                                                                                                                                   | Optional (upstream)            | To do                |
+| `selected`   | The prioritisation session agreed it is worth slicing. While here it is sliced.                                                                                                        | Optional (upstream)            | To do                |
+| `sliced`     | Its slices are named and in order. None is promised.                                                                                                                                   | Optional (upstream)            | To do                |
+| `committed`  | Sliced, sized as a range, funded, with a needed-by point.                                                                                                                              | Optional (upstream)            | To do                |
+| `shaping`    | A team has claimed it, and its designer and technical lead are drawing its screens and solution design. A slice with nothing to design passes through the same day. A defect skips it. | If your workflow has it        | In progress          |
+| `specifying` | The slice is shaped; a team is writing what it must do: examples, out of scope, open questions.                                                                                        | If your workflow has it        | In progress          |
+| `planning`   | Specified and challenged; the team is planning the tasks and can start. This is what Ready used to be.                                                                                 | If your workflow has it        | In progress          |
+| `in-build`   | Being built, reviewed and merged. Cycle time starts at planning, or here where there is no planning.                                                                                   | Yes                            | In progress          |
+| `in-testing` | The tester is proving it against its examples, in a test environment.                                                                                                                  | Yes                            | In progress          |
+| `proved`     | Proved. Done for the team. Cycle time and throughput stop here.                                                                                                                        | Yes                            | **Done**             |
+| `deployed`   | Every part is in production, dark, behind a flag that is off. With the release owner.                                                                                                  | If you deploy ahead of release | Done                 |
+| `released`   | Users can use it.                                                                                                                                                                      | Yes                            | Done                 |
+| `closed`     | Reviewed against what was expected.                                                                                                                                                    | Optional (upstream)            | Done                 |
 
 `backlog` is also a stage: not ready to start, and Jira says no more than that. It is needed, and it is a To do status.
 
@@ -40,7 +41,7 @@ A slice has twelve stages, five of them optional and the upstream board's own. E
 
 **Deployed and the Upstream board.** The Upstream board has a Deployed column, between Claimed and Released: a slice whose every part is in production, dark, waiting to be switched on. It draws a slice there only when a Jira status is mapped to `deployed`. With none mapped, a slice whose parts are all in production reads as Proved, so the board draws it in Claimed, and `rangefinder check` says so. Map a status to `deployed` (a status such as "Deployed", "In production, dark") to have the column.
 
-**Done from Proved on.** Proved, Deployed, Released and Closed are in Jira's **Done** category. Everything from Specifying to In testing is **In progress**. Proved is the team's done; the rest of the Done statuses are the release owner's.
+**Done from Proved on.** Proved, Deployed, Released and Closed are in Jira's **Done** category. Everything from Shaping to In testing is **In progress**. Proved is the team's done; the rest of the Done statuses are the release owner's.
 
 **The old ids still read, and are not a mode.** A config written for the earlier stages needs no change to keep working. They are aliases, read one way only:
 
@@ -70,6 +71,7 @@ tracker:
     # Selected: selected
     # Sliced: sliced
     # Committed: committed
+    # Shaping: shaping          # optional
     # Specifying: specifying    # optional
     To Do: planning
     Ready for Dev: planning
@@ -90,13 +92,14 @@ Three points that matter more than the names:
 - **A stage with no status is an empty column.** If no Jira status means "planning", nothing can ever show under Planning. That is fine if your workflow has no such step: `rangefinder check` lists the stages nothing is mapped to, so that it is a choice and not an accident.
 - **Keep statuses few.** Each should mean something a person would act on differently. Two statuses that lead to the same behaviour can share a stage, or be merged in Jira.
 
-**A Jira that cannot say Planning, Specifying or Proved.** Not every workflow has a status for each, and that is not wrong. `rangefinder check` says what reads in their place and what it costs, as it does for Sliced:
+**A Jira that cannot say Planning, Shaping, Specifying or Proved.** Not every workflow has a status for each, and that is not wrong. `rangefinder check` says what reads in their place and what it costs, as it does for Sliced:
 
+- With no Shaping status, "a claimed slice reads as the stage before it that has a status or a label (or as Specifying, if that has one), and the Shaping column of the Team board stays empty". A project that has not yet added the status loses only that column.
 - With no Specifying status, "a slice that is being specified reads as the stage before it that has a status or a label, and the Specifying column of the Team board stays empty".
 - With no Planning status (nor Ready), the slice reads as the stage before it, the Planning column and its limit stay empty, and the cycle time starts when work in build starts instead. The report says how many slices were measured that way.
 - With no Proved status (nor Ready for Release), "a slice that has passed its testing reads as In testing until it is deployed or released, and the throughput and the cycle time, which end at Proved, cannot be counted".
 
-Specifying has no work-in-progress limit and no column of the morning summary yet: it is a column on the Team board and counts for nothing else.
+Shaping and Specifying have no work-in-progress limit of their own and no column of the morning summary yet: they are columns on the Team board, held together by the shaping limit (`board.shapedLimit`, one).
 
 ### Statuses that are not stages
 
@@ -113,7 +116,7 @@ The book's upstream board has eight columns in two sections of four, and Rangefi
 | Selected  | Agreed worth slicing. While here it is sliced.                        | `selected` (older files say `being-shaped` or `being-sliced`: still read) |
 | Sliced    | Its slices are named and in order. None is promised.                  | `sliced`                                                                  |
 | Committed | A slice sized as a range, funded, with a needed-by point.             | `committed`                                                               |
-| Claimed   | A team has taken the slice. It stays until its last part is deployed. | `specifying`, `planning`, `in-build`, `in-testing`, `proved`              |
+| Claimed   | A team has taken the slice. It stays until its last part is deployed. | `shaping`, `specifying`, `planning`, `in-build`, `in-testing`, `proved`   |
 | Deployed  | Every part is in production, dark: ready to switch on.                | `deployed`                                                                |
 | Released  | Users can use it.                                                     | `released`                                                                |
 | Closed    | Reviewed against what was expected, and a decision made.              | `closed`                                                                  |

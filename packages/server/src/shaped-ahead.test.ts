@@ -57,38 +57,6 @@ function setup(
   return { deps, app, shaped, walk, post, read };
 }
 
-/** Specified and shaped: every ready condition met, through the same routes the app uses. */
-async function makeReady(
-  app: ReturnType<typeof setup>['app'],
-  post: ReturnType<typeof setup>['post'],
-  key: string,
-) {
-  const spec = `/api/slices/${key}/specify`;
-  for (const operation of [
-    { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
-    { type: 'add-example', title: 'One', given: 'a claim', when: 'it is sent', then: 'it is listed' },
-    { type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice first.' },
-    { type: 'end-session' },
-    { type: 'declare-scenarios' },
-  ]) {
-    const got = await app.request(spec);
-    if (got.status !== 200) throw new Error(`${spec} ${got.status} ${await got.text()}`);
-    const { revision } = (await got.json()) as { revision: string | null };
-    const made = await post(spec, { revision, operation });
-    if (made.status !== 200) throw new Error(`${key} ${operation.type} ${made.status} ${await made.text()}`);
-  }
-  await post(`/api/slices/${key}/shape`, {
-    type: 'set-link',
-    what: 'design',
-    url: 'https://design.example/x',
-  });
-  await post(`/api/slices/${key}/shape`, {
-    type: 'none-needed',
-    what: 'solution-design',
-    why: 'Nothing new.',
-  });
-}
-
 const seeded = (key: string, stage: Slice['stage'], rank: string): Slice => ({
   key,
   title: `Slice ${key}`,
@@ -105,75 +73,51 @@ const seeded = (key: string, stage: Slice['stage'], rank: string): Slice => ({
   grouped: null,
 });
 
-describe('slices shaped and not started', () => {
-  test('are the committed slices that meet every ready condition: with Specify off nothing is known to be shaped, so nothing is counted or read', async () => {
-    const { shaped, walk, read } = setup();
-    expect(await shaped()).toEqual({ limit: 2, teams: [], notLookedAt: 0 });
-    expect(await walk()).not.toHaveProperty('shaped');
+const SEED: TrackerSeed = {
+  features: [],
+  slices: [
+    seeded('S-1', 'shaping', 'a'),
+    seeded('S-2', 'specifying', 'b'),
+    seeded('S-3', 'committed', 'c'),
+    seeded('S-4', 'planning', 'd'),
+    seeded('S-5', 'in-build', 'e'),
+  ],
+  tasks: [],
+};
+
+describe('slices in Shaping and Specifying', () => {
+  test('are counted from their stage alone: with Specify off nothing is read, and the limit is the book’s one', async () => {
+    const { shaped, read } = setup({ seed: SEED });
+    expect(await shaped('claims')).toEqual({
+      limit: 1,
+      teams: [{ team: 'claims', count: 2, keys: ['S-2', 'S-1'], over: true }],
+      notLookedAt: 0,
+    });
     expect(read.notes).toBe(0);
   });
 
-  test('a slice already claimed never counts, ready or not: only committed slices wait to be started', async () => {
-    const { shaped, post, app } = setup({ specify: true });
-    // The sample has slices in Planning (claimed, in the book's words). None of them is counted.
-    expect((await shaped('*')).teams).toEqual([]);
-    // CLAIM-20 is Committed. It is specified and shaped, and still not started.
-    await makeReady(app, post, 'CLAIM-20');
-    expect((await shaped('claims')).teams).toEqual([
-      { team: 'claims', count: 1, keys: ['CLAIM-20'], over: false },
-    ]);
-    // CLAIM-1 is in build, with a shape: started, so it is not among them.
-    expect((await shaped('*')).teams.flatMap((one) => one.keys)).not.toContain('CLAIM-1');
+  test('a committed slice, and one from Planning on, never counts: only Shaping and Specifying do', async () => {
+    const { shaped } = setup({ seed: SEED, shapedLimit: 1 });
+    const keys = (await shaped('*')).teams.flatMap((one) => one.keys);
+    expect(keys).not.toContain('S-3');
+    expect(keys).not.toContain('S-4');
+    expect(keys).not.toContain('S-5');
   });
 
-  test('a committed slice that is specified and not yet shaped is not counted', async () => {
-    const { shaped, app, post } = setup({ specify: true });
-    const spec = '/api/slices/CLAIM-20/specify';
-    for (const operation of [
-      { type: 'start-session', business: 'Ana', technical: 'Ben', testing: 'Cy' },
-      { type: 'add-example', title: 'One', given: 'a claim', when: 'it is sent', then: 'it is listed' },
-      { type: 'add-out-of-scope', text: 'Refunds', why: 'They need the payments slice first.' },
-      { type: 'end-session' },
-      { type: 'declare-scenarios' },
-    ]) {
-      const { revision } = (await (await app.request(spec)).json()) as { revision: string | null };
-      expect((await post(spec, { revision, operation })).status).toBe(200);
-    }
-    expect((await shaped('claims')).teams).toEqual([]);
-  });
-
-  test('a claimed slice still in Specifying that meets every ready condition is not counted: the owner has not said it should be', async () => {
-    const seed: TrackerSeed = {
-      features: [],
-      slices: [
-        seeded('S-1', 'committed', 'a'),
-        seeded('S-2', 'committed', 'b'),
-        seeded('S-3', 'specifying', 'c'),
-      ],
-      tasks: [],
-    };
-    const { shaped, walk, post, app } = setup({ specify: true, shapedLimit: 1, seed });
-    for (const key of ['S-1', 'S-2', 'S-3']) await makeReady(app, post, key);
-    const held = await shaped('claims');
-    expect(held.teams).toEqual([{ team: 'claims', count: 2, keys: ['S-1', 'S-2'], over: true }]);
-    expect((await walk('claims')).shaped).toEqual(held);
-    // The limit is the book's two: at it, not over it.
-    const at = setup({ specify: true, seed });
-    for (const key of ['S-1', 'S-2']) await makeReady(at.app, at.post, key);
+  test('at the limit a team is not over it, and the walk says nothing', async () => {
+    const at = setup({ seed: SEED, shapedLimit: 2 });
     expect((await at.shaped('claims')).teams).toEqual([
-      { team: 'claims', count: 2, keys: ['S-1', 'S-2'], over: false },
+      { team: 'claims', count: 2, keys: ['S-2', 'S-1'], over: false },
     ]);
     expect(await at.walk('claims')).not.toHaveProperty('shaped');
+    const over = setup({ seed: SEED, shapedLimit: 1 });
+    expect((await over.walk('claims')).shaped).toEqual(await over.shaped('claims'));
   });
 
-  test('with the limit set to null the advice is off: nothing is counted and no note is read', async () => {
-    const { shaped, read } = setup({ specify: true, shapedLimit: null });
+  test('with the limit set to null the advice is off: nothing is counted', async () => {
+    const { shaped, read } = setup({ seed: SEED, shapedLimit: null });
     expect(await shaped()).toEqual({ limit: null, teams: [], notLookedAt: 0 });
     expect(read.notes).toBe(0);
-    // With the limit in force and the module on, the same question reads the notes of committed slices.
-    const on = setup({ specify: true });
-    await on.shaped();
-    expect(on.read.notes).toBeGreaterThan(0);
   });
 
   test('the Upstream board reads no note for it, with Specify on or off: the page asks beside it', async () => {

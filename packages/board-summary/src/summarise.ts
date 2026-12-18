@@ -589,6 +589,7 @@ const STAGE_LABELS: Record<Stage, string> = {
   'being-sliced': 'selected',
   sliced: 'sliced',
   committed: 'committed',
+  shaping: 'shaping',
   specifying: 'specifying',
   planning: 'planning',
   // The column that Ready was is Planning (see `limitColumn`): that is what it is called to a person.

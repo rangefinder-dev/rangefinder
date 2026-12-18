@@ -6,6 +6,7 @@ const LABELS: Record<Stage, string> = {
   'being-sliced': 'Selected',
   sliced: 'Sliced',
   committed: 'Committed',
+  shaping: 'Shaping',
   specifying: 'Specifying',
   planning: 'Planning',
   // The column that Ready was is Planning: a task or a defect at Ready is shown there.

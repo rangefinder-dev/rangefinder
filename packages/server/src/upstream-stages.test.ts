@@ -98,6 +98,7 @@ test('the column board has a column for every stage but released and closed, the
     'being-sliced',
     'sliced',
     'committed',
+    'shaping',
     'specifying',
     'ready',
     'in-build',

@@ -36,6 +36,12 @@ export const STAGES: StageRow[] = [
   { stage: 'sliced', means: 'its slices are named and in order', own: ['sliced'], common: [] },
   { stage: 'committed', means: 'sized, funded, with a needed-by point', own: ['committed'], common: [] },
   {
+    stage: 'shaping',
+    means: 'claimed; the designer and technical lead are drawing its screens and solution design',
+    own: ['shaping'],
+    common: ['in design', 'design', 'being designed'],
+  },
+  {
     stage: 'specifying',
     means: 'a team is writing what it must do',
     own: ['specifying'],

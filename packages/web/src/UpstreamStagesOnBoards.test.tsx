@@ -111,9 +111,10 @@ describe('the new stages in words', () => {
 });
 
 describe('the Team board and the upstream stages', () => {
-  it('its columns are Specifying to Proved, and none of the upstream stages', async () => {
+  it('its columns are Shaping to Proved, and none of the upstream stages', async () => {
     await renderBoard({ cards: 'slices' });
     expect(headings()).toEqual([
+      'Shaping',
       'Specifying',
       'Planning',
       'In build',
@@ -127,10 +128,11 @@ describe('the Team board and the upstream stages', () => {
     }
   });
 
-  it('"Show backlog" adds one Backlog column holding every stage before specifying', async () => {
+  it('"Show backlog" adds one Backlog column holding every stage before shaping', async () => {
     await renderBoard({ cards: 'slices', showBacklog: true });
     expect(headings()).toEqual([
       'Backlog',
+      'Shaping',
       'Specifying',
       'Planning',
       'In build',

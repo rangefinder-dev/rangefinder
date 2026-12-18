@@ -488,7 +488,7 @@ export class JiraMoves implements TrackerMoves {
           wrote: true,
           partial: {
             done: claimed.join(' '),
-            notDone: 'The status was not changed, so the slice is not yet in Specifying.',
+            notDone: 'The status was not changed, so the slice has not moved on.',
           },
         });
       }
