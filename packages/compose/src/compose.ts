@@ -9,7 +9,7 @@ import {
   GithubUserAuthClient,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
-import { TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
+import { AwsAlbIdentity, TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
 import {
   AtlassianOAuthClient,
   apiTokenCredential,
@@ -912,6 +912,10 @@ function makeIdentity(config: RangefinderConfig): Identity {
     case 'trusted-proxy':
       // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
       return new TrustedProxyIdentity(config.identity, {
+        logger: { warn: (message) => console.warn(message) },
+      });
+    case 'aws-alb':
+      return new AwsAlbIdentity(config.identity, {
         logger: { warn: (message) => console.warn(message) },
       });
   }

@@ -6,7 +6,10 @@ import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
-import { TrustedProxyIdentityConfigSchema } from '@rangefinder-dev/adapter-identity-proxy';
+import {
+  AwsAlbIdentityConfigSchema,
+  TrustedProxyIdentityConfigSchema,
+} from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
@@ -568,6 +571,7 @@ export const RangefinderConfigSchema = z
     identity: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
       TrustedProxyIdentityConfigSchema,
+      AwsAlbIdentityConfigSchema,
     ]),
     /** The team board's limits and when a slice counts as stuck. Defaults are the book's. */
     board: BoardSummaryConfigSchema.prefault({}),
