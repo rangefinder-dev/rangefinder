@@ -50,12 +50,15 @@ import { remembered } from './cache';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** True when the server signs people in itself and says that this is what is needed. */
+  readonly signIn: boolean;
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, signIn = false) {
     super(`API request failed: ${status} ${code}`);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.signIn = signIn;
   }
 }
 
@@ -69,6 +72,10 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+function saysSignIn(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && 'signIn' in body && body.signIn === true;
 }
 
 function errorCode(body: unknown): string {
@@ -91,7 +98,9 @@ async function read<T>(path: string, schema: Parser<T>): Promise<T> {
     throw new ApiError(0, 'network');
   }
   const body = await readJson(response);
-  if (!response.ok) throw new ApiError(response.status, errorCode(body));
+  if (!response.ok) {
+    throw new ApiError(response.status, errorCode(body), response.status === 401 && saysSignIn(body));
+  }
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new ApiError(response.status, 'bad_response');
   return parsed.data;
@@ -100,6 +109,10 @@ async function read<T>(path: string, schema: Parser<T>): Promise<T> {
 export const api = {
   // Asked once when the app opens, and again only when a person presses Try again: never from memory.
   me: (): Promise<MeResponse> => read('/api/me', MeResponseSchema),
+  /** Ends the session where Rangefinder keeps one itself. */
+  signOut: async (): Promise<void> => {
+    await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });
+  },
   /** `teamQuery` is what the team switcher says to add: empty, or `?team=...`. */
   listSlices: (teamQuery = ''): Promise<SlicesResponse> =>
     get(`/api/slices${teamQuery}`, SlicesResponseSchema),

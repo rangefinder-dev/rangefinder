@@ -188,6 +188,49 @@ test('an aws-alb identity is read from a config file, built, and safe on any hos
   expect(compose(config).identity).toBeInstanceOf(AwsAlbIdentity);
 });
 
+test('an oidc identity reads its secrets from the named variables, and says which is missing or short', () => {
+  const base = loadConfig(DEMO);
+  const identity = RangefinderConfigSchema.shape.identity.parse({
+    kind: 'oidc',
+    issuer: 'https://idp.example',
+    clientId: 'rf',
+    clientSecretEnv: 'RF_CLIENT_SECRET',
+    sessionSecretEnv: 'RF_SESSION_SECRET',
+    redirectUri: 'https://rf.example/auth/callback',
+  });
+  const config = { ...base, demo: false, server: { host: '0.0.0.0', port: 4400 }, identity };
+  const env = { RF_CLIENT_SECRET: 'client-secret', RF_SESSION_SECRET: 'x'.repeat(40) };
+  const built = compose(config, env);
+  expect(built.signIn).not.toBeNull();
+  expect(built.identity).toBe(built.signIn);
+  expect(() => compose(config, { RF_SESSION_SECRET: env.RF_SESSION_SECRET })).toThrow(/RF_CLIENT_SECRET/);
+  expect(() => compose(config, { ...env, RF_SESSION_SECRET: 'short' })).toThrow(/at least 32/);
+  try {
+    compose(config, { ...env, RF_SESSION_SECRET: 'short' });
+  } catch (error) {
+    expect(String(error)).not.toContain('short\n');
+  }
+});
+
+test('oidc needs a callback address from somewhere', () => {
+  const base = loadConfig(DEMO);
+  const identity = {
+    kind: 'oidc',
+    issuer: 'https://idp.example',
+    clientId: 'rf',
+    clientSecretEnv: 'A',
+    sessionSecretEnv: 'B',
+  };
+  expect(() => RangefinderConfigSchema.parse({ ...base, identity })).toThrow(/server.publicUrl/);
+  expect(
+    RangefinderConfigSchema.parse({
+      ...base,
+      identity,
+      server: { ...base.server, publicUrl: 'https://rf.example' },
+    }).identity.kind,
+  ).toBe('oidc');
+});
+
 test('no notifier by default; a webhook notifier reads its address from the named variable', () => {
   const base = loadConfig(DEMO);
   expect(compose(base).notifier).toBeNull();

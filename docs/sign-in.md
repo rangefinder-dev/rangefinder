@@ -1,6 +1,14 @@
 # Sign-in for a shared deployment
 
-Rangefinder has no sign-in page of its own. For a team, put it behind an identity-aware proxy (the kind that makes people sign in with the company's identity provider before a request gets through). The proxy adds a signed assertion to each request; Rangefinder verifies the signature and reads who the person is from it.
+There are three ways to know who is using Rangefinder, and the config file picks one with `identity.kind`:
+
+| Kind                       | Use it when                                                                                                                                          |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local`                    | One person, on their own machine. Everyone who can reach it is that person.                                                                          |
+| `oidc`                     | No proxy in front. Rangefinder signs people in itself with any OpenID Connect provider: [Sign in with OpenID Connect](#sign-in-with-openid-connect). |
+| `trusted-proxy`, `aws-alb` | An identity-aware proxy (or an AWS load balancer) in front signs people in and tells Rangefinder who they are.                                       |
+
+The rest of this page, up to the OpenID Connect section, is about the proxy kinds. For a team, an identity-aware proxy (the kind that makes people sign in with the company's identity provider before a request gets through). The proxy adds a signed assertion to each request; Rangefinder verifies the signature and reads who the person is from it.
 
 ## What the proxy must do
 
@@ -56,6 +64,55 @@ There is no audience to set: the load balancer does not put one in. It is your l
 The next section applies in full: the container must accept traffic only from the load balancer (a security group that allows only the load balancer's group). Reasons for a refusal are in the log as short phrases, such as "aws-alb identity: signer mismatch".
 
 Not yet run against a real load balancer: it is tested with keys made for the test, in the shape AWS documents.
+
+## Sign in with OpenID Connect
+
+With `identity.kind: oidc`, Rangefinder is its own sign-in. A person who is not signed in is sent to the provider (Okta, Entra ID, Google, Keycloak, Auth0, Cognito, anything that speaks OpenID Connect), comes back, and is then known by a signed cookie. It uses the authorization code flow with PKCE, a `state` and a `nonce`.
+
+### Register Rangefinder with the provider
+
+1. Make an application of the "web" kind (a confidential client, with a client secret).
+2. Its **redirect (callback) address** is `<where people reach Rangefinder>/auth/callback`. One only, exactly. For one person on their own machine, `http://localhost:4400/auth/callback` (most providers allow plain http for localhost).
+3. Give it the scopes `openid`, `email` and `profile`.
+4. Take the **client id** and the **client secret**. Make a long random string for the session secret (`openssl rand -base64 48`). Both secrets go in environment variables of the server, and nowhere else.
+
+### Config
+
+```yaml
+server:
+  host: 0.0.0.0
+  port: 4400
+  publicUrl: https://rangefinder.example # the callback is this plus /auth/callback
+identity:
+  kind: oidc
+  issuer: https://login.example/your-tenant # exactly as the provider writes it
+  clientId: rangefinder
+  clientSecretEnv: RANGEFINDER_OIDC_CLIENT_SECRET # the NAME of a variable
+  sessionSecretEnv: RANGEFINDER_SESSION_SECRET # the NAME of a variable: 32 characters or more
+  allowedEmailDomains:
+    - example.com
+```
+
+| Setting                                                    | Meaning                                                                                                                                                                                  |
+| :--------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issuer`                                                   | The provider's issuer. Its other addresses are read from `<issuer>/.well-known/openid-configuration`, and used only if that document names this same issuer and its addresses are https. |
+| `redirectUri`                                              | Left out, it is `server.publicUrl` plus `/auth/callback`. One of the two is needed.                                                                                                      |
+| `scopes`                                                   | Default `openid email profile`.                                                                                                                                                          |
+| `sessionHours`                                             | How long a person stays signed in: 8 by default, up to 720.                                                                                                                              |
+| `claims`, `allowedEmailDomains`, `adminsNeedVerifiedEmail` | As for a proxy. The person is read from the ID token, so the provider must put `email` in it.                                                                                            |
+| `clockToleranceSeconds`, `timeoutMs`                       | Defaults 30 and 5000.                                                                                                                                                                    |
+
+### What it does, and what it does not
+
+- **Nothing is kept on the server.** The sign-in under way lives in a short-lived cookie (ten minutes) and the session in another, each signed with the session secret. Restarting Rangefinder signs nobody out; changing the session secret signs everybody out.
+- **The cookies** are `HttpOnly` and `SameSite=Lax`. Behind https they are also `Secure` and named with the `__Host-` prefix, which makes a browser refuse them from any other host or path. A callback of plain `http://localhost` gets neither of those two, and that is for your own machine only.
+- **A session cannot be ended early** from the server's side: it runs its hours out. A person can sign out (the menu under their name), which clears their cookie; it does not sign them out at the provider. Keep `sessionHours` short where that matters. Narrowing `allowedEmailDomains` does take effect at once.
+- **Writes from another site are refused.** With a cookie for a session, a browser sends it on its own, so every change made through the API (a request that is not a read) is refused when the browser says it came from another site.
+- **The ID token is checked** for its issuer, audience (and `azp` where it has several), expiry, nonce and signature, against the keys the provider publishes. The access token and the userinfo address are never used.
+- **If signing in does not stay in effect** (a browser that refuses the cookie, say) the page stops after one try and says so, instead of sending the browser round and round.
+- Reasons for a refusal show on the page as fixed words, and in the server's log as short phrases such as "oidc sign-in: provider unreachable". Tokens, codes and secrets are never logged.
+
+Not yet run against a real provider: it is tested against a stand-in that behaves as the specification says.
 
 ## The one thing Rangefinder cannot check for you
 

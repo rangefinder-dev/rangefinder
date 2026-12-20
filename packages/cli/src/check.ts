@@ -1846,15 +1846,20 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       ? [
           'Identity is local: everyone who opens Rangefinder acts as the one person named in the config. That suits your own machine and nothing wider.',
         ]
-      : config.identity.kind === 'aws-alb'
+      : config.identity.kind === 'oidc'
         ? [
-            `Identity is aws-alb: people sign in at the AWS load balancer in front of Rangefinder (${config.identity.loadBalancerArn}), which says who they are.`,
-            'Not tested: that needs a request signed by the load balancer. docs/sign-in.md says how to try it.',
+            `Identity is oidc: Rangefinder signs people in itself, with ${config.identity.issuer}.`,
+            'Not tested: signing in needs a browser. Open /auth/login to try it; docs/sign-in.md says what to register with the provider.',
           ]
-        : [
-            'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
-            'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
-          ];
+        : config.identity.kind === 'aws-alb'
+          ? [
+              `Identity is aws-alb: people sign in at the AWS load balancer in front of Rangefinder (${config.identity.loadBalancerArn}), which says who they are.`,
+              'Not tested: that needs a request signed by the load balancer. docs/sign-in.md says how to try it.',
+            ]
+          : [
+              'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
+              'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
+            ];
   return section('identity', lines, []);
 }
 
