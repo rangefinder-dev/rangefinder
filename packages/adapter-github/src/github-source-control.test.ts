@@ -21,6 +21,7 @@ import {
   type Failure,
   type FakeGitHubOptions,
   fakeGitHub,
+  PERSON_TOKEN,
   TOKEN,
 } from './test-support/fake-github.js';
 
@@ -1312,5 +1313,29 @@ describe('for a change log', () => {
     expect(await sourceControl.compareRefs?.(REPO, 'main', 'a..b')).toBeNull();
     expect(await sourceControl.compareRefs?.('nobody/nothing', 'main', 'main')).toBeNull();
     expect(github.calls.length).toBe(before);
+  });
+});
+
+describe('acting as one person', () => {
+  const PERSON = PERSON_TOKEN;
+
+  test('every request carries the person’s token and none the deployment’s', async () => {
+    const { github, sourceControl } = make();
+    const own = sourceControl.actingAs({ token: PERSON, login: 'ada-gh' });
+    await own.listIssueComments(REPO, 42);
+    await own.upsertSummaryComment(REPO, 42, { marker: 'm', body: 'x', actor });
+    expect(github.calls.length).toBeGreaterThan(0);
+    for (const call of github.calls) expect(call.headers.authorization).toBe(`Bearer ${PERSON}`);
+    // The deployment's own copy is unchanged.
+    await sourceControl.listIssueComments(REPO, 42);
+    expect(github.calls.at(-1)?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  test('only that person’s comments count as theirs, and the allow-list is the same', async () => {
+    const { sourceControl } = make();
+    const own = sourceControl.actingAs({ token: PERSON, login: 'ada-gh' });
+    await own.upsertSummaryComment(REPO, 42, { marker: 'm', body: 'x', actor });
+    expect((await own.listIssueComments(REPO, 42))?.filter((c) => c.own)).toHaveLength(0);
+    expect(await own.getPullRequest(ELSEWHERE, 42)).toBeNull();
   });
 });

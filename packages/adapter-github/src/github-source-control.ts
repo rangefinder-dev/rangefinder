@@ -245,6 +245,7 @@ export class GitHubSourceControl implements SourceControl {
   readonly #app: AppAuth | null;
   /** Lower-cased name to the configured spelling. GitHub ignores letter case in repo names, so we do too. */
   readonly #repos: Map<string, string>;
+  readonly #options: GitHubSourceControlOptions;
   #login: string | null;
 
   constructor(
@@ -253,6 +254,7 @@ export class GitHubSourceControl implements SourceControl {
     options: GitHubSourceControlOptions = {},
   ) {
     this.#config = config;
+    this.#options = options;
     this.#fetch = options.fetch ?? fetch;
     if (config.app === undefined) {
       if (!('token' in credentials)) {
@@ -272,6 +274,15 @@ export class GitHubSourceControl implements SourceControl {
     }
     this.#repos = new Map(config.repos.map((repo) => [repo.toLowerCase(), repo]));
     this.#login = config.login;
+  }
+
+  /**
+   * This adapter for one person: their token for every request, their login as the account whose
+   * comments are replaced, the same repositories. The deployment's app or token is not used for it.
+   */
+  actingAs(person: { token: string; login: string }): SourceControl {
+    const { app: _app, ...rest } = this.#config;
+    return new GitHubSourceControl({ ...rest, login: person.login }, { token: person.token }, this.#options);
   }
 
   async getPullRequest(repo: string, number: number): Promise<PullRequest | null> {

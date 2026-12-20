@@ -125,7 +125,11 @@ The adapter is tested against a stand-in for GitHub's API. It has not been run a
 
 ## Letting people connect their own GitHub account
 
-With `userAuth`, each person can sign in with GitHub from the **Connections** page. Rangefinder then keeps that person's own GitHub sign-in, sealed in the store, and can say who is connected, check it, and remove it. This step only keeps and renews the sign-in: writing comments on a pull request as the person comes next (RAN-28), and until then comments are written as the token or app above.
+With `userAuth`, each person can sign in with GitHub from the **Connections** page. Rangefinder then keeps that person's own GitHub sign-in, sealed in the store, and can say who is connected, check it, and remove it. Rangefinder keeps and renews the sign-in, and uses it for one thing: when a person runs a review, the **inline findings** are left as a review by that person's own GitHub account, with their own token, and say on whose behalf as before. Someone who has not connected GitHub leaves them as the token or app above, as before.
+
+The **summary comment and its record** stay with the configured account. That is deliberate: the record inside it is believed only because the account that owns it wrote it, and a record that anyone's own account could write would be one anyone could forge. So one pull request has one summary, whoever ran the review, and the decisions on findings are written there too.
+
+A person whose sign-in has ended is not quietly given the shared account: the run is refused with "Your GitHub sign-in has ended. Connect again on the Connections page. Nothing was posted." Their token can reach no more than both the app and they may reach, and only the repositories in `repos`.
 
 It uses the **same GitHub App** as above, through its user access tokens. A person's token can do no more than both the app and the person may do.
 

@@ -299,9 +299,16 @@ const SKIP_REASONS: Record<string, string> = {
 };
 
 /** Leaves the findings that name a line of the diff as inline comments. Returns what it did. */
-export async function publishInline(deps: Deps, run: ReviewRun, actor: User): Promise<string[]> {
+export async function publishInline(
+  deps: Deps,
+  run: ReviewRun,
+  actor: User,
+  inlineAs: SourceControl | null = null,
+): Promise<string[]> {
   const { repo, number, pullRequest, result } = run;
-  const sourceControl = deps.sourceControl;
+  // The summary and its record stay with the deployment's own account, which is what they are trusted
+  // for; the inline findings are the signed-in person's own comments when they have connected GitHub.
+  const sourceControl = inlineAs ?? deps.sourceControl;
   if (!sourceControl) throw new ConfigError('No source control is configured.');
   const comments = renderInlineComments(result).map(({ path, line, body }) => ({ path, line, body }));
   if (comments.length === 0) return ['Left 0 inline comments: no finding names a line of the diff.'];

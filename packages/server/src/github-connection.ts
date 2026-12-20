@@ -11,6 +11,7 @@ import {
   type GithubUserAuth,
   OAuthRefusedError,
   PortUnavailableError,
+  type SourceControl,
 } from '@rangefinder-dev/ports';
 import { type Store, StoreError, VaultError } from '@rangefinder-dev/store';
 import { z } from 'zod';
@@ -40,6 +41,7 @@ const STATUS: Record<GithubRefusal, 400 | 404 | 409 | 429 | 502 | 503> = {
   not_connected: 409,
   connection_unreadable: 409,
   too_many_requests: 429,
+  sign_in_lapsed: 409,
 };
 
 /** A refusal with its status and the body to send: a word and its fixed phrase, and nothing of GitHub's. */
@@ -221,6 +223,29 @@ export class GithubConnections {
     const work = this.#openAccessToken(deps, user).finally(() => this.#refreshing.delete(user.id));
     this.#refreshing.set(user.id, work);
     return work;
+  }
+
+  /**
+   * The deployment's source control acting as this person, when they have connected their GitHub: what
+   * is posted through it is posted as them, with their own token. Null when they have not (or no GitHub
+   * sign-in is set up, or the source control has no person to be): the deployment's account is used as
+   * before. A sign-in that has ended is not quietly replaced by the shared account: the write is refused,
+   * so that a comment is never left under a name the person did not mean.
+   */
+  async sourceControlFor(deps: Deps, user: User): Promise<SourceControl | null> {
+    const source = deps.sourceControl;
+    if (!source?.actingAs || !deps.githubUserAuth) return null;
+    const held = this.#held(user);
+    if (held.state === 'none') return null;
+    if (held.state === 'unreadable') throw new GithubRequestError('connection_unreadable');
+    let token: string;
+    try {
+      token = await this.accessToken(deps, user);
+    } catch (error) {
+      if (error instanceof OAuthRefusedError) throw new GithubRequestError('sign_in_lapsed');
+      throw this.#gone(error);
+    }
+    return source.actingAs({ token, login: held.kept.login });
   }
 
   async #openAccessToken(deps: Deps, user: User): Promise<string> {

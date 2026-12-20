@@ -1,6 +1,6 @@
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
 import { brief, hasVisibleCharacter, isGuidanceFile, type User } from '@rangefinder-dev/core';
-import { hasMarker, MAX_COMMENT_CHARS, type PullRequest } from '@rangefinder-dev/ports';
+import { hasMarker, MAX_COMMENT_CHARS, type PullRequest, type SourceControl } from '@rangefinder-dev/ports';
 import {
   AlreadyThereSchema,
   attachRecord,
@@ -346,7 +346,12 @@ const hasDecisions = (record: ReviewRecord | null | undefined): boolean =>
  * there, kept whole when the model did not answer this time, and if the new review cannot be kept
  * alongside them, the earlier review is left as it is. Comments only, ever.
  */
-export async function publishRun(deps: Deps, run: ReviewRun, actor: User): Promise<string[]> {
+export async function publishRun(
+  deps: Deps,
+  run: ReviewRun,
+  actor: User,
+  inlineAs: SourceControl | null = null,
+): Promise<string[]> {
   const target = { repo: run.repo, number: run.number };
   const earlier = (await storedReview(deps, target))?.record ?? null;
   const summary = renderSummaryComment(run.result);
@@ -383,7 +388,7 @@ export async function publishRun(deps: Deps, run: ReviewRun, actor: User): Promi
     );
   }
   done.unshift(created ? 'Left the summary comment.' : 'Replaced the earlier summary comment.');
-  done.push(...(await publishInline(deps, run, actor)));
+  done.push(...(await publishInline(deps, run, actor, inlineAs)));
   // What this run found, which is not always what is now on the pull request: see keepEarlier above.
   const found = run.result.findings;
   const pass = run.result.modelPass.status;
@@ -403,9 +408,10 @@ export async function runReviewPage(
   target: ReviewTarget,
   options: { model: boolean },
   actor: User,
+  inlineAs: SourceControl | null = null,
 ): Promise<ReviewPageResponse> {
   const run = await runReview(deps, target, { useModel: options.model });
-  const said = await publishRun(deps, run, actor);
+  const said = await publishRun(deps, run, actor, inlineAs);
   const page = await readReviewPage(deps, target);
   // Only what a person needs to know: what was kept or could not be, not the count of comments left.
   const pass = run.result.disprovePass;

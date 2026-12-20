@@ -5,17 +5,19 @@ import {
   RangefinderConfigSchema,
   settingSchemas,
 } from '@rangefinder-dev/compose';
-import { GITHUB_REFUSALS } from '@rangefinder-dev/core';
+import { GITHUB_REFUSALS, type User } from '@rangefinder-dev/core';
 import {
   type GithubAccount,
   type GithubGrant,
   type GithubUserAuth,
   OAuthRefusedError,
   PortUnavailableError,
+  type SourceControl,
 } from '@rangefinder-dev/ports';
 import { newKey, openMemoryStore, readKey, type Store } from '@rangefinder-dev/store';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
+import { GithubConnections } from './github-connection.js';
 
 const ADA = 'ada@example.com';
 const BOB = 'bob@example.com';
@@ -148,7 +150,9 @@ function harness(options: { withAuth?: boolean } = {}) {
     };
   }
   const everything = () => [...seen, ...logged, JSON.stringify(store.audit.list(500))].join('\n');
-  return { as, signIn, github, store, now, everything };
+  const connections = new GithubConnections(live, { now: () => now.at });
+  const deps = () => live.deps();
+  return { as, signIn, github, store, now, everything, connections, deps };
 }
 
 describe('connecting with GitHub', () => {
@@ -342,5 +346,52 @@ describe('connecting with GitHub', () => {
     const h = harness();
     const started = await h.as(ADA).call('POST', '/api/connection/github/start', { who: 'bob' });
     expect(started.status).toBe(400);
+  });
+});
+
+describe('acting as the signed-in person', () => {
+  const seen: Array<{ token: string; login: string }> = [];
+  const shared = (): SourceControl => {
+    const base = { name: 'shared' } as unknown as SourceControl;
+    return {
+      ...base,
+      actingAs: (person: { token: string; login: string }) => {
+        seen.push(person);
+        return { name: 'person' } as unknown as SourceControl;
+      },
+    } as SourceControl;
+  };
+  const user = (email: string): User => ({ id: `id-of-${email}`, name: `Name of ${email}`, email });
+
+  test('a connected person gets a source control with their own token and login; someone else gets none', async () => {
+    const h = harness();
+    await h.signIn(ADA, 'ada-gh');
+    const deps = { ...h.deps(), sourceControl: shared() };
+    const got = await h.connections.sourceControlFor(deps, user(ADA));
+    expect(got).not.toBeNull();
+    expect(seen.at(-1)).toMatchObject({ login: 'ada-gh' });
+    expect(seen.at(-1)?.token).toMatch(/^MARKER-gh-access-/);
+    expect(await h.connections.sourceControlFor(deps, user(BOB))).toBeNull();
+  });
+
+  test('a source control with nobody to be, or no GitHub sign-in set up, leaves the deployment’s account', async () => {
+    const h = harness();
+    await h.signIn(ADA, 'ada-gh');
+    const plain = { ...h.deps(), sourceControl: { name: 'plain' } as unknown as SourceControl };
+    expect(await h.connections.sourceControlFor(plain, user(ADA))).toBeNull();
+    const without = { ...h.deps(), githubUserAuth: null, sourceControl: shared() };
+    expect(await h.connections.sourceControlFor(without, user(ADA))).toBeNull();
+  });
+
+  test('an ended sign-in refuses, in our words, and never falls back to the shared account', async () => {
+    const h = harness();
+    await h.signIn(ADA, 'ada-gh');
+    h.now.at += 8 * 3600_000;
+    h.github.refreshFails = 'refused';
+    const deps = { ...h.deps(), sourceControl: shared() };
+    await expect(h.connections.sourceControlFor(deps, user(ADA))).rejects.toMatchObject({
+      status: 409,
+      body: { error: 'sign_in_lapsed' },
+    });
   });
 });

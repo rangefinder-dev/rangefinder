@@ -827,7 +827,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const request = RunRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
     if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
     return c.json<ReviewPageResponse>(
-      await runReviewPage(c.get('deps'), target, request.data, c.get('user')),
+      await runReviewPage(
+        c.get('deps'),
+        target,
+        request.data,
+        c.get('user'),
+        await github.sourceControlFor(c.get('deps'), c.get('user')),
+      ),
     );
   });
 

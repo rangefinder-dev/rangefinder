@@ -33,5 +33,6 @@ export const GITHUB_REFUSALS = {
   not_connected: 'You have no GitHub connection to remove.',
   connection_unreadable: 'Your GitHub connection could not be read. Connect again.',
   too_many_requests: 'Too many attempts in a short time: wait a minute and try again.',
+  sign_in_lapsed: 'Your GitHub sign-in has ended. Connect again on the Connections page. Nothing was posted.',
 } as const;
 export type GithubRefusal = keyof typeof GITHUB_REFUSALS;

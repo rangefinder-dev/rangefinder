@@ -344,6 +344,12 @@ export interface SourceControl {
    */
   publishReview(repo: string, number: number, input: ReviewInput): Promise<ReviewResult | null>;
   /**
+   * The same source control, asking and writing with one person's own GitHub token instead of the
+   * deployment's: their comments are theirs, and what they may see is what GitHub lets them see. The
+   * allow-list of repositories is unchanged. Not every adapter has a person to be (the memory one does not).
+   */
+  actingAs?(person: { token: string; login: string }): SourceControl;
+  /**
    * The commits in `head` that are not in `base` (two branches, tags or commit ids). Null when the
    * repo or either ref is not found or is malformed. An adapter that cannot compare leaves this
    * out, and a caller then says that it could not be done.
