@@ -11,7 +11,7 @@ import {
   roughWeeks,
   type User,
 } from '@rangefinder-dev/core';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import { createApp } from './app.js';
 import { DISMISSED_MARKER, FUND_MARKER, ROUGH_COUNT_MARKER } from './slicing.js';
 
@@ -377,6 +377,11 @@ test('a rough count below the slices that exist is pointed out on the roadmap an
 });
 
 test('a team’s rough count in weeks says "small sample" when the rate rests on few slices, and not otherwise', async () => {
+  // The sample's history is dated from the real day and weeks are cut at the weekend, so the answer
+  // depends on the weekday the test runs on: a fixed Wednesday keeps it the same on every day.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
+  onTestFinished(() => void vi.useRealTimers());
   const { post, roadmap, later, app } = setup({ reporting: true, realClock: true });
   const { bare } = await later();
   await post(`/api/features/${bare}/rough-count`, { low: 4, high: 7 });

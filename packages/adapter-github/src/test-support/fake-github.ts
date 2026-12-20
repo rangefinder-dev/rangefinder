@@ -18,6 +18,8 @@ export const API = 'https://api.github.com';
 /** Where a careless client would end up. Nothing should ever be sent here. */
 export const ELSEWHERE = 'https://elsewhere.example';
 export const TOKEN = 'ghp_SECRETtokenVALUE123';
+/** A person's own token, as GitHub's user sign-in gives: accepted as well as TOKEN where there is no app. */
+export const PERSON_TOKEN = 'ghu_PERSONALtoken456';
 
 /** A GitHub App as GitHub knows it: only ever the public half of its key. */
 export interface FakeApp {
@@ -598,7 +600,12 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     }
 
     if (url.origin !== API) throw new Error(`fake GitHub: request to ${url.origin}`);
-    if (!app && headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Bad credentials' });
+    if (
+      !app &&
+      headers.authorization !== `Bearer ${TOKEN}` &&
+      headers.authorization !== `Bearer ${PERSON_TOKEN}`
+    )
+      return json(401, { message: 'Bad credentials' });
     if (!/^\d{4}-\d{2}-\d{2}$/.test(headers['x-github-api-version'] ?? ''))
       return json(400, { message: 'Unsupported API version' });
     if (!headers['user-agent']) return json(403, { message: 'Request forbidden by administrative rules' });
