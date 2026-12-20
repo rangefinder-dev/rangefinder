@@ -45,6 +45,8 @@ export const AwsAlbIdentityConfigSchema = z.strictObject({
       id: ClaimNameSchema.default(CLAIM_DEFAULTS.id),
       email: ClaimNameSchema.default(CLAIM_DEFAULTS.email),
       name: ClaimNameSchema.default(CLAIM_DEFAULTS.name),
+      /** The claim listing the person's groups, for `roles`. Left out, no groups are read. */
+      groups: ClaimNameSchema.optional(),
     })
     .default(CLAIM_DEFAULTS),
   allowedEmailDomains: DomainSchema,

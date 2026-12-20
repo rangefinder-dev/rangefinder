@@ -99,7 +99,7 @@ identity:
 | `redirectUri`                                              | Left out, it is `server.publicUrl` plus `/auth/callback`. One of the two is needed.                                                                                                      |
 | `scopes`                                                   | Default `openid email profile`.                                                                                                                                                          |
 | `sessionHours`                                             | How long a person stays signed in: 8 by default, up to 720.                                                                                                                              |
-| `claims`, `allowedEmailDomains`, `adminsNeedVerifiedEmail` | As for a proxy. The person is read from the ID token, so the provider must put `email` in it.                                                                                            |
+| `claims`, `allowedEmailDomains`, `adminsNeedVerifiedEmail` | As for a proxy (`claims.groups` names the claim listing a person's groups, for [roles](roles.md)). The person is read from the ID token, so the provider must put `email` in it.         |
 | `clockToleranceSeconds`, `timeoutMs`                       | Defaults 30 and 5000.                                                                                                                                                                    |
 
 ### What it does, and what it does not

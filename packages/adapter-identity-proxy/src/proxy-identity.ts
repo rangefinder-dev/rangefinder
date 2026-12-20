@@ -45,6 +45,8 @@ export interface TrustedProxyIdentityOptions {
   logger?: ProxyIdentityLogger;
   /** Milliseconds since the epoch. For tests. */
   now?: () => number;
+  /** The group names the config's roles mention: only these are kept on the person. */
+  keepGroups?: ReadonlySet<string>;
 }
 
 export const LOG_PREFIX = 'trusted-proxy identity: ';
@@ -60,11 +62,13 @@ export class TrustedProxyIdentity implements Identity {
   readonly #now: () => number;
   readonly #algorithms: ReadonlySet<string>;
   readonly #domains: ReadonlySet<string> | null;
+  readonly #keepGroups: ReadonlySet<string> | undefined;
 
   constructor(config: TrustedProxyIdentityConfig, options: TrustedProxyIdentityOptions = {}) {
     this.#config = config;
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
+    this.#keepGroups = options.keepGroups;
     this.#algorithms = new Set(config.algorithms);
     this.#domains = config.allowedEmailDomains ? new Set(config.allowedEmailDomains) : null;
     this.#keys = new ProxyKeySet(config, {
@@ -141,7 +145,11 @@ export class TrustedProxyIdentity implements Identity {
   }
 
   #toUser(payload: JWTPayload): User | ProxyRefusal {
-    return userFromClaims(payload, { claims: this.#config.claims, domains: this.#domains });
+    return userFromClaims(payload, {
+      claims: this.#config.claims,
+      domains: this.#domains,
+      keepGroups: this.#keepGroups,
+    });
   }
 
   #log(reason: ProxyRefusal | KeyProblem): void {

@@ -59,7 +59,8 @@ describe('TrustedProxyIdentityConfigSchema', () => {
 
   it('refuses unknown settings, at the top and inside claims', () => {
     expect(parse({ trustForwardedEmail: true }).success).toBe(false);
-    expect(parse({ claims: { groups: 'groups' } }).success).toBe(false);
+    expect(parse({ claims: { picture: 'picture' } }).success).toBe(false);
+    expect(parse({ claims: { groups: 'groups' } }).success).toBe(true);
   });
 
   it('refuses a header name that is not lower-case, and other bad values', () => {

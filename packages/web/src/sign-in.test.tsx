@@ -91,3 +91,16 @@ describe('signing in where Rangefinder does it itself', () => {
     expect(assigned).toEqual([]);
   });
 });
+
+describe('roles', () => {
+  it('a viewer is told, at the top, that nothing here can be changed', async () => {
+    open(false, { role: 'viewer' });
+    expect(await screen.findByText(/your role is viewer/i)).toBeVisible();
+  });
+
+  it('a member is told nothing', async () => {
+    open(false, { role: 'member' });
+    await screen.findByText('Ann');
+    expect(screen.queryByText(/your role is viewer/i)).not.toBeInTheDocument();
+  });
+});

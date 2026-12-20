@@ -91,6 +91,8 @@ export const TrustedProxyIdentityConfigSchema = z.strictObject({
       email: ClaimNameSchema.default(CLAIM_DEFAULTS.email),
       /** When the assertion has no usable name the email is shown instead. */
       name: ClaimNameSchema.default(CLAIM_DEFAULTS.name),
+      /** The claim listing the person's groups, for `roles`. Left out, no groups are read. */
+      groups: ClaimNameSchema.optional(),
     })
     .default(CLAIM_DEFAULTS),
   /** When set, only emails at exactly these domains are signed in. Subdomains are not implied. */

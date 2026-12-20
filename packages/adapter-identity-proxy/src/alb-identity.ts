@@ -39,6 +39,8 @@ export interface AwsAlbIdentityOptions {
   logger?: { warn(message: string): void };
   /** Milliseconds since the epoch. For tests. */
   now?: () => number;
+  /** The group names the config's roles mention: only these are kept on the person. */
+  keepGroups?: ReadonlySet<string>;
 }
 
 /**
@@ -53,6 +55,7 @@ export class AwsAlbIdentity implements Identity {
   readonly #now: () => number;
   readonly #region: string;
   readonly #domains: ReadonlySet<string> | null;
+  readonly #keepGroups: ReadonlySet<string> | undefined;
   readonly #keys = new Map<string, { key: KeyObject; at: number }>();
   readonly #inFlight = new Map<string, Promise<KeyObject | null>>();
   #lastFetchAt: number | null = null;
@@ -62,6 +65,7 @@ export class AwsAlbIdentity implements Identity {
     this.#fetch = options.fetch ?? fetch;
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
+    this.#keepGroups = options.keepGroups;
     this.#region = regionOfLoadBalancer(config.loadBalancerArn);
     this.#domains = config.allowedEmailDomains ? new Set(config.allowedEmailDomains) : null;
   }
@@ -120,6 +124,7 @@ export class AwsAlbIdentity implements Identity {
     return userFromClaims(payload, {
       claims: this.#config.claims,
       domains: this.#domains,
+      keepGroups: this.#keepGroups,
       textTrueCounts: true,
     });
   }

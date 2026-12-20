@@ -222,3 +222,25 @@ describe('the ALB config', () => {
     expect(() => config({ jwksUrl: 'https://x.example/keys' })).toThrow();
   });
 });
+
+describe('groups', () => {
+  test('are read from the named claim, and only those wanted are kept', async () => {
+    const identity = new AwsAlbIdentity(config({ claims: { groups: 'cognito:groups' } }), {
+      now: () => NOW,
+      keepGroups: new Set(['readers', 'owners']),
+      fetch: (async () => new Response(PEM)) as unknown as typeof fetch,
+    });
+    const user = await identity.identify({
+      headers: {
+        'x-amzn-oidc-data': token({ payload: { 'cognito:groups': ['readers', 'noise', 'readers', 7, ''] } }),
+      },
+      remoteAddress: '',
+    });
+    expect(user?.groups).toEqual(['readers']);
+  });
+
+  test('are not read when the config names no claim', async () => {
+    const h = harness();
+    expect((await h.who(token({ payload: { groups: ['owners'] } })))?.groups).toBeUndefined();
+  });
+});
