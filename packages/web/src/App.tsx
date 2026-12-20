@@ -54,6 +54,24 @@ function NotFoundPage() {
   );
 }
 
+/** When this tab last sent the browser off to sign in: a second try so soon means signing in did not stick. */
+const SIGN_IN_KEY = 'rangefinder-sign-in-at';
+const SIGN_IN_RETRY_MS = 60_000;
+
+/** Sends the browser to sign in, unless it was sent a moment ago and came back no better off. */
+function startSignIn(): boolean {
+  try {
+    const last = Number(sessionStorage.getItem(SIGN_IN_KEY) ?? '0');
+    if (Date.now() - last < SIGN_IN_RETRY_MS) return false;
+    sessionStorage.setItem(SIGN_IN_KEY, String(Date.now()));
+  } catch {
+    // Storage may be unavailable: then no loop can be detected, and one try is all that is made.
+  }
+  const back = `${window.location.pathname}${window.location.search}`;
+  window.location.assign(`/auth/login?returnTo=${encodeURIComponent(back)}`);
+  return true;
+}
+
 /** Why the first question to the server failed, in words a person can act on. */
 function whyMeFailed(error: unknown): string {
   if (!(error instanceof ApiError)) return 'something went wrong in the page';
@@ -94,6 +112,8 @@ export function App() {
   const [movesEnabled, setMovesEnabled] = useState(false);
   /** Whether people may connect their own GitHub account here. */
   const [githubSignIn, setGithubSignIn] = useState(false);
+  /** Whether Rangefinder keeps the session itself, so that the menu can end it. */
+  const [canSignOut, setCanSignOut] = useState(false);
   /** Whether the config file holds an environment map: its tab is there only then. */
   const [hasMap, setHasMap] = useState(false);
   /** Whether hand-off to an agent is switched on: a slice's page asks about it only then. */
@@ -130,6 +150,7 @@ export function App() {
         setModules(me.modules);
         setMovesEnabled(me.moves?.enabled === true);
         setGithubSignIn(me.githubSignIn === true);
+        setCanSignOut(me.signOut === true);
         setHasMap(me.environmentMap === true);
         setHandoffOn(me.handoff === true);
         setCloudHandoffOn(me.cloudHandoff === true);
@@ -137,8 +158,14 @@ export function App() {
         setMeFailed(null);
       },
       (error: unknown) => {
-        // The name is a courtesy, but which tabs exist is not: missing ones must not go unexplained.
-        if (current) setMeFailed(whyMeFailed(error));
+        if (!current) return;
+        if (error instanceof ApiError && error.signIn && startSignIn()) return;
+        setMeFailed(
+          error instanceof ApiError && error.signIn
+            ? 'you are not signed in, and signing in did not stay in effect (does this browser accept cookies for this address?)'
+            : // The name is a courtesy, but which tabs exist is not: missing ones must not go unexplained.
+              whyMeFailed(error),
+        );
       },
     );
     return () => {
@@ -235,6 +262,17 @@ export function App() {
                         <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                           Settings
                         </Link>
+                        {canSignOut && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => {
+                              void api.signOut().then(() => window.location.assign('/'));
+                            }}
+                          >
+                            Sign out
+                          </button>
+                        )}
                       </Menu>
                     </div>
                   </header>

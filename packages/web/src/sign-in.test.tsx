@@ -1,0 +1,93 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const me = {
+  user: { id: 'u', name: 'Ann', email: 'ann@example.com' },
+  modules: { plan: false, review: false, boardSummary: false },
+};
+
+let assigned: string[] = [];
+
+beforeEach(() => {
+  assigned = [];
+  sessionStorage.clear();
+  const original = window.location;
+  vi.stubGlobal('location', {
+    ...original,
+    pathname: '/slices/RAN-1',
+    search: '?x=1',
+    assign: (to: string) => assigned.push(to),
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function open(me401: boolean, extra: Record<string, unknown> = {}) {
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === '/auth/logout') return jsonResponse(200, { ok: true });
+    if (url.startsWith('/api/me')) {
+      return me401
+        ? jsonResponse(401, { error: 'unauthenticated', signIn: true })
+        : jsonResponse(200, { ...me, ...extra });
+    }
+    void init;
+    return jsonResponse(200, { slices: [], problems: [] });
+  });
+  render(
+    <MemoryRouter>
+      <App />
+    </MemoryRouter>,
+  );
+  return fetchMock;
+}
+
+describe('signing in where Rangefinder does it itself', () => {
+  it('sends the browser to sign in when the server says that is needed, and to come back to where it was', async () => {
+    open(true);
+    await waitFor(() => expect(assigned).toEqual(['/auth/login?returnTo=%2Fslices%2FRAN-1%3Fx%3D1']));
+  });
+
+  it('does not go round in circles: a second try within a minute says so instead', async () => {
+    sessionStorage.setItem('rangefinder-sign-in-at', String(Date.now()));
+    open(true);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/signing in did not stay in effect/);
+    expect(assigned).toEqual([]);
+  });
+
+  it('offers to sign out only where Rangefinder keeps the session', async () => {
+    open(false);
+    await screen.findByText('Ann');
+    await userEvent.click(screen.getByRole('button', { name: /Ann/ }));
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+  });
+
+  it('signing out ends the session, then goes to the start', async () => {
+    const fetchMock = open(false, { signOut: true });
+    await screen.findByText('Ann');
+    await userEvent.click(screen.getByRole('button', { name: /Ann/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(assigned).toEqual(['/']));
+    expect(fetchMock).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('a plain 401 (a proxy in front) is still just an error, with no redirect', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/me')
+        ? jsonResponse(401, { error: 'unauthenticated' })
+        : jsonResponse(200, { slices: [], problems: [] }),
+    );
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(/401 \(unauthenticated\)/);
+    expect(assigned).toEqual([]);
+  });
+});

@@ -8,6 +8,7 @@ import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dis
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import {
   AwsAlbIdentityConfigSchema,
+  OidcIdentityConfigSchema,
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
@@ -572,6 +573,7 @@ export const RangefinderConfigSchema = z
       z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
       TrustedProxyIdentityConfigSchema,
       AwsAlbIdentityConfigSchema,
+      OidcIdentityConfigSchema,
     ]),
     /** The team board's limits and when a slice counts as stuck. Defaults are the book's. */
     board: BoardSummaryConfigSchema.prefault({}),
@@ -861,6 +863,18 @@ export const RangefinderConfigSchema = z
         code: 'custom',
         path: ['modules', 'review'],
         message: 'the review module needs source control: set "sourceControl"',
+      });
+    }
+    if (
+      config.identity.kind === 'oidc' &&
+      config.identity.redirectUri === undefined &&
+      config.server.publicUrl === undefined
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'redirectUri'],
+        message:
+          'is needed when server.publicUrl is not set: it is the callback registered with the identity provider',
       });
     }
     if (config.sourceControl.kind === 'github' && config.sourceControl.userAuth) {

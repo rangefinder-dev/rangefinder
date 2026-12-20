@@ -397,6 +397,82 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // Handing work to an agent starts it on this machine, in the person's own checkouts' worktrees.
   if (config.handoff?.enabled === true) app.use('/api/slices/:key/handoff*', loopbackOnly);
 
+  /**
+   * Whether a request says it was made by a page of another site. A browser says where a request
+   * comes from in `Sec-Fetch-Site` and `Origin`; one that says "another site", or names an origin
+   * that is not this deployment's, is refused before anything is done as the person. A request
+   * that carries neither (an older browser, a command line) is held to the JSON rule alone, as
+   * every other write is. This deployment's origin is the host the request itself was addressed
+   * to, which is what the proxy in front passes on, or `server.publicUrl` where the file gives it.
+   */
+  const fromAnotherSite = (c: {
+    req: { header(name: string): string | undefined; url: string };
+  }): boolean => {
+    if ((c.req.header('sec-fetch-site') ?? '').trim().toLowerCase() === 'cross-site') return true;
+    const origin = c.req.header('origin');
+    if (origin === undefined) return false;
+    if (config.server.publicUrl !== undefined && origin === config.server.publicUrl) return false;
+    let host: string;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      // "null", or anything else that is not an origin: not ours.
+      return true;
+    }
+    const own = c.req.header('host') ?? new URL(c.req.url).host;
+    return host === '' || host.toLowerCase() !== own.toLowerCase();
+  };
+  // Signing in, where Rangefinder does it itself. These routes are outside /api on purpose: nobody
+  // is signed in yet. They hold no person's data and answer with fixed words only.
+  const signIn = deps.signIn;
+  if (signIn) {
+    const page = (c: Context<Env>, status: 400 | 502, words: string) => {
+      c.header('Cache-Control', 'no-store');
+      return c.html(
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head><body><p>${words}</p><p><a href="/auth/login">Try again</a></p></body></html>`,
+        status,
+      );
+    };
+    const sendOn = (c: Context<Env>, step: { redirectTo: string; setCookies: string[] }) => {
+      c.header('Cache-Control', 'no-store');
+      for (const cookie of step.setCookies) c.header('Set-Cookie', cookie, { append: true });
+      return c.redirect(step.redirectTo, 302);
+    };
+    app.get('/auth/login', async (c) => {
+      try {
+        return sendOn(c, await signIn.begin(c.req.query('returnTo')));
+      } catch (error) {
+        logError(error);
+        return page(c, 502, 'The sign-in provider could not be reached. Nothing was changed.');
+      }
+    });
+    app.get('/auth/callback', async (c) => {
+      const done = await signIn.finish(
+        { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') },
+        c.req.header('cookie'),
+      );
+      if ('failed' in done) {
+        for (const cookie of done.setCookies) c.header('Set-Cookie', cookie, { append: true });
+        return page(c, 400, `Not signed in: ${done.failed}.`);
+      }
+      return sendOn(c, done);
+    });
+    app.post('/auth/logout', (c) => {
+      c.header('Cache-Control', 'no-store');
+      // Another site must not be able to end someone's session.
+      if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      for (const cookie of signIn.end()) c.header('Set-Cookie', cookie, { append: true });
+      return c.json({ ok: true });
+    });
+    // The session is a cookie, which a browser sends on its own: no write may come from another site.
+    app.use('/api/*', async (c, next) => {
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD' && fromAnotherSite(c)) {
+        return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+      }
+      await next();
+    });
+  }
+
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
 
   app.use('/api/*', async (c, next) => {
@@ -409,7 +485,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       headers,
       remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
     });
-    if (!user) return c.json<ErrorResponse>({ error: 'unauthenticated' }, 401);
+    // Where Rangefinder signs people in itself it says so, and the page sends the browser to do it.
+    if (!user)
+      return c.json<ErrorResponse & { signIn?: true }>(
+        { error: 'unauthenticated', ...(signIn ? { signIn: true } : {}) },
+        401,
+      );
     c.set('user', user);
     // Asked once per request: every part of one answer is made with the same settings.
     c.set('deps', live.deps());
@@ -453,6 +534,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // Only where the file lets people author: the pages then show the forms.
       ...(c.get('deps').trackerAuthoring ? { authoring: true } : {}),
       ...(c.get('deps').githubUserAuth ? { githubSignIn: true as const } : {}),
+      // Only where Rangefinder signs people in itself: the page then offers to sign out.
+      ...(signIn ? { signOut: true as const } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
       ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
@@ -1353,31 +1436,6 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     logError,
     ...(options.moves?.now ? { now: options.moves.now } : {}),
   });
-  /**
-   * Whether a request says it was made by a page of another site. A browser says where a request
-   * comes from in `Sec-Fetch-Site` and `Origin`; one that says "another site", or names an origin
-   * that is not this deployment's, is refused before anything is done as the person. A request
-   * that carries neither (an older browser, a command line) is held to the JSON rule alone, as
-   * every other write is. This deployment's origin is the host the request itself was addressed
-   * to, which is what the proxy in front passes on, or `server.publicUrl` where the file gives it.
-   */
-  const fromAnotherSite = (c: {
-    req: { header(name: string): string | undefined; url: string };
-  }): boolean => {
-    if ((c.req.header('sec-fetch-site') ?? '').trim().toLowerCase() === 'cross-site') return true;
-    const origin = c.req.header('origin');
-    if (origin === undefined) return false;
-    if (config.server.publicUrl !== undefined && origin === config.server.publicUrl) return false;
-    let host: string;
-    try {
-      host = new URL(origin).host;
-    } catch {
-      // "null", or anything else that is not an origin: not ours.
-      return true;
-    }
-    const own = c.req.header('host') ?? new URL(c.req.url).host;
-    return host === '' || host.toLowerCase() !== own.toLowerCase();
-  };
   // On every route that writes as a person, and only where there are such routes at all: with
   // moves off they are simply not there, as before.
   const personWrite: MiddlewareHandler<Env> = async (c, next) => {

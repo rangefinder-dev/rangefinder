@@ -9,7 +9,12 @@ import {
   GithubUserAuthClient,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
-import { AwsAlbIdentity, TrustedProxyIdentity } from '@rangefinder-dev/adapter-identity-proxy';
+import {
+  AwsAlbIdentity,
+  OidcConfigError,
+  OidcSignIn,
+  TrustedProxyIdentity,
+} from '@rangefinder-dev/adapter-identity-proxy';
 import {
   AtlassianOAuthClient,
   apiTokenCredential,
@@ -76,6 +81,7 @@ import type {
   PersonCredential,
   ReleaseRecords,
   Releases,
+  SignIn,
   SourceControl,
   Tracker,
   TrackerAuthoring,
@@ -120,6 +126,11 @@ export interface Deps {
    */
   configuredAccount?: PersonCredential | null;
   identity: Identity;
+  /**
+   * Null (or absent) unless `identity.kind` is oidc: Rangefinder then signs people in itself, and
+   * this is the part that does it. It is the same object as `identity`.
+   */
+  signIn?: SignIn | null;
   clock: Clock;
   /**
    * Null when no agent is configured: checks then run their rules only. An agent that is configured
@@ -220,7 +231,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env),
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
-    identity: makeIdentity(config),
+    ...makeIdentity(config, env),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -905,19 +916,41 @@ function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
   }
 }
 
-function makeIdentity(config: RangefinderConfig): Identity {
-  switch (config.identity.kind) {
+function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity; signIn: SignIn | null } {
+  const identity = config.identity;
+  switch (identity.kind) {
     case 'local':
-      return new LocalIdentity(config.identity.user);
+      return { identity: new LocalIdentity(identity.user), signIn: null };
     case 'trusted-proxy':
       // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
-      return new TrustedProxyIdentity(config.identity, {
-        logger: { warn: (message) => console.warn(message) },
-      });
+      return {
+        identity: new TrustedProxyIdentity(identity, {
+          logger: { warn: (message) => console.warn(message) },
+        }),
+        signIn: null,
+      };
     case 'aws-alb':
-      return new AwsAlbIdentity(config.identity, {
-        logger: { warn: (message) => console.warn(message) },
-      });
+      return {
+        identity: new AwsAlbIdentity(identity, { logger: { warn: (message) => console.warn(message) } }),
+        signIn: null,
+      };
+    case 'oidc': {
+      try {
+        const flow = new OidcSignIn(
+          identity,
+          {
+            clientSecret: secret(env, identity.clientSecretEnv, 'identity.clientSecretEnv'),
+            sessionSecret: secret(env, identity.sessionSecretEnv, 'identity.sessionSecretEnv'),
+            redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
+          },
+          { logger: { warn: (message) => console.warn(message) } },
+        );
+        return { identity: flow, signIn: flow };
+      } catch (error) {
+        if (error instanceof OidcConfigError) throw new ConfigError(error.message);
+        throw error;
+      }
+    }
   }
 }
 
