@@ -1,15 +1,12 @@
-import { type User, UserSchema } from '@rangefinder-dev/core';
+import type { User } from '@rangefinder-dev/core';
 import type { Identity, IdentityRequest } from '@rangefinder-dev/ports';
 import { decodeProtectedHeader, errors, type JWTPayload, jwtVerify } from 'jose';
+import { userFromClaims } from './claims.js';
 import type { TrustedProxyIdentityConfig } from './config.js';
 import { type KeyProblem, type KeyResolver, ProxyKeySet } from './key-set.js';
 
 /** Longer than any real assertion. Checked before anything is decoded, so a huge header costs nothing. */
 export const MAX_TOKEN_LENGTH = 16 * 1024;
-const MAX_ID_LENGTH = 256;
-/** The longest address the email standards allow. */
-const MAX_EMAIL_LENGTH = 254;
-const MAX_NAME_LENGTH = 200;
 
 /**
  * Exactly three base64url parts. Two copies of the header reach us joined with ", ", and that
@@ -17,7 +14,6 @@ const MAX_NAME_LENGTH = 200;
  * empty here only so that an unsigned token is turned away for its algorithm, by name.
  */
 const COMPACT_JWT = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** Why nobody was signed in. Fixed strings: nothing from the request is ever part of one. */
 export type ProxyRefusal =
@@ -145,32 +141,7 @@ export class TrustedProxyIdentity implements Identity {
   }
 
   #toUser(payload: JWTPayload): User | ProxyRefusal {
-    const id = claim(payload, this.#config.claims.id);
-    if (typeof id !== 'string' || id === '' || id.length > MAX_ID_LENGTH || CONTROL.test(id)) {
-      return 'id claim unusable';
-    }
-    const email = claim(payload, this.#config.claims.email);
-    if (typeof email !== 'string' || email === '' || email.length > MAX_EMAIL_LENGTH || CONTROL.test(email)) {
-      return 'email claim unusable';
-    }
-    // Where the provider says outright that the address is unconfirmed, it proves nothing about who this is.
-    const emailVerified = claim(payload, 'email_verified');
-    if (emailVerified === false || emailVerified === 'false') return 'email not verified';
-    if (this.#domains) {
-      const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
-      if (!this.#domains.has(domain)) return 'email domain not allowed';
-    }
-    const rawName = claim(payload, this.#config.claims.name);
-    const name = typeof rawName === 'string' ? rawName.trim() : '';
-    const usableName = name !== '' && name.length <= MAX_NAME_LENGTH && !CONTROL.test(name);
-    const user = UserSchema.safeParse({
-      id,
-      email,
-      name: usableName ? name : email,
-      // Only the provider's own outright "true": absent, or anything else, vouches for nothing.
-      ...(emailVerified === true ? { emailVerified: true } : {}),
-    });
-    return user.success ? user.data : 'email claim unusable';
+    return userFromClaims(payload, { claims: this.#config.claims, domains: this.#domains });
   }
 
   #log(reason: ProxyRefusal | KeyProblem): void {
@@ -180,11 +151,6 @@ export class TrustedProxyIdentity implements Identity {
       // A broken logger must not turn a refusal into a crash.
     }
   }
-}
-
-/** Own properties only: a claim named "constructor" must not find something on the prototype. */
-function claim(payload: JWTPayload, name: string): unknown {
-  return Object.hasOwn(payload, name) ? payload[name] : undefined;
 }
 
 function refusalFor(error: unknown): ProxyRefusal {

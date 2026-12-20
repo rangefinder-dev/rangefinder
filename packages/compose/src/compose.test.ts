@@ -4,6 +4,7 @@ import { ApiAgent } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { GitHubConfigSchema, GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import {
+  AwsAlbIdentity,
   TrustedProxyIdentity,
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
@@ -172,6 +173,19 @@ test('a trusted-proxy identity is built from config, and is safe on any host', (
   };
   expect(() => assertSafeToServe(config)).not.toThrow();
   expect(compose(config).identity).toBeInstanceOf(TrustedProxyIdentity);
+});
+
+test('an aws-alb identity is read from a config file, built, and safe on any host', () => {
+  const base = loadConfig(DEMO);
+  const identity = RangefinderConfigSchema.shape.identity.parse({
+    kind: 'aws-alb',
+    loadBalancerArn:
+      'arn:aws:elasticloadbalancing:ap-southeast-2:123456789012:loadbalancer/app/my-alb/50dc6c495c0c9188',
+    issuer: 'https://idp.example',
+  });
+  const config = { ...base, demo: false, server: { host: '0.0.0.0', port: 4400 }, identity };
+  expect(() => assertSafeToServe(config)).not.toThrow();
+  expect(compose(config).identity).toBeInstanceOf(AwsAlbIdentity);
 });
 
 test('no notifier by default; a webhook notifier reads its address from the named variable', () => {
