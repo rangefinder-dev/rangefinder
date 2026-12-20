@@ -42,6 +42,7 @@ interface Setup {
   idToken?: (nonce: string, make: IdTokenMaker) => Promise<string>;
   extra?: Record<string, unknown>;
   redirectUri?: string;
+  keepGroups?: ReadonlySet<string>;
 }
 
 function harness(setup: Setup = {}) {
@@ -87,7 +88,12 @@ function harness(setup: Setup = {}) {
   const flow = new OidcSignIn(
     config(setup.extra),
     { clientSecret: CLIENT_SECRET, sessionSecret: SECRET, redirectUri: setup.redirectUri ?? REDIRECT },
-    { fetch: fake, now: () => now, logger: { warn: (m) => warned.push(m) } },
+    {
+      fetch: fake,
+      now: () => now,
+      logger: { warn: (m) => warned.push(m) },
+      ...(setup.keepGroups ? { keepGroups: setup.keepGroups } : {}),
+    },
   );
   /** Starts a sign-in the way a browser would, and returns what comes back from the provider. */
   async function start(returnTo?: string) {
@@ -358,6 +364,22 @@ describe('recognising a session', () => {
     });
     expect(await other.identify({ headers: { cookie: session }, remoteAddress: '' })).toBeNull();
   });
+  test('groups ride in the session, only the wanted ones, and come back with the person', async () => {
+    const h = harness({
+      extra: { claims: { groups: 'groups' } },
+      idToken: (nonce, make) => make(nonce, { groups: ['readers', 'noise'] }),
+      keepGroups: new Set(['readers']),
+    });
+    const { cookie, state } = await h.start();
+    const done = await h.flow.finish({ code: 'c', state }, cookie);
+    if ('failed' in done) throw new Error(done.failed);
+    const user = await h.flow.identify({
+      headers: { cookie: sessionOf(done.setCookies) },
+      remoteAddress: '',
+    });
+    expect(user?.groups).toEqual(['readers']);
+  });
+
   test('narrowing the allowed domains ends sessions that no longer qualify', async () => {
     const { session } = await signedIn();
     const narrower = new OidcSignIn(

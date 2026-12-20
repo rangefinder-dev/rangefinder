@@ -90,6 +90,7 @@ import type {
 } from '@rangefinder-dev/ports';
 import { type GithubUserAuth, noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
+import { groupsOfInterest } from './admins.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { FixVersionDeployments } from './fix-version-deployments.js';
 import { LocalIdentity } from './local-identity.js';
@@ -918,6 +919,7 @@ function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
 
 function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
+  const keepGroups = groupsOfInterest(config);
   switch (identity.kind) {
     case 'local':
       return { identity: new LocalIdentity(identity.user), signIn: null };
@@ -931,7 +933,10 @@ function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity
       };
     case 'aws-alb':
       return {
-        identity: new AwsAlbIdentity(identity, { logger: { warn: (message) => console.warn(message) } }),
+        identity: new AwsAlbIdentity(identity, {
+          logger: { warn: (message) => console.warn(message) },
+          keepGroups,
+        }),
         signIn: null,
       };
     case 'oidc': {
@@ -943,7 +948,7 @@ function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity
             sessionSecret: secret(env, identity.sessionSecretEnv, 'identity.sessionSecretEnv'),
             redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
           },
-          { logger: { warn: (message) => console.warn(message) } },
+          { logger: { warn: (message) => console.warn(message) }, keepGroups },
         );
         return { identity: flow, signIn: flow };
       } catch (error) {

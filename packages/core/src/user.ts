@@ -10,5 +10,11 @@ export const UserSchema = z.object({
    * otherwise: an address nobody vouched for signs a person in, and gives no rights beyond that.
    */
   emailVerified: z.boolean().optional(),
+  /**
+   * The groups the identity provider put the person in, when the config names a claim for them
+   * (`identity.claims.groups`). Only the groups that `roles` mentions are kept, so a long list at
+   * the provider costs nothing here.
+   */
+  groups: z.array(z.string().min(1).max(200)).max(100).optional(),
 });
 export type User = z.infer<typeof UserSchema>;

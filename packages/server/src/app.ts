@@ -10,6 +10,7 @@ import {
   type Live,
   movesOf,
   releaseSettings,
+  roleOf,
 } from '@rangefinder-dev/compose';
 import type {
   AuthoredResponse,
@@ -492,6 +493,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         401,
       );
     c.set('user', user);
+    // A viewer may look at everything and change nothing: not a move, a note, a model call or a decision.
+    if (roleOf(live.file, user) === 'viewer' && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      return c.json<ErrorResponse>({ error: 'read_only' }, 403);
+    }
     // Asked once per request: every part of one answer is made with the same settings.
     c.set('deps', live.deps());
     await next();
@@ -529,6 +534,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/me', (c) =>
     c.json<MeResponse>({
       user: c.get('user'),
+      // Only where the file has roles: without them every answer is as it always was.
+      ...(live.file.roles ? { role: roleOf(live.file, c.get('user')) } : {}),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.

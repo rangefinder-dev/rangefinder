@@ -11,6 +11,8 @@ const LOGIN_MINUTES = 10;
 const DISCOVERY_CACHE_MS = 60 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_RETURN_TO = 500;
+/** Browsers keep a cookie of about 4 KB, name and attributes included. */
+const MAX_COOKIE_VALUE = 3500;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 export interface OidcSignInSecrets {
@@ -24,6 +26,8 @@ export interface OidcSignInOptions {
   fetch?: typeof fetch;
   now?: () => number;
   logger?: { warn(message: string): void };
+  /** The group names the config's roles mention: only these are kept on the person and in the cookie. */
+  keepGroups?: ReadonlySet<string>;
 }
 
 const DiscoverySchema = z.object({
@@ -46,6 +50,7 @@ const SessionSchema = z.object({
   email: z.string(),
   name: z.string(),
   ev: z.boolean().optional(),
+  groups: z.array(z.string().min(1).max(200)).max(100).optional(),
   exp: z.number(),
 });
 const LoginSchema = z.object({
@@ -74,6 +79,7 @@ export class OidcSignIn implements Identity, SignIn {
   readonly #sessionName: string;
   readonly #loginName: string;
   readonly #domains: ReadonlySet<string> | null;
+  readonly #keepGroups: ReadonlySet<string> | undefined;
   #discovery: { found: Discovery; at: number } | null = null;
   #jwks: { uri: string; resolver: ReturnType<typeof createRemoteJWKSet> } | null = null;
 
@@ -88,6 +94,7 @@ export class OidcSignIn implements Identity, SignIn {
     this.#fetch = options.fetch ?? fetch;
     this.#now = options.now ?? Date.now;
     this.#logger = options.logger;
+    this.#keepGroups = options.keepGroups;
     this.#key = createHmac('sha256', secrets.sessionSecret).update('rangefinder oidc cookies v1').digest();
     this.#secure = secrets.redirectUri.startsWith('https://');
     // "__Host-" tells the browser to refuse the cookie unless it is Secure, on this host only, for every path.
@@ -109,6 +116,7 @@ export class OidcSignIn implements Identity, SignIn {
         email: held.email,
         name: held.name,
         ...(held.ev === true ? { emailVerified: true } : {}),
+        ...(held.groups ? { groups: held.groups } : {}),
       });
       if (!user.success) return null;
       // Narrowing the allowed domains takes effect at once, not when sessions run out.
@@ -174,7 +182,11 @@ export class OidcSignIn implements Identity, SignIn {
       if (idToken === null) return fail('the provider refused the sign-in');
       const payload = await this.#verify(found, idToken, login.nonce);
       if (payload === null) return fail('the provider sent something we would not accept');
-      const user = userFromClaims(payload, { claims: this.#config.claims, domains: this.#domains });
+      const user = userFromClaims(payload, {
+        claims: this.#config.claims,
+        domains: this.#domains,
+        keepGroups: this.#keepGroups,
+      });
       if (typeof user === 'string') {
         this.#warn(user);
         return fail(
@@ -189,8 +201,11 @@ export class OidcSignIn implements Identity, SignIn {
         email: user.email,
         name: user.name,
         ...(user.emailVerified === true ? { ev: true } : {}),
+        ...(user.groups ? { groups: user.groups } : {}),
         exp: this.#now() + seconds * 1000,
       });
+      // A cookie a browser would drop is a session that silently loses a group, and with it a role.
+      if (session.length > MAX_COOKIE_VALUE) return fail('the provider sent something we would not accept');
       return {
         redirectTo: login.returnTo,
         setCookies: [this.#set(this.#sessionName, session, seconds), ...clear],
@@ -336,7 +351,7 @@ export class OidcSignIn implements Identity, SignIn {
 
   #unseal<T>(purpose: string, text: string, schema: z.ZodType<T & { exp: number }>): T | null {
     const parts = text.split('.');
-    if (parts.length !== 2 || text.length > 4096) return null;
+    if (parts.length !== 2 || text.length > MAX_COOKIE_VALUE + 400) return null;
     const [body, mac] = parts as [string, string];
     // The purpose is part of what is signed: a login cookie cannot be passed off as a session.
     if (!same(mac, this.#mac(purpose, body))) return null;

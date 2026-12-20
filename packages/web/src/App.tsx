@@ -114,6 +114,8 @@ export function App() {
   const [githubSignIn, setGithubSignIn] = useState(false);
   /** Whether Rangefinder keeps the session itself, so that the menu can end it. */
   const [canSignOut, setCanSignOut] = useState(false);
+  /** True for a viewer: they may read everything, and the server refuses any change. */
+  const [readOnly, setReadOnly] = useState(false);
   /** Whether the config file holds an environment map: its tab is there only then. */
   const [hasMap, setHasMap] = useState(false);
   /** Whether hand-off to an agent is switched on: a slice's page asks about it only then. */
@@ -151,6 +153,7 @@ export function App() {
         setMovesEnabled(me.moves?.enabled === true);
         setGithubSignIn(me.githubSignIn === true);
         setCanSignOut(me.signOut === true);
+        setReadOnly(me.role === 'viewer');
         setHasMap(me.environmentMap === true);
         setHandoffOn(me.handoff === true);
         setCloudHandoffOn(me.cloudHandoff === true);
@@ -276,6 +279,12 @@ export function App() {
                       </Menu>
                     </div>
                   </header>
+                  {readOnly && (
+                    <p role="status" className="notice content">
+                      You can look at everything here, but not change anything: your role is viewer. Ask an
+                      admin if you need to make changes.
+                    </p>
+                  )}
                   {meFailed && (
                     <p role="alert" className="notice notice-warning content">
                       Rangefinder could not find out what is switched on here, so some tabs and sections may

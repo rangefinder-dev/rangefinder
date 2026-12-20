@@ -15,7 +15,9 @@ export type ClaimRefusal =
   | 'email domain not allowed';
 
 export interface ClaimsToUser {
-  claims: { id: string; email: string; name: string };
+  claims: { id: string; email: string; name: string; groups?: string | undefined };
+  /** When given, only these group names are kept: the ones the config's roles mention. */
+  keepGroups?: ReadonlySet<string> | undefined;
   domains: ReadonlySet<string> | null;
   /**
    * Whether the text "true" in email_verified counts as true. Some providers send every claim as
@@ -50,12 +52,29 @@ export function userFromClaims(payload: JWTPayload, options: ClaimsToUser): User
   const name = typeof rawName === 'string' ? rawName.trim() : '';
   const usableName = name !== '' && name.length <= MAX_NAME_LENGTH && !CONTROL.test(name);
   const vouched = emailVerified === true || (options.textTrueCounts === true && emailVerified === 'true');
+  const groups = groupsFrom(payload, options);
   const user = UserSchema.safeParse({
     id,
     email,
     name: usableName ? name : email,
     // Only the provider's own outright "true": absent, or anything else, vouches for nothing.
     ...(vouched ? { emailVerified: true } : {}),
+    ...(groups.length > 0 ? { groups } : {}),
   });
   return user.success ? user.data : 'email claim unusable';
+}
+
+/** The groups named by the claim: text, no control characters, each once, and only those wanted. */
+function groupsFrom(payload: JWTPayload, options: ClaimsToUser): string[] {
+  if (options.claims.groups === undefined) return [];
+  const raw = claim(payload, options.claims.groups);
+  const list: unknown[] = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
+  const kept = new Set<string>();
+  for (const entry of list) {
+    if (typeof entry !== 'string' || entry === '' || entry.length > 200 || CONTROL.test(entry)) continue;
+    if (options.keepGroups && !options.keepGroups.has(entry)) continue;
+    kept.add(entry);
+    if (kept.size >= 100) break;
+  }
+  return [...kept];
 }

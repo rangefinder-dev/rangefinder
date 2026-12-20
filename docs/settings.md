@@ -52,7 +52,7 @@ store:
 
 Who may change settings and secrets, by the email address they sign in with. Up to 200 addresses. Letter case is ignored (`Ada@Example.com` is `ada@example.com`); nothing else is: the comparison is exact, with no trimming and no Unicode folding, so an address that merely looks like an admin's is somebody else's.
 
-- Empty or left out: nobody can change anything from the app, whatever else is configured.
+- Empty or left out: nobody can change anything from the app, whatever else is configured (unless `roles.adminGroups` names a group: [roles.md](roles.md)).
 - With `identity.kind: local` the one local person is always an admin: the machine is theirs.
 - The addresses are those your identity proxy vouches for ([sign-in.md](sign-in.md)). An admin list is only as good as the sign-in in front of it.
 - **The address must be verified.** Behind a proxy, a listed person is an admin only when the proxy's assertion says `email_verified: true`. A token that says `false` is not signed in at all; one that does not say signs in as before and is never an admin. This is `identity.adminsNeedVerifiedEmail`, on by default and set only in the file. An identity provider that does not send the claim needs it switched off, deliberately (`adminsNeedVerifiedEmail: false`), or nobody is an admin; do that only where the proxy lets in nobody whose address it has not checked itself.

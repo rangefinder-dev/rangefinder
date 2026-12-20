@@ -422,6 +422,29 @@ const EnvNameSchema = z
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
 
 /** Letter case in ASCII only: Unicode's lower-casing turns some look-alikes into ordinary letters. */
+const AddressList = z
+  .array(z.email().max(254))
+  .max(500)
+  .transform((emails) => [...new Set(emails.map(asciiLower))])
+  .default([]);
+const GroupList = z.array(z.string().min(1).max(200)).max(100).default([]);
+
+/**
+ * Roles: admin (settings and secrets), member (everything switched on) and viewer (reading only).
+ * A person's role is the first that fits, in this order: admin (`admins`, `adminGroups`), viewer
+ * (`viewers`, `viewerGroups`), member (`members`, `memberGroups`), then `defaultRole`.
+ */
+export const RolesConfigSchema = z.strictObject({
+  /** For everyone no list or group names. `viewer` here makes Rangefinder read-only for all but those named as members. */
+  defaultRole: z.enum(['member', 'viewer']).default('member'),
+  members: AddressList,
+  viewers: AddressList,
+  memberGroups: GroupList,
+  viewerGroups: GroupList,
+  adminGroups: GroupList,
+});
+export type RolesConfig = z.infer<typeof RolesConfigSchema>;
+
 export const asciiLower = (text: string): string =>
   text.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
 
@@ -646,6 +669,12 @@ export const RangefinderConfigSchema = z
       .max(200)
       .transform((emails) => [...new Set(emails.map(asciiLower))])
       .default([]),
+    /**
+     * Who may only look. Left out, everyone signed in is a member, as before: they may do all that
+     * the config switches on, and the admins and release owners may do their one thing more.
+     * See docs/roles.md.
+     */
+    roles: RolesConfigSchema.optional(),
     /** Left out, there is no store: nothing can be changed from the app, and nothing else changes. */
     store: StoreConfigSchema.optional(),
     /** Proof and release (docs/release.md). Only read when modules.release is on. */
@@ -864,6 +893,27 @@ export const RangefinderConfigSchema = z
         path: ['modules', 'review'],
         message: 'the review module needs source control: set "sourceControl"',
       });
+    }
+    if (config.roles) {
+      if (config.identity.kind === 'local') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['roles'],
+          message:
+            'needs a sign-in that says who people are: with identity.kind local everyone is the one local person, and a role would mean nothing',
+        });
+      } else if (
+        (config.roles.memberGroups.length > 0 ||
+          config.roles.viewerGroups.length > 0 ||
+          config.roles.adminGroups.length > 0) &&
+        config.identity.claims.groups === undefined
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['identity', 'claims', 'groups'],
+          message: 'is needed when roles names groups: it is the claim of the sign-in that lists them',
+        });
+      }
     }
     if (
       config.identity.kind === 'oidc' &&
