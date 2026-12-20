@@ -96,6 +96,37 @@ Three things to know:
 - Whatever `apiUrl` names receives the app's signed claim and the tokens made from it. Leave it at GitHub's own address unless you run your own.
 - The lookup of an owner's installation asks about the first repo listed for that owner. If the app is installed on selected repositories only, list one of those first.
 
+## Setting up the app, start to finish
+
+One GitHub App does both jobs: it is what Rangefinder acts as (above), and it is what people sign in through. If you only want the first, stop after step 5.
+
+| #   | Where                                        | Do this                                                                                                                                                             |
+| :-- | :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | GitHub, Developer settings, GitHub Apps, New | Name it, give any homepage address, switch the **webhook off**.                                                                                                     |
+| 2   | Repository permissions                       | **Contents** read, **Pull requests** read and write. Nothing under account or organisation permissions.                                                             |
+| 3   | "Where can this app be installed?"           | "Only on this account" is right for one organisation.                                                                                                               |
+| 4   | Private keys                                 | Generate one. Keep the `.pem` with your other secrets.                                                                                                              |
+| 5   | Install App                                  | Choose "Only select repositories": the ones in `repos`. An organisation owner may have to approve.                                                                  |
+| 6   | Identifying and authorizing users            | Callback URL `<where people reach Rangefinder>/api/connection/github/callback`. Leave "Expire user authorization tokens" on. Make a client secret.                  |
+| 7   | Rangefinder's config                         | `app` (steps 1 to 5) and `userAuth` (step 6), as in the two examples above. Put the key and the client secret in environment variables and name them in the config. |
+| 8   | Rangefinder's deployment                     | Give it a store (people's sign-ins are kept there, sealed) and `server.publicUrl`.                                                                                  |
+| 9   | Run `rangefinder check`                      | The Source control section should name the app and the installation. Then sign in from the Connections page.                                                        |
+
+Nothing in this list needs the webhook, the "Issues" permission, or any permission to write code. If the app was made with more than this, take the extras off: an app that cannot merge cannot be made to.
+
+## When it does not work
+
+| What you see                                                               | What it usually is                                                                                                                                           |
+| :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check` says GitHub refused the app's key                                  | The `.pem` is not the one generated for this app, or its lines were joined: write line breaks as `\n`, or use `privateKeyFileEnv`.                           |
+| `check` says no installation                                               | The app is not installed on that owner, or the repo is not among the selected repositories. Install it, or add the repository.                               |
+| `check` says the app may not do this                                       | The installation is suspended, or new permissions are waiting to be accepted by an owner.                                                                    |
+| The Connections page does not offer "Connect with GitHub"                  | `userAuth` is missing from the config, or there is no store: the page says which.                                                                            |
+| "That sign-in did not start from here, was already used, or took too long" | The page was left open more than ten minutes, or the callback address registered on the app is not exactly `redirectUri`.                                    |
+| GitHub says the redirect address is not valid                              | The callback registered on the app differs from `redirectUri` in scheme, host, port or path.                                                                 |
+| "Your GitHub sign-in has ended" when running a review                      | The person's sign-in lapsed or was withdrawn at GitHub. Connect again; nothing was posted.                                                                   |
+| Findings appear as the app, not the person                                 | The person has not connected, or `userAuth` is not in the config. Only the inline findings are theirs; the summary always comes from the configured account. |
+
 ## Check it
 
 ```bash
