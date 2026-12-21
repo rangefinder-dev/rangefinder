@@ -36,6 +36,10 @@ docker run -d -p 127.0.0.1:4400:4400 \
 
 Start-up fails, with the name of the setting, if the config is wrong. Secrets are never put in the config file; they are passed as environment variables that the config names.
 
+## A private repo for your site
+
+Keep your own config out of the Rangefinder repo: make a small private repo that holds only `rangefinder.yaml` and a compose file that pulls the published image (`ghcr.io/<owner>/rangefinder:<tag>`, with a version tag such as `0.1.0`, or `sha-<7 characters>` of a main build), mounts the config at `/config/rangefinder.yaml` and sets `RANGEFINDER_CONFIG` to it. Secrets stay in the host's environment variables, named in the config. Deploy that repo as a Docker Compose application on Coolify ([deploy-coolify.md](deploy-coolify.md)); a push to it redeploys, and an upgrade is a change of the tag. If the image package is private, the host needs a registry login that can read packages. The repo's own README should say how its config is changed and checked (`rangefinder check --config rangefinder.yaml`).
+
 ## Health
 
 `GET /healthz` answers without signing in. The image has a built-in health check that calls it.
