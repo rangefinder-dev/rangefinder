@@ -325,3 +325,24 @@ test('a move of a slice to Ready, In review or Handover is a move to Planning, I
     'handover',
   );
 });
+
+test('a feature that says where it stands is moved between Proposed and Selected, and read back so', async () => {
+  const { tracker, moves } = make();
+  const stageOf = async (key: string) =>
+    (await tracker.listFeatures()).features.find((one) => one.feature.key === key)?.feature.stage;
+  expect(await stageOf('END')).toBe('proposed');
+  expect(await moves.moveToStage('END', { stage: 'being-sliced' }, nobody)).toMatchObject({
+    now: { key: 'END', stage: 'being-sliced' },
+  });
+  expect(await stageOf('END')).toBe('being-sliced');
+  await moves.moveToStage('END', { stage: 'proposed' }, nobody);
+  expect(await stageOf('END')).toBe('proposed');
+});
+
+test('a feature is not moved past Selected, and one that says nothing of where it stands is not moved', async () => {
+  const { moves } = make();
+  expect(await code(moves.moveToStage('END', { stage: 'sliced' }, nobody))).toBe('stage_not_on_board');
+  expect(await code(moves.moveToStage('END', { stage: 'in-build' }, nobody))).toBe('stage_not_on_board');
+  // QUOTE is a feature with no stage of its own: there is nothing to move.
+  expect(await code(moves.moveToStage('QUOTE', { stage: 'being-sliced' }, nobody))).toBe('issue_not_found');
+});

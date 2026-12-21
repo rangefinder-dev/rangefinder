@@ -115,7 +115,7 @@ const STAGE_WORDS: Record<LabelStage, string> = {
   closed: 'Closed',
 };
 
-type Kind = 'slice' | 'task' | 'defect' | 'incident';
+type Kind = 'slice' | 'task' | 'defect' | 'incident' | 'feature';
 interface Transition {
   id: string;
   name: string;
@@ -344,6 +344,7 @@ export class JiraMoves implements TrackerMoves {
       // A spike or enabling work of a type of its own is moved as a slice is.
       if (isSliceIssueType(this.#config, name)) kindOf.set(id, 'slice');
       else if (same(name, issueTypes.task)) kindOf.set(id, 'task');
+      else if (same(name, issueTypes.feature)) kindOf.set(id, 'feature');
       else if (defects && same(name, defects.issueType)) kindOf.set(id, 'defect');
     }
     return {
@@ -445,7 +446,7 @@ export class JiraMoves implements TrackerMoves {
         own,
         issue,
         kind,
-        kind === 'slice' ? sliceStage(target) : taskStage(target),
+        kind === 'slice' ? sliceStage(target) : kind === 'feature' ? target : taskStage(target),
         to.transitionId,
         person,
         site,
@@ -684,11 +685,14 @@ export class JiraMoves implements TrackerMoves {
     if (read === undefined) throw new MoveRefusedError('unmapped_stage', { url });
     // A slice's stages are the book's: a status mapped to Ready, In review or Handover stands for
     // planning, in build or in testing. A task's and a defect's are what the status map says.
-    const asKind = (stage: Stage): Stage => (kind === 'slice' ? sliceStage(stage) : taskStage(stage));
+    // A feature (an epic) is read by its own status as a slice's stage is, and with the same labels.
+    const asKind = (stage: Stage): Stage =>
+      kind === 'slice' ? sliceStage(stage) : kind === 'feature' ? stage : taskStage(stage);
     const statusStage = asKind(read);
     const labels = labelsOf(issue);
-    const setting = kind === 'slice' ? this.#config.stageLabels : undefined;
-    const current = kind === 'slice' ? refineSliceStage(statusStage, labels, setting) : statusStage;
+    const setting = kind === 'slice' || kind === 'feature' ? this.#config.stageLabels : undefined;
+    const current =
+      kind === 'slice' || kind === 'feature' ? refineSliceStage(statusStage, labels, setting) : statusStage;
     seen.current = current;
     if (together && current === target) return { state: 'already' };
     // By the kind of issue as well as the stages: a task is not moved where only slices go.

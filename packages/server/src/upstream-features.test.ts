@@ -260,3 +260,26 @@ test('the sample data shows a feature in Proposed and in Selected, the slices of
     'sales',
   ]);
 });
+
+test('a feature with a ticket key and a stage of its own is movable; one placed by its slices, or with no key, says why not', async () => {
+  const base = seed();
+  base.features = [
+    { key: 'RAN-5', title: 'Has a key', url: null, stage: 'proposed' },
+    { key: 'NOKEY', title: 'Has no ticket key', url: null, stage: 'being-sliced' },
+    // No stage of its own, and a slice in Proposed: the board places it by that slice.
+    { key: 'RAN-6', title: 'Placed by its slice', url: null },
+  ];
+  base.slices = [slice('RAN-7', 'proposed', { featureKey: 'RAN-6' })];
+  const board = await setup({ seed: base }).upstream();
+  const byKey = new Map(board.features.map((card) => [card.key, card]));
+  expect(byKey.get('RAN-5')?.movable).toBeUndefined();
+  expect(byKey.get('NOKEY')).toMatchObject({
+    movable: false,
+    movableWhy: expect.stringMatching(/no ticket key/),
+  });
+  expect(byKey.get('RAN-6')).toMatchObject({
+    basis: 'slices',
+    movable: false,
+    movableWhy: expect.stringMatching(/does not say where this feature stands/),
+  });
+});

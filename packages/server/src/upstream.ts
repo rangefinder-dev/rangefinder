@@ -104,6 +104,16 @@ export async function buildUpstream(
     sliceCount: card.sliceCount,
     slicesMore: card.slicesMore,
     unowned: card.unowned,
+    // An epic whose own status says nothing is placed by its slices: there is no status to move.
+    ...(card.basis === 'slices' || !/-\d+$/.test(card.feature.key)
+      ? {
+          movable: false as const,
+          movableWhy:
+            card.basis === 'slices'
+              ? "The tracker does not say where this feature stands, so it has no status to move: map its epic's status to a stage in tracker.statusMap."
+              : 'This feature has no ticket key, so there is no ticket to move.',
+        }
+      : {}),
   }));
   const solid = cards.filter((card) => !placed.onCards.has(card.key));
 

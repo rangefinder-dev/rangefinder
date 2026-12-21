@@ -172,8 +172,8 @@ export class InMemoryTrackerMoves implements TrackerMoves {
    * real tracker's changelog would say it. A task has no history here.
    */
   #entered(key: string, kind: MoveKind, from: Stage, to: Stage): void {
-    // A task has no history here, and an incident is in no history of slices and defects.
-    if (kind === 'task' || kind === 'incident') return;
+    // A task has no history here, nor has a feature, and an incident is in no history of slices and defects.
+    if (kind === 'task' || kind === 'incident' || kind === 'feature') return;
     const at = this.#store.now();
     this.#seed.history ??= [];
     const history = this.#seed.history;
@@ -312,6 +312,10 @@ export class InMemoryTrackerMoves implements TrackerMoves {
     if (task) return { issue: task, kind: 'task' };
     const defect = (this.#seed.defects ?? []).find((held) => held.key === key);
     if (defect) return { issue: defect, kind: 'defect' };
+    // A feature that says where it stands: one that does not has no stage to move.
+    const feature = this.#seed.features.find((held) => held.key === key);
+    if (feature && feature.stage !== undefined)
+      return { issue: feature as { stage: Stage }, kind: 'feature' };
     // An incident stands in a stage like anything else, where it has one; a toil item is not moved from here.
     const incident = (this.#seed.incidents ?? []).find((held) => held.key === key);
     if (incident && incident.stage !== null) {

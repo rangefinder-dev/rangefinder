@@ -147,12 +147,13 @@ A card can be dragged to another column, and every card has a small **Move** but
 | Team     | task, defect | backlog and every stage up to proved                                          | Backlog, Planning, In build, In review, Handover, In testing, Proved |
 | Upstream | slice        | backlog, proposed, selected, sliced, committed, shaping, specifying, planning | Proposed, Selected, Sliced, Committed                                |
 | Upstream | slice        | released, closed                                                              | Released, Closed                                                     |
+| Upstream | feature      | proposed, selected                                                            | Proposed, Selected                                                   |
 | Release  | slice        | proved, deployed, released                                                    | Proved, Deployed, Released                                           |
 | Release  | defect       | proved, deployed                                                              | Proved, Deployed                                                     |
 
 A slice is never in review or in handover: those two, and Ready, are a task's and a defect's. A move of a slice to Ready, In review or Handover (a script written for the old stages, say) is read as a move to Planning, In build or In testing, and the page and the reply say so.
 
-So a sub-task moves only between the Team board's stages; a defect moves there and between the Release board's two columns that hold defects (it has no Released column); only a slice is moved on the Upstream board. Anything else is refused whatever the workflow would allow.
+So a sub-task moves only between the Team board's stages; a defect moves there and between the Release board's two columns that hold defects (it has no Released column); only a slice, and a feature before it is sliced, are moved on the Upstream board. Anything else is refused whatever the workflow would allow.
 
 The Upstream board has one column for all of delivery, which names no stage, so nothing is moved into or out of delivery from it: starting work is the team's act, on the Team board, and release is the Release board's. An issue in a status Rangefinder has no stage for cannot be moved from here at all.
 
@@ -206,6 +207,14 @@ With `tracker.platformStories`, several Jira stories (one per platform, with the
 **The sample data.** `tracker.groupedSlice: true` with `tracker.kind: memory` (as `config/demo.moves.yaml` has it) adds one sample slice shown from three stories, to try this on.
 
 **What the card says.** The server says with every card whether it would move it, and the page offers a move exactly there: a slice's card moves (with its stories); a story's task card does not; a slice of more than twelve stories does not.
+
+### Moving a feature
+
+A feature card (an epic) in Proposed or Selected is moved to the other of the two, in either direction, by being dragged or by its **Move** button, as a slice is. It can be dropped anywhere on the column, empty or not, and not only on a card of it. Once a feature is sliced its card is gone, so Sliced is not a place a feature is moved to, and no feature goes into delivery.
+
+It is the epic's own status that is moved, by the same rules as a slice's: one transition of the person's workflow that leads to a status mapped to the stage in `tracker.statusMap`, a chooser where there are several, and nothing where a screen or a required field would be asked. Where `tracker.stageLabels` is set the stage's label is added and the other stages' labels are taken off, as for a story. A feature the tracker does not say a stage for (it is on the board only for its slices) has no status to move and has no control; its card says so.
+
+**The limit on Selected** (`board.selectedLimit`) is said before a feature is moved into it: "This takes Selected to 3 of 2 features: slicing would run ahead of delivery." with "Move anyway" and "Cancel", as for a task and a limit. It is the team's agreement, and the person decides. Unlike a slice's gates it asks for no comment and leaves no note, since a feature has no gate log.
 
 ### Reordering by rank
 
