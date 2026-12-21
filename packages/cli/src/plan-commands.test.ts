@@ -275,6 +275,13 @@ test('a plan file that is not a regular file is refused without hanging', async 
   expect(t.errors()).toContain('could not be read');
 });
 
+test('a plan file that is not there says what the file is meant to be', async () => {
+  const t = io();
+  expect(await run(['plan', 'check', 'CLAIM-1', '--file', join(dir(), 'reply.md')], t.value)).toBe(5);
+  expect(t.errors()).toContain('there is no file there');
+  expect(t.errors()).toContain("your agent's reply");
+});
+
 test('nothing from a plan can forge lines in the report', async () => {
   const plan = goodPlan();
   (plan.tasks[0] as { title: string }).title =
