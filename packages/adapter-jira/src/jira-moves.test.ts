@@ -1326,6 +1326,19 @@ describe('claiming a slice', () => {
     expect(jira.issue('CLAIM-2')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
   });
 
+  test("Jira's own Team field is written with the team's id from tracker.teamIds", async () => {
+    const { raw, jira, writes } = unowned({ teamsUnlisted: true }, { teamIds: { Claims: 'team-claims' } });
+    await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);
+    expect(writes()[0]?.body).toEqual({ fields: { [TEAM_FIELD]: 'team-claims' } });
+    expect(jira.issue('CLAIM-2')?.fields[TEAM_FIELD]).toEqual({ id: 'team-claims', name: 'claims' });
+  });
+
+  test('a team with no id listed is written by name, as for a text field', async () => {
+    const { raw, writes } = unowned({ teamsUnlisted: true });
+    await refusal(raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada));
+    expect(writes()[0]?.body).toEqual({ fields: { [TEAM_FIELD]: 'claims' } });
+  });
+
   test('with no owner field the owner is said in a comment as the person', async () => {
     const { raw, jira, writes } = unowned();
     await raw.moveToStage('CLAIM-2', { ...asClaim('CLAIM-2'), confirmLabels: true }, ada);

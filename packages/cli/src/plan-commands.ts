@@ -362,7 +362,17 @@ async function readRegularFile(path: string): Promise<string> {
     return buffer.subarray(0, bytesRead).toString('utf8');
   } catch (error) {
     if (error instanceof InputError) throw error;
-    throw new InputError(`The plan file ${path} could not be read.`);
+    const code = (error as { code?: unknown } | null)?.code;
+    const why =
+      code === 'ENOENT'
+        ? 'there is no file there (it is looked for from the folder the command is run in)'
+        : code === 'EACCES'
+          ? 'it is not readable by you'
+          : 'it could not be opened';
+    throw new InputError(
+      `The plan file ${path} could not be read: ${why}. It is your agent's reply to the context pack ` +
+        '(rangefinder context <slice>), saved to a file: a plan as JSON, or a reply with the JSON in it.',
+    );
   } finally {
     await handle?.close().catch(() => {});
   }

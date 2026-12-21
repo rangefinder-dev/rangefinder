@@ -169,6 +169,8 @@ export interface FakeJiraOptions {
   priorities?: string[];
   /** The teams the owning team field offers to be set to. Absent, the field is not editable. */
   teams?: Array<{ id: string; name: string }>;
+  /** The field is Jira's own Team field: it lists no values, and is written with a team's id as a string. */
+  teamsUnlisted?: boolean;
   /** Statuses the site has beyond those of its issues and transitions. */
   statuses?: string[];
   /**
@@ -790,7 +792,9 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
                   required: false,
                   name: 'Team',
                   operations: ['set'],
-                  allowedValues: options.teams.map((team) => ({ id: team.id, name: team.name })),
+                  ...(options.teamsUnlisted
+                    ? {}
+                    : { allowedValues: options.teams.map((team) => ({ id: team.id, name: team.name })) }),
                 },
                 [OWNER_FIELD]: { required: false, name: 'Slice owner', operations: ['set'] },
               }
@@ -833,9 +837,10 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         Object.keys(body.fields).every((k) => k === TEAM_FIELD || k === OWNER_FIELD)
       ) {
         if (body.fields[TEAM_FIELD] !== undefined) {
-          const asked = body.fields[TEAM_FIELD] as { id?: string };
+          const given = body.fields[TEAM_FIELD];
+          const asked = (options.teamsUnlisted ? { id: given } : given) as { id?: string };
           const team = (options.teams ?? []).find((held) => held.id === asked.id);
-          if (!team || JSON.stringify(Object.keys(asked)) !== '["id"]')
+          if (!team || (!options.teamsUnlisted && JSON.stringify(Object.keys(asked)) !== '["id"]'))
             return json(400, { errorMessages: [], errors: { [TEAM_FIELD]: 'Team is invalid' } });
           issue.fields[TEAM_FIELD] = { id: team.id, name: team.name };
         }

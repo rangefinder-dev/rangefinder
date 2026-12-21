@@ -423,6 +423,12 @@ export const JiraTrackerConfigSchema = z
     /** The one routing field: the id of the field holding the owning team, such as customfield_10001. */
     owningTeamField: FieldIdSchema.nullable().default(null),
     /**
+     * For Jira's own Team field, which offers no list of values to choose from: the id of each team,
+     * by the name Rangefinder uses for it. A claim writes the id. Without an entry the team's name is
+     * written, which suits a text field. A team's id is shown in its URL in Jira, under People and teams.
+     */
+    teamIds: z.record(z.string().min(1).max(200), z.string().min(1).max(200)).default({}),
+    /**
      * The id of a text field the slice owner is written to when a person claims a slice, such as
      * customfield_10002. Absent, the owner is said in a comment made as the person.
      */

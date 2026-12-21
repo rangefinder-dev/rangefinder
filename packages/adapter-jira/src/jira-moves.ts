@@ -609,7 +609,11 @@ export class JiraMoves implements TrackerMoves {
       if (entry === undefined) throw new MoveRefusedError('not_movable', { url });
       const allowed = parse(AllowedSchema, entry).allowedValues;
       if (allowed.length === 0) {
-        fields[field] = claim.team;
+        // Jira's own Team field offers no values and takes a team's id; a text field takes the name.
+        const known = Object.entries(this.#config.teamIds).find(
+          ([name]) => name.toLowerCase() === claim.team.toLowerCase(),
+        );
+        fields[field] = known ? known[1] : claim.team;
       } else {
         const wanted = claim.team.toLowerCase();
         const found = allowed.find((one) => {
