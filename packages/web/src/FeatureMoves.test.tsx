@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { jsonResponse } from './test/fixtures';
 import { chooseMove, connected, moveTargetsOf, renderWithMoves, routedFetch } from './test/moves-fixtures';
-import { card, featureCard, wholeBoard } from './test/upstream-fixtures';
+import { featureCard, wholeBoard } from './test/upstream-fixtures';
 import { UpstreamPage } from './UpstreamPage';
 
 beforeEach(() => {
@@ -92,25 +92,6 @@ describe('moving a feature on the Upstream board', () => {
     fireEvent.dragOver(committed);
     fireEvent.drop(committed);
     expect(routes.sent).toEqual([]);
-  });
-
-  it('the slice listed on a feature card is moved on its own, and the feature stays', async () => {
-    const slice = card('RENEW-1', 'proposed', { title: 'Renew by phone', rank: '0|z:' });
-    const routes = await board({
-      features: [
-        featureCard('RENEW', 'Renew a policy', 'proposed', [slice]),
-        featureCard('MONTHLY', 'Pay monthly', 'being-sliced'),
-      ],
-    });
-    routes.on('POST', '/api/issues/RENEW-1/move', now('RENEW-1', 'being-sliced'));
-    const item = screen.getByRole('link', { name: /^RENEW-1 / }).closest('li') as HTMLElement;
-    // The drag begins on the slice and rises through the feature's card: only the slice is carried.
-    fireEvent.dragStart(item);
-    const cell = cellOf('Selected: features');
-    fireEvent.dragOver(cell);
-    fireEvent.drop(cell);
-    await waitFor(() => expect(routes.sent[0]).toMatchObject({ path: '/api/issues/RENEW-1/move' }));
-    expect(routes.sent.some((one) => one.path === '/api/issues/RENEW/move')).toBe(false);
   });
 
   it('past the limit on Selected it says so first, and moves only when asked to go ahead', async () => {

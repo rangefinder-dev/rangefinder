@@ -563,15 +563,7 @@ function EmptyCell({ column }: { column: ColumnSpec }) {
  * requests, in order; once the feature is sliced its card is gone and its slices have cards of
  * their own, in Sliced.
  */
-function FeatureCardView({
-  card,
-  shown,
-}: {
-  card: UpstreamFeatureCard;
-  /** Which of its slices the filter lets through. */
-  shown: (slice: UpstreamCard) => boolean;
-}) {
-  const slices = card.slices.filter(shown);
+function FeatureCardView({ card }: { card: UpstreamFeatureCard }) {
   const name = card.title === '' ? card.key : card.title;
   // A feature is moved between Proposed and Selected, by drag and by the Move button, as a slice is.
   const move = useMoveCard({
@@ -580,48 +572,24 @@ function FeatureCardView({
     kind: 'feature',
     movable: card.movable,
   });
-  const { onDragStart, onDragEnd, ...item } = move.item;
-  // The slices listed on this card are draggable themselves: only a drag that starts on the card is the feature's.
-  const own = {
-    ...item,
-    ...(onDragStart
-      ? {
-          onDragStart: (event: DragEvent) => {
-            if (event.target === event.currentTarget) onDragStart(event);
-          },
-        }
-      : {}),
-    ...(onDragEnd
-      ? {
-          onDragEnd: (event: DragEvent) => {
-            if (event.target === event.currentTarget) onDragEnd();
-          },
-        }
-      : {}),
-  };
+  // Proposed is the backlog: it says nothing of slices. Selected says how many there are, never which.
   const says =
-    card.sliceCount === 0 ? 'Not sliced yet.' : `${plural(card.sliceCount, 'slice')} so far, none promised.`;
+    card.stage === 'proposed'
+      ? null
+      : card.sliceCount === 0
+        ? 'Not sliced yet.'
+        : `${plural(card.sliceCount, 'slice')} so far, none promised.`;
   return (
     <li
       className="upstream-card upstream-card-dashed upstream-feature"
       aria-label={`Feature: ${name}`}
-      {...own}
+      {...move.item}
     >
       <p className="upstream-feature-name">
         <span className="upstream-chip-note">Feature</span>{' '}
         <Link to={`/features/${encodeURIComponent(card.key)}`}>{name}</Link>
       </p>
-      <p className="upstream-summary">{says}</p>
-      {slices.length > 0 && (
-        <ol className="upstream-chips upstream-numbered" aria-label={`Slices of ${name} not yet sliced`}>
-          {slices.map((slice) => (
-            <Chip key={slice.key} card={slice} sayStage={false} rank={null} next={false} />
-          ))}
-        </ol>
-      )}
-      {card.slicesMore > 0 && (
-        <p className="upstream-summary">{plural(card.slicesMore, 'more slice')} not listed here.</p>
-      )}
+      {says !== null && <p className="upstream-summary">{says}</p>}
       {card.unowned && (
         <p className="upstream-summary upstream-unowned-note">
           Its slices have no owning team: set Owning team in Jira.
@@ -728,12 +696,10 @@ function Board({ board: read }: { board: UpstreamResponse }) {
   const isShown = (card: UpstreamCard) => shown.has(card.key);
   const inColumnShown = (card: UpstreamCard) => columnShown(columnOf(card.stage));
   const compare = byRank ? byRankThenKey : byKey;
-  // A feature card is drawn when its column is shown and the filter lets it, or one of its slices, through.
+  // A feature card is drawn when its column is shown and the filter lets it through by its own key or name.
   const featureShown = (feature: UpstreamFeatureCard): boolean =>
     columnShown(feature.stage) &&
-    (!filtered ||
-      (textFiltered && `${feature.key} ${feature.title}`.toLowerCase().includes(needle)) ||
-      feature.slices.some(isShown));
+    (!filtered || (textFiltered && `${feature.key} ${feature.title}`.toLowerCase().includes(needle)));
   const featureOrder = (a: UpstreamFeatureCard, b: UpstreamFeatureCard): number =>
     byRank ? 0 : compareKeys(a.key, b.key);
   // Of the slices drawn: those are the ones a reader sees placed after the ranked ones.
@@ -972,7 +938,7 @@ function Board({ board: read }: { board: UpstreamResponse }) {
       here.length === 0 ? null : (
         <ul className="upstream-chips" aria-label={`${column.name}: features`}>
           {here.map((feature) => (
-            <FeatureCardView key={feature.key} card={feature} shown={filtered ? isShown : () => true} />
+            <FeatureCardView key={feature.key} card={feature} />
           ))}
         </ul>
       );
