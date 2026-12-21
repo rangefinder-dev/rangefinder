@@ -283,4 +283,16 @@ describe('which stories of a slice a move is for', () => {
     );
     expect(limitAdvice({ name: 'In build', count: 1, limit: 4 }, 2, true)).toBeNull();
   });
+
+  it('a feature moves between Proposed and Selected, either way, and nowhere else', () => {
+    expect(moveTargets('upstream', 'proposed', 'feature')).toEqual(['being-sliced']);
+    expect(moveTargets('upstream', 'being-sliced', 'feature')).toEqual(['proposed']);
+    expect(moveAllowed('proposed', 'being-sliced', 'feature')).toBe(true);
+    expect(moveAllowed('being-sliced', 'proposed', 'feature')).toBe(true);
+    // Sliced is where its slices are, not the feature: and no feature goes into delivery.
+    expect(moveAllowed('being-sliced', 'sliced', 'feature')).toBe(false);
+    expect(moveAllowed('proposed', 'in-build', 'feature')).toBe(false);
+    expect(moveTargets('team', 'proposed', 'feature')).toEqual([]);
+    expect(moveTargets('release', 'proved', 'feature')).toEqual([]);
+  });
 });

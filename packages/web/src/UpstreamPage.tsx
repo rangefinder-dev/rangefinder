@@ -40,7 +40,15 @@ import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './
 import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
-import { MoveStatusLine, MovesBoard, RankControls, useDropZones, useMoveCard, useMover } from './moves';
+import {
+  type MoveIssue,
+  MoveStatusLine,
+  MovesBoard,
+  RankControls,
+  useDropZones,
+  useMoveCard,
+  useMover,
+} from './moves';
 import { NewFeature } from './NewFeature';
 import { NO_OWNING_TEAM } from './no-owning-team';
 import { stageLabel } from './stage-label';
@@ -566,10 +574,40 @@ function FeatureCardView({
 }) {
   const slices = card.slices.filter(shown);
   const name = card.title === '' ? card.key : card.title;
+  // A feature is moved between Proposed and Selected, by drag and by the Move button, as a slice is.
+  const move = useMoveCard({
+    key: card.key,
+    stage: card.stage,
+    kind: 'feature',
+    movable: card.movable,
+  });
+  const { onDragStart, onDragEnd, ...item } = move.item;
+  // The slices listed on this card are draggable themselves: only a drag that starts on the card is the feature's.
+  const own = {
+    ...item,
+    ...(onDragStart
+      ? {
+          onDragStart: (event: DragEvent) => {
+            if (event.target === event.currentTarget) onDragStart(event);
+          },
+        }
+      : {}),
+    ...(onDragEnd
+      ? {
+          onDragEnd: (event: DragEvent) => {
+            if (event.target === event.currentTarget) onDragEnd();
+          },
+        }
+      : {}),
+  };
   const says =
     card.sliceCount === 0 ? 'Not sliced yet.' : `${plural(card.sliceCount, 'slice')} so far, none promised.`;
   return (
-    <li className="upstream-card upstream-card-dashed upstream-feature" aria-label={`Feature: ${name}`}>
+    <li
+      className="upstream-card upstream-card-dashed upstream-feature"
+      aria-label={`Feature: ${name}`}
+      {...own}
+    >
       <p className="upstream-feature-name">
         <span className="upstream-chip-note">Feature</span>{' '}
         <Link to={`/features/${encodeURIComponent(card.key)}`}>{name}</Link>
@@ -595,6 +633,8 @@ function FeatureCardView({
           The tracker does not say where this feature stands: it is here for its slices.
         </p>
       )}
+      {move.control}
+      {move.control === null && <MoveStatusLine issueKey={card.key} />}
     </li>
   );
 }
@@ -845,6 +885,11 @@ function Board({ board }: { board: UpstreamResponse }) {
     .map((part) => (/ (released|closed)$/.test(part) ? `${part} in the ${within}` : part))
     .join(', ');
   const selected = board.selected;
+  // The limit on features in Selected is the team's agreement: past it, the person is told and decides.
+  const selectedAdvice = (issue: MoveIssue, to: Stage): string | null =>
+    issue.kind === 'feature' && to === 'being-sliced' && selected && selected.count + 1 > selected.limit
+      ? `This takes Selected to ${selected.count + 1} of ${plural(selected.limit, 'feature')}: slicing would run ahead of delivery.`
+      : null;
   // What is first in the order of work is said only where it is known: in rank order, with at
   // least one Committed slice, and every Committed slice on the board ranked. Committed is one
   // numbered list, so the first is the top of it: it is marked, and the line points at the mark.
@@ -965,7 +1010,7 @@ function Board({ board }: { board: UpstreamResponse }) {
   };
 
   return (
-    <MovesBoard board="upstream" data={board} columnOf={columnOf}>
+    <MovesBoard board="upstream" data={board} columnOf={columnOf} advice={selectedAdvice}>
       <p className="board-lede">
         {plural(features.length, 'feature')} in Discovery, {plural(everyCard.length, 'slice')}: {lede}.
       </p>

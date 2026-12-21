@@ -133,6 +133,57 @@ async function refusal(work: Promise<unknown>): Promise<MoveRefusedError> {
   throw new Error('was not refused');
 }
 
+describe('moving a feature', () => {
+  // A workflow that has a status for Proposed and for Selected, as an epic's own.
+  const withFeatureStatuses = {
+    statusMap: {
+      ...statusMap,
+      [STAGE_TO_STATUS.proposed]: 'proposed',
+      [STAGE_TO_STATUS['being-sliced']]: 'being-sliced',
+    },
+  };
+
+  test('an epic is moved from Proposed to Selected by its status, and back, as the person', async () => {
+    const { moves, jira, writes } = make({}, withFeatureStatuses);
+    expect(jira.issue('CLAIM-104')?.fields.issuetype).toEqual({ name: 'Epic' });
+    const there = await moves.moveToStage('CLAIM-104', { stage: 'being-sliced' }, ada);
+    expect(there).toMatchObject({ key: 'CLAIM-104', stage: 'being-sliced' });
+    expect(writes()).toEqual([
+      expect.objectContaining({
+        method: 'POST',
+        path: '/rest/api/3/issue/CLAIM-104/transitions',
+        body: { transition: { id: idTo('Being Sliced') } },
+      }),
+    ]);
+    expect(jira.issue('CLAIM-104')?.fields.status).toEqual({ name: 'Being Sliced' });
+    const back = await moves.moveToStage('CLAIM-104', { stage: 'proposed' }, ada);
+    expect(back).toMatchObject({ key: 'CLAIM-104', stage: 'proposed' });
+  });
+
+  test('an epic is not moved to Sliced or into delivery, and is not claimed', async () => {
+    const { moves, raw, writes } = make({}, withFeatureStatuses);
+    expect((await refusal(raw.moveToStage('CLAIM-104', { stage: 'sliced' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    expect((await refusal(raw.moveToStage('CLAIM-104', { stage: 'in-build' }, ada))).code).toBe(
+      'stage_not_on_board',
+    );
+    expect(
+      (
+        await refusal(
+          raw.moveToStage(
+            'CLAIM-104',
+            { stage: 'being-sliced', claim: { team: 'sales', owner: 'Ada' } },
+            ada,
+          ),
+        )
+      ).code,
+    ).toBe('not_movable');
+    expect(writes()).toEqual([]);
+    void moves;
+  });
+});
+
 describe('building it', () => {
   test('is refused unless the config switches moves on', () => {
     for (const moves of [undefined, { enabled: false }]) {
@@ -346,9 +397,11 @@ describe('moving to a stage', () => {
     expect(writes()).toEqual([]);
   });
 
-  test('an issue that is not a slice, a task or a defect is not moved', async () => {
+  test('an epic whose status is mapped to no stage is not moved', async () => {
     const { moves, writes } = make();
-    expect((await refusal(moves.moveToStage('CLAIM-101', { stage: 'ready' }, ada))).code).toBe('not_movable');
+    expect((await refusal(moves.moveToStage('CLAIM-101', { stage: 'ready' }, ada))).code).toBe(
+      'unmapped_stage',
+    );
     expect(writes()).toEqual([]);
   });
 
@@ -1019,7 +1072,11 @@ describe('names read as the person are never matched', () => {
     const { moves } = make({ accounts: germanAccounts });
     expect((await moves.moveToStage('CLAIM-14', { stage: 'in-review' }, ada)).stage).toBe('in-review');
     expect((await refusal(moves.setPriority('CLAIM-2', 'High', ada))).code).toBe('not_a_defect');
-    expect((await refusal(moves.moveToStage('CLAIM-101', { stage: 'ready' }, ada))).code).toBe('not_movable');
+    // The epic is known as a feature by its type id, whatever the person's Jira calls the type:
+    // its status is mapped to no stage, so there is nothing to move it from.
+    expect((await refusal(moves.moveToStage('CLAIM-101', { stage: 'ready' }, ada))).code).toBe(
+      'unmapped_stage',
+    );
   });
 
   test("priorities are offered and set by the site's own names, and matched by id", async () => {

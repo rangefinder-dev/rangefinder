@@ -16,7 +16,7 @@ export const MOVE_BOARDS = ['team', 'upstream', 'release'] as const;
 export type MoveBoard = (typeof MOVE_BOARDS)[number];
 
 /** What kind of issue a card stands for. What may be moved where depends on it. */
-export const MOVE_KINDS = ['slice', 'task', 'defect', 'incident'] as const;
+export const MOVE_KINDS = ['slice', 'task', 'defect', 'incident', 'feature'] as const;
 export type MoveKind = (typeof MOVE_KINDS)[number];
 
 interface Lane {
@@ -103,6 +103,9 @@ const LANES: Record<MoveBoard, readonly Lane[]> = {
       to: ['proposed', 'being-sliced', 'sliced', 'committed'],
     },
     { kinds: ['slice'], from: ['released', 'closed'], to: ['released', 'closed'] },
+    // A feature (an epic) not yet sliced is moved between Proposed and Selected, either way. Once
+    // it is sliced its card is gone: its slices are what the board shows and moves.
+    { kinds: ['feature'], from: ['backlog', 'proposed', 'being-sliced'], to: ['proposed', 'being-sliced'] },
   ],
   release: [
     {

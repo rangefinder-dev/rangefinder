@@ -139,6 +139,8 @@
 
 .upstream-cell {
   min-width: 0;
+  /* An empty column is still somewhere a card can be dropped. */
+  min-height: var(--space-6, 32px);
   overflow-wrap: anywhere;
 }
 

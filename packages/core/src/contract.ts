@@ -745,6 +745,8 @@ export const UpstreamFeatureCardSchema = z.object({
   slicesMore: z.number().int().min(0),
   /** It has slices in this view and none has an owning team: flagged on the card, set in the tracker. */
   unowned: z.boolean().default(false),
+  /** Said only when the server would not move this feature from the board. */
+  ...movable(),
 });
 export type UpstreamFeatureCard = z.infer<typeof UpstreamFeatureCardSchema>;
 
