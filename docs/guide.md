@@ -2,7 +2,7 @@
 
 This guide follows one slice from the board to a reviewed pull request, then covers the daily ritual. It assumes someone has already set Rangefinder up; if that is you, start with [Set it up](#set-it-up).
 
-Rangefinder points things out. It never approves, blocks or merges, and it never moves a ticket by itself: where your deployment allows it, you can move your own work from the boards, as yourself ([moves.md](moves.md)). Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
+Rangefinder points things out. It never approves, blocks or merges, and it never moves a ticket by itself: where your deployment allows it, you can move your own work from the boards, as yourself ([moves.md](moves.md)): slices and, on the Upstream board, features, by dragging a card onto a column (an empty one too) or with its Move button. The card is drawn in its new place at once and put back if the move is refused. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
 
 ## The words
 
@@ -29,7 +29,7 @@ Rangefinder points things out. It never approves, blocks or merges, and it never
 | Post the morning summary to chat                                        |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan                                  |                                               | `rangefinder context <slice>`                     |
 | Have your agent draft a plan from the repos                             | **Draft a plan** in the slice's Plan section  | `rangefinder plan draft <slice>`                  |
-| Check the plan that came back                                           |                                               | `rangefinder plan check <slice> --file F`         |
+| Check the plan that came back (F is the agent's reply, saved to a file) |                                               | `rangefinder plan check <slice> --file F`         |
 | Create the plan's tasks, recording your approval                        |                                               | `rangefinder plan tasks <slice> --file F --apply` |
 | Review a pull request                                                   | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |
 | Leave that review on the pull request                                   |                                               | add `--publish`                                   |

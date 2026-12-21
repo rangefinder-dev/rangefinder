@@ -14,6 +14,8 @@ rangefinder context CLAIM-1 --guidance ../claims-service --guidance ../ios-app >
 rangefinder plan check CLAIM-1 --file reply.md --guidance ../claims-service --guidance ../ios-app
 ```
 
+`reply.md` is the file you save the agent's reply in (any name will do). It is read from the folder you run the command in; if it is not there, the command says there is no file and what the file is meant to be.
+
 The report lists what to challenge, most serious first, and each task's risk tier with what it asks of people. Then you decide.
 
 ## What the pack asks for

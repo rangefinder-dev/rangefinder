@@ -13,6 +13,8 @@ For a shared deployment that reads a real tracker. For the general rules see [de
 
 Rangefinder has no sign-in page of its own. Cloudflare Access signs each request once a person is signed in; Rangefinder checks that signature and refuses anything without it. A request that reaches the container some other way gets a 401.
 
+Prefer the config in git? Use a private site repo with a compose file that pulls the published image and mounts `rangefinder.yaml` instead of passing `RANGEFINDER_CONFIG_YAML` ([deploy.md](deploy.md), "A private repo for your site"). The mounted file arriving whole on Coolify has not been run.
+
 ## Before you start
 
 - A domain on Cloudflare, and Cloudflare Zero Trust (the free plan covers a small team).
