@@ -165,8 +165,8 @@ describe('moving a card from the keyboard', () => {
         contentType: 'application/json',
       },
     ]);
-    // In flight: the card says so, and has not moved.
-    const ready = column('Planning');
+    // In flight: the card says so, and is drawn where it was asked to go.
+    const ready = column('In testing');
     expect(within(ready).getByText('Moving to In testing')).toBeVisible();
     expect(within(ready).getByRole('link', { name: 'QUOTE-2' })).toBeVisible();
     const before = routes.asked.filter((path) => path === '/api/board/columns').length;
@@ -633,7 +633,9 @@ describe('what the page does with what the server says', () => {
     // While it is in flight the button is busy and opens nothing.
     await userEvent.click(await moveButton('QUOTE-2'));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    fireEvent.dragStart(within(column('Planning')).getByRole('listitem'));
+    fireEvent.dragStart(
+      within(column('In testing')).getByRole('link', { name: 'QUOTE-2' }).closest('li') as HTMLElement,
+    );
     fireEvent.drop(column('Handover').querySelector('.board-column-body') as HTMLElement);
     expect(routes.sent).toHaveLength(1);
     release(now('QUOTE-2', 'in-testing'));

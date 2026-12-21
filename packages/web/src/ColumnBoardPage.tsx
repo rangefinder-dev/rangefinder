@@ -42,6 +42,7 @@ import {
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { useLocalMoves } from './local-moves';
 import { type MoveIssue, MovesBoard, useDropZones, useMoveCard, useMover } from './moves';
 import { stageLabel } from './stage-label';
 import {
@@ -521,7 +522,9 @@ function WalkSection({ open, onToggle }: { open: boolean; onToggle: (open: boole
   );
 }
 
-function Board({ board }: { board: BoardColumnsResponse }) {
+function Board({ board: read }: { board: BoardColumnsResponse }) {
+  // Drawn with what the person has just asked for, until the server has answered.
+  const board = useLocalMoves(read);
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
   const filterId = useId();
@@ -638,7 +641,7 @@ function Board({ board }: { board: BoardColumnsResponse }) {
   };
 
   return (
-    <MovesBoard board="team" data={board} columnOf={sliceColumn} advice={advice}>
+    <MovesBoard board="team" data={read} columnOf={sliceColumn} advice={advice}>
       <div className="board-status">
         <p className="board-lede">
           {opening.defects !== '' && `${opening.defects} `}
@@ -814,7 +817,8 @@ function Board({ board }: { board: BoardColumnsResponse }) {
  * The slice board: six columns, and the rows Urgent, Other defects and Slices. Cards are slices and
  * defects, never tasks. The slices row says how much of the team's slice limit is in use.
  */
-function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
+function SliceBoardView({ board: read }: { board: BoardColumnsResponse }) {
+  const board = useLocalMoves(read);
   const { choice: team } = useTeam();
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
@@ -887,7 +891,7 @@ function SliceBoardView({ board }: { board: BoardColumnsResponse }) {
   return (
     <MovesBoard
       board="team"
-      data={board}
+      data={read}
       columnOf={(stage) => sliceColumnOf(stage) ?? stage}
       claim={(issue, toStage) => {
         // Only a slice of Committed that no team has, on a board for one team, moved to Shaping.

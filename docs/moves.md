@@ -365,6 +365,8 @@ The account in `tracker.auth` needs nothing more than before. On a shared server
 
 ## What the page says when a move is not made
 
+A move, and a change of order, is drawn at once: the card is shown in its new column, or in its new place in the column, while the request is on its way, and put back if Jira refuses, if a question has to be answered first, or if the server cannot be reached. A slice on a card of its own names the feature it is a part of, in whatever column it is, once its feature has no card (a feature has a card in Proposed and Selected only while none of its slices is sliced).
+
 Jira's own error text never reaches the browser. Each refusal is one of these fixed phrases; some are followed by a few words of Rangefinder's own, such as "(Jira answered 403)", and some by a link to the issue.
 
 | Code                   | The phrase                                                                                                                                                                                                    |
