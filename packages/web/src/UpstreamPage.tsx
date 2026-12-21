@@ -39,6 +39,7 @@ import { ALL_FOLDED, FoldsSchema, isLaneFolded, laneId, NO_FOLDS, withFold } fro
 import { BoardLoadError, compareKeys, plural, ScrollRegion, useNarrow } from './board-shared';
 import { DueForReview, undecidedWords, useLearnReleased } from './learn-upstream';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { useLocalMoves } from './local-moves';
 import { useModules } from './modules';
 import {
   type MoveIssue,
@@ -334,15 +335,13 @@ function Chip({
     card.stage === 'being-sliced' || card.stage === 'committed' ? shapingNames : undefined,
   );
   const kind = workKindSaid(card);
-  // Once a feature is sliced its card is gone, so each slice says which feature it is a part of.
+  // A slice on a card of its own, not listed on a feature's, says which feature it is a part of.
   const featureName =
-    card.stage === 'sliced' || card.stage === 'committed'
-      ? card.feature === null || card.feature === undefined
-        ? null
-        : card.feature.title === ''
-          ? card.feature.key
-          : card.feature.title
-      : null;
+    card.feature === null || card.feature === undefined
+      ? null
+      : card.feature.title === ''
+        ? card.feature.key
+        : card.feature.title;
   const mover = useMover();
   const move = useMoveCard({ key: card.key, stage: card.stage, kind: 'slice', movable: card.movable });
   // A ranked slice dragged onto another of the same column is put just before it.
@@ -688,7 +687,9 @@ function matches(card: UpstreamCard, needle: string): boolean {
   );
 }
 
-function Board({ board }: { board: UpstreamResponse }) {
+function Board({ board: read }: { board: UpstreamResponse }) {
+  // Drawn with what the person has just asked for, until the server has answered.
+  const board = useLocalMoves(read);
   const [view, setView] = useState<View>(rememberedView);
   useEffect(() => rememberView(view), [view]);
   const narrow = useNarrow();
@@ -1010,7 +1011,7 @@ function Board({ board }: { board: UpstreamResponse }) {
   };
 
   return (
-    <MovesBoard board="upstream" data={board} columnOf={columnOf} advice={selectedAdvice}>
+    <MovesBoard board="upstream" data={read} columnOf={columnOf} advice={selectedAdvice}>
       <p className="board-lede">
         {plural(features.length, 'feature')} in Discovery, {plural(everyCard.length, 'slice')}: {lede}.
       </p>

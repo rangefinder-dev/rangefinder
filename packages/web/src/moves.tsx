@@ -34,6 +34,7 @@ import {
 import { Link } from 'react-router';
 import { beginAtlassianSignIn } from './atlassian-sign-in';
 import { forgetAfterWrite, refreshEverything, remembered } from './cache';
+import { clearLocalMove, setLocalMove } from './local-moves';
 import { stageLabel } from './stage-label';
 import { TrackerLink } from './TrackerLink';
 
@@ -382,6 +383,8 @@ export function MovesBoard({
     // Set here as well as in state: a second request in the same moment sees the first.
     now.current = next;
     setStatuses(next);
+    // The card is drawn where it was asked to go only while the request is on its way or read back.
+    if (status?.phase !== 'moving' && status?.phase !== 'done') clearLocalMove(key);
     const timer = timers.current.get(key);
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -413,6 +416,11 @@ export function MovesBoard({
       // One request at a time for a card, whatever asked for it: a menu, a drop or a button.
       if (isBusy(key)) return;
       set(key, { phase: 'moving', words });
+      // Drawn as asked at once, so that the move does not look as if nothing happened.
+      if (sending && (path.endsWith('/move') || path.endsWith('/claim')))
+        setLocalMove(key, { stage: sending.toStage });
+      else if (path.endsWith('/rank') && body && typeof body === 'object')
+        setLocalMove(key, { rank: body as { before: string } | { after: string } });
       const answer = await send(path, body);
       if (answer.ok) {
         if (answer.beside.length > 0) {
@@ -618,6 +626,8 @@ export function MovesBoard({
   useEffect(
     () => () => {
       for (const timer of timers.current.values()) clearTimeout(timer);
+      // What was drawn as asked goes with the board: another reading starts from what Jira says.
+      for (const key of now.current.keys()) clearLocalMove(key);
     },
     [],
   );

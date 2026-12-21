@@ -22,6 +22,7 @@ import {
   useNarrow,
 } from './board-shared';
 import { Loading, Problems, useLoad, usePageTitle } from './load';
+import { useLocalMoves } from './local-moves';
 import { MovesBoard, useDropZones, useMoveCard, useMover } from './moves';
 import {
   DEFECTS_LANE,
@@ -575,7 +576,8 @@ function matches(slice: ReleaseSlice, needle: string): boolean {
   );
 }
 
-function Release({ data }: { data: ReleaseResponse }) {
+function Release({ data: read }: { data: ReleaseResponse }) {
+  const data = useLocalMoves(read);
   const [view, setView] = useState<View>(rememberedView);
   const narrow = useNarrow();
   const filterId = useId();
@@ -630,7 +632,7 @@ function Release({ data }: { data: ReleaseResponse }) {
 
   return (
     // A closed slice is drawn in Released: this board has no column of its own for it.
-    <MovesBoard board="release" data={data} columnOf={(stage) => (stage === 'closed' ? 'released' : stage)}>
+    <MovesBoard board="release" data={read} columnOf={(stage) => (stage === 'closed' ? 'released' : stage)}>
       <p className="board-lede">{releaseLine(data)}</p>
       <ReleaseModuleNotes />
       <OpenReleaseDefectsColumn open={data.openDefects} />

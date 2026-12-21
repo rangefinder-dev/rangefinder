@@ -141,3 +141,28 @@ describe('moving a feature on the Upstream board', () => {
     expect(featureItem('Renew a policy')).not.toHaveAttribute('draggable');
   });
 });
+
+describe('a move is drawn at once', () => {
+  const inSelected = () =>
+    screen
+      .queryByRole('list', { name: 'Selected: features' })
+      ?.querySelector('[aria-label="Feature: Renew a policy"]') ?? null;
+
+  it('a feature is in its new column while the request is still on its way, and back if it is refused', async () => {
+    const routes = await board();
+    let answer: (response: Response) => void = () => {};
+    routes.on(
+      'POST',
+      '/api/issues/RENEW/move',
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    expect(inSelected()).toBeNull();
+    await chooseMove('RENEW', 'Selected');
+    await waitFor(() => expect(inSelected()).not.toBeNull());
+    answer(jsonResponse(409, { error: 'refused', code: 'not_movable', message: 'No.' }));
+    await waitFor(() => expect(inSelected()).toBeNull());
+  });
+});
