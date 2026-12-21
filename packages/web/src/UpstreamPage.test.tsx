@@ -141,23 +141,26 @@ describe('feature cards and slice cards', () => {
     expect(screen.getAllByRole('link', { name: /^END-1 / })).toHaveLength(1);
   });
 
-  it('says of a feature in Proposed or Selected that it is not sliced yet, or how many slices it has so far', async () => {
+  it('says nothing of slices in Proposed, and in Selected that it is not sliced yet or how many it has so far, never which', async () => {
     const board = wholeBoard();
     const listed = card('MONTHLY-1', 'being-sliced', { featureKey: 'MONTHLY', title: 'Monthly by card' });
     board.features = [
-      featureCard('RENEW', 'Renew a policy', 'proposed'),
+      featureCard('RENEW', 'Renew a policy', 'proposed', [listed], { sliceCount: 1 }),
       featureCard('MONTHLY', 'Pay monthly', 'being-sliced', [listed]),
+      featureCard('LATER', 'Pay later', 'being-sliced'),
     ];
     await renderUpstream(board);
-    expect(
-      within(screen.getByLabelText('Feature: Renew a policy')).getByText('Not sliced yet.'),
-    ).toBeVisible();
+    const proposed = screen.getByLabelText('Feature: Renew a policy');
+    expect(within(proposed).queryByText(/slice/)).not.toBeInTheDocument();
+    expect(within(proposed).queryByRole('list')).not.toBeInTheDocument();
+    expect(within(screen.getByLabelText('Feature: Pay later')).getByText('Not sliced yet.')).toBeVisible();
+    expect(screen.queryByRole('link', { name: /^MONTHLY-1 / })).not.toBeInTheDocument();
     expect(
       within(screen.getByLabelText('Feature: Pay monthly')).getByText('1 slice so far, none promised.'),
     ).toBeVisible();
   });
 
-  it('says how many slices a card does not list, and where the tracker could not say where a feature stands', async () => {
+  it('says where the tracker could not say where a feature stands', async () => {
     const board = wholeBoard();
     board.features = [
       featureCard('END', 'Cancel a policy', 'being-sliced', [], {
@@ -168,7 +171,8 @@ describe('feature cards and slice cards', () => {
     ];
     await renderUpstream(board);
     const feature = screen.getByLabelText('Feature: Cancel a policy');
-    expect(within(feature).getByText('23 more slices not listed here.')).toBeVisible();
+    expect(within(feature).getByText('23 slices so far, none promised.')).toBeVisible();
+    expect(within(feature).queryByRole('list')).not.toBeInTheDocument();
     expect(
       within(feature).getByText(
         'The tracker does not say where this feature stands: it is here for its slices.',
@@ -557,7 +561,7 @@ describe('the filter', () => {
         feature: { key: 'MONTHLY', title: 'Pay monthly', url: null },
       });
       board.features = [
-        featureCard('RENEW', 'Renew a policy', 'proposed'),
+        featureCard('RENEW', 'Renew a policy', 'proposed', [listed]),
         featureCard('MONTHLY', 'Pay monthly', 'being-sliced', [listed]),
       ];
       return board;
@@ -570,8 +574,8 @@ describe('the filter', () => {
     localStorage.clear();
     await renderUpstream(withListed());
     await filterBy('by card');
-    const feature = screen.getByLabelText('Feature: Pay monthly');
-    expect(keysOf(within(feature).getByRole('list', { name: /Slices of/ }))).toEqual(['MONTHLY-1']);
+    // A feature card lists no slices, so a slice's title does not let its feature through.
+    expect(screen.queryByLabelText('Feature: Pay monthly')).not.toBeInTheDocument();
     cleanup();
     localStorage.clear();
     // The slices of a feature that was sliced are let through by the feature's name, and by their own.
