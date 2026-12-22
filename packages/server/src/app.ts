@@ -1386,9 +1386,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // A suggestion read from the Jira workflow. It changes nothing; an admin saves it as the setting.
   app.get('/api/settings/suggest/status-map', async (c) =>
-    c.json<StatusMapSuggestionResponse>(
-      await suggestStatusMapFor(live, c.get('user'), c.get('deps').tracker),
-    ),
+    c.json<StatusMapSuggestionResponse>(await suggestStatusMapFor(live, c.get('user'))),
   );
   app.put('/api/settings/:key', async (c) => {
     const sent = await settingsWrite(c);
