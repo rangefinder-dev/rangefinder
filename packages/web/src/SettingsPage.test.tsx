@@ -392,6 +392,52 @@ describe('the settings page, for an admin', () => {
     expect(sent[0]?.body).toEqual({ value: { 'To Do': 'ready', 'In Progress': 'in-build' } });
   });
 
+  it('fills a field id from Jira only where one field fits, and otherwise names the candidates', async () => {
+    const user = userEvent.setup();
+    const field = (key: string, label: string, role: string) =>
+      setting({
+        key,
+        label,
+        description: 'A field.',
+        hint: { kind: 'field-id', role },
+        value: null,
+        fileValue: null,
+      });
+    const base = settings();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': {
+          ...base,
+          settings: [
+            ...base.settings,
+            field('tracker.owningTeamField', 'Field that holds the owning team', 'owningTeam'),
+            field('tracker.flaggedField', 'Field that says a ticket is flagged', 'flagged'),
+          ],
+        },
+        '/api/settings/suggest/fields': {
+          owningTeam: [
+            { id: 'customfield_1', name: 'Team' },
+            { id: 'customfield_2', name: 'Owning team' },
+          ],
+          flagged: [{ id: 'customfield_10021', name: 'Flagged' }],
+          sliceOwner: [],
+        },
+      }),
+    );
+    const flagged = await sectionOf('Field that says a ticket is flagged');
+    await user.click(within(flagged).getByRole('button', { name: 'Suggest from Jira' }));
+    await waitFor(() =>
+      expect(
+        within(flagged).getByRole('textbox', { name: /Field that says a ticket is flagged/ }),
+      ).toHaveValue('customfield_10021'),
+    );
+    const team = await sectionOf('Field that holds the owning team');
+    await user.click(within(team).getByRole('button', { name: 'Suggest from Jira' }));
+    expect(await within(team).findByText(/More than one field fits, so none is chosen/)).toBeVisible();
+    expect(within(team).getByRole('textbox', { name: /Field that holds the owning team/ })).toHaveValue('');
+    expect(sent).toEqual([]);
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

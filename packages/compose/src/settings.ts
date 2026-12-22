@@ -1,4 +1,9 @@
-import { StageLabelsFileSchema, StageLabelsSchema, StatusMapSchema } from '@rangefinder-dev/adapter-jira';
+import {
+  FieldIdSchema,
+  StageLabelsFileSchema,
+  StageLabelsSchema,
+  StatusMapSchema,
+} from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
 import type {
@@ -241,6 +246,46 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, statusMap) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, statusMap } } : config,
   }),
+  define({
+    key: 'tracker.owningTeamField',
+    label: 'Field that holds the owning team',
+    description:
+      'The id of the Jira field the owning team is read from and written to, such as customfield_10001; empty means none.',
+    schema: FieldIdSchema.nullable(),
+    hint: { kind: 'field-id', role: 'owningTeam' },
+    read: (config) =>
+      config.tracker.kind === 'jira' ? { value: config.tracker.owningTeamField } : { whyNot: NOT_JIRA },
+    write: (config, owningTeamField) =>
+      config.tracker.kind === 'jira'
+        ? { ...config, tracker: { ...config.tracker, owningTeamField } }
+        : config,
+  }),
+  define({
+    key: 'tracker.flaggedField',
+    label: 'Field that says a ticket is flagged',
+    description:
+      'The id of the Flagged field, such as customfield_10021: a ticket with anything in it is shown as blocked; empty means none.',
+    schema: FieldIdSchema.nullable(),
+    hint: { kind: 'field-id', role: 'flagged' },
+    read: (config) =>
+      config.tracker.kind === 'jira' ? { value: config.tracker.flaggedField } : { whyNot: NOT_JIRA },
+    write: (config, flaggedField) =>
+      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, flaggedField } } : config,
+  }),
+  define({
+    key: 'tracker.sliceOwnerField',
+    label: 'Field that holds the slice owner',
+    description:
+      'The id of a text field the slice owner is written to when a person claims a slice; empty means a comment says it.',
+    schema: FieldIdSchema.nullable(),
+    hint: { kind: 'field-id', role: 'sliceOwner' },
+    read: (config) =>
+      config.tracker.kind === 'jira' ? { value: config.tracker.sliceOwnerField } : { whyNot: NOT_JIRA },
+    write: (config, sliceOwnerField) =>
+      config.tracker.kind === 'jira'
+        ? { ...config, tracker: { ...config.tracker, sliceOwnerField } }
+        : config,
+  }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is
   // saved, when it is read and when it is used.
@@ -321,6 +366,8 @@ export type SettingHint =
   | { kind: 'repos' }
   /** Rows of a Jira status and the stage it is, each stage by the name a person writes. */
   | { kind: 'status-map'; stages: string[] }
+  /** The id of a Jira field, or none: which of the three is said, so that a suggestion can be asked for it. */
+  | { kind: 'field-id'; role: 'owningTeam' | 'flagged' | 'sliceOwner' }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */
   | { kind: 'secret-name'; purpose: SecretPurpose }
   | { kind: 'json' };

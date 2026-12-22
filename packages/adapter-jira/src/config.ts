@@ -78,7 +78,7 @@ const StatusListSchema = z
   })
   .default([]);
 
-const FieldIdSchema = z
+export const FieldIdSchema = z
   .string()
   .regex(/^[A-Za-z][A-Za-z0-9_]*$/, 'must be a Jira field id such as customfield_10001');
 

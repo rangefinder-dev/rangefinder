@@ -1,4 +1,9 @@
-import { JiraTracker, suggestStatusMap } from '@rangefinder-dev/adapter-jira';
+import {
+  type FieldSuggestion,
+  JiraTracker,
+  suggestFields,
+  suggestStatusMap,
+} from '@rangefinder-dev/adapter-jira';
 import { stageWritten } from '@rangefinder-dev/core';
 
 /** What Jira's workflow suggests for `tracker.statusMap`: every status with its stage or none, and the map. */
@@ -23,4 +28,10 @@ export async function suggestStatusMapFrom(tracker: unknown): Promise<StatusMapS
     map: { ...got.map },
     unplaced: [...got.unplaced],
   };
+}
+
+/** The fields of the site that could be the owning team, the flag and the slice owner. Null where the tracker is not Jira. */
+export async function suggestFieldsFrom(tracker: unknown): Promise<FieldSuggestion | null> {
+  if (!(tracker instanceof JiraTracker)) return null;
+  return suggestFields(await tracker.fieldList());
 }
