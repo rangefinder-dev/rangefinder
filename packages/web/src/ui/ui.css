@@ -453,6 +453,19 @@
   justify-content: space-between;
 }
 
+.user-menu .menu-panel .team-picker,
+.user-menu .menu-panel .theme-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.user-menu .menu-panel .team-picker select,
+.user-menu .menu-panel .theme-control select {
+  min-width: 8rem;
+}
+
 .user-menu .menu-panel a[aria-current="page"] {
   font-weight: 600;
 }
