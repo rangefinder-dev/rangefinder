@@ -17,6 +17,7 @@ import { MovesEnabledContext } from './moves';
 import {
   type AuditResponse,
   AuditResponseSchema,
+  FieldSuggestionSchema,
   ModelTestResponseSchema,
   ReposTestResponseSchema,
   type SecretPurpose,
@@ -267,7 +268,7 @@ function draftOf(setting: Setting): Draft {
     });
     return { one: '', each };
   }
-  if (hint.kind === 'secret-name') return { one: text(value), each: {} };
+  if (hint.kind === 'secret-name' || hint.kind === 'field-id') return { one: text(value), each: {} };
   return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
 }
 
@@ -362,6 +363,13 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       errors[''] = 'Map at least one Jira status to a stage.';
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'field-id') {
+    const text = draft.one.trim();
+    if (text === '') return { value: null };
+    return /^[A-Za-z][A-Za-z0-9_]*$/.test(text)
+      ? { value: text }
+      : { errors: { '': 'Must be a Jira field id such as customfield_10001, or empty for none.' } };
   }
   if (hint.kind === 'secret-name') return { value: draft.one.trim() === '' ? null : draft.one.trim() };
   try {
@@ -944,6 +952,34 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
+      {hint.kind === 'field-id' && (
+        <Field
+          label={label}
+          hint="A field id such as customfield_10001. Empty means none."
+          note={notes['']}
+          error={errors['']}
+        >
+          {(wiring) => (
+            <>
+              <input
+                {...wiring}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={draft.one}
+                onChange={(event) => edit('', event.target.value)}
+              />{' '}
+              <SuggestField
+                role={hint.role}
+                onSuggest={(id, said) => {
+                  if (id !== null) edit('', id);
+                  setSaid(said);
+                }}
+              />
+            </>
+          )}
+        </Field>
+      )}
       {hint.kind === 'secret-name' && (
         <Field
           label={label}
@@ -1079,6 +1115,44 @@ function SuggestStatusMap({
       </button>
       {problem && <span className="field-error"> {problem}</span>}
     </>
+  );
+}
+
+/** "Suggest from Jira" for a field: fills the box only where exactly one field of the site fits by its name. */
+function SuggestField({
+  role,
+  onSuggest,
+}: {
+  role: 'owningTeam' | 'flagged' | 'sliceOwner';
+  onSuggest: (id: string | null, said: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const got = (await call('GET', '/api/settings/suggest/fields', FieldSuggestionSchema))[role];
+      const [only] = got;
+      if (got.length === 1 && only)
+        onSuggest(only.id, `Filled in from Jira: ${only.name}. Check it, then save.`);
+      else if (got.length === 0)
+        onSuggest(null, 'Jira has no field with a name that fits. Enter the id by hand.');
+      else {
+        onSuggest(
+          null,
+          `More than one field fits, so none is chosen: ${got.map((one) => `${one.name} (${one.id})`).join(', ')}.`,
+        );
+      }
+    } catch (error) {
+      onSuggest(null, `Jira's fields could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+      Suggest from Jira
+    </button>
   );
 }
 

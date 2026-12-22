@@ -158,6 +158,7 @@ import {
   type AuditResponse,
   deleteSecret,
   deleteSetting,
+  type FieldSuggestionResponse,
   listAudit,
   listSecrets,
   putSecret,
@@ -167,6 +168,7 @@ import {
   SettingsRequestError,
   type SettingsResponse,
   type StatusMapSuggestionResponse,
+  suggestFieldsFor,
   suggestStatusMapFor,
 } from './settings.js';
 import {
@@ -1387,6 +1389,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // A suggestion read from the Jira workflow. It changes nothing; an admin saves it as the setting.
   app.get('/api/settings/suggest/status-map', async (c) =>
     c.json<StatusMapSuggestionResponse>(await suggestStatusMapFor(live, c.get('user'))),
+  );
+  app.get('/api/settings/suggest/fields', async (c) =>
+    c.json<FieldSuggestionResponse>(await suggestFieldsFor(live, c.get('user'))),
   );
   app.put('/api/settings/:key', async (c) => {
     const sent = await settingsWrite(c);

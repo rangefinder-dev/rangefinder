@@ -66,6 +66,12 @@ export interface AuditResponse {
 /** A refusal: the status, a code the page can turn into words, and for a value that does not fit, where and why. */
 export type StatusMapSuggestionResponse = StatusMapSuggestion;
 
+export interface FieldSuggestionResponse {
+  owningTeam: Array<{ id: string; name: string }>;
+  flagged: Array<{ id: string; name: string }>;
+  sliceOwner: Array<{ id: string; name: string }>;
+}
+
 export class SettingsRequestError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 503;
   readonly code: string;
@@ -153,6 +159,18 @@ export async function suggestStatusMapFor(live: Live, user: User): Promise<Statu
   const got = await live.suggestStatusMap();
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** The site's fields that could be each of the field settings. Admin only; reads and changes nothing. */
+export async function suggestFieldsFor(live: Live, user: User): Promise<FieldSuggestionResponse> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestFields();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return {
+    owningTeam: [...got.owningTeam],
+    flagged: [...got.flagged],
+    sliceOwner: [...got.sliceOwner],
+  };
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {

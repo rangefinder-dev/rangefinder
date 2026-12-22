@@ -28,6 +28,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('model') }),
   z.object({ kind: z.literal('repos') }),
   z.object({ kind: z.literal('status-map'), stages: z.array(z.string()) }),
+  z.object({ kind: z.literal('field-id'), role: z.enum(['owningTeam', 'flagged', 'sliceOwner']) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
 ]);
@@ -119,6 +120,13 @@ export const StatusMapSuggestionSchema = z.object({
   unplaced: z.array(z.string()),
 });
 export type StatusMapSuggestion = z.infer<typeof StatusMapSuggestionSchema>;
+
+/** The site's fields that could be each field setting. */
+export const FieldSuggestionSchema = z.object({
+  owningTeam: z.array(z.object({ id: z.string(), name: z.string() })),
+  flagged: z.array(z.object({ id: z.string(), name: z.string() })),
+  sliceOwner: z.array(z.object({ id: z.string(), name: z.string() })),
+});
 
 /** What a test of the repos listed by hand said of each. */
 export const ReposTestResponseSchema = z.object({

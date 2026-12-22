@@ -1487,6 +1487,16 @@ export class JiraTracker implements Tracker {
     return out;
   }
 
+  /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */
+  fieldList(): Promise<unknown> {
+    return listFields({
+      fetch: this.#fetch,
+      baseUrl: this.#config.baseUrl,
+      authorization: this.#authorization,
+      timeoutMs: this.#config.timeoutMs,
+    });
+  }
+
   names(): Promise<JiraNames> {
     const held = this.#names;
     if (held && (held.until === null || this.#now() < held.until)) return held.reading;
