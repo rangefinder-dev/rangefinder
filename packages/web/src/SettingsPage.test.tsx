@@ -356,6 +356,42 @@ describe('the settings page, for an admin', () => {
     expect(sent[0]?.body).toEqual({ value: { 'being-sliced': 'rf-shaping' } });
   });
 
+  it('edits the status map a row at a time, and fills it from Jira without saving', async () => {
+    const user = userEvent.setup();
+    const stages = ['backlog', 'proposed', 'selected', 'in-build', 'ready', 'closed'];
+    const map = setting({
+      key: 'tracker.statusMap',
+      label: 'Jira statuses and their stages',
+      description: 'Which stage each Jira status is.',
+      hint: { kind: 'status-map', stages },
+      value: { 'To Do': 'ready' },
+      fileValue: { 'To Do': 'ready' },
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': { ...base, settings: [...base.settings, map] },
+        '/api/settings/suggest/status-map': {
+          statuses: [],
+          map: { 'To Do': 'ready', 'In Progress': 'in-build' },
+          unplaced: ['Parked'],
+        },
+      }),
+    );
+    const section = await sectionOf('Jira statuses and their stages');
+    expect(within(section).getByRole('textbox', { name: 'Jira status' })).toHaveValue('To Do');
+    await user.click(within(section).getByRole('button', { name: 'Suggest from Jira' }));
+    expect(await within(section).findAllByRole('textbox', { name: 'Jira status' })).toHaveLength(2);
+    expect(
+      await within(section).findByText(/Not placed, because their names say no stage: Parked/),
+    ).toBeVisible();
+    // Filling it in saves nothing.
+    expect(sent).toEqual([]);
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: { 'To Do': 'ready', 'In Progress': 'in-build' } });
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

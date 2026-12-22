@@ -74,10 +74,7 @@ test('every entry has a label, a one-line description, a schema and a form hint 
     expect(setting.label.length).toBeGreaterThan(2);
     expect(setting.description).not.toMatch(/\n/);
     expect(setting.description.length).toBeGreaterThan(10);
-    // The status map is edited as text until its own editor is made (RAN-88).
-    if (setting.key !== 'tracker.statusMap') {
-      expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
-    }
+    expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
     expect(settingSchemas().get(setting.key)).toBe(setting.schema);
   }
 });

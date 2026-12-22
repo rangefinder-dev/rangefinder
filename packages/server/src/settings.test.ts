@@ -761,10 +761,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
     .send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, ready: 0 } });
   expect(strict(SettingsErrorSchema, refused.body).issues).toHaveLength(1);
   // Every hint the registry gives is one the page has a form for.
-  // The status map is edited as text until its own editor is made (RAN-88).
-  for (const setting of read.settings) {
-    if (setting.key !== 'tracker.statusMap') expect(setting.hint.kind).not.toBe('json');
-  }
+  for (const setting of read.settings) expect(setting.hint.kind).not.toBe('json');
 });
 
 // --- after review ---
