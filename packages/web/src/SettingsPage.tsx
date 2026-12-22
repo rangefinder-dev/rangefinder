@@ -27,6 +27,7 @@ import {
   SettingsErrorSchema,
   type SettingsResponse,
   SettingsResponseSchema,
+  StatusMapSuggestionSchema,
 } from './settings-contract';
 import { PageHeader } from './ui/PageHeader';
 
@@ -142,6 +143,12 @@ function words(key: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** A stage as the file writes it, spaced and capitalised: "in-build" is "In build". Not `words`, which names a column. */
+const stageName = (stage: string): string => {
+  const spaced = stage.replace(/-/g, ' ');
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -192,6 +199,20 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
       </ul>
     );
   }
+  if (hint.kind === 'status-map' && isRecord(value)) {
+    const rows = Object.entries(value);
+    if (rows.length === 0) return <p className="setting-value">None</p>;
+    return (
+      <dl className="facts">
+        {rows.map(([status, stage]) => (
+          <div key={status}>
+            <dt>{status}</dt>
+            <dd>{stageName(String(stage) === 'being-sliced' ? 'selected' : String(stage))}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   return <p className="setting-value">{plain(value, hint)}</p>;
 }
 
@@ -199,6 +220,10 @@ const MODEL_PARTS = ['provider', 'baseUrl', 'model', 'keySecret'] as const;
 const REPO_PARTS = ['name', 'url', 'ref'] as const;
 /** How many rows of repos the boxes hold: one past the highest row any box belongs to. */
 const repoRows = (each: Record<string, string>): number =>
+  Object.keys(each).reduce((most, part) => Math.max(most, Number.parseInt(part, 10) + 1 || 0), 0);
+
+/** How many rows of statuses the boxes hold: one past the highest row any box belongs to. */
+const statusRows = (each: Record<string, string>): number =>
   Object.keys(each).reduce((most, part) => Math.max(most, Number.parseInt(part, 10) + 1 || 0), 0);
 
 /** What is in the form's boxes: text throughout, as boxes hold. */
@@ -231,6 +256,14 @@ function draftOf(setting: Setting): Draft {
       each[`${row}.name`] = name;
       each[`${row}.url`] = isRecord(repo) ? text(repo.url) : '';
       each[`${row}.ref`] = isRecord(repo) ? text(repo.ref) : '';
+    });
+    return { one: '', each };
+  }
+  if (hint.kind === 'status-map') {
+    const each: Record<string, string> = {};
+    (isRecord(value) ? Object.entries(value) : []).forEach(([status, stage], row) => {
+      each[`${row}.status`] = status;
+      each[`${row}.stage`] = stage === 'being-sliced' ? 'selected' : text(stage);
     });
     return { one: '', each };
   }
@@ -308,6 +341,25 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       if (Object.hasOwn(value, name)) errors[`${row}.name`] = 'This name is used on another row.';
       if (!url) errors[`${row}.url`] = 'Must be the address of the repo, such as https://host/owner/repo.';
       value[name] = { url: url ?? '', ...(ref ? { ref } : {}) };
+    }
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'status-map') {
+    const errors: Record<string, string> = {};
+    const value: Record<string, string> = {};
+    for (let row = 0; row < statusRows(draft.each); row += 1) {
+      const status = (draft.each[`${row}.status`] ?? '').trim();
+      const stage = (draft.each[`${row}.stage`] ?? '').trim();
+      // A row with no status is a row taken out.
+      if (status === '') continue;
+      if (Object.keys(value).some((one) => one.toLowerCase() === status.toLowerCase())) {
+        errors[`${row}.status`] = 'This status is on another row (letter case is ignored).';
+      }
+      if (!hint.stages.includes(stage)) errors[`${row}.stage`] = 'Choose a stage.';
+      value[status] = stage;
+    }
+    if (Object.keys(value).length === 0 && Object.keys(errors).length === 0) {
+      errors[''] = 'Map at least one Jira status to a stage.';
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
   }
@@ -813,6 +865,85 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
+      {hint.kind === 'status-map' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <p className="muted">
+            One row for each Jira status. A status that is not here is reported, never guessed. Empty a row's
+            status to take the row out. This also decides which status a move writes to Jira.
+          </p>
+          {Array.from({ length: statusRows(draft.each) }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place; rows are only ever added at the end
+            <fieldset key={row} className="setting-fields">
+              <legend>{`Status ${row + 1}`}</legend>
+              <Field label="Jira status" note={notes[`${row}.status`]} error={errors[`${row}.status`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft.each[`${row}.status`] ?? ''}
+                    onChange={(event) => edit(`${row}.status`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Stage" note={notes[`${row}.stage`]} error={errors[`${row}.stage`]}>
+                {(wiring) => (
+                  <select
+                    {...wiring}
+                    value={draft.each[`${row}.stage`] ?? ''}
+                    onChange={(event) => edit(`${row}.stage`, event.target.value)}
+                  >
+                    <option value="">Choose a stage</option>
+                    {hint.stages.map((stage) => (
+                      <option key={stage} value={stage}>
+                        {stageName(stage)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            </fieldset>
+          ))}
+          <p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                const row = statusRows(draft.each);
+                setDraft((now) => ({
+                  ...now,
+                  each: { ...now.each, [`${row}.status`]: '', [`${row}.stage`]: '' },
+                }));
+              }}
+            >
+              Add a status
+            </button>{' '}
+            <SuggestStatusMap
+              onSuggest={(map, unplaced) => {
+                const entries = Object.entries(map);
+                setDraft((now) => ({
+                  ...now,
+                  each: Object.fromEntries(
+                    entries.flatMap(([status, stage], row) => [
+                      [`${row}.status`, status],
+                      [`${row}.stage`, stage],
+                    ]),
+                  ),
+                }));
+                setErrors({});
+                setSaid(
+                  unplaced.length === 0
+                    ? 'Filled in from Jira. Check it, then save.'
+                    : `Filled in from Jira. Not placed, because their names say no stage: ${unplaced.join(', ')}. Add them by hand if they matter. Check it, then save.`,
+                );
+              }}
+            />
+          </p>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
       {hint.kind === 'secret-name' && (
         <Field
           label={label}
@@ -917,6 +1048,37 @@ function SavedTest({ kind }: { kind: 'model' | 'repos' }) {
         ))}
       </div>
     </div>
+  );
+}
+
+/** "Suggest from Jira": reads the workflow's statuses and fills the rows from their names. Nothing is saved. */
+function SuggestStatusMap({
+  onSuggest,
+}: {
+  onSuggest: (map: Record<string, string>, unplaced: string[]) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const got = await call('GET', '/api/settings/suggest/status-map', StatusMapSuggestionSchema);
+      onSuggest(got.map, got.unplaced);
+    } catch (error) {
+      setProblem(`Jira's statuses could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+        Suggest from Jira
+      </button>
+      {problem && <span className="field-error"> {problem}</span>}
+    </>
   );
 }
 

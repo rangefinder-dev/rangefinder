@@ -1,6 +1,6 @@
 import { StageLabelsFileSchema, StageLabelsSchema, StatusMapSchema } from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
-import { StageSchema, stageWritten } from '@rangefinder-dev/core';
+import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
 import type {
   Actor,
   SecretPurpose,
@@ -235,6 +235,7 @@ export const SETTINGS: readonly SettingDefinition[] = [
     }),
     // A value sent by the app may write a stage as the file does ("selected"), as the file may.
     stored: StatusMapSchema,
+    hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
     read: (config) =>
       config.tracker.kind === 'jira' ? { value: config.tracker.statusMap } : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
@@ -318,6 +319,8 @@ export type SettingHint =
   | { kind: 'model' }
   /** Rows of a repo's name, its address and a branch. */
   | { kind: 'repos' }
+  /** Rows of a Jira status and the stage it is, each stage by the name a person writes. */
+  | { kind: 'status-map'; stages: string[] }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */
   | { kind: 'secret-name'; purpose: SecretPurpose }
   | { kind: 'json' };

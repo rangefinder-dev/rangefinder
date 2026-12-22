@@ -27,6 +27,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   // The three settings of drafting on the server, each with a form of its own.
   z.object({ kind: z.literal('model') }),
   z.object({ kind: z.literal('repos') }),
+  z.object({ kind: z.literal('status-map'), stages: z.array(z.string()) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
 ]);
@@ -108,6 +109,16 @@ export const SettingsErrorSchema = z.object({
 /** What a test of the saved model said: fixed words from the server. */
 export const ModelTestResponseSchema = z.object({ ok: z.boolean(), message: z.string() });
 export type ModelTestResponse = z.infer<typeof ModelTestResponseSchema>;
+
+/** What Jira's workflow suggests for the status map. */
+export const StatusMapSuggestionSchema = z.object({
+  statuses: z.array(
+    z.object({ status: z.string(), stage: z.string().nullable(), category: z.string().nullable() }),
+  ),
+  map: z.record(z.string(), z.string()),
+  unplaced: z.array(z.string()),
+});
+export type StatusMapSuggestion = z.infer<typeof StatusMapSuggestionSchema>;
 
 /** What a test of the repos listed by hand said of each. */
 export const ReposTestResponseSchema = z.object({

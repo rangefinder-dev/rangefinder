@@ -324,7 +324,7 @@ board:
   sliceNameForm: "{outcome}" # the default: named for what the user can do; null for no advice
 ```
 
-The four settings in that table, with `tracker.defects.urgentPriorities` and `tracker.stageLabels` ([jira.md](jira.md)) and the three of `plan.serverDraft` named above, are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
+The four settings in that table, with `tracker.defects.urgentPriorities`, `tracker.stageLabels` and `tracker.statusMap` ([jira.md](jira.md)) and the three of `plan.serverDraft` named above, are the ones an admin can also change from the Settings page when a `store` is configured. The file's value is then the default, and "Return to the config file's value" on the page goes back to it. `rangefinder settings export` prints the values in use, as YAML under these same keys.
 
 ## `admins` and `store`
 
