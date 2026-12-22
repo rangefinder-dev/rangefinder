@@ -166,6 +166,8 @@ import {
   type SecretsResponse,
   SettingsRequestError,
   type SettingsResponse,
+  type StatusMapSuggestionResponse,
+  suggestStatusMapFor,
 } from './settings.js';
 import {
   actOnDecisionFacts,
@@ -1382,6 +1384,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     error: status === 415 ? 'json_needed' : 'bad_request',
   });
 
+  // A suggestion read from the Jira workflow. It changes nothing; an admin saves it as the setting.
+  app.get('/api/settings/suggest/status-map', async (c) =>
+    c.json<StatusMapSuggestionResponse>(
+      await suggestStatusMapFor(live, c.get('user'), c.get('deps').tracker),
+    ),
+  );
   app.put('/api/settings/:key', async (c) => {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);

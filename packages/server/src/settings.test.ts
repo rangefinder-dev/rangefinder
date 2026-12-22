@@ -152,6 +152,7 @@ test('anyone signed in can read the settings: each with its value, where it came
     'board.shapedLimit',
     'tracker.defects.urgentPriorities',
     'tracker.stageLabels',
+    'tracker.statusMap',
     // Listed everywhere, and applying only where the config file sets up drafting on the server.
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
@@ -748,7 +749,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
     schema.strict().parse(value);
   const read = strict(SettingsResponseSchema, (await h.as(ADA).get('/api/settings')).body);
-  expect(read.settings).toHaveLength(10);
+  expect(read.settings).toHaveLength(11);
   expect(read.problems).toHaveLength(1);
   strict(SettingsResponseSchema, (await h.as(ADA).send('DELETE', '/api/settings/board.limits')).body);
   expect(strict(SecretsResponseSchema, (await h.as(ADA).get('/api/secrets')).body).secrets).toHaveLength(1);
@@ -760,7 +761,10 @@ test("every answer is the shape the web page checks for: the page's own schemas 
     .send('PUT', '/api/settings/board.limits', { value: { ...LIMITS, ready: 0 } });
   expect(strict(SettingsErrorSchema, refused.body).issues).toHaveLength(1);
   // Every hint the registry gives is one the page has a form for.
-  for (const setting of read.settings) expect(setting.hint.kind).not.toBe('json');
+  // The status map is edited as text until its own editor is made (RAN-88).
+  for (const setting of read.settings) {
+    if (setting.key !== 'tracker.statusMap') expect(setting.hint.kind).not.toBe('json');
+  }
 });
 
 // --- after review ---
@@ -854,4 +858,16 @@ test('a demo says that it is one, so the page can say a demo has no store', asyn
     store: { configured: false },
   });
   expect((await harness().as(BOB).get('/api/settings')).body.demo).toBe(false);
+});
+
+test('the status map suggestion is for an admin on a Jira tracker, and changes nothing', async () => {
+  const h = harness();
+  const bob = await h.as(BOB).get('/api/settings/suggest/status-map');
+  expect(bob.status).toBe(403);
+  const ada = await h.as(ADA).get('/api/settings/suggest/status-map');
+  expect(ada.status).toBe(409);
+  expect(ada.body).toMatchObject({ error: 'setting_not_applicable' });
+  expect(settingIn((await h.as(ADA).get('/api/settings')).body, 'tracker.statusMap')).toMatchObject({
+    applies: false,
+  });
 });

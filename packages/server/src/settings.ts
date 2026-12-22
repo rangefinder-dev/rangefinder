@@ -1,5 +1,6 @@
+import { JiraTracker, suggestStatusMap } from '@rangefinder-dev/adapter-jira';
 import { type EffectiveSetting, isAdmin, type Live, settingOf } from '@rangefinder-dev/compose';
-import type { User } from '@rangefinder-dev/core';
+import { stageWritten, type User } from '@rangefinder-dev/core';
 import {
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
@@ -133,6 +134,38 @@ export function readSettings(live: Live, user: User): SettingsResponse {
           allowedRepos: [...live.file.plan.serverDraft.allowedRepos],
         }
       : null,
+  };
+}
+
+export interface StatusMapSuggestionResponse {
+  /** Every status of the project's workflow, each with the stage its name says or none. */
+  statuses: Array<{ status: string; stage: string | null; category: string | null }>;
+  /** The suggested map, as the file writes it. */
+  map: Record<string, string>;
+  /** Statuses whose names say no stage: left for a person. */
+  unplaced: string[];
+}
+
+/**
+ * What Jira's workflow suggests for `tracker.statusMap`. Admin only, like the setting. It reads and
+ * changes nothing: the suggestion is saved only when an admin saves it as the setting.
+ */
+export async function suggestStatusMapFor(
+  live: Live,
+  user: User,
+  tracker: unknown,
+): Promise<StatusMapSuggestionResponse> {
+  mustBeAdmin(live, user);
+  if (!(tracker instanceof JiraTracker)) throw new SettingsRequestError(409, 'setting_not_applicable');
+  const got = suggestStatusMap(await tracker.names());
+  return {
+    statuses: got.statuses.map((one) => ({
+      status: one.status,
+      stage: one.stage === null ? null : stageWritten(one.stage),
+      category: one.category,
+    })),
+    map: { ...got.map },
+    unplaced: [...got.unplaced],
   };
 }
 
