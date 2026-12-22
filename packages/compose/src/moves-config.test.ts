@@ -167,6 +167,7 @@ test('every other setting the app can change is still one with moves on', async 
     'board.selectedLimit',
     'board.shapedLimit',
     'tracker.defects.urgentPriorities',
+    'tracker.statusMap',
   ]);
 });
 

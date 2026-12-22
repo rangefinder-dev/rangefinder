@@ -1,6 +1,6 @@
-import { StageLabelsFileSchema, StageLabelsSchema } from '@rangefinder-dev/adapter-jira';
+import { StageLabelsFileSchema, StageLabelsSchema, StatusMapSchema } from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
-import { stageWritten } from '@rangefinder-dev/core';
+import { StageSchema, stageWritten } from '@rangefinder-dev/core';
 import type {
   Actor,
   SecretPurpose,
@@ -223,6 +223,22 @@ export const SETTINGS: readonly SettingDefinition[] = [
     },
     write: (config, stageLabels) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, stageLabels } } : config,
+  }),
+  define({
+    key: 'tracker.statusMap',
+    label: 'Jira statuses and their stages',
+    description:
+      'Which stage each Jira status is: a status not listed is reported, never guessed. It must map at least one status.',
+    // As it is held, with each stage by its identifier.
+    schema: z.record(z.string().min(1).max(255), StageSchema).refine((map) => Object.keys(map).length > 0, {
+      message: 'must map at least one Jira status to a stage',
+    }),
+    // A value sent by the app may write a stage as the file does ("selected"), as the file may.
+    stored: StatusMapSchema,
+    read: (config) =>
+      config.tracker.kind === 'jira' ? { value: config.tracker.statusMap } : { whyNot: NOT_JIRA },
+    write: (config, statusMap) =>
+      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, statusMap } } : config,
   }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is

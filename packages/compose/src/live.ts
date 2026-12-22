@@ -10,6 +10,7 @@ import {
 import { compose, type Deps, type Env, makeTracker } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
+import { type StatusMapSuggestion, suggestStatusMapFrom } from './status-map.js';
 
 export interface OpenStoreChoice {
   /**
@@ -109,6 +110,8 @@ export interface Live {
   settings(): Effective;
   /** Why the store could not be read just now, or null. While it cannot, the file's values are in use. */
   storeProblem(): string | null;
+  /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
+  suggestStatusMap(): Promise<StatusMapSuggestion | null>;
   /** A secret by name: the vault first, then the environment. For later features; nothing uses it yet. */
   secretOf(name: string): string | undefined;
   close(): void;
@@ -209,6 +212,7 @@ export function composeLive(
       current();
       return problem;
     },
+    suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
   };
@@ -223,6 +227,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     deps: () => deps,
     settings: () => effective,
     storeProblem: () => null,
+    suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     secretOf: secretResolver(null, env),
     close: () => undefined,
   };

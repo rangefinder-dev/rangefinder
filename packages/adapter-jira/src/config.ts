@@ -31,7 +31,7 @@ const EnvNameSchema = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
 
-const StatusMapSchema = z
+export const StatusMapSchema = z
   .record(z.string().min(1), StageWrittenSchema)
   .transform((map) => Object.entries(map).map(([name, stage]) => [name.trim(), stage] as const))
   .superRefine((entries, ctx) => {

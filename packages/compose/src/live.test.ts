@@ -86,6 +86,17 @@ test('while nothing changes, the same Deps are handed out and the tracker is not
   expect(second.identity).toBe(first.identity);
 });
 
+test('a stored status map replaces the file’s, and removing it returns to the file’s', () => {
+  const store = memoryStore();
+  const live = composeLive(jira({ writes: { enabled: true } }), jiraEnv, { store });
+  store.settings.set('tracker.statusMap', { Parked: 'backlog', 'In Build': 'in-build' }, ada);
+  expect(live.deps().config.tracker).toMatchObject({
+    statusMap: { Parked: 'backlog', 'In Build': 'in-build' },
+  });
+  store.settings.remove('tracker.statusMap', ada);
+  expect(live.deps().config.tracker).not.toMatchObject({ statusMap: { Parked: 'backlog' } });
+});
+
 test('a tracker setting rebuilds the Jira tracker with it, and nothing else', () => {
   const store = memoryStore();
   const live = composeLive(jira({ writes: { enabled: true } }), jiraEnv, { store });

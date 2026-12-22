@@ -1,4 +1,10 @@
-import { type EffectiveSetting, isAdmin, type Live, settingOf } from '@rangefinder-dev/compose';
+import {
+  type EffectiveSetting,
+  isAdmin,
+  type Live,
+  type StatusMapSuggestion,
+  settingOf,
+} from '@rangefinder-dev/compose';
 import type { User } from '@rangefinder-dev/core';
 import {
   type AuditEntry,
@@ -58,6 +64,8 @@ export interface AuditResponse {
 }
 
 /** A refusal: the status, a code the page can turn into words, and for a value that does not fit, where and why. */
+export type StatusMapSuggestionResponse = StatusMapSuggestion;
+
 export class SettingsRequestError extends Error {
   readonly status: 400 | 403 | 404 | 409 | 503;
   readonly code: string;
@@ -134,6 +142,17 @@ export function readSettings(live: Live, user: User): SettingsResponse {
         }
       : null,
   };
+}
+
+/**
+ * What Jira's workflow suggests for `tracker.statusMap`. Admin only, like the setting. It reads and
+ * changes nothing: the suggestion is saved only when an admin saves it as the setting.
+ */
+export async function suggestStatusMapFor(live: Live, user: User): Promise<StatusMapSuggestionResponse> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestStatusMap();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {
