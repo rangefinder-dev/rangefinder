@@ -34,6 +34,7 @@ import {
   pullRequestMentions,
   type RecentAuthors,
   type RepoCheck,
+  RepoSchema,
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
@@ -538,6 +539,56 @@ export class GitHubSourceControl implements SourceControl {
    * lists at most 250 and says how many there are in all. The shape is from memory of GitHub's
    * REST API and unverified against a live site.
    */
+  /**
+   * The repositories the credential can see, of the owners the config lists and no others: what an
+   * admin may choose from. With an app, each owner's installation is asked (GET
+   * /installation/repositories); with a token, the repositories it can reach (GET /user/repos).
+   * Archived and disabled ones are left out. Reads only. The shapes are from memory of GitHub's REST
+   * API and unverified against a live site.
+   */
+  async suggestRepos(): Promise<{ repos: string[]; cut: boolean }> {
+    const owners = new Map<string, string>();
+    for (const repo of this.#config.repos) {
+      const owner = ownerKey(repo);
+      if (!owners.has(owner)) owners.set(owner, repo.split('/')[0] ?? owner);
+    }
+    const found = new Map<string, string>();
+    let cut = false;
+    const take = (value: unknown, listKey: string | null): boolean => {
+      const list = listKey ? (value as Record<string, unknown> | null)?.[listKey] : value;
+      if (!Array.isArray(list)) return false;
+      for (const one of list) {
+        const raw = one as { full_name?: unknown; archived?: unknown; disabled?: unknown };
+        if (typeof raw.full_name !== 'string' || raw.archived === true || raw.disabled === true) continue;
+        const parsed = RepoSchema.safeParse(raw.full_name);
+        if (parsed.success && owners.has(ownerKey(parsed.data)))
+          found.set(parsed.data.toLowerCase(), parsed.data);
+      }
+      return list.length > 0;
+    };
+    const pages = 10;
+    const ask = async (base: string, owner: string | undefined, listKey: string | null) => {
+      for (let page = 1; page <= pages; page += 1) {
+        const reply = await this.#json(
+          'GET',
+          `${base}${base.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
+          undefined,
+          owner,
+        );
+        if (!reply || !take(reply.value, listKey)) return;
+        if (!reply.more) return;
+        if (page === pages) cut = true;
+      }
+    };
+    if (this.#app) {
+      for (const owner of owners.values()) await ask('/installation/repositories', owner, 'repositories');
+    } else {
+      await ask('/user/repos?affiliation=owner,organization_member,collaborator', undefined, null);
+    }
+    const repos = [...found.values()].sort((a, b) => a.localeCompare(b, 'en'));
+    return { repos: repos.slice(0, 500), cut: cut || repos.length > 500 };
+  }
+
   /** The repositories the config file allows: nothing is asked of GitHub. */
   listRepos(): string[] {
     return [...this.#config.repos];
@@ -800,8 +851,13 @@ export class GitHubSourceControl implements SourceControl {
   }
 
   /** A JSON answer, or null for 404. */
-  async #json(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<Reply | null> {
-    const { response, token } = await this.#request(method, path, JSON_TYPE, body);
+  async #json(
+    method: 'GET' | 'POST' | 'PATCH',
+    path: string,
+    body?: unknown,
+    asOwner?: string,
+  ): Promise<Reply | null> {
+    const { response, token } = await this.#request(method, path, JSON_TYPE, body, asOwner);
     if (response.status === 404) return null;
     if (!response.ok) {
       // Only a refused write explains itself: that text is about what we sent, and is needed to put it right.
@@ -829,13 +885,14 @@ export class GitHubSourceControl implements SourceControl {
     path: string,
     accept: string,
     body?: unknown,
+    asOwner?: string,
   ): Promise<{ response: Response; token: string }> {
     if (!this.#app) {
       const token = this.#token ?? '';
       return { response: await this.#once(method, path, accept, body, token), token };
     }
     // Every address this adapter asks for is under a configured repository, whose owner says which installation.
-    const owner = path.match(/^\/repos\/([^/]+)\//)?.[1];
+    const owner = asOwner ?? path.match(/^\/repos\/([^/]+)\//)?.[1];
     if (!owner) throw unavailable('a GitHub App can only ask about a repository');
     const token = await this.#app.tokenFor(owner);
     const response = await this.#once(method, path, accept, body, token);

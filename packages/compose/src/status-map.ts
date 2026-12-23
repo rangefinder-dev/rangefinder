@@ -1,3 +1,4 @@
+import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import {
   type FieldSuggestion,
   JiraTracker,
@@ -51,4 +52,17 @@ export async function suggestTeamIdsFrom(tracker: unknown): Promise<TeamIdSugges
   const map: Record<string, string> = {};
   for (const team of teams) if (team.id !== null) map[team.name] = team.id;
   return { teams, map };
+}
+
+/** What an admin may choose the GitHub repos from: those the credential can see, of the listed owners. */
+export interface RepoSuggestion {
+  repos: string[];
+  /** True where more were found than were read or kept. */
+  cut: boolean;
+}
+
+/** Null where source control is not GitHub. Reads only. */
+export async function suggestReposFrom(sourceControl: unknown): Promise<RepoSuggestion | null> {
+  if (!(sourceControl instanceof GitHubSourceControl)) return null;
+  return sourceControl.suggestRepos();
 }

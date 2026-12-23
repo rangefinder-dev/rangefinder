@@ -809,7 +809,7 @@ function makeBareTracker(
   }
 }
 
-function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl | null {
+export function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl | null {
   const sourceControl = config.sourceControl;
   switch (sourceControl.kind) {
     case 'none':

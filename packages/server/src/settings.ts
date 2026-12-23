@@ -2,6 +2,7 @@ import {
   type EffectiveSetting,
   isAdmin,
   type Live,
+  type RepoSuggestion,
   type StatusMapSuggestion,
   settingOf,
   type TeamIdSuggestion,
@@ -180,6 +181,14 @@ export async function suggestFieldsFor(live: Live, user: User): Promise<FieldSug
 export async function suggestTeamIdsFor(live: Live, user: User): Promise<TeamIdSuggestionResponse> {
   mustBeAdmin(live, user);
   const got = await live.suggestTeamIds();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
+}
+
+/** The repos the GitHub credential can see, of the owners the file lists. Admin only; reads and changes nothing. */
+export async function suggestReposFor(live: Live, user: User): Promise<RepoSuggestion> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestRepos();
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
 }

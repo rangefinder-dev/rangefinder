@@ -372,3 +372,20 @@ test('a store locked from outside costs one short wait, not one per request, and
   expect(live.storeProblem()).toBeNull();
   live.close();
 });
+
+test('the GitHub repo list rebuilds source control with it, and a tracker setting does not', () => {
+  const store = memoryStore();
+  const file = jira({}, { sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/web'] } });
+  const live = composeLive(file, { ...jiraEnv, GH_TOKEN: 'gh-token' }, { store });
+  const first = live.deps();
+  expect(first.sourceControl?.listRepos?.()).toEqual(['acme/web']);
+  store.settings.set('tracker.stageLabels', { committed: 'rf-committed' }, ada);
+  expect(live.deps().sourceControl).toBe(first.sourceControl);
+  store.settings.set('sourceControl.repos', ['acme/web', 'acme/api'], ada);
+  const second = live.deps();
+  expect(second.sourceControl).not.toBe(first.sourceControl);
+  expect(second.sourceControl?.listRepos?.()).toEqual(['acme/web', 'acme/api']);
+  // An owner the file does not list is left out, and the file's list stands.
+  store.settings.set('sourceControl.repos', ['elsewhere/x'], ada);
+  expect(live.deps().sourceControl?.listRepos?.()).toEqual(['acme/web']);
+});

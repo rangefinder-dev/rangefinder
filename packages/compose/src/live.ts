@@ -7,12 +7,13 @@ import {
   StoreError,
   VaultError,
 } from '@rangefinder-dev/store';
-import { compose, type Deps, type Env, makeTracker } from './compose.js';
+import { compose, type Deps, type Env, makeSourceControl, makeTracker } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   type StatusMapSuggestion,
   suggestFieldsFrom,
+  suggestReposFrom,
   suggestStatusMapFrom,
   suggestTeamIdsFrom,
 } from './status-map.js';
@@ -119,6 +120,8 @@ export interface Live {
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
   /** The teams on recent tickets with the ids Jira gave them, or null where the tracker is not Jira. Changes nothing. */
   suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
+  /** The GitHub repos the credential can see, of the owners listed, or null where source control is not GitHub. Changes nothing. */
+  suggestRepos(): ReturnType<typeof suggestReposFrom>;
   /** The site's fields that could be each field setting, or null where the tracker is not Jira. Changes nothing. */
   suggestFields(): ReturnType<typeof suggestFieldsFrom>;
   /** A secret by name: the vault first, then the environment. For later features; nothing uses it yet. */
@@ -164,6 +167,9 @@ export function composeLive(
   };
   /** The tracker config the tracker now in use was built from, as text: a change means a rebuild. */
   let trackerBuiltFrom = JSON.stringify(config.tracker);
+  /** Likewise for source control: a changed repo list means a rebuild, and nothing else of it can change. */
+  let sourceBuiltFrom = JSON.stringify(config.sourceControl);
+  let sourceControl = base.sourceControl;
   let tracker: ReturnType<typeof makeTracker> = {
     tracker: base.tracker,
     trackerWriter: base.trackerWriter,
@@ -208,7 +214,15 @@ export function composeLive(
       if (effective.config.tracker.kind === 'jira') tracker = makeTracker(effective.config, env);
       trackerBuiltFrom = trackerConfig;
     }
-    held = { signature, effective, deps: { ...base, config: effective.config, ...tracker } };
+    const sourceConfig = JSON.stringify(effective.config.sourceControl);
+    if (sourceConfig !== sourceBuiltFrom) {
+      // Only GitHub has settings here; the sample is never rebuilt.
+      if (effective.config.sourceControl.kind === 'github') {
+        sourceControl = makeSourceControl(effective.config, env);
+      }
+      sourceBuiltFrom = sourceConfig;
+    }
+    held = { signature, effective, deps: { ...base, config: effective.config, ...tracker, sourceControl } };
     return held;
   };
 
@@ -224,6 +238,7 @@ export function composeLive(
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
+    suggestRepos: () => suggestReposFrom(current().deps.sourceControl),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
   };
@@ -241,6 +256,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
+    suggestRepos: () => suggestReposFrom(deps.sourceControl),
     secretOf: secretResolver(null, env),
     close: () => undefined,
   };

@@ -63,6 +63,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
+    'sourceControl.repos',
     'tracker.defects.urgentPriorities',
     'tracker.flaggedField',
     'tracker.owningTeamField',
@@ -97,6 +98,7 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.flaggedField': 'customfield_10021',
     'tracker.sliceOwnerField': 'customfield_10030',
     'tracker.teamIds': { Payments: '4f2c' },
+    'sourceControl.repos': ['acme/web', 'acme/api'],
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -108,6 +110,7 @@ test('every entry reads from a config what it writes to it', () => {
   };
   const config = {
     ...jira({ defects: {} }),
+    sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
     store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
     plan: {
       serverDraft: PlanServerDraftConfigSchema.parse({
@@ -524,4 +527,16 @@ test('for a provider that does not say, the check can be switched off, deliberat
   expect(isAdmin(config, { email: 'ada@example.com' })).toBe(true);
   expect(isAdmin(config, { email: 'bob@example.com', emailVerified: true })).toBe(false);
   expect(SETTING_KEYS.some((key) => key.startsWith('identity'))).toBe(false);
+});
+
+test('sourceControl.repos may use only owners the file already lists, and applies only to GitHub', () => {
+  const github = base({
+    sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['Acme/web'] },
+  });
+  const setting = SETTINGS.find((one) => one.key === 'sourceControl.repos');
+  expect(setting?.check?.(github, ['acme/api', 'ACME/other'])).toEqual([]);
+  expect(setting?.check?.(github, ['acme/api', 'elsewhere/x'])).toEqual([
+    { path: '1', message: 'is not of an owner the config file lists in sourceControl.repos' },
+  ]);
+  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('not GitHub') });
 });
