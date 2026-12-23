@@ -4,6 +4,7 @@ import {
   type Live,
   type StatusMapSuggestion,
   settingOf,
+  type TeamIdSuggestion,
 } from '@rangefinder-dev/compose';
 import type { User } from '@rangefinder-dev/core';
 import {
@@ -65,6 +66,8 @@ export interface AuditResponse {
 
 /** A refusal: the status, a code the page can turn into words, and for a value that does not fit, where and why. */
 export type StatusMapSuggestionResponse = StatusMapSuggestion;
+
+export type TeamIdSuggestionResponse = TeamIdSuggestion;
 
 export interface FieldSuggestionResponse {
   owningTeam: Array<{ id: string; name: string }>;
@@ -171,6 +174,14 @@ export async function suggestFieldsFor(live: Live, user: User): Promise<FieldSug
     flagged: [...got.flagged],
     sliceOwner: [...got.sliceOwner],
   };
+}
+
+/** The teams on recent tickets and the ids Jira gave them. Admin only; reads and changes nothing. */
+export async function suggestTeamIdsFor(live: Live, user: User): Promise<TeamIdSuggestionResponse> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestTeamIds();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {

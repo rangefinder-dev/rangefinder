@@ -384,6 +384,20 @@ describe('platform stories shown as one slice', () => {
       expect(await tracker.listSlices({ owningTeam: 'Web' })).toEqual({ slices: [], problems: [] });
     });
 
+    test('the teams on tickets are read with the id Jira gives each, for a suggestion', async () => {
+      const plain = story('CLAIM-50', 'Plain', 'In Dev', { [TEAM_FIELD]: 'Text team' });
+      const { tracker } = make([
+        story('CLAIM-51', 'A', 'In Dev', team('Web')),
+        story('CLAIM-52', 'B', 'In Dev', team('Apple')),
+        plain,
+      ]);
+      expect(await tracker.teamValues()).toEqual([
+        { name: 'Apple', id: 'team-id' },
+        { name: 'Text team', id: null },
+        { name: 'Web', id: 'team-id' },
+      ]);
+    });
+
     test('every story’s team is offered, not only the lead’s', async () => {
       const done = story('CLAIM-40', '[iOS] Done', 'Released', team('Gone'));
       const odd = story('CLAIM-41', 'Odd', 'Mystery', team('Unseen'));

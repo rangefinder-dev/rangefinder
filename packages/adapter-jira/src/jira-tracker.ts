@@ -1487,6 +1487,34 @@ export class JiraTracker implements Tracker {
     return out;
   }
 
+  /**
+   * The teams the owning team field holds on the project's most recently updated tickets, each with
+   * the id Jira gives it where its value has one (Jira's own Team field does). Read for a suggestion
+   * and never kept; at most 200 tickets are looked at.
+   */
+  async teamValues(): Promise<Array<{ name: string; id: string | null }>> {
+    const field = this.#config.owningTeamField;
+    const number = field?.match(/^customfield_(\d{1,12})$/)?.[1];
+    if (!field || !number) return [];
+    const found = new Map<string, string | null>();
+    await this.#search(
+      `project = ${jqlString(this.#config.projectKey)} AND cf[${number}] is not EMPTY ORDER BY updated DESC, key ASC`,
+      [field],
+      200,
+      (issue) => {
+        const raw = issue.fields[field];
+        const first = Array.isArray(raw) ? raw[0] : raw;
+        const name = this.#team(issue);
+        if (name === null || name.length > 200) return true;
+        const id = first && typeof first === 'object' ? text((first as { id?: unknown }).id) : '';
+        // An id seen on one ticket is kept over none seen on another.
+        found.set(name, id !== '' && id.length <= 200 ? id : (found.get(name) ?? null));
+        return true;
+      },
+    );
+    return [...found].map(([name, id]) => ({ name, id })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  }
+
   /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */
   fieldList(): Promise<unknown> {
     return listFields({

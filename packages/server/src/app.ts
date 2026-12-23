@@ -170,6 +170,8 @@ import {
   type StatusMapSuggestionResponse,
   suggestFieldsFor,
   suggestStatusMapFor,
+  suggestTeamIdsFor,
+  type TeamIdSuggestionResponse,
 } from './settings.js';
 import {
   actOnDecisionFacts,
@@ -1389,6 +1391,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // A suggestion read from the Jira workflow. It changes nothing; an admin saves it as the setting.
   app.get('/api/settings/suggest/status-map', async (c) =>
     c.json<StatusMapSuggestionResponse>(await suggestStatusMapFor(live, c.get('user'))),
+  );
+  app.get('/api/settings/suggest/team-ids', async (c) =>
+    c.json<TeamIdSuggestionResponse>(await suggestTeamIdsFor(live, c.get('user'))),
   );
   app.get('/api/settings/suggest/fields', async (c) =>
     c.json<FieldSuggestionResponse>(await suggestFieldsFor(live, c.get('user'))),

@@ -28,6 +28,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('model') }),
   z.object({ kind: z.literal('repos') }),
   z.object({ kind: z.literal('status-map'), stages: z.array(z.string()) }),
+  z.object({ kind: z.literal('team-ids') }),
   z.object({ kind: z.literal('field-id'), role: z.enum(['owningTeam', 'flagged', 'sliceOwner']) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
@@ -120,6 +121,12 @@ export const StatusMapSuggestionSchema = z.object({
   unplaced: z.array(z.string()),
 });
 export type StatusMapSuggestion = z.infer<typeof StatusMapSuggestionSchema>;
+
+/** The teams on recent tickets, with the ids Jira gave them. */
+export const TeamIdSuggestionSchema = z.object({
+  teams: z.array(z.object({ name: z.string(), id: z.string().nullable() })),
+  map: z.record(z.string(), z.string()),
+});
 
 /** The site's fields that could be each field setting. */
 export const FieldSuggestionSchema = z.object({

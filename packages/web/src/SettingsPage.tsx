@@ -29,6 +29,7 @@ import {
   type SettingsResponse,
   SettingsResponseSchema,
   StatusMapSuggestionSchema,
+  TeamIdSuggestionSchema,
 } from './settings-contract';
 import { PageHeader } from './ui/PageHeader';
 
@@ -200,6 +201,20 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
       </ul>
     );
   }
+  if (hint.kind === 'team-ids' && isRecord(value)) {
+    const rows = Object.entries(value);
+    if (rows.length === 0) return <p className="setting-value">None</p>;
+    return (
+      <dl className="facts">
+        {rows.map(([team, id]) => (
+          <div key={team}>
+            <dt>{team}</dt>
+            <dd>{String(id)}</dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
   if (hint.kind === 'status-map' && isRecord(value)) {
     const rows = Object.entries(value);
     if (rows.length === 0) return <p className="setting-value">None</p>;
@@ -257,6 +272,14 @@ function draftOf(setting: Setting): Draft {
       each[`${row}.name`] = name;
       each[`${row}.url`] = isRecord(repo) ? text(repo.url) : '';
       each[`${row}.ref`] = isRecord(repo) ? text(repo.ref) : '';
+    });
+    return { one: '', each };
+  }
+  if (hint.kind === 'team-ids') {
+    const each: Record<string, string> = {};
+    (isRecord(value) ? Object.entries(value) : []).forEach(([team, id], row) => {
+      each[`${row}.status`] = team;
+      each[`${row}.stage`] = text(id);
     });
     return { one: '', each };
   }
@@ -342,6 +365,22 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       if (Object.hasOwn(value, name)) errors[`${row}.name`] = 'This name is used on another row.';
       if (!url) errors[`${row}.url`] = 'Must be the address of the repo, such as https://host/owner/repo.';
       value[name] = { url: url ?? '', ...(ref ? { ref } : {}) };
+    }
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
+  if (hint.kind === 'team-ids') {
+    const errors: Record<string, string> = {};
+    const value: Record<string, string> = {};
+    for (let row = 0; row < statusRows(draft.each); row += 1) {
+      const team = (draft.each[`${row}.status`] ?? '').trim();
+      const id = (draft.each[`${row}.stage`] ?? '').trim();
+      // A row with no team is a row taken out.
+      if (team === '') continue;
+      if (id === '') errors[`${row}.stage`] = 'Enter the id Jira gives this team.';
+      if (Object.keys(value).some((one) => one.toLowerCase() === team.toLowerCase())) {
+        errors[`${row}.status`] = 'This team is on another row (letter case is ignored).';
+      }
+      value[team] = id;
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
   }
@@ -952,6 +991,79 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
+      {hint.kind === 'team-ids' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <p className="muted">
+            One row for each team, with the id Jira gives it. A team with no row is written by name. Empty a
+            row's team to take the row out.
+          </p>
+          {Array.from({ length: statusRows(draft.each) }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place; rows are only ever added at the end
+            <fieldset key={row} className="setting-fields">
+              <legend>{`Team ${row + 1}`}</legend>
+              <Field label="Team name" note={notes[`${row}.status`]} error={errors[`${row}.status`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    value={draft.each[`${row}.status`] ?? ''}
+                    onChange={(event) => edit(`${row}.status`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Jira team id" note={notes[`${row}.stage`]} error={errors[`${row}.stage`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft.each[`${row}.stage`] ?? ''}
+                    onChange={(event) => edit(`${row}.stage`, event.target.value)}
+                  />
+                )}
+              </Field>
+            </fieldset>
+          ))}
+          <p>
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                const row = statusRows(draft.each);
+                setDraft((now) => ({
+                  ...now,
+                  each: { ...now.each, [`${row}.status`]: '', [`${row}.stage`]: '' },
+                }));
+              }}
+            >
+              Add a team
+            </button>{' '}
+            <SuggestTeamIds
+              onSuggest={(map, noId) => {
+                setDraft((now) => ({
+                  ...now,
+                  each: Object.fromEntries(
+                    Object.entries(map).flatMap(([team, id], row) => [
+                      [`${row}.status`, team],
+                      [`${row}.stage`, id],
+                    ]),
+                  ),
+                }));
+                setErrors({});
+                setSaid(
+                  noId.length === 0
+                    ? 'Filled in from the teams on recent tickets. Check it, then save.'
+                    : `Filled in from recent tickets. These teams carried no id, so they are left out and written by name: ${noId.join(', ')}. Check it, then save.`,
+                );
+              }}
+            />
+          </p>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
       {hint.kind === 'field-id' && (
         <Field
           label={label}
@@ -1104,6 +1216,36 @@ function SuggestStatusMap({
       onSuggest(got.map, got.unplaced);
     } catch (error) {
       setProblem(`Jira's statuses could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+        Suggest from Jira
+      </button>
+      {problem && <span className="field-error"> {problem}</span>}
+    </>
+  );
+}
+
+/** "Suggest from Jira" for team ids: reads the teams on recent tickets. Nothing is saved. */
+function SuggestTeamIds({ onSuggest }: { onSuggest: (map: Record<string, string>, noId: string[]) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const got = await call('GET', '/api/settings/suggest/team-ids', TeamIdSuggestionSchema);
+      onSuggest(
+        got.map,
+        got.teams.filter((team) => team.id === null).map((team) => team.name),
+      );
+    } catch (error) {
+      setProblem(`Jira's teams could not be read. ${whyRefused(error)}`);
     } finally {
       setBusy(false);
     }

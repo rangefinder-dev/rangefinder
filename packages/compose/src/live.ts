@@ -10,7 +10,12 @@ import {
 import { compose, type Deps, type Env, makeTracker } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
-import { type StatusMapSuggestion, suggestFieldsFrom, suggestStatusMapFrom } from './status-map.js';
+import {
+  type StatusMapSuggestion,
+  suggestFieldsFrom,
+  suggestStatusMapFrom,
+  suggestTeamIdsFrom,
+} from './status-map.js';
 
 export interface OpenStoreChoice {
   /**
@@ -112,6 +117,8 @@ export interface Live {
   storeProblem(): string | null;
   /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
+  /** The teams on recent tickets with the ids Jira gave them, or null where the tracker is not Jira. Changes nothing. */
+  suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
   /** The site's fields that could be each field setting, or null where the tracker is not Jira. Changes nothing. */
   suggestFields(): ReturnType<typeof suggestFieldsFrom>;
   /** A secret by name: the vault first, then the environment. For later features; nothing uses it yet. */
@@ -216,6 +223,7 @@ export function composeLive(
     },
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
+    suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
   };
@@ -232,6 +240,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     storeProblem: () => null,
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
+    suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
     secretOf: secretResolver(null, env),
     close: () => undefined,
   };
