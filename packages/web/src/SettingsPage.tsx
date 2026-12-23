@@ -19,6 +19,7 @@ import {
   AuditResponseSchema,
   FieldSuggestionSchema,
   ModelTestResponseSchema,
+  RepoSuggestionSchema,
   ReposTestResponseSchema,
   type SecretPurpose,
   type SecretsResponse,
@@ -177,7 +178,7 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
       </dl>
     );
   }
-  if (hint.kind === 'text-list' && Array.isArray(value)) {
+  if ((hint.kind === 'text-list' || hint.kind === 'repo-list') && Array.isArray(value)) {
     return <p className="setting-value">{value.length === 0 ? 'None' : value.map(String).join(', ')}</p>;
   }
   if (hint.kind === 'model' && isRecord(value)) {
@@ -249,7 +250,7 @@ function draftOf(setting: Setting): Draft {
   const { hint, value } = setting;
   const text = (item: unknown): string => (item === null || item === undefined ? '' : String(item));
   if (hint.kind === 'number') return { one: text(value), each: {} };
-  if (hint.kind === 'text-list') {
+  if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
     return { one: Array.isArray(value) ? value.map(String).join('\n') : '', each: {} };
   }
   if (hint.kind === 'number-map' || hint.kind === 'text-map') {
@@ -328,7 +329,7 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
   }
-  if (hint.kind === 'text-list') {
+  if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
     return {
       value: draft.one
         .split('\n')
@@ -428,7 +429,7 @@ function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, strin
       errors[key] = key === '' ? issue.message : rangeRule(hint);
     } else if (hint.kind === 'text-map') {
       errors[hint.keys.includes(issue.path) ? issue.path : ''] = issue.message;
-    } else if (hint.kind === 'text-list') {
+    } else if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
       const line = /^\d+$/.test(issue.path) ? `Line ${Number(issue.path) + 1}: ` : '';
       errors[''] = [errors[''], `${line}${issue.message}`].filter(Boolean).join(' ');
     } else if (hint.kind === 'model') {
@@ -744,10 +745,14 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
-      {hint.kind === 'text-list' && (
+      {(hint.kind === 'text-list' || hint.kind === 'repo-list') && (
         <Field
           label={label}
-          hint={`One on each line, ${hint.maxItems} at most. Leave it empty for none.`}
+          hint={
+            hint.kind === 'repo-list'
+              ? `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
+              : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
+          }
           note={notes['']}
           error={errors['']}
         >
@@ -760,6 +765,23 @@ function SettingForm({
             />
           )}
         </Field>
+      )}
+      {hint.kind === 'repo-list' && (
+        <SuggestRepos
+          onSuggest={(repos, cut) => {
+            const now = draft.one
+              .split('\n')
+              .map((line) => line.trim())
+              .filter((line) => line !== '');
+            const have = new Set(now.map((repo) => repo.toLowerCase()));
+            const added = repos.filter((repo) => !have.has(repo.toLowerCase()));
+            setDraft((before) => ({ ...before, one: [...now, ...added].join('\n') }));
+            setErrors({});
+            setSaid(
+              `${added.length} ${added.length === 1 ? 'repo' : 'repos'} added from what the GitHub credential can see${cut ? ' (more exist than were read)' : ''}. Nothing is removed. Check it, then save.`,
+            );
+          }}
+        />
       )}
       {hint.kind === 'text-map' && (
         <fieldset>
@@ -1227,6 +1249,33 @@ function SuggestStatusMap({
       </button>
       {problem && <span className="field-error"> {problem}</span>}
     </>
+  );
+}
+
+/** "Suggest from GitHub" for the repo list: adds what the credential can see. Nothing is saved. */
+function SuggestRepos({ onSuggest }: { onSuggest: (repos: string[], cut: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const got = await call('GET', '/api/settings/suggest/repos', RepoSuggestionSchema);
+      onSuggest(got.repos, got.cut);
+    } catch (error) {
+      setProblem(`GitHub's repos could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <p>
+      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+        Suggest from GitHub
+      </button>
+      {problem && <span className="field-error"> {problem}</span>}
+    </p>
   );
 }
 

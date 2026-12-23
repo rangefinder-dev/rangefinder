@@ -23,7 +23,7 @@ const EnvNameSchema = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
 
-const ReposSchema = z
+export const ReposSchema = z
   .array(RepoSchema)
   .min(1, 'must list at least one repository')
   .max(500)

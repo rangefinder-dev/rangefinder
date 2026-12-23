@@ -29,6 +29,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repos') }),
   z.object({ kind: z.literal('status-map'), stages: z.array(z.string()) }),
   z.object({ kind: z.literal('team-ids') }),
+  z.object({ kind: z.literal('repo-list'), maxItems: z.number(), maxLength: z.number() }),
   z.object({ kind: z.literal('field-id'), role: z.enum(['owningTeam', 'flagged', 'sliceOwner']) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   z.object({ kind: z.literal('json') }),
@@ -121,6 +122,9 @@ export const StatusMapSuggestionSchema = z.object({
   unplaced: z.array(z.string()),
 });
 export type StatusMapSuggestion = z.infer<typeof StatusMapSuggestionSchema>;
+
+/** The repos the GitHub credential can see, of the owners the file lists. */
+export const RepoSuggestionSchema = z.object({ repos: z.array(z.string()), cut: z.boolean() });
 
 /** The teams on recent tickets, with the ids Jira gave them. */
 export const TeamIdSuggestionSchema = z.object({

@@ -1,3 +1,4 @@
+import { ReposSchema as GitHubReposSchema } from '@rangefinder-dev/adapter-github';
 import {
   FieldIdSchema,
   StageLabelsFileSchema,
@@ -126,6 +127,7 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   }.`;
 }
 
+const NOT_GITHUB = 'It is a setting of the GitHub connection, and source control here is not GitHub.';
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -298,6 +300,36 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, teamIds) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, teamIds } } : config,
   }),
+  define({
+    key: 'sourceControl.repos',
+    label: 'GitHub repos',
+    description:
+      'The repos Rangefinder may read and comment on, as owner/name. Only owners the config file already lists can be used; any other repo is never requested.',
+    schema: GitHubReposSchema,
+    hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+    read: (config) =>
+      config.sourceControl.kind === 'github' ? { value: config.sourceControl.repos } : { whyNot: NOT_GITHUB },
+    write: (config, repos) =>
+      config.sourceControl.kind === 'github'
+        ? { ...config, sourceControl: { ...config.sourceControl, repos: repos as string[] } }
+        : config,
+    check: (file, repos) => {
+      if (file.sourceControl.kind !== 'github' || !Array.isArray(repos)) return [];
+      const owners = new Set(
+        file.sourceControl.repos.map((repo) => (repo.split('/')[0] ?? '').toLowerCase()),
+      );
+      return repos.flatMap((repo, row) =>
+        owners.has(String(repo).split('/')[0]?.toLowerCase() ?? '')
+          ? []
+          : [
+              {
+                path: String(row),
+                message: 'is not of an owner the config file lists in sourceControl.repos',
+              },
+            ],
+      );
+    },
+  }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is
   // saved, when it is read and when it is used.
@@ -380,6 +412,8 @@ export type SettingHint =
   | { kind: 'status-map'; stages: string[] }
   /** Rows of a team's name and the id Jira gives it. */
   | { kind: 'team-ids' }
+  /** Repos as owner/name, one on each line, with a button that lists what the credential can see. */
+  | { kind: 'repo-list'; maxItems: number; maxLength: number }
   /** The id of a Jira field, or none: which of the three is said, so that a suggestion can be asked for it. */
   | { kind: 'field-id'; role: 'owningTeam' | 'flagged' | 'sliceOwner' }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */

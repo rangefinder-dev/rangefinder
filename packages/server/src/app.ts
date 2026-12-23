@@ -169,6 +169,7 @@ import {
   type SettingsResponse,
   type StatusMapSuggestionResponse,
   suggestFieldsFor,
+  suggestReposFor,
   suggestStatusMapFor,
   suggestTeamIdsFor,
   type TeamIdSuggestionResponse,
@@ -1392,6 +1393,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/settings/suggest/status-map', async (c) =>
     c.json<StatusMapSuggestionResponse>(await suggestStatusMapFor(live, c.get('user'))),
   );
+  app.get('/api/settings/suggest/repos', async (c) => c.json(await suggestReposFor(live, c.get('user'))));
   app.get('/api/settings/suggest/team-ids', async (c) =>
     c.json<TeamIdSuggestionResponse>(await suggestTeamIdsFor(live, c.get('user'))),
   );

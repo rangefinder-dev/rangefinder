@@ -25,15 +25,15 @@ sourceControl:
     - your-org/ios-app
 ```
 
-| Setting                  | Meaning                                                                                                                                                                |
-| :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tokenEnv`               | The **name** of the environment variable holding the token. Give this or `app`, never both.                                                                            |
-| `app`                    | Instead of a token: the GitHub App to act as. See [Using a GitHub App](#using-a-github-app).                                                                           |
-| `repos`                  | The only repositories Rangefinder may look at. Any other is treated as not found and is never requested.                                                               |
-| `login`                  | The account comments are written as. Leave it out and GitHub is asked once (an app is `its-slug[bot]`). An installation token pasted into `tokenEnv` needs it written. |
-| `apiUrl`                 | Default `https://api.github.com`. An origin only.                                                                                                                      |
-| `maxDiffBytes`           | A larger diff is cut and marked as cut. Default 400,000.                                                                                                               |
-| `maxPullRequestsScanned` | How many of a repo's most recently updated pull requests are searched for a slice's keys. Default 300.                                                                 |
+| Setting                  | Meaning                                                                                                                                                                                                                 |
+| :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tokenEnv`               | The **name** of the environment variable holding the token. Give this or `app`, never both.                                                                                                                             |
+| `app`                    | Instead of a token: the GitHub App to act as. See [Using a GitHub App](#using-a-github-app).                                                                                                                            |
+| `repos`                  | The only repositories Rangefinder may look at. Any other is treated as not found and is never requested. An admin can change the list on the Settings page, using only owners listed here ([settings.md](settings.md)). |
+| `login`                  | The account comments are written as. Leave it out and GitHub is asked once (an app is `its-slug[bot]`). An installation token pasted into `tokenEnv` needs it written.                                                  |
+| `apiUrl`                 | Default `https://api.github.com`. An origin only.                                                                                                                                                                       |
+| `maxDiffBytes`           | A larger diff is cut and marked as cut. Default 400,000.                                                                                                                                                                |
+| `maxPullRequestsScanned` | How many of a repo's most recently updated pull requests are searched for a slice's keys. Default 300.                                                                                                                  |
 
 Also available: `apiVersion`, `timeoutMs`, `maxFileBytes`, `maxChangedFiles`.
 

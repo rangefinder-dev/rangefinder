@@ -473,6 +473,36 @@ describe('the settings page, for an admin', () => {
     expect(sent[0]?.body).toEqual({ value: { Payments: 'p-1', Platform: 'pl-2' } });
   });
 
+  it('adds the repos GitHub shows to the list without removing any, and saves nothing until asked', async () => {
+    const user = userEvent.setup();
+    const repos = setting({
+      key: 'sourceControl.repos',
+      label: 'GitHub repos',
+      description: 'The repos.',
+      hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+      value: ['acme/web'],
+      fileValue: ['acme/web'],
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': { ...base, settings: [...base.settings, repos] },
+        '/api/settings/suggest/repos': { repos: ['acme/api', 'acme/web'], cut: false },
+      }),
+    );
+    const section = await sectionOf('GitHub repos');
+    await user.click(within(section).getByRole('button', { name: 'Suggest from GitHub' }));
+    await waitFor(() =>
+      expect(within(section).getByRole('textbox', { name: /GitHub repos/ })).toHaveValue(
+        'acme/web\nacme/api',
+      ),
+    );
+    expect(sent).toEqual([]);
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: ['acme/web', 'acme/api'] });
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());
