@@ -286,6 +286,18 @@ export const SETTINGS: readonly SettingDefinition[] = [
         ? { ...config, tracker: { ...config.tracker, sliceOwnerField } }
         : config,
   }),
+  define({
+    key: 'tracker.teamIds',
+    label: 'Jira team ids',
+    description:
+      "For Jira's own Team field, which lists no values: each team's id by the name Rangefinder uses. A claim writes the id; a team with no row is written by name.",
+    schema: z.record(z.string().min(1).max(200), z.string().min(1).max(200)),
+    hint: { kind: 'team-ids' },
+    read: (config) =>
+      config.tracker.kind === 'jira' ? { value: config.tracker.teamIds } : { whyNot: NOT_JIRA },
+    write: (config, teamIds) =>
+      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, teamIds } } : config,
+  }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is
   // saved, when it is read and when it is used.
@@ -366,6 +378,8 @@ export type SettingHint =
   | { kind: 'repos' }
   /** Rows of a Jira status and the stage it is, each stage by the name a person writes. */
   | { kind: 'status-map'; stages: string[] }
+  /** Rows of a team's name and the id Jira gives it. */
+  | { kind: 'team-ids' }
   /** The id of a Jira field, or none: which of the three is said, so that a suggestion can be asked for it. */
   | { kind: 'field-id'; role: 'owningTeam' | 'flagged' | 'sliceOwner' }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */

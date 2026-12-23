@@ -496,6 +496,11 @@ function runJql(
       ) || 0;
     return (i) => at(i) >= since;
   });
+  // A custom field with any value: what the adapter asks of the tickets that have an owning team.
+  take(/cf\[(\d+)\] is not EMPTY/, (m) => (i) => {
+    const value = i.fields[`customfield_${m[1]}`];
+    return value !== undefined && value !== null && value !== '';
+  });
   take(/key IN \(([^)]*)\)/, (m) => {
     const keys = quoted(m[1] ?? '');
     return (i) => keys.includes(i.key);

@@ -171,6 +171,7 @@ test('every other setting the app can change is still one with moves on', async 
     'tracker.owningTeamField',
     'tracker.flaggedField',
     'tracker.sliceOwnerField',
+    'tracker.teamIds',
   ]);
 });
 

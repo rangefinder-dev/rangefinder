@@ -69,6 +69,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'tracker.sliceOwnerField',
     'tracker.stageLabels',
     'tracker.statusMap',
+    'tracker.teamIds',
   ]);
 });
 
@@ -95,6 +96,7 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.owningTeamField': 'customfield_10001',
     'tracker.flaggedField': 'customfield_10021',
     'tracker.sliceOwnerField': 'customfield_10030',
+    'tracker.teamIds': { Payments: '4f2c' },
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -336,6 +338,7 @@ test('the effective values can be written out in the shape of the config file', 
       defects: { urgentPriorities: ['Highest', 'High'] },
       stageLabels: {},
       statusMap: { 'To Do': 'ready' },
+      teamIds: {},
       owningTeamField: null,
       flaggedField: null,
       sliceOwnerField: null,

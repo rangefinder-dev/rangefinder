@@ -438,6 +438,41 @@ describe('the settings page, for an admin', () => {
     expect(sent).toEqual([]);
   });
 
+  it('edits Jira team ids a row at a time, and fills them from recent tickets without saving', async () => {
+    const user = userEvent.setup();
+    const ids = setting({
+      key: 'tracker.teamIds',
+      label: 'Jira team ids',
+      description: 'Each team and its Jira id.',
+      hint: { kind: 'team-ids' },
+      value: { Payments: 'p-1' },
+      fileValue: { Payments: 'p-1' },
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': { ...base, settings: [...base.settings, ids] },
+        '/api/settings/suggest/team-ids': {
+          teams: [
+            { name: 'Payments', id: 'p-1' },
+            { name: 'Platform', id: 'pl-2' },
+            { name: 'Growth', id: null },
+          ],
+          map: { Payments: 'p-1', Platform: 'pl-2' },
+        },
+      }),
+    );
+    const section = await sectionOf('Jira team ids');
+    expect(within(section).getByRole('textbox', { name: 'Team name' })).toHaveValue('Payments');
+    await user.click(within(section).getByRole('button', { name: 'Suggest from Jira' }));
+    expect(await within(section).findAllByRole('textbox', { name: 'Team name' })).toHaveLength(2);
+    expect(await within(section).findByText(/carried no id.*Growth/)).toBeVisible();
+    expect(sent).toEqual([]);
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: { Payments: 'p-1', Platform: 'pl-2' } });
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());
