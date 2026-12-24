@@ -80,3 +80,54 @@ export async function suggestMainLineFrom(sourceControl: unknown): Promise<MainL
   const branches = [...new Set(repos.map((one) => one.branch))].sort((a, b) => a.localeCompare(b, 'en'));
   return { repos, branches: branches.slice(0, 10) };
 }
+
+/** What a Jira board's column maximums suggest for `board.limits`. */
+export interface BoardLimitSuggestion {
+  board: { id: number; name: string } | null;
+  columns: Array<{ name: string; max: number | null; stage: string | null }>;
+  /** The suggested limit for each Team board column that exactly one board column comes to. */
+  limits: Record<string, number>;
+  /** Plain-words reasons a column gave no limit. */
+  notes: string[];
+}
+
+const TEAM_BOARD_COLUMNS = ['ready', 'in-build', 'in-review', 'handover', 'in-testing'];
+
+/** Null where the tracker is not Jira. Reads the board; changes nothing. */
+export async function suggestBoardLimitsFrom(
+  tracker: unknown,
+  boardId?: number,
+): Promise<BoardLimitSuggestion | null> {
+  if (!(tracker instanceof JiraTracker)) return null;
+  const { board, columns } = await tracker.boardColumns(boardId);
+  const notes: string[] = [];
+  if (board === null) notes.push('No board was found for this project.');
+  const limits: Record<string, number> = {};
+  const byStage = new Map<string, Array<{ name: string; max: number | null }>>();
+  for (const column of columns) {
+    if (column.stage === null) continue;
+    byStage.set(column.stage, [...(byStage.get(column.stage) ?? []), column]);
+  }
+  for (const [stage, held] of byStage) {
+    if (!TEAM_BOARD_COLUMNS.includes(stage)) continue;
+    if (held.length > 1) {
+      notes.push(
+        `${held.map((one) => one.name).join(' and ')} both come to ${stage}, so no limit was suggested for it.`,
+      );
+    } else if (held[0]?.max !== null && held[0]?.max !== undefined) {
+      limits[stage] = held[0].max;
+    }
+  }
+  const unplaced = columns.filter((column) => column.stage === null && column.max !== null);
+  if (unplaced.length > 0) {
+    notes.push(
+      `${unplaced.map((one) => `${one.name} (${one.max})`).join(', ')} have a maximum but come to no stage by the status map.`,
+    );
+  }
+  return {
+    board,
+    columns: columns.map((column) => ({ name: column.name, max: column.max, stage: column.stage })),
+    limits,
+    notes,
+  };
+}

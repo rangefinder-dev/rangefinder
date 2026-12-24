@@ -1,4 +1,5 @@
 export * from './atlassian-oauth.js';
+export * from './board-columns.js';
 export * from './config.js';
 export * from './field-suggestion.js';
 export * from './jira-authoring.js';

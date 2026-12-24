@@ -1,5 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  type BoardLimitSuggestion,
   type EffectiveSetting,
   isAdmin,
   type Live,
@@ -234,6 +235,23 @@ export async function unlinkedSlicesFor(live: Live, deps: Deps, user: User): Pro
 export async function suggestMainLineFor(live: Live, user: User): Promise<MainLineSuggestion> {
   mustBeAdmin(live, user);
   const got = await live.suggestMainLine();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
+}
+
+/** What a Jira board's column maximums suggest for the limits. Admin only; reads and changes nothing. */
+export async function suggestBoardLimitsFor(
+  live: Live,
+  user: User,
+  board: string | undefined,
+): Promise<BoardLimitSuggestion> {
+  mustBeAdmin(live, user);
+  let id: number | undefined;
+  if (board !== undefined && board !== '') {
+    id = /^\d{1,9}$/.test(board) ? Number(board) : Number.NaN;
+    if (!Number.isInteger(id) || id < 1) throw new SettingsRequestError(400, 'invalid_board');
+  }
+  const got = await live.suggestBoardLimits(id);
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
 }
