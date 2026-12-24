@@ -1,3 +1,4 @@
+import type { Deps } from '@rangefinder-dev/compose';
 import {
   type EffectiveSetting,
   isAdmin,
@@ -7,7 +8,7 @@ import {
   settingOf,
   type TeamIdSuggestion,
 } from '@rangefinder-dev/compose';
-import type { User } from '@rangefinder-dev/core';
+import { isClaimed, type User } from '@rangefinder-dev/core';
 import {
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
@@ -22,6 +23,7 @@ import {
   VaultError,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { developmentReposOf } from './pull-requests.js';
 
 /**
  * The settings page's API: what may be changed from the app, who changed it, and the vault.
@@ -191,6 +193,40 @@ export async function suggestReposFor(live: Live, user: User): Promise<RepoSugge
   const got = await live.suggestRepos();
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** Slices in delivery with no repo from a task label or the tracker's development information. */
+export interface UnlinkedSlices {
+  checked: number;
+  unlinked: Array<{ key: string; title: string }>;
+  /** Plain-words notes: what was cut, and that the development information was not available. */
+  notes: string[];
+}
+
+const UNLINKED_AT_MOST = 30;
+
+/** Admin only. Asks of at most 30 slices, newest first, so a big board is read in part and says so. */
+export async function unlinkedSlicesFor(live: Live, deps: Deps, user: User): Promise<UnlinkedSlices> {
+  mustBeAdmin(live, user);
+  const { slices } = await deps.tracker.listSlices({});
+  const open = slices.filter((slice) => isClaimed(slice.stage));
+  const notes: string[] = [];
+  if (open.length > UNLINKED_AT_MOST) {
+    notes.push(`${open.length} slices are in delivery; only the first ${UNLINKED_AT_MOST} were checked.`);
+  }
+  if (!deps.tracker.developmentRepos) {
+    notes.push('This tracker has no development information, so only the repos on tasks were looked at.');
+  }
+  const unlinked: UnlinkedSlices['unlinked'] = [];
+  const chosen = open.slice(0, UNLINKED_AT_MOST);
+  for (const slice of chosen) {
+    const { tasks } = await deps.tracker.listTasks(slice.key);
+    const named = tasks.some((task) => task.repo !== null);
+    if (named) continue;
+    const developed = await developmentReposOf(deps, [slice.key, ...tasks.map((task) => task.key)]);
+    if (developed.length === 0) unlinked.push({ key: slice.key, title: slice.title.slice(0, 200) });
+  }
+  return { checked: chosen.length, unlinked, notes };
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {

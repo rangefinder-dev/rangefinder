@@ -1515,6 +1515,40 @@ export class JiraTracker implements Tracker {
     return [...found].map(([name, id]) => ({ name, id })).sort((a, b) => a.name.localeCompare(b.name, 'en'));
   }
 
+  /**
+   * The GitHub repos Jira's development panel shows for these tickets, from the pull requests and the
+   * repositories (branches and commits) it links to each. At most 30 tickets are asked about, each
+   * for both kinds; a ticket that cannot be read is left out. The endpoint is Jira's own
+   * (/rest/dev-status/latest/issue/detail) and the shapes are from memory, unverified against a site.
+   */
+  async developmentRepos(keys: readonly string[]): Promise<string[]> {
+    const found = new Set<string>();
+    for (const key of keys.slice(0, 30)) {
+      let id: string | undefined;
+      try {
+        id = (await this.#issue(key, ['summary']))?.id;
+      } catch {
+        continue;
+      }
+      if (!id || !/^\d{1,20}$/.test(id)) continue;
+      for (const kind of ['pullrequest', 'repository']) {
+        let body: unknown;
+        try {
+          body = await this.#request(
+            'GET',
+            `/rest/dev-status/latest/issue/detail?issueId=${id}&applicationType=GitHub&dataType=${kind}`,
+            undefined,
+            true,
+          );
+        } catch {
+          continue;
+        }
+        for (const repo of reposInDevelopment(body)) found.add(repo);
+      }
+    }
+    return [...found].sort((a, b) => a.localeCompare(b, 'en'));
+  }
+
   /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */
   fieldList(): Promise<unknown> {
     return listFields({
@@ -3210,4 +3244,27 @@ function releasesOf(...lists: unknown[]): { releases?: string[] } {
     }
   }
   return names.length > 0 ? { releases: names } : {};
+}
+
+const GITHUB_URL =
+  /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100})(?:[/?#]|$)/;
+
+/** The repos named by the urls in a dev-status reply, wherever they sit, as owner/name. Nothing else is read. */
+export function reposInDevelopment(body: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (value: unknown, depth: number): void => {
+    if (depth > 6 || found.size >= 50) return;
+    if (Array.isArray(value)) {
+      for (const one of value.slice(0, 200)) walk(one, depth + 1);
+    } else if (value && typeof value === 'object') {
+      for (const [name, one] of Object.entries(value as Record<string, unknown>)) {
+        if (name === 'url' && typeof one === 'string') {
+          const match = GITHUB_URL.exec(one);
+          if (match?.[1] && match[2]) found.add(`${match[1]}/${match[2].replace(/\.git$/, '')}`);
+        } else walk(one, depth + 1);
+      }
+    }
+  };
+  walk(body, 0);
+  return [...found];
 }

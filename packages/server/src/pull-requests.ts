@@ -156,7 +156,14 @@ export async function listSlicePullRequests(
   if (!sourceControl) return { configured: false, pullRequests: [], notes: [], reviewTotals: null };
 
   const notes: string[] = [];
-  const named = [...new Set(tasks.map((task) => task.repo).filter((repo): repo is string => repo !== null))];
+  // The repos the tasks name, and those the tracker's development information links to the slice's tickets.
+  const developed = await developmentReposOf(deps, [slice.key, ...tasks.map((task) => task.key)]);
+  const named = [
+    ...new Set([
+      ...tasks.map((task) => task.repo).filter((repo): repo is string => repo !== null),
+      ...developed,
+    ]),
+  ];
   const repos = named.filter(isRepo).sort();
   const malformed = named.length - repos.length;
   if (malformed > 0) {
@@ -238,4 +245,15 @@ export async function listSlicePullRequests(
     return { configured: true, pullRequests, notes, reviewTotals: null };
   }
   return { configured: true, pullRequests, notes, reviewTotals: reviewTotals(reviews) };
+}
+
+/** What the tracker's development information links to these tickets; nothing where it has none or cannot be read. */
+export async function developmentReposOf(deps: Deps, keys: readonly string[]): Promise<string[]> {
+  const read = deps.tracker.developmentRepos;
+  if (!read) return [];
+  try {
+    return await read.call(deps.tracker, keys);
+  } catch {
+    return [];
+  }
 }

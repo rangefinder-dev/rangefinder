@@ -123,6 +123,13 @@ export const StatusMapSuggestionSchema = z.object({
 });
 export type StatusMapSuggestion = z.infer<typeof StatusMapSuggestionSchema>;
 
+/** Slices in delivery with no repo from a task or from the tracker's development information. */
+export const UnlinkedSlicesSchema = z.object({
+  checked: z.number(),
+  unlinked: z.array(z.object({ key: z.string(), title: z.string() })),
+  notes: z.array(z.string()),
+});
+
 /** The repos the GitHub credential can see, of the owners the file lists. */
 export const RepoSuggestionSchema = z.object({ repos: z.array(z.string()), cut: z.boolean() });
 

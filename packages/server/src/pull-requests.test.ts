@@ -372,3 +372,43 @@ test('only the most recently updated pull requests have their reviews read, and 
   expect(asked).not.toContain(100);
   expect(body.notes.some((note) => /50 most recently updated/.test(note))).toBe(true);
 });
+
+test('repos the tracker’s development information links to the slice are searched too, and a failure there changes nothing', async () => {
+  const { deps, sourceControl } = setup({ review: false });
+  const asked: string[] = [];
+  deps.sourceControl = withOverrides(sourceControl, {
+    findPullRequests: async (repo: string, query: unknown) => {
+      asked.push(repo);
+      return sourceControl.findPullRequests(repo, query as never);
+    },
+  });
+  const tracker = deps.tracker;
+  deps.tracker = withTracker(tracker, { developmentRepos: async () => ['insurer/dev-only'] });
+  const get = async () =>
+    SlicePullRequestsResponseSchema.parse(
+      await (await createApp(deps, quiet).request('/api/slices/CLAIM-1/pull-requests')).json(),
+    );
+  const first = await get();
+  expect(asked).toContain('insurer/dev-only');
+  expect(asked).toContain('insurer/claims-service');
+  // The memory source control does not read that repo: said in a note, not an error.
+  expect(first.notes.join(' ')).toContain('insurer/dev-only');
+  asked.length = 0;
+  deps.tracker = withTracker(tracker, {
+    developmentRepos: async () => {
+      throw new Error('Jira says no');
+    },
+  });
+  expect((await get()).pullRequests.length).toBeGreaterThan(1);
+  expect(asked).not.toContain('insurer/dev-only');
+});
+
+function withTracker(real: Deps['tracker'], overrides: Record<string, unknown>): Deps['tracker'] {
+  return new Proxy(real, {
+    get(target, name) {
+      if (typeof name === 'string' && name in overrides) return overrides[name];
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
