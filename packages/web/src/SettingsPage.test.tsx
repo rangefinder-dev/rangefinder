@@ -571,6 +571,26 @@ describe('the settings page, for an admin', () => {
     expect(sent).toEqual([]);
   });
 
+  it('shows who Jira and GitHub say could be admins, to copy into the file, and offers no way to add them', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/suggest/admins': {
+          emails: ['ada@example.com'],
+          hidden: ['Bob Hidden'],
+          owners: [{ org: 'acme', logins: ['octo', 'cat'] }],
+          notes: ['GitHub gives logins, not email addresses.'],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Who could be an admin' });
+    await user.click(screen.getByRole('button', { name: 'Look up who runs Jira and GitHub' }));
+    expect(await screen.findByText(/ada@example.com/)).toBeVisible();
+    expect(screen.getByText(/Bob Hidden/)).toBeVisible();
+    expect(screen.getByText(/octo, cat/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /make .* admin|add .* admin/i })).toBeNull();
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

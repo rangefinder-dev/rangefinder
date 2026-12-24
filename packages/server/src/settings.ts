@@ -1,5 +1,6 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
+  type AdminSuggestion,
   type BoardLimitSuggestion,
   type EffectiveSetting,
   isAdmin,
@@ -254,6 +255,12 @@ export async function suggestBoardLimitsFor(
   const got = await live.suggestBoardLimits(id);
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** Who Jira and GitHub say are admins. Admin only; reads and changes nothing, and never adds an admin. */
+export async function suggestAdminsRoute(live: Live, user: User): Promise<AdminSuggestion> {
+  mustBeAdmin(live, user);
+  return live.suggestAdmins();
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {

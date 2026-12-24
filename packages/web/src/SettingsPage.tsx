@@ -16,6 +16,7 @@ import { forgetAfterWrite } from './cache';
 import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
 import { MovesEnabledContext } from './moves';
 import {
+  AdminSuggestionSchema,
   type AuditResponse,
   AuditResponseSchema,
   BoardLimitSuggestionSchema,
@@ -1294,6 +1295,66 @@ function SuggestStatusMap({
   );
 }
 
+/** Who Jira and GitHub say run the place. Only shown, to copy into the config file: the app never adds an admin. */
+function AdminsSection() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [found, setFound] = useState<z.infer<typeof AdminSuggestionSchema> | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      setFound(await call('GET', '/api/settings/suggest/admins', AdminSuggestionSchema));
+    } catch (error) {
+      setProblem(`The admins could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel setting" aria-labelledby="admins-heading">
+      <h2 id="admins-heading" className="setting-heading">
+        Who could be an admin
+      </h2>
+      <p className="muted">
+        Who may change settings is set only in the config file, as <code>admins</code>: the app cannot add to
+        its own admins. This reads Jira's site admins and GitHub's organisation owners to help you fill that
+        list in. Nothing is changed.
+      </p>
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          Look up who runs Jira and GitHub
+        </button>
+        {problem && <span className="field-error"> {problem}</span>}
+      </p>
+      {found && (
+        <>
+          {found.emails.length > 0 && (
+            <>
+              <p>Jira site admins, to paste under admins in the config file:</p>
+              <pre>{found.emails.map((email) => `  - ${email}`).join('\n')}</pre>
+            </>
+          )}
+          {found.hidden.length > 0 && (
+            <p>Jira site admins whose address Jira hides: {found.hidden.join(', ')}.</p>
+          )}
+          {found.owners.map((one) => (
+            <p key={one.org}>
+              GitHub owners of {one.org}: {one.logins.length === 0 ? 'none shown' : one.logins.join(', ')}.
+            </p>
+          ))}
+          {found.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Which slices in delivery have no repo link: read on a click, since it asks the tracker for each. */
 function UnlinkedSlicesSection() {
   const [busy, setBusy] = useState(false);
@@ -2090,6 +2151,7 @@ export function SettingsPage() {
           secretsVersion={version}
         />
       ))}
+      {canEdit && <AdminsSection />}
       {canEdit && <UnlinkedSlicesSection />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}

@@ -595,6 +595,39 @@ export class GitHubSourceControl implements SourceControl {
   }
 
   /**
+   * The owners (people with the admin role) of each organisation the file lists a repo of, as logins
+   * (GET /orgs/{org}/members?role=admin), at most 100 each. An owner that is a person, not an
+   * organisation, or that cannot be read, is left out. Reads only; from memory, unverified.
+   */
+  async orgOwners(): Promise<Array<{ org: string; logins: string[] }>> {
+    const found: Array<{ org: string; logins: string[] }> = [];
+    const seen = new Set<string>();
+    for (const repo of this.#config.repos) {
+      const org = repo.split('/')[0] ?? '';
+      if (!org || seen.has(org.toLowerCase())) continue;
+      seen.add(org.toLowerCase());
+      let reply: Reply | null;
+      try {
+        reply = await this.#json(
+          'GET',
+          `/orgs/${encodeURIComponent(org)}/members?role=admin&per_page=100`,
+          undefined,
+          org,
+        );
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(reply?.value)) continue;
+      const logins = reply.value.flatMap((one: unknown) => {
+        const login = (one as { login?: unknown }).login;
+        return typeof login === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) ? [login] : [];
+      });
+      found.push({ org, logins });
+    }
+    return found;
+  }
+
+  /**
    * The default branch of each repo the file lists (GET /repos/{owner}/{name}), as a name; a repo
    * that cannot be read is left out. Reads only; from memory of GitHub's REST API, unverified.
    */

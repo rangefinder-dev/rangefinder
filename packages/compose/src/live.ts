@@ -12,6 +12,7 @@ import { ConfigError, type RangefinderConfig } from './config.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   type StatusMapSuggestion,
+  suggestAdminsFrom,
   suggestBoardLimitsFrom,
   suggestFieldsFrom,
   suggestMainLineFrom,
@@ -126,6 +127,8 @@ export interface Live {
   suggestRepos(): ReturnType<typeof suggestReposFrom>;
   /** The default branch of each GitHub repo, or null where source control is not GitHub. Changes nothing. */
   suggestMainLine(): ReturnType<typeof suggestMainLineFrom>;
+  /** Who Jira and GitHub say are its admins, for a person to copy into the file. Changes nothing, and nothing here ever makes an admin. */
+  suggestAdmins(): ReturnType<typeof suggestAdminsFrom>;
   /** The Team board's limits a Jira board's column maximums suggest, or null where the tracker is not Jira. Changes nothing. */
   suggestBoardLimits(boardId?: number): ReturnType<typeof suggestBoardLimitsFrom>;
   /** The site's fields that could be each field setting, or null where the tracker is not Jira. Changes nothing. */
@@ -246,6 +249,7 @@ export function composeLive(
     suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
     suggestRepos: () => suggestReposFrom(current().deps.sourceControl),
     suggestMainLine: () => suggestMainLineFrom(current().deps.sourceControl),
+    suggestAdmins: () => suggestAdminsFrom(current().deps.tracker, current().deps.sourceControl),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(current().deps.tracker, boardId),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
@@ -266,6 +270,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
     suggestRepos: () => suggestReposFrom(deps.sourceControl),
     suggestMainLine: () => suggestMainLineFrom(deps.sourceControl),
+    suggestAdmins: () => suggestAdminsFrom(deps.tracker, deps.sourceControl),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(deps.tracker, boardId),
     secretOf: secretResolver(null, env),
     close: () => undefined,

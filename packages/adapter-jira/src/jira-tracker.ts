@@ -1585,6 +1585,36 @@ export class JiraTracker implements Tracker {
     };
   }
 
+  /**
+   * The people in Jira's site-admins group, as far as the site shows them: the email address where
+   * Jira shows it (it can be hidden by a person's privacy setting) and the display name. At most 100,
+   * active accounts only. Reads only; from memory of Jira Cloud's REST API, unverified.
+   */
+  async siteAdmins(): Promise<Array<{ name: string; email: string | null }>> {
+    const body = (await this.#request(
+      'GET',
+      '/rest/api/3/group/member?groupname=site-admins&includeInactiveUsers=false&maxResults=100',
+      undefined,
+      true,
+    )) as { values?: unknown } | null;
+    const values = Array.isArray(body?.values) ? body.values : [];
+    return values.slice(0, 100).flatMap((one) => {
+      const person = one as {
+        displayName?: unknown;
+        emailAddress?: unknown;
+        accountType?: unknown;
+        active?: unknown;
+      };
+      if (person.accountType !== undefined && person.accountType !== 'atlassian') return [];
+      if (person.active === false) return [];
+      const email =
+        typeof person.emailAddress === 'string' && person.emailAddress.includes('@')
+          ? person.emailAddress.slice(0, 254)
+          : null;
+      return [{ name: text(person.displayName).slice(0, 100), email }];
+    });
+  }
+
   /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */
   fieldList(): Promise<unknown> {
     return listFields({

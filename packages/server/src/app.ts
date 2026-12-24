@@ -168,6 +168,7 @@ import {
   SettingsRequestError,
   type SettingsResponse,
   type StatusMapSuggestionResponse,
+  suggestAdminsRoute,
   suggestBoardLimitsFor,
   suggestFieldsFor,
   suggestMainLineFor,
@@ -1399,6 +1400,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/settings/unlinked-slices', async (c) =>
     c.json(await unlinkedSlicesFor(live, c.get('deps'), c.get('user'))),
   );
+  app.get('/api/settings/suggest/admins', async (c) => c.json(await suggestAdminsRoute(live, c.get('user'))));
   app.get('/api/settings/suggest/board-limits', async (c) =>
     c.json(await suggestBoardLimitsFor(live, c.get('user'), c.req.query('board'))),
   );

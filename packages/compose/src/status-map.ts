@@ -131,3 +131,43 @@ export async function suggestBoardLimitsFrom(
     notes,
   };
 }
+
+/** Who the tracker and the code host say run the place: a suggestion for the file's `admins`, never applied. */
+export interface AdminSuggestion {
+  /** Jira site admins whose email address Jira shows. */
+  emails: string[];
+  /** Jira site admins whose address is hidden, by name, for a person to look up. */
+  hidden: string[];
+  /** GitHub organisation owners, by login. */
+  owners: Array<{ org: string; logins: string[] }>;
+  notes: string[];
+}
+
+/** Reads only. A part whose tracker or code host is of another kind, or cannot be read, says so in the notes. */
+export async function suggestAdminsFrom(tracker: unknown, sourceControl: unknown): Promise<AdminSuggestion> {
+  const notes: string[] = [];
+  const emails: string[] = [];
+  const hidden: string[] = [];
+  const owners: AdminSuggestion['owners'] = [];
+  if (tracker instanceof JiraTracker) {
+    try {
+      for (const person of await tracker.siteAdmins()) {
+        if (person.email) emails.push(person.email.toLowerCase());
+        else hidden.push(person.name || 'Unnamed');
+      }
+    } catch {
+      notes.push('Jira did not say who its site admins are.');
+    }
+  } else notes.push('The tracker is not Jira, so there are no site admins to read.');
+  if (sourceControl instanceof GitHubSourceControl) {
+    try {
+      owners.push(...(await sourceControl.orgOwners()));
+    } catch {
+      notes.push('GitHub did not say who its organisation owners are.');
+    }
+  } else notes.push('Source control is not GitHub, so there are no organisation owners to read.');
+  notes.push(
+    'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
+  );
+  return { emails: [...new Set(emails)].sort(), hidden, owners, notes };
+}
