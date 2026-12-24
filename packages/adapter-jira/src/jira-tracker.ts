@@ -1517,6 +1517,26 @@ export class JiraTracker implements Tracker {
   }
 
   /**
+   * The titles of the project's most recently updated slices (stories), at most 300, for a suggestion
+   * of which title prefixes name a platform. Read and never kept.
+   */
+  async sliceTitles(): Promise<string[]> {
+    const { projectKey, issueTypes } = this.#config;
+    const titles: string[] = [];
+    await this.#search(
+      `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.slice)} ORDER BY updated DESC, key ASC`,
+      ['summary'],
+      300,
+      (issue) => {
+        const title = text(issue.fields.summary);
+        if (title !== '' && title.length <= 300) titles.push(title);
+        return true;
+      },
+    );
+    return titles;
+  }
+
+  /**
    * The GitHub repos Jira's development panel shows for these tickets, from the pull requests and the
    * repositories (branches and commits) it links to each. At most 30 tickets are asked about, each
    * for both kinds; a ticket that cannot be read is left out. The endpoint is Jira's own

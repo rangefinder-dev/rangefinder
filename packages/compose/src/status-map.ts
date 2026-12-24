@@ -171,3 +171,56 @@ export async function suggestAdminsFrom(tracker: unknown, sourceControl: unknown
   );
   return { emails: [...new Set(emails)].sort(), hidden, owners, notes };
 }
+
+/** Stories that look like one piece of work done once per platform, told apart by a "[Prefix]" in the title. */
+export interface PlatformStoriesSuggestion {
+  /** Each title shared by stories of two or more prefixes, with the prefixes it was seen under. */
+  groups: Array<{ title: string; prefixes: string[] }>;
+  /** The prefixes found, most used first, each with how many groups it is in. */
+  prefixes: Array<{ prefix: string; groups: number }>;
+  notes: string[];
+}
+
+/** Pure: the grouping a list of story titles would make under bracketed prefixes. */
+export function platformStoriesFromTitles(titles: readonly string[]): PlatformStoriesSuggestion {
+  const byStem = new Map<string, { title: string; prefixes: Set<string> }>();
+  for (const raw of titles) {
+    const match = /^\s*(\[[^\]\n]{1,28}\])\s*[-:]?\s*(\S.*)$/.exec(raw);
+    if (!match) continue;
+    const prefix = match[1] as string;
+    const stem = (match[2] as string).trim();
+    const entry = byStem.get(stem.toLowerCase()) ?? { title: stem, prefixes: new Set<string>() };
+    entry.prefixes.add(prefix);
+    byStem.set(stem.toLowerCase(), entry);
+  }
+  const groups = [...byStem.values()]
+    .filter((entry) => entry.prefixes.size >= 2)
+    .map((entry) => ({ title: entry.title, prefixes: [...entry.prefixes].sort() }))
+    .sort((a, b) => b.prefixes.length - a.prefixes.length || a.title.localeCompare(b.title, 'en'))
+    .slice(0, 20);
+  const counts = new Map<string, number>();
+  for (const entry of byStem.values()) {
+    if (entry.prefixes.size < 2) continue;
+    for (const prefix of entry.prefixes) counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+  }
+  const prefixes = [...counts]
+    .map(([prefix, groups]) => ({ prefix, groups }))
+    .sort((a, b) => b.groups - a.groups || a.prefix.localeCompare(b.prefix, 'en'))
+    .slice(0, 10);
+  const notes: string[] = [];
+  if (groups.length === 0)
+    notes.push('No titles were found that repeat under two or more prefixes, so there is nothing to group.');
+  else
+    notes.push(
+      'Check each group before turning this on: a prefix that means something else would join stories that are not one piece of work. Give each platform a name, and list the prefixes that mean the same platform together.',
+    );
+  return { groups, prefixes, notes };
+}
+
+/** Null where the tracker is not Jira. Reads recent story titles; changes nothing. */
+export async function suggestPlatformStoriesFrom(
+  tracker: unknown,
+): Promise<PlatformStoriesSuggestion | null> {
+  if (!(tracker instanceof JiraTracker)) return null;
+  return platformStoriesFromTitles(await tracker.sliceTitles());
+}

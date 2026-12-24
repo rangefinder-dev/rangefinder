@@ -131,6 +131,13 @@ export const UnlinkedSlicesSchema = z.object({
   notes: z.array(z.string()),
 });
 
+/** Titles that repeat under several "[Prefix]"es: for a person to turn into tracker.platformStories. */
+export const PlatformStoriesSuggestionSchema = z.object({
+  groups: z.array(z.object({ title: z.string(), prefixes: z.array(z.string()) })),
+  prefixes: z.array(z.object({ prefix: z.string(), groups: z.number() })),
+  notes: z.array(z.string()),
+});
+
 /** Who Jira and GitHub say are admins: for a person to copy into the config file. */
 export const AdminSuggestionSchema = z.object({
   emails: z.array(z.string()),

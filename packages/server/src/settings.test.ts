@@ -916,3 +916,13 @@ test('who could be an admin is read for an admin only, says what could not be re
   // The list that decides who is an admin is still the file's.
   expect(h.live.file.admins).toEqual(['ada.admin@example.com']);
 });
+
+test('platform story prefixes are read for an admin only, and a tracker that is not Jira is refused', async () => {
+  const h = harness();
+  expect((await h.as('someone.else@example.com').get('/api/settings/suggest/platform-stories')).status).toBe(
+    403,
+  );
+  expect((await h.as('ada.admin@example.com').get('/api/settings/suggest/platform-stories')).status).toBe(
+    409,
+  );
+});

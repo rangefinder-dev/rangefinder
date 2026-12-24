@@ -23,6 +23,7 @@ import {
   FieldSuggestionSchema,
   MainLineSuggestionSchema,
   ModelTestResponseSchema,
+  PlatformStoriesSuggestionSchema,
   RepoSuggestionSchema,
   ReposTestResponseSchema,
   type SecretPurpose,
@@ -1295,6 +1296,61 @@ function SuggestStatusMap({
   );
 }
 
+/** Stories that repeat under several platform prefixes. Only shown: the grouping is turned on in the config file. */
+function PlatformStoriesSection() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [found, setFound] = useState<z.infer<typeof PlatformStoriesSuggestionSchema> | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      setFound(await call('GET', '/api/settings/suggest/platform-stories', PlatformStoriesSuggestionSchema));
+    } catch (error) {
+      setProblem(`The stories could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel setting" aria-labelledby="platform-stories-heading">
+      <h2 id="platform-stories-heading" className="setting-heading">
+        Stories that are really tasks
+      </h2>
+      <p className="muted">
+        Where a team writes one story per platform for the same work, such as "[iOS] Sign in" and "[And] Sign
+        in", Rangefinder can show them as one slice. This looks at recent story titles for that pattern and
+        shows the groups it would make. Nothing is changed; the grouping is set under{' '}
+        <code>tracker.platformStories</code> in the config file.
+      </p>
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          Look for platform stories
+        </button>
+        {problem && <span className="field-error"> {problem}</span>}
+      </p>
+      {found && (
+        <>
+          {found.groups.map((one) => (
+            <p key={one.title}>
+              {one.title}: {one.prefixes.join(' ')}
+            </p>
+          ))}
+          {found.prefixes.length > 0 && (
+            <p>Prefixes in use: {found.prefixes.map((one) => `${one.prefix} (${one.groups})`).join(', ')}.</p>
+          )}
+          {found.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Who Jira and GitHub say run the place. Only shown, to copy into the config file: the app never adds an admin. */
 function AdminsSection() {
   const [busy, setBusy] = useState(false);
@@ -2152,6 +2208,7 @@ export function SettingsPage() {
         />
       ))}
       {canEdit && <AdminsSection />}
+      {canEdit && <PlatformStoriesSection />}
       {canEdit && <UnlinkedSlicesSection />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}

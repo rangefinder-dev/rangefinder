@@ -398,6 +398,14 @@ describe('platform stories shown as one slice', () => {
       ]);
     });
 
+    test('the slice titles are read for a suggestion, whatever their prefix', async () => {
+      const { tracker } = make([
+        story('CLAIM-60', '[iOS] Sign in', 'In Dev'),
+        story('CLAIM-61', 'Plain', 'In Dev'),
+      ]);
+      expect((await tracker.sliceTitles()).sort()).toEqual(['Plain', '[iOS] Sign in']);
+    });
+
     test('every story’s team is offered, not only the lead’s', async () => {
       const done = story('CLAIM-40', '[iOS] Done', 'Released', team('Gone'));
       const odd = story('CLAIM-41', 'Odd', 'Mystery', team('Unseen'));
