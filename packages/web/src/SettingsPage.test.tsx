@@ -591,6 +591,23 @@ describe('the settings page, for an admin', () => {
     expect(screen.queryByRole('button', { name: /make .* admin|add .* admin/i })).toBeNull();
   });
 
+  it('shows the groups platform prefixes would make, and offers no switch to turn them on', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/suggest/platform-stories': {
+          groups: [{ title: 'Sign in', prefixes: ['[And]', '[iOS]'] }],
+          prefixes: [{ prefix: '[iOS]', groups: 1 }],
+          notes: ['Check each group first.'],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Stories that are really tasks' });
+    await user.click(screen.getByRole('button', { name: 'Look for platform stories' }));
+    expect(await screen.findByText(/Sign in: \[And\] \[iOS\]/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /turn on|enable/i })).toBeNull();
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

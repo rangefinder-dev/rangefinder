@@ -6,6 +6,7 @@ import {
   isAdmin,
   type Live,
   type MainLineSuggestion,
+  type PlatformStoriesSuggestion,
   type RepoSuggestion,
   type StatusMapSuggestion,
   settingOf,
@@ -236,6 +237,14 @@ export async function unlinkedSlicesFor(live: Live, deps: Deps, user: User): Pro
 export async function suggestMainLineFor(live: Live, user: User): Promise<MainLineSuggestion> {
   mustBeAdmin(live, user);
   const got = await live.suggestMainLine();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
+}
+
+/** Which title prefixes repeat across stories. Admin only; reads and changes nothing. */
+export async function suggestPlatformStoriesFor(live: Live, user: User): Promise<PlatformStoriesSuggestion> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestPlatformStories();
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
 }
