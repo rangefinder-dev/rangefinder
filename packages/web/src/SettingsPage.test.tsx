@@ -552,6 +552,25 @@ describe('the settings page, for an admin', () => {
     expect(sent[0]?.body).toEqual({ value: ['trunk'] });
   });
 
+  it('fills limits from the Jira board without touching the other boxes, and saves nothing until asked', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(
+      adminReads({
+        '/api/settings/suggest/board-limits': {
+          board: { id: 7, name: 'Team board' },
+          columns: [{ name: 'Doing', max: 4, stage: 'in-build' }],
+          limits: { 'in-build': 4 },
+          notes: ['Done (3) have a maximum but come to no stage by the status map.'],
+        },
+      }),
+    );
+    const section = await sectionOf('Work-in-progress limits');
+    await user.click(within(section).getByRole('button', { name: 'Suggest from the Jira board' }));
+    await waitFor(() => expect(within(section).getByLabelText('In build')).toHaveValue(4));
+    expect((await within(section).findAllByText(/the board "Team board"/)).length).toBeGreaterThan(0);
+    expect(sent).toEqual([]);
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

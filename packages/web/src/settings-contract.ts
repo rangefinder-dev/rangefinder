@@ -131,6 +131,14 @@ export const UnlinkedSlicesSchema = z.object({
   notes: z.array(z.string()),
 });
 
+/** What a Jira board's column maximums suggest for the limits. */
+export const BoardLimitSuggestionSchema = z.object({
+  board: z.object({ id: z.number(), name: z.string() }).nullable(),
+  columns: z.array(z.object({ name: z.string(), max: z.number().nullable(), stage: z.string().nullable() })),
+  limits: z.record(z.string(), z.number()),
+  notes: z.array(z.string()),
+});
+
 /** The default branch of each GitHub repo, and the branch names they come to. */
 export const MainLineSuggestionSchema = z.object({
   repos: z.array(z.object({ repo: z.string(), branch: z.string() })),

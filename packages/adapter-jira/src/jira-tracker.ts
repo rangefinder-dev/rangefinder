@@ -62,6 +62,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToText } from './adf.js';
+import { type BoardColumn, readBoardColumns } from './board-columns.js';
 import {
   isImprovement,
   isSliceIssueType,
@@ -1547,6 +1548,41 @@ export class JiraTracker implements Tracker {
       }
     }
     return [...found].sort((a, b) => a.localeCompare(b, 'en'));
+  }
+
+  /**
+   * The columns of a board, with their maximums and the stage each comes to by the status map, for a
+   * suggestion of the work-in-progress limits. Which board: the one asked for, else the one the sprint
+   * scope names, else the first board of the project. Reads only; shapes from memory, unverified.
+   */
+  async boardColumns(
+    asked?: number,
+  ): Promise<{ board: { id: number; name: string } | null; columns: BoardColumn[] }> {
+    let id = asked ?? this.#config.scope?.sprints?.board;
+    let name = '';
+    if (id === undefined) {
+      const found = (await this.#request(
+        'GET',
+        `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(this.#config.projectKey)}&maxResults=5`,
+        undefined,
+      )) as { values?: Array<{ id?: unknown; name?: unknown }> } | null;
+      const first = found?.values?.[0];
+      if (typeof first?.id !== 'number') return { board: null, columns: [] };
+      id = first.id;
+      name = typeof first.name === 'string' ? first.name.slice(0, 100) : '';
+    }
+    if (!Number.isInteger(id) || id < 1) return { board: null, columns: [] };
+    const body = await this.#request('GET', `/rest/agile/1.0/board/${id}/configuration`, undefined);
+    const names = await this.names();
+    const named =
+      name ||
+      (typeof (body as { name?: unknown } | null)?.name === 'string'
+        ? String((body as { name: string }).name).slice(0, 100)
+        : '');
+    return {
+      board: { id, name: named },
+      columns: readBoardColumns(body, names, this.#config.statusMap).columns,
+    };
   }
 
   /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */

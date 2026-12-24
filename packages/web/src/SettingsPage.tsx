@@ -18,6 +18,7 @@ import { MovesEnabledContext } from './moves';
 import {
   type AuditResponse,
   AuditResponseSchema,
+  BoardLimitSuggestionSchema,
   FieldSuggestionSchema,
   MainLineSuggestionSchema,
   ModelTestResponseSchema,
@@ -748,6 +749,28 @@ function SettingForm({
               </Field>
             ))}
           </div>
+          {hint.kind === 'number-map' && key === 'board.limits' && (
+            <SuggestBoardLimits
+              onSuggest={(got) => {
+                setDraft((before) => ({
+                  ...before,
+                  each: {
+                    ...before.each,
+                    ...Object.fromEntries(
+                      Object.entries(got.limits)
+                        .filter(([column]) => hint.keys.includes(column))
+                        .map(([column, limit]) => [column, String(limit)]),
+                    ),
+                  },
+                }));
+                setErrors({});
+                const found = Object.keys(got.limits).length;
+                setSaid(
+                  `${found === 0 ? 'No limit was found' : `${found} ${found === 1 ? 'limit' : 'limits'} filled in`} from ${got.board ? `the board "${got.board.name || got.board.id}"` : 'Jira'}. Other boxes are as they were. ${got.notes.join(' ')} Check it, then save.`,
+                );
+              }}
+            />
+          )}
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
@@ -1327,6 +1350,36 @@ function UnlinkedSlicesSection() {
         </>
       )}
     </section>
+  );
+}
+
+/** "Suggest from the Jira board" for the limits: the columns' maximums, as they come to the stages. Nothing is saved. */
+function SuggestBoardLimits({
+  onSuggest,
+}: {
+  onSuggest: (got: z.infer<typeof BoardLimitSuggestionSchema>) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      onSuggest(await call('GET', '/api/settings/suggest/board-limits', BoardLimitSuggestionSchema));
+    } catch (error) {
+      setProblem(`The Jira board could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <p>
+      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+        Suggest from the Jira board
+      </button>
+      {problem && <span className="field-error"> {problem}</span>}
+    </p>
   );
 }
 

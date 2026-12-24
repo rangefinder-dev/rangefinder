@@ -894,3 +894,13 @@ test('the slices with no repo link are read for an admin only, and say so when t
   expect(got.body.checked).toBeGreaterThan(0);
   expect(Array.isArray(got.body.unlinked)).toBe(true);
 });
+
+test('the board-limit suggestion is for admins and a Jira tracker, and the board must be a number', async () => {
+  const h = harness();
+  expect((await h.as('someone.else@example.com').get('/api/settings/suggest/board-limits')).status).toBe(403);
+  expect((await h.as('ada.admin@example.com').get('/api/settings/suggest/board-limits?board=x')).status).toBe(
+    400,
+  );
+  const memory = await h.as('ada.admin@example.com').get('/api/settings/suggest/board-limits?board=7');
+  expect(memory).toMatchObject({ status: 409, body: { error: 'setting_not_applicable' } });
+});
