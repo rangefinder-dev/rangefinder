@@ -503,6 +503,24 @@ describe('the settings page, for an admin', () => {
     expect(sent[0]?.body).toEqual({ value: ['acme/web', 'acme/api'] });
   });
 
+  it('lists the slices with no repo link, with what was cut, when asked', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/unlinked-slices': {
+          checked: 30,
+          unlinked: [{ key: 'RAN-5', title: 'Lonely slice' }],
+          notes: ['41 slices are in delivery; only the first 30 were checked.'],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Slices with no repo link' });
+    await user.click(screen.getByRole('button', { name: 'Check the slices' }));
+    expect(await screen.findByText('1 of 30 slices checked have no repo link.')).toBeVisible();
+    expect(screen.getByText(/only the first 30 were checked/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'RAN-5' })).toBeVisible();
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

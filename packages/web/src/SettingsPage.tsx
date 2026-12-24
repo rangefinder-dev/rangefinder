@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 import { Link } from 'react-router';
+import type { z } from 'zod';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
@@ -31,6 +32,7 @@ import {
   SettingsResponseSchema,
   StatusMapSuggestionSchema,
   TeamIdSuggestionSchema,
+  UnlinkedSlicesSchema,
 } from './settings-contract';
 import { PageHeader } from './ui/PageHeader';
 
@@ -1252,6 +1254,65 @@ function SuggestStatusMap({
   );
 }
 
+/** Which slices in delivery have no repo link: read on a click, since it asks the tracker for each. */
+function UnlinkedSlicesSection() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [found, setFound] = useState<z.infer<typeof UnlinkedSlicesSchema> | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      setFound(await call('GET', '/api/settings/unlinked-slices', UnlinkedSlicesSchema));
+    } catch (error) {
+      setProblem(`The slices could not be checked. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel setting" aria-labelledby="unlinked-heading">
+      <h2 id="unlinked-heading" className="setting-heading">
+        Slices with no repo link
+      </h2>
+      <p className="muted">
+        A slice is linked when one of its tasks names a repo, or Jira's development information shows a repo
+        for it or its tasks. This asks for each slice in delivery, 30 at most, so it takes a moment.
+      </p>
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          Check the slices
+        </button>
+        {problem && <span className="field-error"> {problem}</span>}
+      </p>
+      {found && (
+        <>
+          <p role="status">
+            {found.unlinked.length === 0
+              ? `All ${found.checked} slices checked have a repo link.`
+              : `${found.unlinked.length} of ${found.checked} slices checked have no repo link.`}
+          </p>
+          {found.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+          {found.unlinked.length > 0 && (
+            <ul>
+              {found.unlinked.map((slice) => (
+                <li key={slice.key}>
+                  <Link to={`/slices/${slice.key}`}>{slice.key}</Link> {slice.title}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** "Suggest from GitHub" for the repo list: adds what the credential can see. Nothing is saved. */
 function SuggestRepos({ onSuggest }: { onSuggest: (repos: string[], cut: boolean) => void }) {
   const [busy, setBusy] = useState(false);
@@ -1931,6 +1992,7 @@ export function SettingsPage() {
           secretsVersion={version}
         />
       ))}
+      {canEdit && <UnlinkedSlicesSection />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}
     </section>

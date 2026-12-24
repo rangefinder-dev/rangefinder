@@ -881,3 +881,15 @@ test('the field suggestion is for an admin on a Jira tracker, and changes nothin
   expect(ada.status).toBe(409);
   expect(ada.body).toMatchObject({ error: 'setting_not_applicable' });
 });
+
+test('the slices with no repo link are read for an admin only, and say so when the tracker has no development information', async () => {
+  const h = harness();
+  expect((await h.as('someone.else@example.com').get('/api/settings/unlinked-slices')).status).toBe(403);
+  const got = await h.as('ada.admin@example.com').get('/api/settings/unlinked-slices');
+  expect(got.status).toBe(200);
+  expect(got.body.notes).toContain(
+    'This tracker has no development information, so only the repos on tasks were looked at.',
+  );
+  expect(got.body.checked).toBeGreaterThan(0);
+  expect(Array.isArray(got.body.unlinked)).toBe(true);
+});

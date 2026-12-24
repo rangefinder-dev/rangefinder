@@ -380,6 +380,13 @@ export interface Tracker {
    */
   listTeams?(): Promise<string[]>;
   /**
+   * The repositories (owner/name) the tracker's own development information links to these
+   * tickets, through the code host's app: where a branch, commit or pull request names a ticket.
+   * Reads only; one list for all the keys, sorted, with nothing for a ticket it does not know or
+   * cannot read. A tracker without this has no such information.
+   */
+  developmentRepos?(keys: readonly string[]): Promise<string[]>;
+  /**
    * Where `Slice.rank` comes from, for a check of the setup to say. A tracker without this says
    * nothing either way. It never rejects for want of a rank: that is an answer, with its reason.
    */

@@ -173,6 +173,7 @@ import {
   suggestStatusMapFor,
   suggestTeamIdsFor,
   type TeamIdSuggestionResponse,
+  unlinkedSlicesFor,
 } from './settings.js';
 import {
   actOnDecisionFacts,
@@ -1392,6 +1393,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // A suggestion read from the Jira workflow. It changes nothing; an admin saves it as the setting.
   app.get('/api/settings/suggest/status-map', async (c) =>
     c.json<StatusMapSuggestionResponse>(await suggestStatusMapFor(live, c.get('user'))),
+  );
+  app.get('/api/settings/unlinked-slices', async (c) =>
+    c.json(await unlinkedSlicesFor(live, c.get('deps'), c.get('user'))),
   );
   app.get('/api/settings/suggest/repos', async (c) => c.json(await suggestReposFor(live, c.get('user'))));
   app.get('/api/settings/suggest/team-ids', async (c) =>
