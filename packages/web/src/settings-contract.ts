@@ -131,6 +131,14 @@ export const UnlinkedSlicesSchema = z.object({
   notes: z.array(z.string()),
 });
 
+/** Who Jira and GitHub say are admins: for a person to copy into the config file. */
+export const AdminSuggestionSchema = z.object({
+  emails: z.array(z.string()),
+  hidden: z.array(z.string()),
+  owners: z.array(z.object({ org: z.string(), logins: z.array(z.string()) })),
+  notes: z.array(z.string()),
+});
+
 /** What a Jira board's column maximums suggest for the limits. */
 export const BoardLimitSuggestionSchema = z.object({
   board: z.object({ id: z.number(), name: z.string() }).nullable(),

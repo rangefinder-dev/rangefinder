@@ -904,3 +904,15 @@ test('the board-limit suggestion is for admins and a Jira tracker, and the board
   const memory = await h.as('ada.admin@example.com').get('/api/settings/suggest/board-limits?board=7');
   expect(memory).toMatchObject({ status: 409, body: { error: 'setting_not_applicable' } });
 });
+
+test('who could be an admin is read for an admin only, says what could not be read, and changes nothing', async () => {
+  const h = harness();
+  expect((await h.as('someone.else@example.com').get('/api/settings/suggest/admins')).status).toBe(403);
+  const got = await h.as('ada.admin@example.com').get('/api/settings/suggest/admins');
+  expect(got.status).toBe(200);
+  expect(got.body.emails).toEqual([]);
+  expect(got.body.notes.join(' ')).toContain('not Jira');
+  expect(got.body.notes.join(' ')).toContain('not GitHub');
+  // The list that decides who is an admin is still the file's.
+  expect(h.live.file.admins).toEqual(['ada.admin@example.com']);
+});
