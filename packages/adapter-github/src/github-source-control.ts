@@ -595,6 +595,25 @@ export class GitHubSourceControl implements SourceControl {
   }
 
   /**
+   * The default branch of each repo the file lists (GET /repos/{owner}/{name}), as a name; a repo
+   * that cannot be read is left out. Reads only; from memory of GitHub's REST API, unverified.
+   */
+  async defaultBranches(): Promise<Array<{ repo: string; branch: string }>> {
+    const found: Array<{ repo: string; branch: string }> = [];
+    for (const repo of this.#config.repos) {
+      let reply: Reply | null;
+      try {
+        reply = await this.#json('GET', `/repos/${repo}`);
+      } catch {
+        continue;
+      }
+      const branch = (reply?.value as { default_branch?: unknown } | null)?.default_branch;
+      if (typeof branch === 'string' && isRef(branch)) found.push({ repo, branch });
+    }
+    return found;
+  }
+
+  /**
    * The state of a branch's latest build. One list of its newest commits, then for the newest
    * its check runs and its combined status; only while that is red are older commits asked the
    * same, one by one, until a green one. At most MAX_MAIN_LINE_COMMITS commits, two requests

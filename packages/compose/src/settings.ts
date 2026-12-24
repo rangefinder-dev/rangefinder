@@ -16,6 +16,7 @@ import type {
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
 import {
+  operateSettings,
   type RangefinderConfig,
   RangefinderConfigSchema,
   ServerDraftModelSchema,
@@ -330,6 +331,19 @@ export const SETTINGS: readonly SettingDefinition[] = [
       );
     },
   }),
+  define({
+    key: 'operate.mainLine',
+    label: 'Main line branches',
+    description:
+      'The branches that are the main line: a merge into one is listed under what changed recently, and the red or green build is read from its latest commit.',
+    schema: z.array(z.string().min(1).max(200)).min(1).max(10),
+    hint: { kind: 'branch-list', maxItems: 10, maxLength: 200 },
+    read: (config) => ({ value: operateSettings(config).mainLine }),
+    write: (config, mainLine) => ({
+      ...config,
+      operate: { ...operateSettings(config), mainLine: mainLine as string[] },
+    }),
+  }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is
   // saved, when it is read and when it is used.
@@ -414,6 +428,8 @@ export type SettingHint =
   | { kind: 'team-ids' }
   /** Repos as owner/name, one on each line, with a button that lists what the credential can see. */
   | { kind: 'repo-list'; maxItems: number; maxLength: number }
+  /** Branch names, one on each line, with a button that fills in the default branches of the repos. */
+  | { kind: 'branch-list'; maxItems: number; maxLength: number }
   /** The id of a Jira field, or none: which of the three is said, so that a suggestion can be asked for it. */
   | { kind: 'field-id'; role: 'owningTeam' | 'flagged' | 'sliceOwner' }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */

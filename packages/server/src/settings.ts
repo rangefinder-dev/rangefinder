@@ -3,6 +3,7 @@ import {
   type EffectiveSetting,
   isAdmin,
   type Live,
+  type MainLineSuggestion,
   type RepoSuggestion,
   type StatusMapSuggestion,
   settingOf,
@@ -227,6 +228,14 @@ export async function unlinkedSlicesFor(live: Live, deps: Deps, user: User): Pro
     if (developed.length === 0) unlinked.push({ key: slice.key, title: slice.title.slice(0, 200) });
   }
   return { checked: chosen.length, unlinked, notes };
+}
+
+/** The default branch of each GitHub repo. Admin only; reads and changes nothing. */
+export async function suggestMainLineFor(live: Live, user: User): Promise<MainLineSuggestion> {
+  mustBeAdmin(live, user);
+  const got = await live.suggestMainLine();
+  if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
+  return got;
 }
 
 export function putSetting(live: Live, user: User, key: string, body: unknown): SettingsResponse {

@@ -13,6 +13,7 @@ import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   type StatusMapSuggestion,
   suggestFieldsFrom,
+  suggestMainLineFrom,
   suggestReposFrom,
   suggestStatusMapFrom,
   suggestTeamIdsFrom,
@@ -122,6 +123,8 @@ export interface Live {
   suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
   /** The GitHub repos the credential can see, of the owners listed, or null where source control is not GitHub. Changes nothing. */
   suggestRepos(): ReturnType<typeof suggestReposFrom>;
+  /** The default branch of each GitHub repo, or null where source control is not GitHub. Changes nothing. */
+  suggestMainLine(): ReturnType<typeof suggestMainLineFrom>;
   /** The site's fields that could be each field setting, or null where the tracker is not Jira. Changes nothing. */
   suggestFields(): ReturnType<typeof suggestFieldsFrom>;
   /** A secret by name: the vault first, then the environment. For later features; nothing uses it yet. */
@@ -239,6 +242,7 @@ export function composeLive(
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
     suggestRepos: () => suggestReposFrom(current().deps.sourceControl),
+    suggestMainLine: () => suggestMainLineFrom(current().deps.sourceControl),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
   };
@@ -257,6 +261,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
     suggestRepos: () => suggestReposFrom(deps.sourceControl),
+    suggestMainLine: () => suggestMainLineFrom(deps.sourceControl),
     secretOf: secretResolver(null, env),
     close: () => undefined,
   };

@@ -169,6 +169,7 @@ import {
   type SettingsResponse,
   type StatusMapSuggestionResponse,
   suggestFieldsFor,
+  suggestMainLineFor,
   suggestReposFor,
   suggestStatusMapFor,
   suggestTeamIdsFor,
@@ -1396,6 +1397,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   );
   app.get('/api/settings/unlinked-slices', async (c) =>
     c.json(await unlinkedSlicesFor(live, c.get('deps'), c.get('user'))),
+  );
+  app.get('/api/settings/suggest/main-line', async (c) =>
+    c.json(await suggestMainLineFor(live, c.get('user'))),
   );
   app.get('/api/settings/suggest/repos', async (c) => c.json(await suggestReposFor(live, c.get('user'))));
   app.get('/api/settings/suggest/team-ids', async (c) =>

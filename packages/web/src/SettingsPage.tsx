@@ -19,6 +19,7 @@ import {
   type AuditResponse,
   AuditResponseSchema,
   FieldSuggestionSchema,
+  MainLineSuggestionSchema,
   ModelTestResponseSchema,
   RepoSuggestionSchema,
   ReposTestResponseSchema,
@@ -180,7 +181,10 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
       </dl>
     );
   }
-  if ((hint.kind === 'text-list' || hint.kind === 'repo-list') && Array.isArray(value)) {
+  if (
+    (hint.kind === 'text-list' || hint.kind === 'repo-list' || hint.kind === 'branch-list') &&
+    Array.isArray(value)
+  ) {
     return <p className="setting-value">{value.length === 0 ? 'None' : value.map(String).join(', ')}</p>;
   }
   if (hint.kind === 'model' && isRecord(value)) {
@@ -252,7 +256,7 @@ function draftOf(setting: Setting): Draft {
   const { hint, value } = setting;
   const text = (item: unknown): string => (item === null || item === undefined ? '' : String(item));
   if (hint.kind === 'number') return { one: text(value), each: {} };
-  if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
+  if (hint.kind === 'text-list' || hint.kind === 'repo-list' || hint.kind === 'branch-list') {
     return { one: Array.isArray(value) ? value.map(String).join('\n') : '', each: {} };
   }
   if (hint.kind === 'number-map' || hint.kind === 'text-map') {
@@ -331,7 +335,7 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
   }
-  if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
+  if (hint.kind === 'text-list' || hint.kind === 'repo-list' || hint.kind === 'branch-list') {
     return {
       value: draft.one
         .split('\n')
@@ -431,7 +435,7 @@ function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, strin
       errors[key] = key === '' ? issue.message : rangeRule(hint);
     } else if (hint.kind === 'text-map') {
       errors[hint.keys.includes(issue.path) ? issue.path : ''] = issue.message;
-    } else if (hint.kind === 'text-list' || hint.kind === 'repo-list') {
+    } else if (hint.kind === 'text-list' || hint.kind === 'repo-list' || hint.kind === 'branch-list') {
       const line = /^\d+$/.test(issue.path) ? `Line ${Number(issue.path) + 1}: ` : '';
       errors[''] = [errors[''], `${line}${issue.message}`].filter(Boolean).join(' ');
     } else if (hint.kind === 'model') {
@@ -747,13 +751,15 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
-      {(hint.kind === 'text-list' || hint.kind === 'repo-list') && (
+      {(hint.kind === 'text-list' || hint.kind === 'repo-list' || hint.kind === 'branch-list') && (
         <Field
           label={label}
           hint={
             hint.kind === 'repo-list'
               ? `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
-              : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
+              : hint.kind === 'branch-list'
+                ? `One branch name on each line, ${hint.maxItems} at most, and at least one.`
+                : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
           }
           note={notes['']}
           error={errors['']}
@@ -767,6 +773,17 @@ function SettingForm({
             />
           )}
         </Field>
+      )}
+      {hint.kind === 'branch-list' && (
+        <SuggestMainLine
+          onSuggest={(branches, repos) => {
+            setDraft((before) => ({ ...before, one: branches.join('\n') }));
+            setErrors({});
+            setSaid(
+              `Filled in from the default branches of ${repos} ${repos === 1 ? 'repo' : 'repos'}. Check it, then save.`,
+            );
+          }}
+        />
       )}
       {hint.kind === 'repo-list' && (
         <SuggestRepos
@@ -1310,6 +1327,34 @@ function UnlinkedSlicesSection() {
         </>
       )}
     </section>
+  );
+}
+
+/** "Suggest from GitHub" for the main line: the default branch of each repo. Nothing is saved. */
+function SuggestMainLine({ onSuggest }: { onSuggest: (branches: string[], repos: number) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const got = await call('GET', '/api/settings/suggest/main-line', MainLineSuggestionSchema);
+      if (got.branches.length === 0) setProblem('GitHub gave no default branch for any repo.');
+      else onSuggest(got.branches, got.repos.length);
+    } catch (error) {
+      setProblem(`The default branches could not be read. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <p>
+      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+        Suggest from GitHub
+      </button>
+      {problem && <span className="field-error"> {problem}</span>}
+    </p>
   );
 }
 

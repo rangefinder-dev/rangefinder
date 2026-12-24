@@ -29,6 +29,7 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repos') }),
   z.object({ kind: z.literal('status-map'), stages: z.array(z.string()) }),
   z.object({ kind: z.literal('team-ids') }),
+  z.object({ kind: z.literal('branch-list'), maxItems: z.number(), maxLength: z.number() }),
   z.object({ kind: z.literal('repo-list'), maxItems: z.number(), maxLength: z.number() }),
   z.object({ kind: z.literal('field-id'), role: z.enum(['owningTeam', 'flagged', 'sliceOwner']) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
@@ -128,6 +129,12 @@ export const UnlinkedSlicesSchema = z.object({
   checked: z.number(),
   unlinked: z.array(z.object({ key: z.string(), title: z.string() })),
   notes: z.array(z.string()),
+});
+
+/** The default branch of each GitHub repo, and the branch names they come to. */
+export const MainLineSuggestionSchema = z.object({
+  repos: z.array(z.object({ repo: z.string(), branch: z.string() })),
+  branches: z.array(z.string()),
 });
 
 /** The repos the GitHub credential can see, of the owners the file lists. */

@@ -66,3 +66,17 @@ export async function suggestReposFrom(sourceControl: unknown): Promise<RepoSugg
   if (!(sourceControl instanceof GitHubSourceControl)) return null;
   return sourceControl.suggestRepos();
 }
+
+/** The default branch of each repo, and the branch names that would be the main line from them. */
+export interface MainLineSuggestion {
+  repos: Array<{ repo: string; branch: string }>;
+  branches: string[];
+}
+
+/** Null where source control is not GitHub. Reads only. */
+export async function suggestMainLineFrom(sourceControl: unknown): Promise<MainLineSuggestion | null> {
+  if (!(sourceControl instanceof GitHubSourceControl)) return null;
+  const repos = await sourceControl.defaultBranches();
+  const branches = [...new Set(repos.map((one) => one.branch))].sort((a, b) => a.localeCompare(b, 'en'));
+  return { repos, branches: branches.slice(0, 10) };
+}
