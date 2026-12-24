@@ -92,6 +92,7 @@ test('settings export prints the values in use as YAML that fits the config file
       selectedLimit: null,
       shapedLimit: 1,
     },
+    operate: { mainLine: ['main', 'master'] },
   });
   // It says which of them were changed in the app, as comments.
   expect(text).toMatch(/# board\.upstreamLimit: changed in the app by Ada Admin/);
@@ -117,7 +118,7 @@ test('settings export needs no key, and a name that tries to add lines to it can
   const t = io({ RANGEFINDER_CONFIG: s.configPath });
   expect(await run(['settings', 'export'], t.value)).toBe(0);
   const parsed = parseYaml(t.out.join('\n'));
-  expect(Object.keys(parsed)).toEqual(['board']);
+  expect(Object.keys(parsed)).toEqual(['board', 'operate']);
   expect(t.out.every((line) => !/^(demo|admins)/.test(line))).toBe(true);
 });
 

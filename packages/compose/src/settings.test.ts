@@ -60,6 +60,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.selectedLimit',
     'board.shapedLimit',
     'board.upstreamLimit',
+    'operate.mainLine',
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
@@ -99,6 +100,7 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.sliceOwnerField': 'customfield_10030',
     'tracker.teamIds': { Payments: '4f2c' },
     'sourceControl.repos': ['acme/web', 'acme/api'],
+    'operate.mainLine': ['trunk'],
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -346,10 +348,12 @@ test('the effective values can be written out in the shape of the config file', 
       flaggedField: null,
       sliceOwnerField: null,
     },
+    operate: { mainLine: ['main', 'master'] },
   });
   // What does not apply is left out: pasting it into the file would be refused.
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
     board: expect.any(Object),
+    operate: { mainLine: ['main', 'master'] },
   });
 });
 

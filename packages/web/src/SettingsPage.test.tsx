@@ -521,6 +521,37 @@ describe('the settings page, for an admin', () => {
     expect(screen.getByRole('link', { name: 'RAN-5' })).toBeVisible();
   });
 
+  it('fills the main line from the default branches, and saves nothing until asked', async () => {
+    const user = userEvent.setup();
+    const line = setting({
+      key: 'operate.mainLine',
+      label: 'Main line branches',
+      description: 'The main line.',
+      hint: { kind: 'branch-list', maxItems: 10, maxLength: 200 },
+      value: ['main', 'master'],
+      fileValue: ['main', 'master'],
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({
+        '/api/settings': { ...base, settings: [...base.settings, line] },
+        '/api/settings/suggest/main-line': {
+          repos: [{ repo: 'acme/web', branch: 'trunk' }],
+          branches: ['trunk'],
+        },
+      }),
+    );
+    const section = await sectionOf('Main line branches');
+    await user.click(within(section).getByRole('button', { name: 'Suggest from GitHub' }));
+    await waitFor(() =>
+      expect(within(section).getByRole('textbox', { name: /Main line branches/ })).toHaveValue('trunk'),
+    );
+    expect(sent).toEqual([]);
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({ value: ['trunk'] });
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());
