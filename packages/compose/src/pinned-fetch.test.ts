@@ -279,3 +279,28 @@ test('over a real socket: a refused address never connects, and an abort rejects
   setTimeout(() => controller.abort(), 50);
   await expect(pending).rejects.toBeDefined();
 });
+
+test('an answer that grows past the cap is cut off, whether it is plain or a small compressed bomb', async () => {
+  // A tenant may point a connection at a server of its own. One that answers with endless data,
+  // or a few kilobytes that unpack to gigabytes, must not be read into this process whole.
+  const bomb = gzipSync(Buffer.alloc(4 * 1024 * 1024));
+  expect(bomb.length).toBeLessThan(20_000);
+  const transport = fakeTransport((_options) => ({
+    status: 200,
+    headers: { 'content-encoding': 'gzip' },
+    body: bomb as unknown as string,
+  }));
+  const fetcher = pinnedFetch(
+    { resolve: async () => [PUBLIC] },
+    { request: transport.request, maxResponseBytes: 1024 * 1024 },
+  );
+  const response = await fetcher('https://bomb.example/');
+  await expect(response.arrayBuffer()).rejects.toThrow();
+  // Under the cap it is read as before.
+  const small = fakeTransport(() => ({ status: 200, body: 'x'.repeat(1000) }));
+  const ok = await pinnedFetch(
+    { resolve: async () => [PUBLIC] },
+    { request: small.request, maxResponseBytes: 1024 * 1024 },
+  )('https://small.example/');
+  expect((await ok.text()).length).toBe(1000);
+});
