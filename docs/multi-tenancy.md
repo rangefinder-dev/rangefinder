@@ -11,7 +11,9 @@ What is built so far: the platform config file, the platform store, the `tenants
 | Single tenant | `--config` (or `RANGEFINDER_CONFIG`)     | The config file is the one tenant "default", and answers every host name. As it always was. |
 | Many tenants  | `--platform` (or `RANGEFINDER_PLATFORM`) | A platform config file lists the tenants. Each is found by the host name of the request.    |
 
-Giving both is refused: a platform file lists each tenant's own config file, so there is nothing for a second one to mean.
+Giving both is refused: a platform file lists each tenant's own config file, so there is nothing for a second one to mean. (The Docker image does not set `RANGEFINDER_CONFIG` itself, so `RANGEFINDER_PLATFORM` alone is enough there.)
+
+To see it work, run [the local walk-through](multi-tenant-quickstart.md) (two hosts, `*.localhost`, no Docker). To deploy it, see [deploy-multi-tenant.md](deploy-multi-tenant.md) and the generic example in [examples/multi-tenant/](examples/multi-tenant/). An end-to-end test of the whole flow, through a real listening server with fakes, is `packages/cli/src/platform-e2e.test.ts`.
 
 ## The platform config file
 
@@ -138,4 +140,4 @@ Everything here is checked against fakes and stand-ins: no real identity provide
 
 ## What was not checked
 
-Everything here is checked against fakes and stand-ins. Nothing was run against a live Jira, GitHub, Confluence or identity provider, and no multi-host deployment (a wildcard certificate, a proxy sending many hosts) has been tried: that is phase 9 of the design.
+Everything here is checked against fakes and stand-ins. Nothing was run against a live Jira, GitHub, Confluence or identity provider, and no multi-host deployment (a wildcard certificate, a proxy sending many hosts) has been tried: that is phase 9 of the design. What has been run: the built command line serving two tenants and the platform admin on `*.localhost` names with a stand-in sign-in ([multi-tenant-quickstart.md](multi-tenant-quickstart.md)), and the end-to-end test above. The image itself in platform mode is run only by the CI job "image" (the place this was written had no Docker).

@@ -52,6 +52,7 @@ jobs:
         run: |
           docker run -d --name candidate -p 127.0.0.1:4400:4400 rangefinder:candidate
           EXPECT_VERSION="${{ steps.meta.outputs.version }}" scripts/smoke.sh http://127.0.0.1:4400
+          scripts/smoke-platform-image.sh rangefinder:candidate
 
       - if: failure()
         run: docker logs candidate || true

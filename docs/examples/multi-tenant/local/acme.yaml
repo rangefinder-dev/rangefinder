@@ -1,0 +1,12 @@
+# A tenant on sample data (an in-memory tracker), so nothing outside is contacted.
+modules: { plan: false, review: false, boardSummary: true }
+tracker: { kind: memory }
+sourceControl: { kind: memory }
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://localhost:4500/acme/keys
+  issuer: https://localhost:4500/acme
+  audience: rangefinder-acme
+admins: [alice@acme.example]
+store: { path: __DIR__/data/acme.db, keyEnv: ACME_STORE_KEY }

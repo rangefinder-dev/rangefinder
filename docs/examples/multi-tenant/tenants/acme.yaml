@@ -1,0 +1,46 @@
+# One tenant's own config file: the ordinary config file (docs/configuration.md). Its "server"
+# section is not used. Generic example: replace every value that says "example" or "ACME".
+
+modules:
+  plan: false
+  review: true
+  boardSummary: true
+
+tracker:
+  kind: jira
+  baseUrl: https://acme.example.net # your Jira site
+  projectKey: ABC
+  auth:
+    emailEnv: ACME_JIRA_EMAIL
+    tokenEnv: ACME_JIRA_TOKEN
+  statusMap: # your Jira statuses, to Rangefinder stages: see docs/jira-setup.md and config/example.jira.yaml
+    Ready: ready
+    In Progress: in-build
+    In Review: in-review
+    Done: deployed
+
+sourceControl:
+  kind: github
+  tokenEnv: ACME_GITHUB_TOKEN
+  repos: [acme-org/service-one]
+
+# Each tenant signs in through its own provider or proxy. Never "local": a tenant may not use it.
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://idp.example/acme/keys
+  issuer: https://idp.example/acme
+  audience: rangefinder-acme
+
+admins: [alice@acme.example]
+
+# The tenant's own store: settings changed from the app, and its vault. The key is in the variable
+# named here, which the platform file must list in this tenant's passEnv.
+store:
+  path: /data/acme.db
+  keyEnv: ACME_STORE_KEY
+
+# A morning post to this tenant's own chat. Needs maxHeld above the number of tenants with a schedule.
+# notifier: { kind: webhook, urlEnv: ACME_CHAT_WEBHOOK }
+# schedule:
+#   boardSummary: { at: "08:45", days: [mon, tue, wed, thu, fri], timeZone: Australia/Melbourne }

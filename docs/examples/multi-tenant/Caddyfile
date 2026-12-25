@@ -1,0 +1,33 @@
+# Reverse proxy example (Caddy). Generic: replace rf.example with your domain.
+#
+# One wildcard certificate covers every tenant host, so a new tenant needs no new certificate. A
+# wildcard certificate from a public authority needs a DNS challenge: build Caddy with the module for
+# your DNS provider (xcaddy build --with github.com/caddy-dns/<provider>) and give it a token that can
+# edit the one zone only. That token belongs to Caddy, never to Rangefinder's environment.
+# This was written from memory of Caddy's documentation and was not run against a real zone.
+#
+# Rangefinder chooses the tenant by the Host header, so the proxy must pass it on unchanged
+# (Caddy's reverse_proxy does by default). *.rf.example does not cover rf.example itself, and covers
+# one label only (a.b.rf.example is not covered).
+
+*.rf.example {
+	tls {
+		dns <provider> {env.DNS_API_TOKEN}
+	}
+
+	# Optional: refuse names that are no tenant's before they reach the app. Rangefinder answers
+	# 404 unknown_tenant to them anyway.
+	# @tenants host acme.rf.example globex.rf.example platform.rf.example
+	# handle @tenants { reverse_proxy rangefinder:4400 }
+	# handle { respond 404 }
+
+	request_body {
+		max_size 10MB
+	}
+
+	reverse_proxy rangefinder:4400 {
+		# Caddy sets X-Forwarded-For and X-Forwarded-Proto, and keeps the original Host.
+		health_uri /readyz
+		health_interval 15s
+	}
+}

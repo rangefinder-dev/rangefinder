@@ -1,0 +1,24 @@
+# The same shape as ../platform.yaml, for running on your own machine with *.localhost names and the
+# stand-in provider ../dev-idp.mjs. __DIR__ is replaced by the quickstart with the directory you work in (store paths must be absolute).
+server:
+  host: 127.0.0.1
+  port: 4400
+maxHeld: 10
+store:
+  path: __DIR__/data/platform.db
+  keyEnv: RANGEFINDER_PLATFORM_KEY
+platform:
+  adminHost: platform.localhost
+  admins: [pat@example.com]
+  identity:
+    kind: trusted-proxy
+    header: x-proxy-assertion
+    jwksUrl: https://localhost:4500/platform/keys
+    issuer: https://localhost:4500/platform
+    audience: rangefinder-platform
+tenants:
+  - id: acme
+    name: Acme
+    hosts: [acme.localhost]
+    config: acme.yaml
+    passEnv: [ACME_STORE_KEY]
