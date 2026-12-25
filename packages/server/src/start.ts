@@ -51,7 +51,11 @@ export async function startServer(
     ...(options.log ? { logError: options.log } : {}),
   });
   const deps = live.deps();
-  const app = createApp(deps, { ...options, live });
+  const app = createApp(deps, {
+    ...options,
+    live,
+    check: { ...(options.env ? { env: options.env } : {}), ...options.check },
+  });
   const { host, port } = config.server;
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {

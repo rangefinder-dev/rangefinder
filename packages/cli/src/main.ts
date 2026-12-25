@@ -4,12 +4,9 @@ import {
   CONFIG_TEXT_ENV,
   ConfigError,
   chooseTeam,
-  compose,
   composeLive,
-  effectiveConfig,
   loadConfig as loadConfigFile,
   loadConfigText,
-  openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
@@ -26,11 +23,13 @@ import {
 import { newKey } from '@rangefinder-dev/store';
 import { auditCommand } from './audit-command.js';
 import {
-  type CheckParts,
   type CheckReport,
+  checkParts,
   checkSetup,
   configFailure,
   formatCheck,
+  inUse,
+  secretsOf,
   withoutSecrets,
 } from './check.js';
 import { useColour } from './check-draw.js';
@@ -553,79 +552,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     throw error;
   }
-}
-
-/**
- * The config the server would serve with: the file's, with what was changed in the app. A store
- * that cannot be read is the settings section's to report, so here it simply changes nothing and
- * every other section is still checked.
- */
-function inUse(config: RangefinderConfig, env: Io['env']): RangefinderConfig {
-  try {
-    const store = openConfiguredStore(config, env, { mode: 'read' });
-    if (!store) return config;
-    try {
-      return effectiveConfig(config, store.settings.all()).config;
-    } finally {
-      store.close();
-    }
-  } catch {
-    return config;
-  }
-}
-
-/**
- * Each integration built on its own, with the others left out, so that a secret missing for one
- * does not stop the rest from being tried.
- */
-function checkParts(config: RangefinderConfig, configPath: string, env: Io['env']): CheckParts {
-  const bare: RangefinderConfig = {
-    ...config,
-    tracker: { kind: 'none' },
-    sourceControl: { kind: 'none' },
-    notifier: { kind: 'none' },
-    agent: { kind: 'none' },
-    documents: undefined,
-  };
-  return {
-    config,
-    configPath,
-    documents: () => compose({ ...bare, documents: config.documents }, env).documents ?? null,
-    tracker: () => compose({ ...bare, tracker: config.tracker }, env),
-    sourceControl: () => compose({ ...bare, sourceControl: config.sourceControl }, env).sourceControl,
-    notifier: () => compose({ ...bare, notifier: config.notifier }, env).notifier,
-    agent: () => compose({ ...bare, agent: config.agent }, env).agent,
-  };
-}
-
-/** The values the config names by variable, in every form they are sent in: none may be printed. */
-function secretsOf(config: RangefinderConfig, env: Io['env']): string[] {
-  const names: string[] = [];
-  if (config.tracker.kind === 'jira') names.push(config.tracker.auth.emailEnv, config.tracker.auth.tokenEnv);
-  // An app's key is not among them: it is only ever used to sign, and is sent nowhere.
-  if (config.sourceControl.kind === 'github' && config.sourceControl.tokenEnv !== undefined) {
-    names.push(config.sourceControl.tokenEnv);
-  }
-  if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
-  if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
-  if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
-  // The store's key is never printed by anything; this is the second lock, as for the others.
-  if (config.store) names.push(config.store.keyEnv);
-  const values = names.flatMap((name) => (env[name] ? [env[name].trim()] : []));
-  // What a harness is allowed to see is often its key, and a harness may print what it was given.
-  // Short values (a region, a flag) are left alone: removing them would only spoil the words.
-  if (config.agent.kind === 'command') {
-    for (const name of config.agent.env) {
-      const value = env[name]?.trim();
-      if (value && value.length >= 12) values.push(value);
-    }
-  }
-  if (config.tracker.kind === 'jira') {
-    const email = env[config.tracker.auth.emailEnv];
-    const token = env[config.tracker.auth.tokenEnv];
-    if (email && token) values.push(Buffer.from(`${email}:${token}`).toString('base64'));
-  }
-  return values;
 }
 
 async function startWithStatic(

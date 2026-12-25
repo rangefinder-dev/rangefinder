@@ -6,6 +6,7 @@ import { ApiError, api } from './api';
 import { AuthoringContext } from './authoring';
 import { BoardPage } from './BoardPage';
 import { ChangesPage } from './ChangesPage';
+import { CheckPage } from './CheckPage';
 import { ColumnBoardPage } from './ColumnBoardPage';
 import { ConnectionsPage } from './ConnectionsPage';
 import { newView, refreshEverything, useCacheStatus } from './cache';
@@ -331,6 +332,8 @@ export function App() {
                       <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
                       <Route path="/connections" element={<ConnectionsPage />} />
                       <Route path="/settings" element={<SettingsPage />} />
+                      {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
+                      <Route path="/check" element={<CheckPage />} />
                       <Route path="*" element={<NotFoundPage />} />
                     </Routes>
                   </main>

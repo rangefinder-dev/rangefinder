@@ -2395,6 +2395,12 @@ export function SettingsPage() {
           Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
         </p>
       )}
+      {data.admin && (
+        <p className="muted">
+          Is everything working? The <Link to="/check">Setup check</Link> tries each integration and says what
+          to fix.
+        </p>
+      )}
       <p className="muted">
         <a href="/api/settings/export" download="rangefinder-settings.yaml">
           Download the settings in use as YAML
