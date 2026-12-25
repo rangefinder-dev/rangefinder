@@ -50,6 +50,14 @@ export interface PlatformAppOptions {
   staticDir?: string;
   version?: string;
   logError?: (error: unknown) => void;
+  /**
+   * A platform admin's first request after this long without one is recorded as a sign-in
+   * ("platform.signed-in"). The session is a cookie or a proxy's assertion on every request, so a
+   * sign-in is the start of a spell of use, not each request. Default 1 hour.
+   */
+  signInWindowMs?: number;
+  /** For tests. */
+  now?: () => number;
 }
 
 type ErrorBody = { error: string; reason?: string; problems?: readonly { path: string; message: string }[] };
@@ -74,6 +82,10 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
   const { admin, identity, signIn, access, adminHost } = options;
   const logError = options.logError ?? ((error: unknown) => console.error(error));
   const app = new Hono<Env>();
+  const now = options.now ?? Date.now;
+  const signInWindowMs = options.signInWindowMs ?? 3_600_000;
+  /** When each admin (by email, lower case) was last seen. Bounded: a new name past the cap is not remembered. */
+  const lastSeen = new Map<string, number>();
 
   app.use(
     '*',
@@ -169,6 +181,21 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     // Being signed in is not enough: only the platform file's admins, and not a tenant's admin, as such.
     if (!isAdmin(access, user)) return c.json<ErrorBody>({ error: 'forbidden' }, 403);
     c.set('user', user);
+    // The start of a spell of use is a sign-in, and is recorded. A log that cannot be written is
+    // logged and does not lock the admin out: every write they make is audited on its own.
+    const key = user.email.toLowerCase();
+    const seen = lastSeen.get(key);
+    const at = now();
+    if (seen === undefined || at - seen >= signInWindowMs) {
+      if (lastSeen.size < 1000 || seen !== undefined) lastSeen.set(key, at);
+      try {
+        await admin.signedIn({ name: user.name, email: user.email });
+      } catch (error) {
+        logError(error);
+      }
+    } else {
+      lastSeen.set(key, at);
+    }
     await next();
   });
   app.use(

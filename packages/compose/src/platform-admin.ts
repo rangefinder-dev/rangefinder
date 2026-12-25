@@ -162,6 +162,20 @@ export class PlatformAdmin {
     return this.options.audit.list(query);
   }
 
+  /** A platform admin signed in. Recorded as an act on the platform itself, with no tenant. Throws `audit_failed`. */
+  async signedIn(actor: PlatformActor): Promise<void> {
+    try {
+      await this.options.audit.record({
+        by: { name: actor.name, email: actor.email },
+        action: 'platform.signed-in',
+        tenant: null,
+        detail: {},
+      });
+    } catch {
+      throw new PlatformAdminError('audit_failed', 'The sign-in could not be written to the audit log.');
+    }
+  }
+
   // Acts ------------------------------------------------------------------------------------
 
   /**

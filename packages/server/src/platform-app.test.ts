@@ -5,6 +5,7 @@ import {
   FilePlatformAuditLog,
   HostTenantResolver,
   PlatformAdmin,
+  type PlatformAuditLog,
   PlatformConfigSchema,
   PlatformTenantRegistry,
 } from '@rangefinder-dev/compose';
@@ -38,10 +39,27 @@ let dir: string;
 let store: PlatformStore;
 let host: TenantHost;
 let built: string[];
+let clock = 0;
+let failAudit = false;
+let errors: unknown[];
+
+/** The real file log, except that a test can make a sign-in's write fail. */
+function auditLog(inner: FilePlatformAuditLog): PlatformAuditLog {
+  return {
+    record: (input) => {
+      if (failAudit && input.action === 'platform.signed-in') return Promise.reject(new Error('disk full'));
+      return inner.record(input);
+    },
+    list: (query) => inner.list(query),
+  };
+}
 
 function setup(staticDir?: string) {
   dir = mkdtempSync(join(tmpdir(), 'rf-platform-app-'));
   built = [];
+  clock = 1_000_000;
+  failAudit = false;
+  errors = [];
   store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
   const registry = new PlatformTenantRegistry({ store, env: {}, reservedHosts: [ADMIN_HOST] });
   const file = PlatformConfigSchema.parse({
@@ -57,7 +75,7 @@ function setup(staticDir?: string) {
   const admin = new PlatformAdmin({
     store,
     registry,
-    audit: new FilePlatformAuditLog(join(dir, 'platform-audit.jsonl')),
+    audit: auditLog(new FilePlatformAuditLog(join(dir, 'platform-audit.jsonl'))),
     tenantsDir: join(dir, 'tenants'),
     adminHost: ADMIN_HOST,
     platformKeyEnv: 'K',
@@ -85,7 +103,8 @@ function setup(staticDir?: string) {
         adminHost: ADMIN_HOST,
         health: { health: (id) => host.health(id) },
         ...(staticDir ? { staticDir } : {}),
-        logError: () => {},
+        logError: (error) => errors.push(error),
+        now: () => clock,
       }),
     },
   });
@@ -212,7 +231,51 @@ test('the tenant is edited, and every change is in the audit log with who made i
   expect(log.entries.every((entry) => entry.by.email === PAT && entry.tenant === 'acme')).toBe(true);
   // The file is there, next to the store, one entry a line.
   expect(existsSync(join(dir, 'platform-audit.jsonl'))).toBe(true);
-  expect(readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8').trim().split('\n')).toHaveLength(4);
+  expect(readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8').trim().split('\n')).toHaveLength(5);
+});
+
+/** Read from the file, so that asking is not itself a sign-in. */
+const signIns = (): { by: { email: string }; tenant: string | null }[] => {
+  const path = join(dir, 'platform-audit.jsonl');
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { action: string; by: { email: string }; tenant: string | null })
+    .filter((entry) => entry.action === 'platform.signed-in');
+};
+
+test('an admin signing in is recorded once for a spell of use, again after a quiet hour, and not for each request', async () => {
+  await send('GET', '/platform-api/me');
+  await send('GET', '/platform-api/tenants');
+  clock += 10 * 60_000;
+  await send('GET', '/platform-api/tenants');
+  expect(signIns()).toEqual([
+    {
+      by: expect.objectContaining({ email: PAT }),
+      tenant: null,
+      action: expect.anything(),
+      id: 1,
+      at: expect.anything(),
+      detail: {},
+    },
+  ]);
+  clock += 61 * 60_000;
+  await send('GET', '/platform-api/me');
+  expect(signIns()).toHaveLength(2);
+});
+
+test('a request that is not an admin is not a sign-in, and a log that cannot be written does not lock the admin out', async () => {
+  const nobody = await platform('/platform-api/me', { headers: {} });
+  expect(nobody.status).toBe(401);
+  const stranger = await platform('/platform-api/me', { headers: { 'x-test-email': 'x@elsewhere.example' } });
+  expect(stranger.status).toBe(403);
+  expect(signIns()).toEqual([]);
+  failAudit = true;
+  expect((await send('GET', '/platform-api/me')).status).toBe(200);
+  expect(errors).toHaveLength(1);
+  expect(String((errors[0] as Error).message)).not.toContain('disk full');
 });
 
 test('delete needs the id typed and is soft first: a wrong id changes nothing, and a purge needs a delete before it', async () => {

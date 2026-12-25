@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   FilePlatformAuditLog,
+  InMemoryTenantRegistry,
   PlatformAdmin,
   PlatformTenantRegistry,
   RangefinderConfigSchema,
@@ -11,8 +12,8 @@ import {
 } from '@rangefinder-dev/compose';
 import { newKey, openPlatformStore, readKey } from '@rangefinder-dev/store';
 import { afterEach, expect, test } from 'vitest';
-import { createPlatformApp } from './platform-app.js';
-import { type RunningServer, startServer } from './start.js';
+import { createPlatformApp, type PlatformHealthSource } from './platform-app.js';
+import { assertRoomForScheduled, type RunningServer, StartupError, startServer } from './start.js';
 
 const config = (over: Record<string, unknown> = {}) =>
   RangefinderConfigSchema.parse({
@@ -151,4 +152,77 @@ test('a platform admin host is served beside the tenants: its own host answers, 
   const elsewhere = await ask(url, 'nobody.rf.example', '/platform-api/tenants');
   expect(elsewhere.status).toBe(404);
   expect(JSON.parse(elsewhere.body)).toEqual({ error: 'not_found' });
+});
+
+const scheduled = () =>
+  config({
+    notifier: { kind: 'webhook', urlEnv: 'CHAT_WEBHOOK', format: 'slack', timeoutMs: 10_000 },
+    schedule: { boardSummary: { at: '08:45', days: ['mon'], timeZone: 'Australia/Melbourne' } },
+  });
+
+function tenantWith(id: string, cfg = config(), status: Tenant['status'] = 'active'): Tenant {
+  return {
+    id,
+    name: id,
+    status,
+    hosts: [`${id}.rf.example`],
+    config: cfg,
+    env: { CHAT_WEBHOOK: 'https://hooks.example/x' },
+  };
+}
+
+test('tenants served from a registry start their own scheduled work, are pinned while it runs, and the server is ready only then', async () => {
+  const logged: string[] = [];
+  let seen: PlatformHealthSource | null = null;
+  const registry = new InMemoryTenantRegistry([tenantWith('sched', scheduled()), tenantWith('plain')]);
+  running = await startServer(
+    {
+      registry,
+      server: { host: '127.0.0.1', port: 0 },
+      maxHeld: 3,
+      platform: {
+        host: 'platform.rf.example',
+        app: (health) => {
+          seen = health;
+          return { fetch: () => new Response('platform') };
+        },
+      },
+    },
+    { log: (line) => logged.push(line) },
+  );
+  // By the time the caller has the server, the schedule is running, said under the tenant's id.
+  expect(logged.join('\n')).toMatch(/sched.*Board summary scheduled: next at \d{4}-\d\d-\d\dT/);
+  expect(logged.join('\n')).not.toContain('hooks.example');
+  expect(seen).not.toBeNull();
+  expect(seen?.health('sched')).toMatchObject({ held: true, scheduleRunning: true });
+  // A tenant with no schedule is built only when asked for.
+  expect(seen?.health('plain')).toMatchObject({ held: false, scheduleRunning: false });
+  expect(JSON.parse((await ask(running.url, 'x.rf.example', '/readyz')).body)).toMatchObject({
+    status: 'ready',
+  });
+  expect((await ask(running.url, 'x.rf.example', '/readyz')).status).toBe(200);
+});
+
+test('maxHeld must be above the number of tenants with scheduled work, and start-up says so plainly', async () => {
+  const registry = new InMemoryTenantRegistry([
+    tenantWith('a', scheduled()),
+    tenantWith('b', scheduled()),
+    // Suspended ones and ones with no schedule take no pinned place.
+    tenantWith('c', scheduled(), 'suspended'),
+    tenantWith('d'),
+  ]);
+  const start = (maxHeld?: number) =>
+    startServer({ registry, server: { host: '127.0.0.1', port: 0 }, ...(maxHeld ? { maxHeld } : {}) }, {});
+  await expect(start(2)).rejects.toBeInstanceOf(StartupError);
+  await expect(start(2)).rejects.toThrow(/2 tenants have scheduled work.*maxHeld is 2.*above 2/);
+  running = await start(3);
+  expect((await ask(running.url, 'x.rf.example', '/readyz')).status).toBe(200);
+});
+
+test('assertRoomForScheduled counts only active tenants that want background work', () => {
+  const wanted = (t: Tenant) => t.id.startsWith('s');
+  const some = [tenantWith('s1'), tenantWith('s2'), tenantWith('s3', config(), 'suspended'), tenantWith('o')];
+  expect(() => assertRoomForScheduled(some, 3, wanted)).not.toThrow();
+  expect(() => assertRoomForScheduled(some, 2, wanted)).toThrow(StartupError);
+  expect(() => assertRoomForScheduled([tenantWith('s1')], 1, wanted)).toThrow(/1 tenant has scheduled work/);
 });

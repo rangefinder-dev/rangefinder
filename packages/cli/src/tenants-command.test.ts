@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { settingSchemas } from '@rangefinder-dev/compose';
@@ -79,7 +79,9 @@ test('import keeps the store and its key, list shows it, suspend and resume chan
   // Listing needs no key at all.
   const listed = io({});
   expect(await run(['tenants', 'list', '--platform', platform], listed.value)).toBe(0);
-  expect(listed.out).toEqual(['acme  active     acme.rf.example,rf.acme.example  (platform store)']);
+  expect(listed.out).toEqual([
+    'acme  active     acme.rf.example,rf.acme.example  (platform store; own store)',
+  ]);
 
   const suspended = io({});
   expect(await run(['tenants', 'suspend', 'acme', '--platform', platform], suspended.value)).toBe(0);
@@ -195,7 +197,7 @@ test('tenants listed in the platform file are shown, and are changed in the file
   );
   const t = io({});
   expect(await run(['tenants', 'list', '--platform', platform], t.value)).toBe(0);
-  expect(t.out).toEqual(['listed  active     listed.example  (config file)']);
+  expect(t.out).toEqual(['listed  active     listed.example  (config file; no store)']);
   const s = io(env());
   expect(await run(['tenants', 'suspend', 'listed', '--platform', platform], s.value)).toBe(1);
   expect(s.err.join('\n')).toMatch(/change it there/);
@@ -407,4 +409,57 @@ test('rotate-key asks for what it needs and refuses what cannot work, without ch
     1,
   );
   expect(none.err.join('\n')).toMatch(/sets no store/);
+});
+
+test('rotate-key notes the rotation in the platform audit log when that log exists, and never a key', async () => {
+  const platform = platformFile();
+  await importWithStore(platform, 'acme', newKey(), env());
+  const auditFile = join(dir, 'platform-audit.jsonl');
+  const next = newKey();
+  const both = env({ PLATFORM_KEY_NEXT: next, USER: 'ops' });
+  const args = ['tenants', 'rotate-key', '--platform', platform, '--new-key-env', 'PLATFORM_KEY_NEXT'];
+
+  // No log yet (no platform admin in use): nothing is made, and nothing is said of one.
+  const dry = io(both);
+  expect(await run([...args, '--dry-run'], dry.value)).toBe(0);
+  expect(existsSync(auditFile)).toBe(false);
+
+  // A dry run changes nothing, so it is not recorded even where the log exists.
+  writeFileSync(auditFile, '');
+  expect(await run([...args, '--dry-run'], io(both).value)).toBe(0);
+  expect(readFileSync(auditFile, 'utf8')).toBe('');
+
+  const real = io(both);
+  expect(await run(args, real.value)).toBe(0);
+  expect(real.out.join('\n')).toMatch(/platform\.key-rotated/);
+  const lines = readFileSync(auditFile, 'utf8').trim().split('\n');
+  expect(lines).toHaveLength(1);
+  const entry = JSON.parse(lines[0] ?? '{}') as Record<string, unknown>;
+  expect(entry).toMatchObject({
+    action: 'platform.key-rotated',
+    tenant: null,
+    by: { name: 'command line (ops)' },
+    detail: { tenantKeys: 1 },
+  });
+  expect(lines[0]).not.toContain(next);
+  expect(lines[0]).not.toContain(PLATFORM_KEY);
+});
+
+test('rotate-key with no audit log leaves none behind, and one that cannot be written is said, not hidden', async () => {
+  const platform = platformFile();
+  await importWithStore(platform, 'acme', newKey(), env());
+  const next = newKey();
+  const plain = io(env({ PLATFORM_KEY_NEXT: next }));
+  const args = ['tenants', 'rotate-key', '--platform', platform, '--new-key-env', 'PLATFORM_KEY_NEXT'];
+  expect(await run(args, plain.value)).toBe(0);
+  expect(existsSync(join(dir, 'platform-audit.jsonl'))).toBe(false);
+  expect(plain.out.join('\n')).not.toMatch(/audit log/);
+
+  // A second rotation (back to another key) where the audit path is a directory: it exists, but cannot be appended to.
+  mkdirSync(join(dir, 'platform-audit.jsonl'));
+  const third = newKey();
+  const failed = io({ PLATFORM_KEY: next, PLATFORM_KEY_NEXT: third });
+  expect(await run(args, failed.value)).toBe(0);
+  expect(failed.err.join('\n')).toMatch(/audit log could not be written/);
+  expect(failed.out.join('\n')).toMatch(/Sealed 1 tenant data key again/);
 });

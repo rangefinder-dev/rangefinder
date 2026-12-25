@@ -6,6 +6,7 @@ import {
   InMemoryTenantRegistry,
   type RangefinderConfig,
   SingleTenantResolver,
+  type Tenant,
   type TenantRegistry,
 } from '@rangefinder-dev/compose';
 import type { AppOptions } from './app.js';
@@ -81,9 +82,31 @@ export async function startServer(
   return startSingle(config, options);
 }
 
+const DEFAULT_MAX_HELD = 50;
+
+/**
+ * A tenant with scheduled work is pinned: it is never let go to make room. So the cap on held
+ * runtimes must be above the number of such tenants, or no other tenant could be answered.
+ */
+export function assertRoomForScheduled(
+  tenants: readonly Tenant[],
+  maxHeld: number,
+  wanted: (tenant: Tenant) => boolean,
+): void {
+  const scheduled = tenants.filter((tenant) => tenant.status === 'active' && wanted(tenant)).length;
+  if (scheduled >= maxHeld) {
+    throw new StartupError(
+      `Cannot start: ${scheduled} tenant${scheduled === 1 ? ' has' : 's have'} scheduled work, which keeps each of them held in memory, but maxHeld is ${maxHeld}. Set maxHeld above ${scheduled} so that other tenants can still be answered.`,
+    );
+  }
+}
+
 async function startTenants(serving: TenantServing, options: StartOptions): Promise<RunningServer> {
   // Every tenant is checked as the single-tenant server checks its config, before anything listens.
-  for (const tenant of await serving.registry.list()) assertSafeToServe(tenant.config);
+  const listed = await serving.registry.list();
+  for (const tenant of listed) assertSafeToServe(tenant.config);
+  const background = scheduleBackground(options.log ? { log: options.log } : {});
+  assertRoomForScheduled(listed, serving.maxHeld ?? DEFAULT_MAX_HELD, background.wanted);
   const platform = serving.platform;
   const tenants: TenantHost = createTenantHost({
     resolver: new HostTenantResolver(serving.registry),
@@ -95,6 +118,10 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
       return buildTenantRuntime(tenant, options, options.log);
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
+    // Each tenant's own schedule, started from its own runtime once the server listens and kept
+    // up to date as tenants are added, edited, suspended or removed.
+    registry: serving.registry,
+    background,
     ...(options.version ? { version: options.version } : {}),
     ...(options.log ? { logError: () => options.log?.('A tenant could not be built or answered.') } : {}),
   });
@@ -102,18 +129,28 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
   return new Promise((resolve, reject) => {
     const server = serve({ fetch: tenants.app.fetch, hostname: host, port }, (info) => {
       const shown = host.includes(':') ? `[${host}]` : host;
-      resolve({
-        url: `http://${shown}:${info.port}`,
-        close: () =>
-          new Promise<void>((done, fail) =>
-            server.close(async (error) => {
-              await tenants.close();
-              serving.onClose?.();
-              if (error) fail(error);
-              else done();
-            }),
+      // Only once it is listening: a server that failed to start must not post anything.
+      tenants
+        .start()
+        .catch((error: unknown) =>
+          options.log?.(
+            `Background work could not start (${error instanceof Error ? error.name : 'error'}). It is tried again every minute, and /readyz answers 503 until it has.`,
           ),
-      });
+        )
+        .finally(() =>
+          resolve({
+            url: `http://${shown}:${info.port}`,
+            close: () =>
+              new Promise<void>((done, fail) =>
+                server.close(async (error) => {
+                  await tenants.close();
+                  serving.onClose?.();
+                  if (error) fail(error);
+                  else done();
+                }),
+              ),
+          }),
+        );
     });
     server.on('error', async (error) => {
       await tenants.close();
