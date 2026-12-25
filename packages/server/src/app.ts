@@ -9,9 +9,11 @@ import {
   fixedLive,
   type Live,
   movesOf,
+  type RateLimiter,
   releaseSettings,
   roleOf,
   type TenantSettingsEditor,
+  TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
 import type {
   AuthoredResponse,
@@ -258,6 +260,12 @@ export interface AppOptions {
    * the app. Left out (one config file, or no platform admin), those routes answer 404.
    */
   tenantSettings?: TenantSettingsEditor;
+  /**
+   * Limits the routes that make the server reach out to places a person typed or configured (the Setup
+   * check, the checks of tenant settings, the suggestions), by who is asking. On a shared server
+   * (`tenantSettings` is given) the default is 12 a minute with a burst of 6; left out elsewhere: none.
+   */
+  checkLimiter?: RateLimiter;
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
@@ -1474,6 +1482,31 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     return c.json<ShapesResponse>(await shapesFor(c.get('deps'), keys));
   });
+
+  // Each of these makes the server connect to addresses a person typed or configured: a person may not
+  // use them as a way to probe the network or to make the server busy. Per person, and per tenant (this app is one tenant's).
+  const checkLimiter =
+    options.checkLimiter ??
+    (options.tenantSettings ? new TokenBucketLimiter({ perMinute: 12, burst: 6 }) : undefined);
+  if (checkLimiter) {
+    const limited = async (c: Context<Env>, next: () => Promise<void>) => {
+      const verdict = checkLimiter.take(c.get('user').id);
+      if (!verdict.ok) {
+        c.header('Retry-After', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+        return c.json<ErrorResponse>({ error: 'rate_limited' }, 429);
+      }
+      await next();
+    };
+    for (const path of [
+      '/api/check',
+      '/api/check/*',
+      '/api/tenant-settings/check',
+      '/api/settings/suggest/*',
+      '/api/settings/drift',
+    ]) {
+      app.use(path, limited);
+    }
+  }
 
   // --- the Setup check: what "rangefinder check" says, a section at a time, for an admin. Reads only. ---
 

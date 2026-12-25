@@ -302,3 +302,14 @@ test('two cookies of one name are ambiguous, and so are none', async () => {
   const cookie = jar(done.setCookies);
   expect(await flow.identify({ headers: { cookie: `${cookie}; ${cookie}` }, remoteAddress: '' })).toBeNull();
 });
+
+test('a look-alike letter that Unicode lower-cases to an ASCII one is not that letter (Kelvin sign)', async () => {
+  const { flow, set } = tenant('acme', { admins: () => ['kim@acme.example'] });
+  set({ domains: ['kcorp.example'], emails: ['kay@acme.example'] });
+  for (const email of ['\u212Aim@acme.example', '\u212Aay@acme.example', 'x@\u212Acorp.example']) {
+    const started = await begin(flow);
+    const code = handoff.issue('acme', started.state, { ...ADA, email });
+    const done = await flow.finish({ code, state: started.state }, started.cookies);
+    expect(done, email).toMatchObject({ failed: 'this account is not allowed in' });
+  }
+});
