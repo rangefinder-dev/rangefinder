@@ -28,5 +28,6 @@ export * from './status-map.js';
 export * from './team.js';
 export * from './tenant.js';
 export * from './tenant-registry.js';
+export * from './tenant-settings.js';
 export * from './unconfigured-agent.js';
 export * from './unconfigured-dispatch.js';

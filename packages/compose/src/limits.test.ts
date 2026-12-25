@@ -257,3 +257,12 @@ test('the platform admin host has a request limit of its own, and the defaults s
   for (let i = 0; i < 60; i++) expect(defaults.admitPlatformAdmin().ok).toBe(true);
   expect(defaults.admitPlatformAdmin().ok).toBe(false);
 });
+
+test('a tenant admin address is checked against the same deny list, and nothing is checked where there is none', async () => {
+  const resolve = async (host: string) => (host === 'inside.example' ? ['10.0.0.5'] : ['93.184.216.34']);
+  const limits = new PlatformLimits({ denyPrivate: { resolve } });
+  await expect(limits.assertReachable('fine.example')).resolves.toBeUndefined();
+  await expect(limits.assertReachable('inside.example')).rejects.toBeInstanceOf(OutboundRefused);
+  await expect(limits.assertReachable('localhost')).rejects.toBeInstanceOf(OutboundRefused);
+  await expect(new PlatformLimits({}).assertReachable('inside.example')).resolves.toBeUndefined();
+});

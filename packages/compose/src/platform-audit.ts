@@ -36,6 +36,8 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'signup.created',
   'signup.approved',
   'signup.rejected',
+  'tenant.settings-saved',
+  'tenant.settings-reverted',
   'platform.signed-in',
   'platform.key-rotated',
 ] as const;

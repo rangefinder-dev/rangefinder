@@ -49,6 +49,12 @@ export const MeResponseSchema = z.object({
    * been: the menu and the home page then offer it.
    */
   onboarding: z.literal(true).optional(),
+  /**
+   * Present, and true, only for an admin of a tenant on a shared (multi-tenant) server that lets
+   * tenant admins change their own connections, admins, sign-in and modules from the app
+   * (Settings, Connections). Never present with a single config file.
+   */
+  tenantSettings: z.literal(true).optional(),
   modules: ModulesSchema,
   /**
    * Present only where the config file lets people move work from the boards. It says nothing of

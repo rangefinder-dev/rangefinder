@@ -5,6 +5,7 @@ Notes for whoever runs a deployment that serves several organisations ("tenants"
 ## Status of what this page describes
 
 - Built: request limits, outbound and model budgets, the deny list for private addresses (on every outbound connection of a tenant, with the connection pinned to the address that was checked), the limiter on unknown hosts, the load check of the runtime cap, platform key rotation (`rangefinder tenants rotate-key`, tested against fakes), scheduled work for every tenant served from a platform file, and `/readyz`. All below.
+- Built: tenant settings, so that a tenant's own admins change its connections, admins, sign-in and modules from the app (below, and [multi-tenancy.md](multi-tenancy.md#a-tenants-own-settings)).
 - Not checked: any of it against a live proxy, certificate authority or site.
 
 ## Known gaps
@@ -116,6 +117,15 @@ At most `maxHeld` (default 50) tenant runtimes are held; the one idle longest is
 1. Start a real deployment with several tenants and note the process's resident memory with one tenant held and again with ten, to get memory per tenant.
 2. Set `maxHeld` so that (memory per tenant x `maxHeld`) fits well inside the container's limit, and check the process's open file count against the system limit (one store file per held tenant).
 3. Watch for 503 `busy` and for build churn (a tenant built again and again means the cap is below the number of active tenants).
+
+## Tenants configuring themselves
+
+- **You no longer have to set a tenant's secrets in the server's environment.** A tenant's admin sets its Jira token, GitHub token, sign-in secrets and the rest under Secrets, in the app; they are sealed in the tenant's own settings file with the tenant's data key. Back up the platform store and the `tenants/` directory together, as before: a tenant's secrets are in its file, and its key is in the platform store. `platform.passableEnv` may now stay empty. List names only for a variable you want to hand to tenants on purpose (a shared bot token, say).
+- **A tenant admin's save is a platform write.** It changes the tenant's record in the platform store (one transaction, one version), so it needs the platform key only in the sense that the platform store is open already. The record's version is the cache key: the tenant is built again on its next request, and its scheduled work is stopped and started again by the next look through the registry (at most `syncEveryMs`, 60 seconds by default).
+- **Addresses a tenant admin types go through the deny list at save time**, as at connect time: a private or internal name is refused with a plain sentence, and the connection is pinned as for any tenant. A deployment with `limits: off` applies no deny list to that check either.
+- **Sign-in checks make outbound requests** (the provider's `.well-known` address) through the tenant's own guarded fetch, so they count against its outbound budget (`outboundPerHour`). An admin pressing "Check these settings" over and over uses that budget; nothing else.
+- **What to do for a tenant locked out** by a sign-in that passed the check and still does not work (a wrong client id, say): change the sign-in or the admins from the platform page (`PATCH /platform-api/tenants/:id`). A tenant admin who can still sign in can use "Go back one change".
+- **The platform audit log** gains `tenant.settings-saved` and `tenant.settings-reverted`, with the parts changed and no person's address.
 
 ## Rotating the platform key
 

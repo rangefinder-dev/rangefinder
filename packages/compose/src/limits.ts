@@ -613,6 +613,16 @@ export class PlatformLimits {
     return this.#unknownHost?.take(host.toLowerCase()) ?? { ok: true };
   }
 
+  /**
+   * Refuses (OutboundRefused) a host the deny list would not let a tenant reach: for checking an
+   * address a tenant admin typed, before it is saved. Nothing is connected to. Does nothing where
+   * no deny list is set.
+   */
+  async assertReachable(host: string): Promise<void> {
+    const deny = this.#config.denyPrivate;
+    if (deny) await assertPublicHost(host, deny);
+  }
+
   /** What a tenant's adapters are held to, or undefined when nothing applies to it. */
   outboundFor(tenantId: string): OutboundControls | undefined {
     if (!this.#applies(tenantId)) return undefined;

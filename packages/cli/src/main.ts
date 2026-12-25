@@ -566,7 +566,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               server: opened.platform.file.server,
               maxHeld: opened.platform.file.maxHeld,
               ...limitsPart(opened.platform.file.limits),
-              ...platformPart(opened, io),
+              ...platformPart(opened, io, limitsPart(opened.platform.file.limits).limits),
               onClose: opened.close,
             },
             io.env.RANGEFINDER_STATIC_DIR,
@@ -640,6 +640,7 @@ function limitsPart(limits: Parameters<typeof platformLimitsFromFile>[0]): { lim
 function platformPart(
   opened: ReturnType<typeof openPlatform>,
   io: Io,
+  limits?: PlatformLimits,
 ): { platform?: PlatformServing; signup?: SignupServing } {
   const parts = platformDeployment(
     opened,
@@ -647,6 +648,7 @@ function platformPart(
     io.env.RANGEFINDER_STATIC_DIR,
     io.env.RANGEFINDER_VERSION,
     (line) => io.err(line),
+    limits,
   );
   return {
     ...(parts.platform ? { platform: parts.platform } : {}),

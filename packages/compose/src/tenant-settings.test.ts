@@ -1,0 +1,502 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefinder-dev/store';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { PlatformAdmin } from './platform-admin.js';
+import { InMemoryPlatformAuditLog } from './platform-audit.js';
+import { PlatformTenantRegistry } from './tenant-registry.js';
+import { TenantSettingsError, TenantSettingsService } from './tenant-settings.js';
+
+const PAT = { name: 'Pat Platform', email: 'pat@platform.example' };
+const BOSS = { name: 'Bo Boss', email: 'boss@acme.example' };
+const PROXY = {
+  kind: 'trusted-proxy',
+  header: 'x-proxy-assertion',
+  jwksUrl: 'https://proxy.example/keys',
+  issuer: 'https://proxy.example',
+  audience: 'rangefinder',
+};
+const OIDC = {
+  kind: 'oidc',
+  issuer: 'https://idp.example',
+  clientId: 'client-1',
+  clientSecretEnv: 'ACME_CLIENT_SECRET',
+  sessionSecretEnv: 'ACME_SESSION_SECRET',
+  redirectUri: 'https://acme.rf.example/auth/callback',
+};
+const JIRA = {
+  kind: 'jira',
+  baseUrl: 'https://acme.atlassian.example',
+  projectKey: 'ABC',
+  auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+  statusMap: { Done: 'released' },
+};
+const SECRETS = ['JIRA_EMAIL', 'JIRA_TOKEN', 'ACME_CLIENT_SECRET', 'ACME_SESSION_SECRET'];
+
+let dir: string;
+let store: PlatformStore;
+let audit: InMemoryPlatformAuditLog;
+let admin: PlatformAdmin;
+let hostsChecked: string[];
+
+/** A provider that answers as the issuer it was asked from. */
+const provider = (asked: string[] = []): typeof fetch =>
+  (async (input: Parameters<typeof fetch>[0]) => {
+    const url = String(input);
+    asked.push(url);
+    const issuer = url.replace('/.well-known/openid-configuration', '');
+    return new Response(
+      JSON.stringify({
+        issuer,
+        jwks_uri: `${issuer}/keys`,
+        id_token_signing_alg_values_supported: ['RS256'],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }) as typeof fetch;
+
+function build(
+  over: {
+    signup?: boolean;
+    passable?: string[];
+    fetch?: typeof fetch;
+    checkHost?: (host: string) => Promise<void>;
+  } = {},
+) {
+  const registry = new PlatformTenantRegistry({ store, env: {}, reservedHosts: ['platform.rf.example'] });
+  admin = new PlatformAdmin({
+    store,
+    registry,
+    audit,
+    tenantsDir: join(dir, 'tenants'),
+    adminHost: 'platform.rf.example',
+    ...(over.signup ? { signupHost: 'signup.rf.example' } : {}),
+    platformKeyEnv: 'RF_PLATFORM_KEY',
+    env: { ACME_TOKEN: 'set', ACME_UNSET: '' },
+    ownEnv: ['RF_SESSION_SECRET'],
+    passableEnv: over.passable ?? ['ACME_'],
+    tenantSettings: {
+      checkHost: async (host) => {
+        hostsChecked.push(host);
+        await (over.checkHost ?? (async () => undefined))(host);
+      },
+      fetchFor: () => over.fetch ?? provider(),
+      resolve: async () => ['93.184.216.34'],
+    },
+  });
+}
+
+async function makeTenant(id = 'acme', over: Record<string, unknown> = {}) {
+  await admin.create(PAT, {
+    id,
+    hosts: [`${id}.rf.example`],
+    admins: [`boss@${id}.example`],
+    identity: PROXY,
+    config: { modules: { plan: false, review: false, boardSummary: false }, tracker: { kind: 'none' } },
+    ...over,
+  });
+}
+
+async function refused(work: Promise<unknown>): Promise<TenantSettingsError> {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof TenantSettingsError) return error;
+    throw error;
+  }
+  throw new Error('was not refused');
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'rf-tsettings-'));
+  store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
+  audit = new InMemoryPlatformAuditLog();
+  hostsChecked = [];
+  build();
+  await makeTenant();
+});
+afterEach(() => store.close());
+
+test('the editable document holds the editable sections only, and no secret', async () => {
+  const view = admin.settingsFor('acme').read(SECRETS);
+  expect(Object.keys(view.sections).sort()).toEqual(
+    ['admins', 'identity', 'modules', 'notifier', 'sourceControl', 'tracker'].sort(),
+  );
+  for (const hidden of ['store', 'server', 'plan', 'demo']) expect(view.sections).not.toHaveProperty(hidden);
+  expect(view).toMatchObject({ version: 1, hosts: ['acme.rf.example'], history: [] });
+  expect(view.passable).toEqual({ names: [], prefixes: ['ACME_'] });
+});
+
+test('a change to the connections is saved, takes a new version, keeps the old one and is audited', async () => {
+  const editor = admin.settingsFor('acme');
+  const saved = await editor.save(
+    BOSS,
+    { sections: { tracker: JIRA, sourceControl: { kind: 'none' } }, version: 1 },
+    SECRETS,
+  );
+  expect(saved.version).toBe(2);
+  expect(saved.sections.tracker).toMatchObject({ kind: 'jira', baseUrl: 'https://acme.atlassian.example' });
+  expect(saved.history).toHaveLength(1);
+  expect(saved.history[0]).toMatchObject({ seq: 1, by: BOSS, sections: ['tracker'] });
+  // The tenant is rebuilt by the host from the record's new version; the record is the one place it is kept.
+  expect(JSON.parse(store.get('acme')?.config ?? '{}').tracker.kind).toBe('jira');
+  const entries = await audit.list({ tenant: 'acme', action: 'tenant.settings-saved' });
+  expect(entries).toHaveLength(1);
+  // The platform's log does not name the tenant's person; the tenant's own history does.
+  expect(entries[0]?.by).toEqual({ name: 'A tenant admin', email: 'tenant:acme' });
+  expect(JSON.stringify(entries)).not.toContain(BOSS.email);
+  expect(entries[0]?.detail).toEqual({ sections: 'tracker', changed: 1 });
+  expect(JSON.stringify(entries)).not.toContain('atlassian');
+});
+
+test('the names a config uses are passed through only when they are secrets of the tenant or platform-listed', async () => {
+  const editor = admin.settingsFor('acme');
+  const config = { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'ACME_TOKEN' } };
+  const check = await editor.validate(BOSS, { tracker: config }, ['JIRA_EMAIL']);
+  expect(check.ok).toBe(true);
+  expect(check.secrets).toEqual(
+    expect.arrayContaining([
+      { name: 'JIRA_EMAIL', path: 'tracker.auth.emailEnv', source: 'secret' },
+      { name: 'ACME_TOKEN', path: 'tracker.auth.tokenEnv', source: 'platform' },
+    ]),
+  );
+  // A name that is neither a secret nor passed would stop the tenant being built, so it is refused until it is set.
+  const missing = await editor.validate(BOSS, { tracker: JIRA }, ['JIRA_EMAIL']);
+  expect(missing.ok).toBe(false);
+  expect(missing.problems.map((one) => one.path)).toEqual(['tracker.auth.tokenEnv']);
+  expect(missing.problems[0]?.message).toContain('Add it under Secrets first');
+  expect(missing.secrets).toContainEqual({
+    name: 'JIRA_TOKEN',
+    path: 'tracker.auth.tokenEnv',
+    source: 'missing',
+  });
+  // A platform-listed name that the platform has not set is no better.
+  const unset = await editor.validate(
+    BOSS,
+    { tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'ACME_UNSET' } } },
+    ['JIRA_EMAIL'],
+  );
+  expect(unset.ok).toBe(false);
+  await editor.save(BOSS, { sections: { tracker: config }, version: 1 }, ['JIRA_EMAIL']);
+  // Only the platform-listed name is passed from the platform's environment; the tenant's own secrets are in its vault.
+  expect(store.get('acme')?.passEnv).toEqual(['ACME_TOKEN']);
+});
+
+test('a name the platform itself reads can never be used, even if it is also a secret of the tenant', async () => {
+  const editor = admin.settingsFor('acme');
+  const check = await editor.validate(
+    BOSS,
+    { tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'RF_PLATFORM_KEY' } } },
+    ['RF_PLATFORM_KEY'],
+  );
+  expect(check.ok).toBe(false);
+  expect(check.problems[0]?.path).toBe('tracker.auth.tokenEnv');
+  const other = await editor.validate(
+    BOSS,
+    { tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'rf_session_secret' } } },
+    [],
+  );
+  expect(other.ok).toBe(false);
+  expect(JSON.stringify(check)).not.toMatch(/secret value|password/);
+});
+
+test('only the editable sections can be sent: a tenant admin cannot reach its limits, store, hosts or id', async () => {
+  const editor = admin.settingsFor('acme');
+  for (const key of [
+    'store',
+    'server',
+    'id',
+    'hosts',
+    'name',
+    'status',
+    'limits',
+    'plan',
+    'demo',
+    'handoff',
+  ]) {
+    const check = await editor.validate(BOSS, { [key]: { path: '/etc/x' } }, []);
+    expect(check.ok, key).toBe(false);
+    expect(check.problems[0]?.message).toContain('kept by the platform');
+  }
+  const before = store.get('acme');
+  await refused(
+    editor.save(BOSS, { sections: { store: { path: '/tmp/x.db', keyEnv: 'K' } }, version: 1 }, []),
+  );
+  expect(store.get('acme')).toEqual(before);
+});
+
+test('a config with no admin cannot be saved, and an admin leaving themselves out is warned', async () => {
+  const editor = admin.settingsFor('acme');
+  const none = await refused(editor.save(BOSS, { sections: { admins: [] }, version: 1 }, []));
+  expect(none.code).toBe('invalid_config');
+  expect(none.problems[0]?.path).toBe('admins');
+  const check = await editor.validate(BOSS, { admins: ['someone@acme.example'] }, []);
+  expect(check.ok).toBe(true);
+  expect(check.warnings.join(' ')).toContain('not in the admins list');
+});
+
+test('what reaches the server itself is refused, as for a tenant made by the platform admin', async () => {
+  const editor = admin.settingsFor('acme');
+  const local = await editor.validate(
+    BOSS,
+    { identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@x.example' } } },
+    [],
+  );
+  expect(local.ok).toBe(false);
+  expect(local.problems.map((one) => one.message).join(' ')).toContain('shared server');
+});
+
+test('a sign-in change cannot be saved before it is checked, and is saved after a check that worked', async () => {
+  const asked: string[] = [];
+  build({ fetch: provider(asked) });
+  const editor = admin.settingsFor('acme');
+  const sections = { identity: OIDC };
+  const unchecked = await refused(editor.save(BOSS, { sections, version: 1 }, SECRETS));
+  expect(unchecked.problems[0]?.path).toBe('identity');
+  expect(unchecked.problems[0]?.message).toContain('checked first');
+  expect(store.get('acme')?.version).toBe(1);
+  const check = await editor.validate(BOSS, sections, SECRETS);
+  expect(check).toMatchObject({ ok: true, signIn: 'checked', changed: ['identity'] });
+  expect(asked).toEqual(['https://idp.example/.well-known/openid-configuration']);
+  const saved = await editor.save(BOSS, { sections, version: 1 }, SECRETS);
+  expect(saved.sections.identity).toMatchObject({ kind: 'oidc', clientId: 'client-1' });
+  // The check holds for exactly what was checked: a different sign-in needs its own.
+  const changed = { identity: { ...OIDC, clientId: 'client-2' } };
+  expect((await refused(editor.save(BOSS, { sections: changed, version: 2 }, SECRETS))).code).toBe(
+    'invalid_config',
+  );
+});
+
+test('a sign-in whose provider does not answer, or answers as another, is refused with plain words', async () => {
+  build({
+    fetch: (async () =>
+      new Response(
+        JSON.stringify({ issuer: 'https://other.example', jwks_uri: 'https://other.example/k' }),
+      )) as typeof fetch,
+  });
+  const editor = admin.settingsFor('acme');
+  const other = await editor.validate(BOSS, { identity: OIDC }, SECRETS);
+  expect(other).toMatchObject({ ok: false, signIn: 'failed' });
+  expect(other.problems[0]?.message).toContain('another issuer');
+  build({
+    fetch: (async () => {
+      throw new Error('connect ECONNREFUSED 10.0.0.1:443 token=abc');
+    }) as typeof fetch,
+  });
+  const down = await admin.settingsFor('acme').validate(BOSS, { identity: OIDC }, SECRETS);
+  expect(down.ok).toBe(false);
+  // The words of the failure are fixed: nothing of the connection error is repeated.
+  expect(JSON.stringify(down)).not.toContain('ECONNREFUSED');
+  expect(JSON.stringify(down)).not.toContain('token=abc');
+});
+
+test('a sign-in that names secrets that are not set, or a callback on another host, would lock everyone out and is refused', async () => {
+  const editor = admin.settingsFor('acme');
+  const noSecrets = await editor.validate(BOSS, { identity: OIDC }, []);
+  expect(noSecrets.ok).toBe(false);
+  expect(noSecrets.signIn).toBe('unchanged');
+  expect(noSecrets.problems.map((one) => one.path)).toEqual(
+    expect.arrayContaining(['identity.clientSecretEnv', 'identity.sessionSecretEnv']),
+  );
+  const elsewhere = await editor.validate(
+    BOSS,
+    { identity: { ...OIDC, redirectUri: 'https://beta.rf.example/auth/callback' } },
+    SECRETS,
+  );
+  expect(elsewhere.ok).toBe(false);
+  expect(elsewhere.problems.find((one) => one.path === 'identity.redirectUri')?.message).toContain(
+    'acme.rf.example',
+  );
+});
+
+test('a proxy sign-in change is also held until checked, and says it cannot be tried from here', async () => {
+  const editor = admin.settingsFor('acme');
+  const sections = { identity: { ...PROXY, audience: 'another' } };
+  await refused(editor.save(BOSS, { sections, version: 1 }, []));
+  const check = await editor.validate(BOSS, sections, []);
+  expect(check.ok).toBe(true);
+  expect(check.warnings.join(' ')).toContain('cannot be tried from here');
+  await editor.save(BOSS, { sections, version: 1 }, []);
+});
+
+test('addresses typed by the tenant are checked against the platform deny list, only for what changed', async () => {
+  build({
+    checkHost: async (host) => {
+      if (host.startsWith('10.') || host === 'internal.example') throw new Error('refused');
+    },
+  });
+  const editor = admin.settingsFor('acme');
+  const check = await editor.validate(
+    BOSS,
+    { tracker: { ...JIRA, baseUrl: 'https://internal.example' } },
+    SECRETS,
+  );
+  expect(check.ok).toBe(false);
+  expect(check.problems[0]?.message).toContain('internal.example');
+  expect(hostsChecked).toEqual(['internal.example']);
+  hostsChecked.length = 0;
+  const admins = await editor.validate(BOSS, { admins: ['boss@acme.example', 'two@acme.example'] }, []);
+  expect(admins.ok).toBe(true);
+  expect(hostsChecked).toEqual([]);
+});
+
+test('a save over settings someone else changed first is refused', async () => {
+  const editor = admin.settingsFor('acme');
+  await editor.save(BOSS, { sections: { admins: ['boss@acme.example', 'a@acme.example'] }, version: 1 }, []);
+  const late = await refused(
+    editor.save(BOSS, { sections: { admins: ['boss@acme.example', 'b@acme.example'] }, version: 1 }, []),
+  );
+  expect(late.code).toBe('stale');
+  expect(JSON.parse(store.get('acme')?.config ?? '{}').admins).toEqual([
+    'boss@acme.example',
+    'a@acme.example',
+  ]);
+});
+
+test('one step back puts the earlier settings back, keeps what it replaced, and is audited', async () => {
+  const editor = admin.settingsFor('acme');
+  await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, SECRETS);
+  const back = await editor.revert(BOSS, { version: 2 }, SECRETS);
+  expect(back.sections.tracker).toEqual({ kind: 'none' });
+  expect(back.version).toBe(3);
+  // The revert is itself undoable: the settings it replaced are the newest earlier version.
+  expect(back.history.map((one) => one.seq)).toEqual([2, 1]);
+  const forward = await editor.revert(BOSS, { version: 3 }, SECRETS);
+  expect(forward.sections.tracker).toMatchObject({ kind: 'jira' });
+  expect((await audit.list({ action: 'tenant.settings-reverted' })).length).toBe(2);
+  const none = admin.settingsFor('acme');
+  expect(none.read([]).history.length).toBe(3);
+});
+
+test('there is nothing to go back to, or a version that is gone, in plain words', async () => {
+  const editor = admin.settingsFor('acme');
+  expect((await refused(editor.revert(BOSS, { version: 1 }, []))).code).toBe('no_such_version');
+  expect((await refused(editor.revert(BOSS, { seq: 99, version: 1 }, []))).code).toBe('no_such_version');
+});
+
+test('five earlier versions are kept, not more', async () => {
+  const editor = admin.settingsFor('acme');
+  let version = 1;
+  for (let n = 0; n < 7; n++) {
+    const saved = await editor.save(
+      BOSS,
+      { sections: { admins: ['boss@acme.example', `n${n}@acme.example`] }, version },
+      [],
+    );
+    version = saved.version;
+  }
+  expect(editor.read([]).history).toHaveLength(5);
+});
+
+test('an editor is bound to its own tenant: it cannot read, write or revert another', async () => {
+  await makeTenant('beta');
+  const a = admin.settingsFor('acme');
+  await a.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, SECRETS);
+  const betaBefore = store.get('beta');
+  expect(a.read([]).hosts).toEqual(['acme.rf.example']);
+  expect(a.read([]).sections.tracker).toMatchObject({ kind: 'jira' });
+  expect(admin.settingsFor('beta').read([]).sections.tracker).toEqual({ kind: 'none' });
+  await a.revert(BOSS, { version: 2 }, []);
+  expect(store.get('beta')).toEqual(betaBefore);
+  expect(admin.settingsFor('beta').read([]).history).toEqual([]);
+});
+
+test('a tenant listed in the platform file, a deleted one and an unknown one cannot be edited from the app', async () => {
+  const unknown = admin.settingsFor('nobody');
+  expect(() => unknown.read([])).toThrow(TenantSettingsError);
+  await admin.remove(PAT, 'acme', { confirm: 'acme' });
+  expect(() => admin.settingsFor('acme').read([])).toThrow(/deleted/);
+});
+
+test('nothing of a value is in the audit log, the history list or an error', async () => {
+  const editor = admin.settingsFor('acme');
+  const tokenLike = 'sekret-token-value-123';
+  // A value mistaken for a name is refused by the schema, and never repeated.
+  const wrong = await refused(
+    editor.save(
+      BOSS,
+      { sections: { tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: `${tokenLike} !` } } }, version: 1 },
+      [],
+    ),
+  );
+  expect(JSON.stringify(wrong.problems)).not.toContain(tokenLike);
+  await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, SECRETS);
+  expect(JSON.stringify(await audit.list({}))).not.toContain('JIRA_TOKEN');
+});
+
+test('the service can be made without a platform admin, and refuses what is not a tenant of the store', async () => {
+  const registry = new PlatformTenantRegistry({ store, env: {} });
+  const service = new TenantSettingsService({ store, registry, audit });
+  expect(() => service.forTenant('acme').read([])).not.toThrow();
+  expect(() => service.forTenant('zzz').read([])).toThrow(TenantSettingsError);
+});
+
+test("a new platform variable must start with the tenant's own prefix, so a shared prefix cannot reach another tenant", async () => {
+  build({ passable: ['TENANT_'] });
+  const editor = admin.settingsFor('acme');
+  const other = await editor.validate(
+    BOSS,
+    { tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'TENANT_GLOBEX_TOKEN' } } },
+    ['JIRA_EMAIL'],
+  );
+  expect(other.ok).toBe(false);
+  expect(other.secrets.find((one) => one.name === 'TENANT_GLOBEX_TOKEN')?.source).toBe('missing');
+});
+
+test("a connection cannot be pointed at the tenant's own sign-in secret or store key", async () => {
+  const editor = admin.settingsFor('acme');
+  await editor.save(BOSS, { sections: { identity: OIDC }, version: 1 }, SECRETS).catch(() => undefined);
+  const check = await editor.validate(
+    BOSS,
+    { identity: OIDC, tracker: { ...JIRA, auth: { ...JIRA.auth, tokenEnv: 'ACME_SESSION_SECRET' } } },
+    SECRETS,
+  );
+  expect(check.ok).toBe(false);
+  expect(check.problems.some((one) => one.path === 'tracker.auth.tokenEnv')).toBe(true);
+});
+
+test('a second tenant on the same provider and client is refused while the other tenant accepts anyone from it', async () => {
+  await makeTenant('globex');
+  const one = admin.settingsFor('globex');
+  const sameClient = { ...OIDC, redirectUri: 'https://globex.rf.example/auth/callback' };
+  const first = await one.validate(BOSS, { identity: sameClient }, SECRETS);
+  expect(first.ok).toBe(true);
+  await one.save(
+    { name: 'G', email: 'boss@globex.example' },
+    { sections: { identity: sameClient }, version: 1 },
+    SECRETS,
+  );
+  const clash = await admin.settingsFor('acme').validate(BOSS, { identity: OIDC }, SECRETS);
+  expect(clash.ok).toBe(false);
+  expect(clash.problems.find((p) => p.path === 'identity.clientId')?.message).toContain('same provider');
+  const apart = await admin
+    .settingsFor('acme')
+    .validate(BOSS, { identity: { ...OIDC, allowedEmailDomains: ['acme.example'] } }, SECRETS);
+  expect(apart.ok).toBe(false);
+});
+
+test('the platform sign-in can be kept and its members list changed, but only where the server offers it', async () => {
+  build({ signup: true });
+  await makeTenant('globex', { identity: { kind: 'platform' } });
+  const editor = admin.settingsFor('globex');
+  const GLOBEX = { name: 'G', email: 'boss@globex.example' };
+  expect(editor.read([]).platformSignIn).toBe(true);
+  const members = { members: { emails: ['Pat@Globex.example'], domains: ['globex.example'] } };
+  const done = await editor.save(GLOBEX, { sections: members, version: 1 }, []);
+  expect(done.sections.members).toEqual({ emails: ['pat@globex.example'], domains: ['globex.example'] });
+  const bad = await editor.validate(GLOBEX, { members: { emails: ['not an address'] } }, []);
+  expect(bad.ok).toBe(false);
+  // Leaving it for a provider needs the provider to be tried first.
+  const unchecked = await editor
+    .save(GLOBEX, { sections: { identity: OIDC }, version: 2 }, SECRETS)
+    .catch((e) => e);
+  expect(unchecked).toMatchObject({ code: 'invalid_config' });
+  expect(JSON.stringify(unchecked.problems)).toContain('must be checked first');
+});
+
+test('the platform sign-in cannot be chosen where the server does not offer it', async () => {
+  const check = await admin.settingsFor('acme').validate(BOSS, { identity: { kind: 'platform' } }, []);
+  expect(check.ok).toBe(false);
+  expect(check.problems.some((p) => p.path === 'identity.kind')).toBe(true);
+});

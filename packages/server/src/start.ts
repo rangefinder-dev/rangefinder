@@ -9,6 +9,7 @@ import {
   SingleTenantResolver,
   type Tenant,
   type TenantRegistry,
+  type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
 import type { Identity, SignIn } from '@rangefinder-dev/ports';
 import type { AppOptions } from './app.js';
@@ -58,6 +59,11 @@ export interface PlatformServing {
   host: string;
   /** Made once the tenant host exists, since it reports on the tenant host's runtimes. */
   app(health: PlatformHealthSource): { fetch(request: Request, env?: unknown): Response | Promise<Response> };
+  /**
+   * The editor that lets one tenant's own admins change that tenant's connections, admins, sign-in
+   * and modules from the app. Undefined for a tenant that cannot (one listed in the platform file).
+   */
+  tenantSettings?(tenantId: string): TenantSettingsEditor | undefined;
 }
 
 /** The public sign-up app, and the one host it answers on (see `createSignupApp`). */
@@ -147,7 +153,14 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
     ...(serving.signup ? { signup: { host: serving.signup.host, app: serving.signup.app } } : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
-      return buildTenantRuntime(tenant, options, options.log, serving.limits, serving.signup);
+      const editor = platform?.tenantSettings?.(tenant.id);
+      return buildTenantRuntime(
+        tenant,
+        editor ? { ...options, tenantSettings: editor } : options,
+        options.log,
+        serving.limits,
+        serving.signup,
+      );
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
     ...(serving.limits ? { limits: serving.limits } : {}),

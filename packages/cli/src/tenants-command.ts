@@ -13,6 +13,7 @@ import {
   makeSignupIdentity,
   PlatformAdmin,
   PlatformAdminError,
+  type PlatformLimits,
   PlatformTenantRegistry,
   platformOwnEnv,
   type TenantRegistry,
@@ -152,6 +153,7 @@ async function recordRotation(storePath: string, env: Env, tenantKeys: number): 
 function adminOf(
   opened: OpenedPlatform,
   env: Env,
+  limits?: PlatformLimits,
 ): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
@@ -173,6 +175,12 @@ function adminOf(
     platformKeyEnv: storeConfig.keyEnv,
     ownEnv: platformOwnEnv(opened.platform.file),
     passableEnv: admin.passableEnv,
+    // What a tenant's own admins type (addresses, a sign-in provider) is checked as the platform
+    // checks every outbound call: the same deny list, and the tenant's own guarded fetch.
+    tenantSettings: {
+      ...(limits ? { checkHost: (host: string) => limits.assertReachable(host) } : {}),
+      fetchFor: (tenantId) => limits?.outboundFor(tenantId)?.fetch,
+    },
   });
   return { platformAdmin, audit };
 }
@@ -187,8 +195,9 @@ export function platformServing(
   staticDir: string | undefined,
   version: string | undefined,
   log: (line: string) => void,
+  limits?: PlatformLimits,
 ): PlatformServing | undefined {
-  return platformDeployment(opened, env, staticDir, version, log).platform;
+  return platformDeployment(opened, env, staticDir, version, log, limits).platform;
 }
 
 /**
@@ -202,15 +211,22 @@ export function platformDeployment(
   staticDir: string | undefined,
   version: string | undefined,
   log: (line: string) => void,
+  limits?: PlatformLimits,
 ): { platform?: PlatformServing; signup?: SignupServing } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) return {};
   const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
-  const { platformAdmin, audit } = adminOf(opened, env);
+  const { platformAdmin, audit } = adminOf(opened, env, limits);
+  const stored = opened.stored;
   const platform: PlatformServing = {
     host: admin.adminHost,
+    // Only a tenant kept in the platform store can change its own settings from the app: one listed in the file is changed there.
+    tenantSettings: (tenantId) =>
+      stored.summaries().some((one) => one.id === tenantId && one.source === 'platform store')
+        ? platformAdmin.settingsFor(tenantId)
+        : undefined,
     app: (health) =>
       createPlatformApp({
         admin: platformAdmin,
