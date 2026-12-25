@@ -232,7 +232,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env),
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
-    ...makeIdentity(config, env),
+    ...makeIdentity(config, env, options.tenant),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -243,6 +243,8 @@ export interface ComposeOptions {
   clock?: Clock;
   /** Only what "today" is for the sample data, where the clock in use is left as it is. */
   today?: Clock;
+  /** The tenant this composition is for (see tenant.ts). Left out: the default tenant, as before. */
+  tenant?: string;
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
@@ -917,7 +919,11 @@ function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
   }
 }
 
-function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity; signIn: SignIn | null } {
+function makeIdentity(
+  config: RangefinderConfig,
+  env: Env,
+  tenant?: string,
+): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   const keepGroups = groupsOfInterest(config);
   switch (identity.kind) {
@@ -948,7 +954,7 @@ function makeIdentity(config: RangefinderConfig, env: Env): { identity: Identity
             sessionSecret: secret(env, identity.sessionSecretEnv, 'identity.sessionSecretEnv'),
             redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
           },
-          { logger: { warn: (message) => console.warn(message) }, keepGroups },
+          { logger: { warn: (message) => console.warn(message) }, keepGroups, ...(tenant ? { tenant } : {}) },
         );
         return { identity: flow, signIn: flow };
       } catch (error) {

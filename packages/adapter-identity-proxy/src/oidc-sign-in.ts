@@ -28,6 +28,13 @@ export interface OidcSignInOptions {
   logger?: { warn(message: string): void };
   /** The group names the config's roles mention: only these are kept on the person and in the cookie. */
   keepGroups?: ReadonlySet<string>;
+  /**
+   * The tenant these cookies belong to, where one deployment serves several. The cookies' names
+   * and the key that signs them both carry it, so a cookie made for one tenant is no cookie at
+   * all for another, even when two tenants share a session secret. Left out, or "default": the
+   * names and the key are exactly what they were before tenants.
+   */
+  tenant?: string;
 }
 
 const DiscoverySchema = z.object({
@@ -95,11 +102,22 @@ export class OidcSignIn implements Identity, SignIn {
     this.#now = options.now ?? Date.now;
     this.#logger = options.logger;
     this.#keepGroups = options.keepGroups;
-    this.#key = createHmac('sha256', secrets.sessionSecret).update('rangefinder oidc cookies v1').digest();
+    const tenant = options.tenant && options.tenant !== 'default' ? options.tenant : null;
+    if (tenant !== null && !/^[a-z][a-z0-9-]{0,39}$/.test(tenant)) {
+      throw new OidcConfigError(
+        'The tenant of a sign-in must be a lower case name of letters, digits and hyphens.',
+      );
+    }
+    this.#key = createHmac('sha256', secrets.sessionSecret)
+      .update(
+        tenant === null ? 'rangefinder oidc cookies v1' : `rangefinder oidc cookies v1\u0000tenant:${tenant}`,
+      )
+      .digest();
     this.#secure = secrets.redirectUri.startsWith('https://');
+    const suffix = tenant === null ? '' : `_${tenant.replaceAll('-', '_')}`;
     // "__Host-" tells the browser to refuse the cookie unless it is Secure, on this host only, for every path.
-    this.#sessionName = this.#secure ? '__Host-rangefinder_session' : 'rangefinder_session';
-    this.#loginName = this.#secure ? '__Host-rangefinder_login' : 'rangefinder_login';
+    this.#sessionName = `${this.#secure ? '__Host-' : ''}rangefinder_session${suffix}`;
+    this.#loginName = `${this.#secure ? '__Host-' : ''}rangefinder_login${suffix}`;
     this.#domains = config.allowedEmailDomains ? new Set(config.allowedEmailDomains) : null;
   }
 

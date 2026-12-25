@@ -43,6 +43,7 @@ interface Setup {
   extra?: Record<string, unknown>;
   redirectUri?: string;
   keepGroups?: ReadonlySet<string>;
+  tenant?: string;
 }
 
 function harness(setup: Setup = {}) {
@@ -93,6 +94,7 @@ function harness(setup: Setup = {}) {
       now: () => now,
       logger: { warn: (m) => warned.push(m) },
       ...(setup.keepGroups ? { keepGroups: setup.keepGroups } : {}),
+      ...(setup.tenant ? { tenant: setup.tenant } : {}),
     },
   );
   /** Starts a sign-in the way a browser would, and returns what comes back from the provider. */
@@ -409,5 +411,45 @@ describe('set up', () => {
     expect(() => config({ clientSecretEnv: 'not a name!' })).toThrow();
     expect(() => config({ issuer: 'http://idp.example' })).toThrow();
     expect(config({ issuer: 'http://localhost:9000' }).issuer).toBe('http://localhost:9000');
+  });
+});
+
+describe('tenants', () => {
+  const secrets = { clientSecret: CLIENT_SECRET, sessionSecret: SECRET, redirectUri: REDIRECT };
+  const signedIn = async (tenant?: string) => {
+    const h = harness(tenant ? { tenant } : {});
+    const { cookie, state } = await h.start('/');
+    const done = await h.flow.finish({ code: 'c', state }, cookie);
+    if ('failed' in done) throw new Error(done.failed);
+    return (done.setCookies.find((c) => /rangefinder_session(_\w+)?=[^;]/.test(c)) ?? '').split(';')[0] ?? '';
+  };
+  const identify = (flow: OidcSignIn, cookie: string) =>
+    flow.identify({ headers: { cookie }, remoteAddress: '' });
+
+  test('a session made for one tenant is no session for another, though the secret is the same', async () => {
+    const cookie = await signedIn('acme');
+    expect(cookie).toMatch(/^__Host-rangefinder_session_acme=/);
+    const acme = new OidcSignIn(config(), secrets, { now: () => NOW, tenant: 'acme' });
+    const globex = new OidcSignIn(config(), secrets, { now: () => NOW, tenant: 'globex' });
+    const plain = new OidcSignIn(config(), secrets, { now: () => NOW });
+    expect((await identify(acme, cookie))?.email).toBe('ann@example.com');
+    // Another tenant's flow, shown the same bytes under its own cookie name, or under the first's: nobody.
+    expect(await identify(globex, cookie.replace('session_acme', 'session_globex'))).toBeNull();
+    expect(await identify(globex, cookie)).toBeNull();
+    expect(await identify(plain, cookie.replace('session_acme', 'session'))).toBeNull();
+    expect(await identify(plain, cookie)).toBeNull();
+  });
+
+  test('the default tenant keeps the names and the key it always had', async () => {
+    const cookie = await signedIn();
+    expect(cookie).toMatch(/^__Host-rangefinder_session=/);
+    const named = await signedIn('default');
+    expect(named).toBe(cookie);
+    const plain = new OidcSignIn(config(), secrets, { now: () => NOW });
+    expect((await identify(plain, cookie))?.email).toBe('ann@example.com');
+  });
+
+  test('a tenant name that could not be one is refused', () => {
+    expect(() => new OidcSignIn(config(), secrets, { tenant: 'Not Ok' })).toThrow(OidcConfigError);
   });
 });

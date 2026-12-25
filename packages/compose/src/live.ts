@@ -105,6 +105,8 @@ export interface LiveOptions extends OpenStoreChoice {
   logError?: (line: string) => void;
   /** Milliseconds since the epoch. For tests. */
   now?: () => number;
+  /** The tenant this composition is for. Left out: the default tenant. */
+  tenant?: string;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -175,7 +177,10 @@ export function composeLive(
   const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
   // The sample data is dated from the clock given here, where one is.
   const given = options.now;
-  const base = compose(config, env, given ? { today: { now: () => new Date(given()) } } : {});
+  const base = compose(config, env, {
+    ...(given ? { today: { now: () => new Date(given()) } } : {}),
+    ...(options.tenant ? { tenant: options.tenant } : {}),
+  });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => console.error(line));
 
