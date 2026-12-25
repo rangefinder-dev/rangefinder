@@ -35,6 +35,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The packages are built first: the types of the e2e package come from their declarations.
+      - run: pnpm exec tsc -b
       - run: pnpm --filter @rangefinder-dev/e2e typecheck
       - id: playwright
         run: echo "version=$(pnpm --filter @rangefinder-dev/e2e exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
