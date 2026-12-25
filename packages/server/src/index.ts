@@ -32,3 +32,4 @@ export * from './shape.js';
 export * from './slices.js';
 export * from './specify.js';
 export * from './start.js';
+export * from './tenants.js';

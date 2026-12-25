@@ -1,4 +1,5 @@
 import type { NoteStories } from './slice-stories.js';
+import { currentTenantId, DEFAULT_TENANT_ID } from './tenant-scope.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
 
 /**
@@ -182,6 +183,10 @@ const chains = new Map<string, Promise<unknown>>();
  * at a time for one note. It orders nothing across processes: that is what reading back is for.
  */
 export function oneAtATime<T>(name: string, work: () => Promise<T>): Promise<T> {
+  // A slice key is only unique inside one tenant's tracker: another tenant's writer must neither
+  // wait for this one nor be ordered by it. The default tenant's names are as they always were.
+  const tenant = currentTenantId();
+  if (tenant !== DEFAULT_TENANT_ID) name = `${tenant}\u0002${name}`;
   const before = chains.get(name) ?? Promise.resolve();
   const mine = before.then(work, work);
   const settled = mine.then(

@@ -103,4 +103,4 @@ pnpm build
 
 Tests are written before the code they test. The image is built and smoke-tested in CI on every push; see [deploy.md](deploy.md).
 
-The original design and roadmap are in [design/](design/).
+The original design and roadmap are in [design/](design/). How one deployment could serve many organisations is in [design/multi-tenancy.md](design/multi-tenancy.md).

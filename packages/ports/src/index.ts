@@ -15,6 +15,7 @@ export * from './slice-stories.js';
 export * from './source-control.js';
 export * from './structured-note.js';
 export * from './task-placement.js';
+export * from './tenant-scope.js';
 export * from './tracker.js';
 export * from './tracker-authoring.js';
 export * from './tracker-moves.js';
