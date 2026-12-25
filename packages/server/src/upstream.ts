@@ -15,6 +15,7 @@ import {
   type UpstreamFeatureCard,
   type UpstreamResponse,
 } from '@rangefinder-dev/core';
+import { tenantConsole } from '@rangefinder-dev/ports';
 import { blockersOf, featureOf, staleDays } from './board-views.js';
 import { improvementOf } from './improvement.js';
 import { sliceMovable, withoutStories } from './movable.js';
@@ -88,7 +89,10 @@ export async function buildUpstream(
   // The features, read once, apart from the slices: a feature not yet sliced is a card in Proposed
   // or Selected, listing its slices that are still requests. A sliced feature is no card, and its
   // slices are cards of their own. A slice listed on a feature's card is not drawn again.
-  const read = await readFeatures(tracker, options.logError ?? ((error: unknown) => console.error(error)));
+  const read = await readFeatures(
+    tracker,
+    options.logError ?? ((error: unknown) => tenantConsole.error(error)),
+  );
   const placed = placeFeatureCards(
     read.listed,
     cards.map((card) => ({ ...card, stage: card.stage })),

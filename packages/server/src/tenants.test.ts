@@ -5,6 +5,7 @@ import {
   HostTenantResolver,
   InMemoryTenantRegistry,
   RangefinderConfigSchema,
+  SingleTenantResolver,
   settingSchemas,
   type Tenant,
   type TenantResolver,
@@ -331,6 +332,39 @@ test("settings, secrets and admins are each tenant's own", async () => {
   const crossed = await as(globex(), acme().admin).put('/api/settings/board.limits', { value: limits });
   expect(crossed.status).toBe(403);
   expect(await read(globex(), '/api/settings')).not.toContain('"source":"app"');
+});
+
+test("each audit entry says its tenant, and the default tenant's entries read as they always did", async () => {
+  const limits = { ready: 7, 'in-build': 4, 'in-review': null, handover: null, 'in-testing': 3 };
+  await as(acme()).put('/api/settings/board.limits', { value: limits });
+  const mine = (await (await as(acme()).get('/api/audit')).json()) as {
+    entries: Array<Record<string, unknown>>;
+  };
+  expect(mine.entries.length).toBeGreaterThan(0);
+  expect(mine.entries.every((entry) => entry.tenant === 'acme')).toBe(true);
+
+  const only = defaultTenant(acme().config, tenantOf(acme()).env);
+  const alone = createTenantHost({
+    resolver: new SingleTenantResolver(only),
+    build: (tenant) => build(tenant),
+    logError: () => undefined,
+  });
+  try {
+    const call = (method: string, path: string, body?: unknown) =>
+      alone.app.request(`https://any.rf.example${path}`, {
+        method,
+        headers: { host: 'any.rf.example', 'x-test-email': acme().admin, ...JSON_HEADERS },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    expect((await call('PUT', '/api/settings/board.limits', { value: limits })).status).toBe(200);
+    const plain = (await (await call('GET', '/api/audit')).json()) as {
+      entries: Array<Record<string, unknown>>;
+    };
+    expect(plain.entries.length).toBeGreaterThan(0);
+    expect(plain.entries.some((entry) => 'tenant' in entry)).toBe(false);
+  } finally {
+    await alone.close();
+  }
 });
 
 // --- limits and caches ---

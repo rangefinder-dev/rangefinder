@@ -88,7 +88,13 @@ import type {
   TrackerMoves,
   TrackerWriter,
 } from '@rangefinder-dev/ports';
-import { type GithubUserAuth, noteAttribution, plainText, structuredNoteText } from '@rangefinder-dev/ports';
+import {
+  type GithubUserAuth,
+  noteAttribution,
+  plainText,
+  structuredNoteText,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
 import { groupsOfInterest } from './admins.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
@@ -954,14 +960,14 @@ function makeIdentity(
       // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
       return {
         identity: new TrustedProxyIdentity(identity, {
-          logger: { warn: (message) => console.warn(message) },
+          logger: { warn: (message) => tenantConsole.warn(message) },
         }),
         signIn: null,
       };
     case 'aws-alb':
       return {
         identity: new AwsAlbIdentity(identity, {
-          logger: { warn: (message) => console.warn(message) },
+          logger: { warn: (message) => tenantConsole.warn(message) },
           keepGroups,
         }),
         signIn: null,
@@ -975,7 +981,11 @@ function makeIdentity(
             sessionSecret: secret(env, identity.sessionSecretEnv, 'identity.sessionSecretEnv'),
             redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
           },
-          { logger: { warn: (message) => console.warn(message) }, keepGroups, ...(tenant ? { tenant } : {}) },
+          {
+            logger: { warn: (message) => tenantConsole.warn(message) },
+            keepGroups,
+            ...(tenant ? { tenant } : {}),
+          },
         );
         return { identity: flow, signIn: flow };
       } catch (error) {

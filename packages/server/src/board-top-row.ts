@@ -1,6 +1,6 @@
 import { type Deps, operateSettings } from '@rangefinder-dev/compose';
 import { type BoardTopRow, brief, MAX_TOP_ROW_INCIDENTS, MAX_TOP_ROW_REPOS } from '@rangefinder-dev/core';
-import { isRepo, MAX_MAIN_LINE_COMMITS, PortUnavailableError } from '@rangefinder-dev/ports';
+import { isRepo, MAX_MAIN_LINE_COMMITS, PortUnavailableError, tenantConsole } from '@rangefinder-dev/ports';
 
 /**
  * The Team board's top row, above the lanes: the open production incidents, and the state of the
@@ -273,7 +273,7 @@ export async function buildBoardTopRow(
     budgetMs?: number;
   } = {},
 ): Promise<BoardTopRow> {
-  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const [incidents, build] = await Promise.all([
     incidentsOf(deps, team),
     buildOf(deps, logError, options.builds ?? new BuildStates(), options.budgetMs ?? BUILD_BUDGET_MS),
