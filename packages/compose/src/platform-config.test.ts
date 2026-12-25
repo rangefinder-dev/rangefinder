@@ -2,13 +2,16 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
+import { parse as parseYaml } from 'yaml';
 import { ConfigError } from './config.js';
+import { PlatformLimits } from './limits.js';
 import {
   describePassable,
   envNamesOf,
   loadPlatform,
   PlatformConfigSchema,
   pickEnv,
+  platformLimitsFromFile,
   platformOwnEnv,
   refuseEnv,
 } from './platform-config.js';
@@ -270,4 +273,48 @@ test('refuseEnv puts the platform first, then the allow-list, and names one vari
   expect(refuseEnv(['ANYTHING'], { passable: undefined, own: [] })).toBeNull();
   expect(refuseEnv(['ANYTHING'], { passable: [], own: [] })).toMatch(/ANYTHING/);
   expect(refuseEnv(['MINE'], { passable: [], own: [], except: ['MINE'] })).toBeNull();
+});
+
+const SERVER = 'server: { host: 127.0.0.1, port: 4500 }';
+const parseFile = (extra: string) =>
+  PlatformConfigSchema.safeParse(parseYaml(`${SERVER}\nstore: { path: /d/p.db, keyEnv: K }\n${extra}`));
+
+test('limits is optional, may be "off", or a section whose every field is optional', () => {
+  expect(parseFile('').success).toBe(true);
+  expect(parseFile('limits: off').success).toBe(true);
+  expect(parseFile('limits: {}').success).toBe(true);
+  const full = parseFile(`limits:
+  perTenantRequestsPerMinute: 600
+  platformRequestsPerMinute: 6000
+  adminRequestsPerMinute: 60
+  unknownHostPerMinute: 80
+  outboundPerHour: 5000
+  modelCallsPerDay: 500
+  pinConnections: false
+  allowHosts: [jira.corp.example]`);
+  expect(full.success).toBe(true);
+});
+
+test('limits refuses a mistake: unknown field, zero, a fraction, or a bad host', () => {
+  expect(parseFile('limits: { perTenantRequests: 5 }').success).toBe(false);
+  expect(parseFile('limits: { perTenantRequestsPerMinute: 0 }').success).toBe(false);
+  expect(parseFile('limits: { outboundPerHour: 1.5 }').success).toBe(false);
+  expect(parseFile('limits: { allowHosts: [Jira.Example:80] }').success).toBe(false);
+  expect(parseFile('limits: on').success).toBe(false);
+});
+
+test('platformLimitsFromFile: no section gives the defaults, "off" gives none, fields override only themselves', () => {
+  expect(platformLimitsFromFile(undefined)).toBeInstanceOf(PlatformLimits);
+  expect(platformLimitsFromFile('off')).toBeUndefined();
+  // Default tenant request limit: burst 200. An override of 3 a minute has a burst of 5.
+  const at = 0;
+  const own = platformLimitsFromFile({ perTenantRequestsPerMinute: 3 }, () => at) as PlatformLimits;
+  const verdicts = Array.from({ length: 6 }, () => own.admit('acme').ok);
+  expect(verdicts).toEqual([true, true, true, true, true, false]);
+  const defaults = platformLimitsFromFile(undefined, () => at) as PlatformLimits;
+  expect(Array.from({ length: 200 }, () => defaults.admit('acme').ok).every(Boolean)).toBe(true);
+  expect(defaults.admit('acme').ok).toBe(false);
+  // A field left out keeps its default: outbound and the deny list are still there.
+  expect(own.outboundFor('acme')).toBeDefined();
+  expect(platformLimitsFromFile({ allowHosts: ['jira.corp.example'] })?.outboundFor('acme')).toBeDefined();
 });

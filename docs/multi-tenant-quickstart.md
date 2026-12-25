@@ -32,7 +32,7 @@ The example's `local/` directory holds a platform file and one tenant config. St
 for f in platform acme; do sed "s#__DIR__#$PWD#g" "$RF/docs/examples/multi-tenant/local/$f.yaml" > "$f.yaml"; done
 ```
 
-`platform.yaml` lists the platform admin (host `platform.localhost`, person `pat@example.com`) and one tenant, acme (host `acme.localhost`, config `acme.yaml`). `acme.yaml` is an ordinary config file: sample data, its own sign-in, its own admin `alice@acme.example`, its own store.
+`platform.yaml` lists the platform admin (host `platform.localhost`, person `pat@example.com`) and one tenant, acme (host `acme.localhost`, config `acme.yaml`). The file also sets `limits.allowHosts: [localhost]`: limits are on by default for a platform deployment, and the deny list would otherwise refuse the stand-in sign-in provider, which is on `localhost`. `acme.yaml` is an ordinary config file: sample data, its own sign-in, its own admin `alice@acme.example`, its own store.
 
 ## 3. Keys
 

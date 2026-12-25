@@ -7,6 +7,8 @@ import {
   composeLive,
   loadConfig as loadConfigFile,
   loadConfigText,
+  type PlatformLimits,
+  platformLimitsFromFile,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
@@ -560,6 +562,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               registry: opened.registry,
               server: opened.platform.file.server,
               maxHeld: opened.platform.file.maxHeld,
+              ...limitsPart(opened.platform.file.limits),
               ...platformPart(opened, io),
               onClose: opened.close,
             },
@@ -622,6 +625,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     throw error;
   }
+}
+
+/** The limits of a platform deployment: the defaults unless the file says `limits: off`. */
+function limitsPart(limits: Parameters<typeof platformLimitsFromFile>[0]): { limits?: PlatformLimits } {
+  const made = platformLimitsFromFile(limits);
+  return made ? { limits: made } : {};
 }
 
 /** The platform admin, where the platform file names one. */

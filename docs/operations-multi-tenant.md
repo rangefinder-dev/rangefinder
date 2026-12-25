@@ -30,7 +30,26 @@ Each tenant is found by its host name (`HostTenantResolver`): a tenant "acme" mi
 
 ## Limits at the request edge
 
-`PlatformLimits` (in `@rangefinder-dev/compose`) is given to `createTenantHost({ limits })` and to `buildTenantRuntime(tenant, options, log, limits)`. It is in memory and per process. Nothing is applied for a limit that is not set, and the default tenant is never limited unless `includeDefaultTenant` is set, so a deployment with one config file behaves exactly as before. `startServer` passes no limits.
+`PlatformLimits` (in `@rangefinder-dev/compose`) is given to `createTenantHost({ limits })` and to `buildTenantRuntime(tenant, options, log, limits)`. It is in memory and per process. The default tenant is never limited unless `includeDefaultTenant` is set, so a deployment with one config file (`serve --config`) behaves exactly as before: `startServer` given one config applies no limits.
+
+**A platform deployment (`serve --platform`) has limits on by default.** The platform file's `limits` section is optional:
+
+- Left out: every limit below is on with the `withDefaults()` values.
+- `limits: off`: none is applied (say this only where a proxy or something else in front does the work).
+- A section: the fields you set replace their defaults and the rest keep theirs. The deny list stays on. Every field is optional:
+
+| Field in `limits`            | Unit                  | Sets                                                                                                                             |
+| :--------------------------- | :-------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+| `perTenantRequestsPerMinute` | requests a minute     | `tenantRequests`                                                                                                                 |
+| `platformRequestsPerMinute`  | requests a minute     | `platformRequests`                                                                                                               |
+| `adminRequestsPerMinute`     | requests a minute     | `platformAdminRequests`                                                                                                          |
+| `unknownHostPerMinute`       | requests a minute     | `unknownHosts`: this many in all, and a quarter of it (at least 1) for any one name                                              |
+| `outboundPerHour`            | requests an hour      | `tenantOutbound`                                                                                                                 |
+| `modelCallsPerDay`           | calls a day           | `tenantModelCalls`                                                                                                               |
+| `pinConnections`             | true or false         | `pinConnections` (below)                                                                                                         |
+| `allowHosts`                 | lower case host names | the deny list's allowed hosts: names a tenant may reach although they resolve inside a network (for example an on-premises Jira) |
+
+A rate you set gets the bucket's own burst (the rate for ten seconds, at least 5), not the larger burst of the default. Because the deny list is on, a platform whose tenants reach a Jira, a sign-in provider or a model on a private address must list those names in `allowHosts`, or those calls are refused ("points inside a network"). Check with a tenant's `rangefinder check` before the first deploy. `rangefinder serve --platform` reads this section once at start: a change needs a restart.
 
 | Limit                   | What it does                                                                                                                                         | Default of `PlatformLimits.withDefaults()` |
 | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- |

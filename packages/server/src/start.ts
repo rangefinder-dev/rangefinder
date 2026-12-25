@@ -4,6 +4,7 @@ import {
   defaultTenant,
   HostTenantResolver,
   InMemoryTenantRegistry,
+  type PlatformLimits,
   type RangefinderConfig,
   SingleTenantResolver,
   type Tenant,
@@ -66,6 +67,12 @@ export interface TenantServing {
   maxHeld?: number;
   /** The platform admin page and API, on their own host. Left out, tenants are managed from the command line alone. */
   platform?: PlatformServing;
+  /**
+   * Request limits, outbound and model budgets and the deny list (see PlatformLimits), passed to
+   * the tenant host and to every tenant's runtime. `serve --platform` sets them from the platform
+   * file (generous defaults unless `limits: off`). Left out: none, as before.
+   */
+  limits?: PlatformLimits;
   /** Called when the server closes, after every runtime has been let go (to close the registry's store). */
   onClose?: () => void;
 }
@@ -115,9 +122,10 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
       : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
-      return buildTenantRuntime(tenant, options, options.log);
+      return buildTenantRuntime(tenant, options, options.log, serving.limits);
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
+    ...(serving.limits ? { limits: serving.limits } : {}),
     // Each tenant's own schedule, started from its own runtime once the server listens and kept
     // up to date as tenants are added, edited, suspended or removed.
     registry: serving.registry,
