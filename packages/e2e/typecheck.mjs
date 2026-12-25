@@ -12,4 +12,6 @@ const borrowed = lines.filter((line) => line.includes('/test-support/'));
 for (const line of borrowed) console.warn(`(not ours, not failing) ${line}`);
 for (const line of own) console.error(line);
 if (own.length > 0) process.exit(1);
-console.log(`e2e types ok (${borrowed.length} error${borrowed.length === 1 ? '' : 's'} in the adapters' test support, which is not checked elsewhere)`);
+console.log(
+  `e2e types ok (${borrowed.length} error${borrowed.length === 1 ? '' : 's'} in the adapters' test support, which is not checked elsewhere)`,
+);

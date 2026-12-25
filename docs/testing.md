@@ -2,11 +2,11 @@
 
 Rangefinder is tested at three levels. Every level uses fakes and stand-ins: nothing in a test reaches a real Jira, GitHub, Confluence, identity provider or model.
 
-| Level | Where | Run with |
-| :--- | :--- | :--- |
-| Units and routes | `packages/*/src/**/*.test.ts` (vitest) | `pnpm test` |
-| Pages in a simulated browser | `packages/web/src/**/*.test.tsx` (testing-library) | `pnpm test` |
-| The built app in a real browser | `packages/e2e` (Playwright) | `pnpm e2e` |
+| Level                           | Where                                              | Run with    |
+| :------------------------------ | :------------------------------------------------- | :---------- |
+| Units and routes                | `packages/*/src/**/*.test.ts` (vitest)             | `pnpm test` |
+| Pages in a simulated browser    | `packages/web/src/**/*.test.tsx` (testing-library) | `pnpm test` |
+| The built app in a real browser | `packages/e2e` (Playwright)                        | `pnpm e2e`  |
 
 ## Browser tests (`packages/e2e`)
 
