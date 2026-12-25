@@ -537,7 +537,7 @@ describe('sign-ups waiting for a decision', () => {
     const user = userEvent.setup();
     show();
     await user.click(await screen.findByRole('button', { name: 'Reject globex' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, reject globex' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, reject it (globex)' }));
     expect(await screen.findByText(/Globex is rejected and removed/)).toBeVisible();
     expect(calls.some((call) => call.key === 'POST /platform-api/tenants/globex/reject')).toBe(true);
   });

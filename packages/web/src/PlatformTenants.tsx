@@ -144,7 +144,7 @@ export function PlatformTenantsPage() {
               <button
                 type="button"
                 className="button"
-                aria-label={`Yes, reject ${tenant.id}`}
+                aria-label={`Yes, reject it (${tenant.id})`}
                 aria-disabled={busy}
                 onClick={() => void decide(tenant, 'reject')}
               >

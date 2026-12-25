@@ -28,7 +28,7 @@ export async function fakeIdp(): Promise<FakeIdp> {
   const pair = await generateKeyPair('ES256', { extractable: true });
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: 'e2e-1', alg: 'ES256', use: 'sig' };
   let who = { email: 'admin@example.test', name: 'Ada Admin' };
-  const codes = new Map<string, { nonce: string; email: string; name: string }>();
+  const codes = new Map<string, { nonce: string; email: string; name: string; clientId: string }>();
   let visits = 0;
   let failToken = false;
 
@@ -52,7 +52,11 @@ export async function fakeIdp(): Promise<FakeIdp> {
     if (url.pathname === '/authorize') {
       visits++;
       const code = randomBytes(12).toString('hex');
-      codes.set(code, { nonce: url.searchParams.get('nonce') ?? '', ...who });
+      codes.set(code, {
+        nonce: url.searchParams.get('nonce') ?? '',
+        clientId: url.searchParams.get('client_id') ?? CLIENT_ID,
+        ...who,
+      });
       const back = new URL(url.searchParams.get('redirect_uri') ?? '');
       back.searchParams.set('code', code);
       back.searchParams.set('state', url.searchParams.get('state') ?? '');
@@ -77,7 +81,7 @@ export async function fakeIdp(): Promise<FakeIdp> {
       })
         .setProtectedHeader({ alg: 'ES256', kid: 'e2e-1' })
         .setIssuer(issuer)
-        .setAudience(CLIENT_ID)
+        .setAudience(known.clientId)
         .setSubject(known.email)
         .setIssuedAt()
         .setExpirationTime('1h')

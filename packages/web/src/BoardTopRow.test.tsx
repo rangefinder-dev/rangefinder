@@ -130,7 +130,7 @@ describe('the Team board’s top row', () => {
     expect(within(list).getByRole('link', { name: 'OPS-1' })).toHaveAttribute('href', '/incidents/OPS-1');
     expect(within(list).getByRole('link', { name: 'OPS-4' })).toHaveAttribute('href', '/incidents/OPS-4');
     expect(
-      within(list).getByRole('link', { name: 'Open OPS-4 in the tracker (opens in a new tab)' }),
+      within(list).getByRole('link', { name: '(ticket) for OPS-4 (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://tracker.example/browse/OPS-4');
   });
 });

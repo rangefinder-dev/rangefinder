@@ -111,6 +111,8 @@ export function whyFailed(error: unknown): string {
       return 'You are not signed in.';
     case 'forbidden':
       return 'You are signed in, but you are not a platform admin.';
+    case 'rate_limited':
+      return 'Too many requests just now. Wait a minute, then try again.';
     case 'cross_site':
       return 'That request came from another site, so it was refused.';
     case 'bad_response':

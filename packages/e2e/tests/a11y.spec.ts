@@ -1,5 +1,5 @@
-import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { type Allowed, axeViolations, summarise } from '../support/axe.ts';
 import { expect, test } from '../support/fixtures.ts';
 import { openUserMenu } from '../support/pages.ts';
 
@@ -7,46 +7,10 @@ import { openUserMenu } from '../support/pages.ts';
  * Accessibility checks with axe on the key pages, against WCAG 2.0 and 2.1 level A and AA rules.
  * A violation is fixed, or listed here with its reason: nothing is skipped silently.
  */
-/**
- * An allowed violation names the rule, the part of the page it is allowed on and why. Anything
- * else the rule finds still fails the test.
- */
-const ALLOWED: Array<{ rule: string; on: string; reason: string }> = [
-  {
-    rule: 'label-content-name-mismatch',
-    on: 'a[target="_blank"]',
-    reason:
-      'The links out to the tracker on cards ("open in tracker") are named "Open KEY in the tracker (opens in a new tab)", which does not contain the words shown (WCAG 2.5.3, Label in Name). Fixing it means changing the name each of about ten callers of TrackerLink gives it, and the tests that read those names. Reported in the pull request as a bug found, to be fixed on its own.',
-  },
-];
+const ALLOWED: Allowed[] = [];
 
-async function violations(page: Page, within?: string) {
-  let builder = new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']);
-  if (within) builder = builder.include(within);
-  const { violations: found } = await builder.analyze();
-  return found
-    .map((violation) => ({
-      ...violation,
-      nodes: violation.nodes.filter(
-        (node) =>
-          !ALLOWED.some(
-            (allowed) =>
-              allowed.rule === violation.id &&
-              node.target.every((selector) => String(selector).includes(allowed.on)),
-          ),
-      ),
-    }))
-    .filter((violation) => violation.nodes.length > 0);
-}
-
-const summary = (found: Awaited<ReturnType<typeof violations>>) =>
-  found.map(
-    (v) =>
-      `${v.id} (${v.impact}): ${v.nodes
-        .map((n) => n.target.join(' '))
-        .slice(0, 3)
-        .join(' | ')}`,
-  );
+const violations = (page: Page, within?: string) => axeViolations(page, ALLOWED, within);
+const summary = summarise;
 
 const PAGES: Array<[string, string, string]> = [
   ['the slices list', '/', 'Slices in flight'],

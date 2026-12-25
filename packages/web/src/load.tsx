@@ -77,6 +77,14 @@ export function errorMessage(error: ApiError): string {
   if (error.code === 'tracker_scope_rejected') {
     return 'The tracker refused the query. The likely cause is the clause in tracker.scope.jql in the config';
   }
+  // On a server that serves several organisations: said in words, not as "something went wrong".
+  if (error.code === 'rate_limited' || error.status === 429) {
+    return 'Too many requests just now. Wait a minute, then try again';
+  }
+  if (error.code === 'tenant_suspended')
+    return 'This organisation is suspended. Ask whoever runs the platform';
+  if (error.code === 'tenant_pending')
+    return 'This organisation is waiting for a platform administrator to approve it';
   if (error.code === 'tracker_unavailable') return 'The tracker could not be reached';
   if (error.code === 'source-control_unavailable') return 'Source control could not be reached';
   if (error.code === 'agent_unavailable') return 'The agent that runs the model could not be reached';
