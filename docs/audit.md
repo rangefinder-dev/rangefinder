@@ -17,6 +17,12 @@ rangefinder audit [--config F] [--team T] [--out DIR] [--json] [--no-source-cont
 
 It exits 0 whether or not there are findings. It exits non-zero when the config is wrong (1), the tracker could not be read (3), or `--out` names somewhere it will not or cannot write (5). If the files cannot be written after the audit has run, the report is still printed and the exit code is 5.
 
+## From the app
+
+The Audit page (`/audit`, linked from Walk the board) runs the same audit. It is run when you press "Run the audit", never on opening the page, because it costs tracker and source control readings. A box says whether to look in source control too (the same as leaving out `--no-source-control`), and the team is the one chosen in the menu. The page lists the findings by kind, with the facts behind each and the same warning line when tickets are missing, and offers "Download as CSV" and "Download as Markdown". Both files are made by the server from the one reading the page shows, with the same rules as `--out` below (a leading quote on a cell a spreadsheet could read as a formula; titles as plain text). A download names real tickets, so it is the team's own data; unlike `--out`, a browser download cannot be kept out of a git checkout, so keep it somewhere else.
+
+`GET /api/ticket-audit` (with `?team=` and `?sourceControl=0`) answers `{ report, csv, markdown }`. It is read-only, and a page of another site cannot have one made. It is not `GET /api/audit`, which is the history of changes to settings.
+
 ## What is read
 
 The same slices as `rangefinder slices`: every slice that is not yet released, backlog included, for the chosen team. Released slices are not read, so nothing is said about them.

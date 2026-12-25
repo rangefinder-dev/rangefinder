@@ -4,6 +4,7 @@ import {
   type BoardLimitSuggestion,
   type DriftReport,
   type EffectiveSetting,
+  exportSettings,
   type IdentityDiscovery,
   isAdmin,
   type Live,
@@ -160,6 +161,15 @@ export function readSettings(live: Live, user: User): SettingsResponse {
         }
       : null,
   };
+}
+
+/**
+ * The settings in use as YAML for the config file: the same text "rangefinder settings export"
+ * prints, with a warning as a comment for each stored value that was left out.
+ */
+export function exportSettingsText(live: Live): string {
+  const { out, err } = exportSettings(live.settings());
+  return `${[...err.map((line) => `# ${line}`), ...out].join('\n')}\n`;
 }
 
 /**

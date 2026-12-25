@@ -2,6 +2,7 @@ export * from './app.js';
 export * from './audit.js';
 export * from './audit-render.js';
 export * from './board.js';
+export * from './board-send.js';
 export * from './board-views.js';
 export * from './defects.js';
 export * from './diagnosis.js';

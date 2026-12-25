@@ -89,9 +89,18 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import { runAudit } from './audit.js';
+import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
+import {
+  BoardSend,
+  type BoardSendOptions,
+  type BoardSendPreview,
+  BoardSendRequestSchema,
+  type BoardSendResult,
+} from './board-send.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
@@ -159,6 +168,7 @@ import {
   checkDriftFor,
   deleteSecret,
   deleteSetting,
+  exportSettingsText,
   type FieldSuggestionResponse,
   listAudit,
   listSecrets,
@@ -243,6 +253,8 @@ export interface AppOptions {
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
+  /** For posting the board summary to chat: the clock its pause between posts goes by. Tests pass one. */
+  boardSend?: Pick<BoardSendOptions, 'now'>;
   reporting?: Pick<ReportingOptions, 'now' | 'keptMs' | 'maxHeld' | 'budget' | 'build'>;
   /** For handing work to an agent: the git program and a shorter time limit than the config allows. Tests pass them. */
   handoff?: {
@@ -732,62 +744,111 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<PositionWhysResponse>(await positionWhysFor(c.get('deps'), keys));
   });
 
-  app.get('/api/board', async (c) => {
-    // A module that is switched off is simply not there.
-    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+  /** The walk-the-board summary as the board page and the chat message are both made from it. */
+  const drawBoard = async (c: Context<Env>): Promise<BoardResponse> => {
     const deps = c.get('deps');
     // The gates of the walk and its Learn count read the same notes: each ticket's once. The
     // slice card is among them: the gate on a slice marked too big reads it.
     const learnOnce = withLearnNotesOnce(deps, [SLICE_CARD_MARKER]);
     const linkCheckDays =
       config.specify === undefined ? DEFAULT_LINK_CHECK_DAYS : config.specify.linksCheckedWithinDays;
-    return c.json<BoardResponse>(
-      await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
-        logError,
-        // With the Specify module on, the walk also says which slices in Ready or later are not
-        // ready by their specification. With it off the answer is exactly what it always was.
-        ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
-        // A team with more slices shaped and not started than the limit is pointed out. With
-        // none over it the answer is exactly what it always was.
-        shaped: async (slices) =>
-          shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
-        // Linked documents never checked against the code, or not lately. Only with Specify on
-        // and the number of days set: off, nothing is read for it.
-        ...(config.modules.specify === true && linkCheckDays !== null
-          ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
-          : {}),
-        // With moves on, the walk also points out the slices sitting past a gate with no comment
-        // recorded: what was moved in Jira itself. With moves off there are no gates at all.
-        ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(learnOnce, slices, team) } : {}),
-        // With the release module on, the walk also lists what is released and past its review
-        // date with no Learn decision. A tracker that cannot answer costs this reading only.
-        ...(config.modules.release === true
+    return await buildBoard(deps, chooseTeam(config, c.req.query('team')), {
+      logError,
+      // With the Specify module on, the walk also says which slices in Ready or later are not
+      // ready by their specification. With it off the answer is exactly what it always was.
+      ...(config.modules.specify === true ? { specify: (slices) => boardSpecify(deps, slices) } : {}),
+      // A team with more slices shaped and not started than the limit is pointed out. With
+      // none over it the answer is exactly what it always was.
+      shaped: async (slices) =>
+        shapedOver(await shapedAhead(deps, slices, { specify: config.modules.specify === true })),
+      // Linked documents never checked against the code, or not lately. Only with Specify on
+      // and the number of days set: off, nothing is read for it.
+      ...(config.modules.specify === true && linkCheckDays !== null
+        ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
+        : {}),
+      // With moves on, the walk also points out the slices sitting past a gate with no comment
+      // recorded: what was moved in Jira itself. With moves off there are no gates at all.
+      ...(movesOf(live.file) ? { gates: (slices, team) => gatesSitting(learnOnce, slices, team) } : {}),
+      // With the release module on, the walk also lists what is released and past its review
+      // date with no Learn decision. A tracker that cannot answer costs this reading only.
+      ...(config.modules.release === true
+        ? {
+            learn: (team) =>
+              boardLearn(learnOnce, team).catch((error: unknown) => {
+                if (!(error instanceof PortUnavailableError)) throw error;
+                return undefined;
+              }),
+          }
+        : {}),
+      // With Operate on, the walk also lists the incidents closed lately that left nothing
+      // recorded. With it off nothing is read of them and nothing is said.
+      ...(config.modules.operate === true ? { incidents: (team) => boardIncidents(deps, team) } : {}),
+      // What the data shows of the book's symptoms, from what the walk has read. The one row that
+      // needs the history asks the reporting module's own held reading, and only where it is on.
+      symptoms: {
+        ...(reporting
           ? {
-              learn: (team) =>
-                boardLearn(learnOnce, team).catch((error: unknown) => {
-                  if (!(error instanceof PortUnavailableError)) throw error;
-                  return undefined;
-                }),
+              unplanned: async () => {
+                const read = await reporting.flow(deps, chooseTeam(config, c.req.query('team')));
+                const trend = read.flow?.trends.find((one) => one.id === 'defects-raised');
+                return trend && trend.word !== 'n/a' ? trend.word : 'n/a';
+              },
             }
           : {}),
-        // With Operate on, the walk also lists the incidents closed lately that left nothing
-        // recorded. With it off nothing is read of them and nothing is said.
-        ...(config.modules.operate === true ? { incidents: (team) => boardIncidents(deps, team) } : {}),
-        // What the data shows of the book's symptoms, from what the walk has read. The one row that
-        // needs the history asks the reporting module's own held reading, and only where it is on.
-        symptoms: {
-          ...(reporting
-            ? {
-                unplanned: async () => {
-                  const read = await reporting.flow(deps, chooseTeam(config, c.req.query('team')));
-                  const trend = read.flow?.trends.find((one) => one.id === 'defects-raised');
-                  return trend && trend.word !== 'n/a' ? trend.word : 'n/a';
-                },
-              }
-            : {}),
-        },
-      }),
+      },
+    });
+  };
+  app.get('/api/board', async (c) => {
+    // A module that is switched off is simply not there.
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<BoardResponse>(await drawBoard(c));
+  });
+
+  // Posting the summary to the team's chat, by the notifier the file configures and nothing else:
+  // the person sees the exact words first, and the post says who sent it. See ./board-send.ts.
+  const boardSend = new BoardSend({ logError, ...(options.boardSend ?? {}) });
+  app.get('/api/board/send', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const deps = c.get('deps');
+    if (!deps.notifier) return c.json<BoardSendPreview>(boardSend.unavailable());
+    return c.json<BoardSendPreview>(boardSend.preview(await drawBoard(c), deps.config, c.get('user')));
+  });
+  app.post('/api/board/send', async (c) => {
+    if (!config.modules.boardSummary) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    // A post to the team's chat is made in the person's name: a page of another site cannot ask for one.
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const deps = c.get('deps');
+    const notifier = deps.notifier;
+    if (!notifier) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    const body = await jsonBody(c);
+    if (body.status !== 200) return c.json<ErrorResponse>(refused(body.status), body.status);
+    const asked = BoardSendRequestSchema.safeParse(body.body);
+    if (!asked.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    const done = await boardSend.send(
+      notifier,
+      await drawBoard(c),
+      deps.config,
+      c.get('user'),
+      asked.data.digest,
     );
+    return c.json<BoardSendResult | ErrorResponse>(done.body, done.status);
+  });
+
+  // The audit: which tickets may not need to be open, as "rangefinder audit" has it. Reads only. It
+  // costs the tracker and source control readings, so a page of another site cannot have one made
+  // for whoever is signed in. The report comes with its CSV and Markdown, made from the same
+  // reading, so that a download never costs a second one.
+  app.get('/api/ticket-audit', async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const report = await runAudit(c.get('deps'), {
+      team: chooseTeam(config, c.req.query('team')),
+      sourceControl: c.req.query('sourceControl') !== '0',
+    });
+    return c.json<TicketAuditResponse>({
+      report,
+      csv: auditCsv(report),
+      markdown: auditMarkdown(report),
+    });
   });
 
   // Slices shaped and not started, by team: read beside the Upstream board and never as part of it.
@@ -1377,6 +1438,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // --- settings, the vault and their history: see ./settings.ts ---
 
   app.get('/api/settings', (c) => c.json<SettingsResponse>(readSettings(live, c.get('user'))));
+  // The settings in use as YAML that can be pasted into the config file, as "settings export" prints
+  // them. Never a secret: a setting's value is all it holds, and a secret is not a setting.
+  app.get('/api/settings/export', (c) =>
+    c.body(exportSettingsText(live), 200, {
+      'content-type': 'text/yaml; charset=utf-8',
+      'content-disposition': 'attachment; filename="rangefinder-settings.yaml"',
+    }),
+  );
 
   /**
    * A write to a setting or a secret. As for every other write, it must be JSON sent as JSON, which
