@@ -127,6 +127,13 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
 describe('the settings page, for everyone', () => {
+  it('offers the settings in use as a YAML download, for anyone', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    const link = await screen.findByRole('link', { name: 'Download the settings in use as YAML' });
+    expect(link).toHaveAttribute('href', '/api/settings/export');
+    expect(link).toHaveAttribute('download', 'rangefinder-settings.yaml');
+  });
+
   it("says which limits are the book's suggestions and not the config file's", async () => {
     start({
       '/api/settings': settings({ admin: false }, { 'board.limits': { suggested: ['ready', 'in-testing'] } }),

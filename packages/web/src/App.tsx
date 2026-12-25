@@ -1,6 +1,7 @@
 import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import { AuditPage } from './AuditPage';
 import { ApiError, api } from './api';
 import { AuthoringContext } from './authoring';
 import { BoardPage } from './BoardPage';
@@ -316,6 +317,7 @@ export function App() {
                       <Route path="/releases/:id" element={<ReleasesPage />} />
                       <Route path="/walk" element={<BoardPage />} />
                       <Route path="/roadmap" element={<RoadmapPage />} />
+                      <Route path="/audit" element={<AuditPage />} />
                       {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
                       <Route path="/request" element={<RequestPage />} />
                       <Route path="/reporting" element={<ReportingPage />} />

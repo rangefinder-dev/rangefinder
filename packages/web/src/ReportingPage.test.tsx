@@ -389,6 +389,30 @@ describe('the Reporting page', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:report');
   });
 
+  it('hands the flow measures over as text or as JSON, made from what the page already holds', async () => {
+    const asked = serve();
+    const user = userEvent.setup();
+    const made: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      made.push(blob);
+      return 'blob:flow';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Download the measures as text' }));
+    await user.click(screen.getByRole('button', { name: 'Download the measures as JSON' }));
+    expect(made.map((blob) => blob.type)).toEqual([
+      'text/plain;charset=utf-8',
+      'application/json;charset=utf-8',
+    ]);
+    expect(await made[0]?.text()).toContain(REPORT_BANNER);
+    expect(JSON.parse((await made[1]?.text()) ?? '')).toMatchObject({ team: null });
+    expect(clicked).toHaveBeenCalledTimes(2);
+    // Nothing more was asked of the server for either.
+    expect(asked.filter((path) => path.startsWith('/api/reporting/flow'))).toHaveLength(1);
+  });
+
   it('reads the report again for the day chosen to start from', async () => {
     const asked = serve();
     const user = userEvent.setup();

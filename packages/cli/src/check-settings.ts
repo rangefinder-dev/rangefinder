@@ -7,12 +7,10 @@ import {
   movesOf,
   type RangefinderConfig,
   settingSchemas,
-  settingsAsConfig,
 } from '@rangefinder-dev/compose';
 import { GROUP_MOVE_CAP } from '@rangefinder-dev/core';
 import { freshReadingsPerMinute } from '@rangefinder-dev/ports';
 import { KeyError, openStore, readKey, type Store, StoreError } from '@rangefinder-dev/store';
-import { stringify } from 'yaml';
 
 /**
  * What "rangefinder check" and "rangefinder settings export" say about the store. Everything here
@@ -356,27 +354,4 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
   return { configured: true, lines, problems };
 }
 
-/**
- * The settings in use, as YAML that could be pasted into the config file, with a comment for each
- * one that was changed in the app. A name in a comment is made one line: it cannot add a setting.
- */
-export function exportSettings(effective: ReturnType<typeof effectiveConfig>): {
-  out: string[];
-  err: string[];
-} {
-  const out = [
-    '# The settings that can be changed in the app, as they are in use now.',
-    '# Each can be pasted under the same key in the config file. See docs/settings.md.',
-  ];
-  for (const setting of effective.settings) {
-    if (setting.source !== 'app') continue;
-    const who = setting.by ? oneLine(setting.by.name) : 'someone';
-    out.push(`# ${setting.key}: changed in the app by ${who} on ${day(setting.at ?? '')}`);
-  }
-  out.push(stringify(settingsAsConfig(effective.settings), { lineWidth: 0 }).trimEnd());
-  const err = effective.problems.map(
-    (problem) =>
-      `Warning: the value kept in the store for ${oneLine(problem.key)} ${oneLine(problem.message, 300)}; the config file's value is used.`,
-  );
-  return { out, err };
-}
+export { exportSettings } from '@rangefinder-dev/compose';

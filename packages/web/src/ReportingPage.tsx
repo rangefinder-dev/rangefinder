@@ -3,6 +3,7 @@ import {
   type Distribution,
   deliveredEmpty,
   type FlowResponse,
+  formatFlow,
   historyFromSays,
   isOverdue,
   isOwnLine,
@@ -202,12 +203,45 @@ function startsWide(): boolean {
   }
 }
 
+/** The measures as the page was drawn from them, to keep: plain text, or the data as JSON. Nothing more is asked of the server. */
+function FlowDownloads({ data }: { data: FlowResponse }) {
+  const keep = (words: string, type: string, name: string) => {
+    const url = URL.createObjectURL(new Blob([words], { type }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${name}-${data.generatedAt.slice(0, 10)}`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <p className="release-document-actions">
+      <button
+        type="button"
+        className="button"
+        onClick={() => keep(`${formatFlow(data).join('\n')}\n`, 'text/plain;charset=utf-8', 'flow.txt')}
+      >
+        Download the measures as text
+      </button>
+      <button
+        type="button"
+        className="button"
+        onClick={() =>
+          keep(`${JSON.stringify(data, null, 2)}\n`, 'application/json;charset=utf-8', 'flow.json')
+        }
+      >
+        Download the measures as JSON
+      </button>
+    </p>
+  );
+}
+
 function Flow({ data }: { data: FlowResponse }) {
   const { flow, forecast, queue } = data;
   const [wide] = useState(startsWide);
   return (
     <>
       <p className="muted">{readAt(data.generatedAt)}.</p>
+      <FlowDownloads data={data} />
       {data.historyFrom && <p className="notice">{historyFromSays(data.historyFrom)}</p>}
       <Notes notes={data.missing} warning />
       {flow !== null && (

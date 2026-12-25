@@ -942,3 +942,17 @@ test('sign-in details are looked up for an admin only, and a refused address com
     'Give a',
   );
 });
+
+test('the settings in use can be downloaded as YAML for the config file, and never hold a secret', async () => {
+  const h = harness({}, memoryStore(), { SECRET_ENV: 'do-not-leak-this' });
+  await h.as(ADA).send('PUT', '/api/settings/board.upstreamLimit', { value: 2 });
+  const { status, body, headers } = await h.as(BOB).get('/api/settings/export');
+  expect(status).toBe(200);
+  expect(headers.get('content-type')).toMatch(/^text\/yaml/);
+  expect(headers.get('content-disposition')).toMatch(/^attachment; filename="rangefinder-settings\.yaml"$/);
+  expect(body).toMatch(/^# The settings that can be changed in the app/);
+  expect(body).toMatch(/# board\.upstreamLimit: changed in the app by Name of ada\.admin@example\.com on /);
+  expect(body).toMatch(/upstreamLimit: 2/);
+  expect(body).not.toContain('do-not-leak-this');
+  expect((await h.as(null).get('/api/settings/export')).status).toBe(401);
+});

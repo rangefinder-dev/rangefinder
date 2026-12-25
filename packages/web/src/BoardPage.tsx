@@ -24,6 +24,7 @@ import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { ApiError } from './api';
+import { BoardSend } from './BoardSend';
 import { remembered } from './cache';
 import { LinkedText } from './LinkedText';
 import { LoadError, Loading, Problems, TableRegion, useLoad, usePageTitle } from './load';
@@ -779,10 +780,15 @@ export function WalkSummary({
 
 export function BoardPage() {
   usePageTitle('Walk the board');
+  const { query } = useTeam();
   return (
     <>
       <h1>Walk the board</h1>
       <WalkSummary />
+      <BoardSend teamQuery={query} />
+      <p className="muted">
+        <Link to="/audit">Audit: tickets that may not need to be open</Link>
+      </p>
     </>
   );
 }
