@@ -13,6 +13,7 @@ import {
   suggestStatusMap,
 } from '@rangefinder-dev/adapter-jira';
 import { stageWritten } from '@rangefinder-dev/core';
+import type { RangefinderConfig } from './config.js';
 
 /** What Jira's workflow suggests for `tracker.statusMap`: every status with its stage or none, and the map. */
 export interface StatusMapSuggestion {
@@ -248,4 +249,157 @@ export async function suggestIdentityFrom(
     if (error instanceof DiscoveryRefused) return { refused: error.message };
     throw error;
   }
+}
+
+/** One place where the configured value and what Jira or GitHub shows do not agree. */
+export interface DriftItem {
+  area: string;
+  message: string;
+}
+
+/** What was compared, and where it differs. An empty list of items with something compared means no drift found. */
+export interface DriftReport {
+  compared: string[];
+  items: DriftItem[];
+  notes: string[];
+}
+
+interface DriftInput {
+  /** The configured values being compared, as the running app has them (the file with the store's changes). */
+  statusMap: string[];
+  fields: Array<{ setting: string; id: string }>;
+  repos: string[];
+  mainLine: string[];
+}
+
+/** Pure: what a config says set against what the sites say. Names compare without regard to letter case. */
+export function driftFrom(
+  input: DriftInput,
+  seen: {
+    statuses?: string[];
+    fieldIds?: string[];
+    visibleRepos?: string[];
+    defaultBranches?: string[];
+    cut?: boolean;
+  },
+): DriftReport {
+  const compared: string[] = [];
+  const items: DriftItem[] = [];
+  const notes: string[] = [];
+  const lower = (list: readonly string[]) => new Set(list.map((one) => one.toLowerCase()));
+  if (seen.statuses) {
+    compared.push('Status map against the workflow statuses');
+    const known = lower(seen.statuses);
+    for (const name of input.statusMap)
+      if (!known.has(name.toLowerCase()))
+        items.push({ area: 'tracker.statusMap', message: `Jira has no status called "${name}".` });
+    const mapped = lower(input.statusMap);
+    const unmapped = seen.statuses.filter((one) => !mapped.has(one.toLowerCase()));
+    if (unmapped.length > 0)
+      items.push({
+        area: 'tracker.statusMap',
+        message: `Jira has ${unmapped.length === 1 ? 'a status' : `${unmapped.length} statuses`} with no stage here: ${unmapped.slice(0, 10).join(', ')}${unmapped.length > 10 ? ', and more' : ''}.`,
+      });
+  }
+  if (seen.fieldIds) {
+    compared.push('Field ids against the site fields');
+    const known = lower(seen.fieldIds);
+    for (const field of input.fields)
+      if (!known.has(field.id.toLowerCase()))
+        items.push({ area: field.setting, message: `The site has no field "${field.id}".` });
+  }
+  if (seen.visibleRepos) {
+    compared.push('GitHub repos against what the credential can see');
+    const known = lower(seen.visibleRepos);
+    if (seen.cut)
+      notes.push(
+        'GitHub showed more repos than were read, so a repo may be reported as not seen that exists.',
+      );
+    for (const repo of input.repos)
+      if (!repo.endsWith('/*') && !known.has(repo.toLowerCase()))
+        items.push({ area: 'sourceControl.repos', message: `The credential cannot see "${repo}".` });
+  }
+  if (seen.defaultBranches) {
+    compared.push('Main-line branches against the default branches');
+    const known = lower(seen.defaultBranches);
+    for (const branch of input.mainLine)
+      if (!known.has(branch.toLowerCase()))
+        items.push({
+          area: 'operate.mainLine',
+          message: `No listed repo has "${branch}" as its default branch.`,
+        });
+  }
+  if (compared.length === 0)
+    notes.push('Nothing could be compared: the tracker is not Jira and source control is not GitHub.');
+  return { compared, items, notes };
+}
+
+/** Reads only: asks Jira and GitHub what they hold and sets it against the configured values. Changes nothing. */
+export async function checkDriftFrom(
+  input: DriftInput,
+  tracker: unknown,
+  sourceControl: unknown,
+): Promise<DriftReport> {
+  const seen: Parameters<typeof driftFrom>[1] = {};
+  const failed: string[] = [];
+  if (tracker instanceof JiraTracker) {
+    try {
+      seen.statuses = suggestStatusMap(await tracker.names()).statuses.map((one) => one.status);
+    } catch {
+      failed.push('Jira did not say what its statuses are.');
+    }
+    if (input.fields.length > 0) {
+      try {
+        const list = await tracker.fieldList();
+        seen.fieldIds = Array.isArray(list)
+          ? list.flatMap((one) => {
+              const id = (one as { id?: unknown } | null)?.id;
+              return typeof id === 'string' ? [id] : [];
+            })
+          : [];
+      } catch {
+        failed.push('Jira did not say what its fields are.');
+      }
+    }
+  }
+  if (sourceControl instanceof GitHubSourceControl) {
+    try {
+      const got = await sourceControl.suggestRepos();
+      seen.visibleRepos = got.repos;
+      seen.cut = got.cut;
+    } catch {
+      failed.push('GitHub did not say which repos it shows.');
+    }
+    if (input.mainLine.length > 0) {
+      try {
+        seen.defaultBranches = (await sourceControl.defaultBranches()).map((one) => one.branch);
+      } catch {
+        failed.push('GitHub did not say what the default branches are.');
+      }
+    }
+  }
+  const report = driftFrom(input, seen);
+  report.notes.push(...failed);
+  return report;
+}
+
+/** The values the drift check sets against the sites, read from a config. */
+export function driftInputOf(config: RangefinderConfig): DriftInput {
+  const tracker = config.tracker;
+  const jira = tracker.kind === 'jira' ? tracker : null;
+  const fields: DriftInput['fields'] = [];
+  if (jira) {
+    for (const [setting, id] of [
+      ['tracker.owningTeamField', jira.owningTeamField],
+      ['tracker.sliceOwnerField', jira.sliceOwnerField],
+      ['tracker.flaggedField', jira.flaggedField],
+    ] as const)
+      if (id) fields.push({ setting, id });
+  }
+  return {
+    statusMap: jira ? Object.keys(jira.statusMap) : [],
+    fields,
+    repos: config.sourceControl.kind === 'github' ? [...config.sourceControl.repos] : [],
+    mainLine: [...(config.operate?.mainLine ?? [])],
+  };
 }

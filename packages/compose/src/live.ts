@@ -11,6 +11,8 @@ import { compose, type Deps, type Env, makeSourceControl, makeTracker } from './
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
+  checkDriftFrom,
+  driftInputOf,
   type StatusMapSuggestion,
   suggestAdminsFrom,
   suggestBoardLimitsFrom,
@@ -133,6 +135,8 @@ export interface Live {
   suggestAdmins(): ReturnType<typeof suggestAdminsFrom>;
   /** What a provider says to put in the file for sign-in by a proxy. Changes nothing. */
   suggestIdentity(input: { team?: string; issuer?: string }): ReturnType<typeof suggestIdentityFrom>;
+  /** The configured values set against what Jira and GitHub hold now. Changes nothing. */
+  checkDrift(): ReturnType<typeof checkDriftFrom>;
   /** Which title prefixes repeat across stories, so that they could be grouped by platform. Changes nothing. */
   suggestPlatformStories(): ReturnType<typeof suggestPlatformStoriesFrom>;
   /** The Team board's limits a Jira board's column maximums suggest, or null where the tracker is not Jira. Changes nothing. */
@@ -258,6 +262,12 @@ export function composeLive(
     suggestAdmins: () => suggestAdminsFrom(current().deps.tracker, current().deps.sourceControl),
     suggestPlatformStories: () => suggestPlatformStoriesFrom(current().deps.tracker),
     suggestIdentity: (input) => suggestIdentityFrom(input),
+    checkDrift: () =>
+      checkDriftFrom(
+        driftInputOf(current().effective.config),
+        current().deps.tracker,
+        current().deps.sourceControl,
+      ),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(current().deps.tracker, boardId),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
@@ -281,6 +291,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestAdmins: () => suggestAdminsFrom(deps.tracker, deps.sourceControl),
     suggestPlatformStories: () => suggestPlatformStoriesFrom(deps.tracker),
     suggestIdentity: (input) => suggestIdentityFrom(input),
+    checkDrift: () => checkDriftFrom(driftInputOf(deps.config), deps.tracker, deps.sourceControl),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(deps.tracker, boardId),
     secretOf: secretResolver(null, env),
     close: () => undefined,

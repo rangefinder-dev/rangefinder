@@ -146,6 +146,13 @@ export const AdminSuggestionSchema = z.object({
   notes: z.array(z.string()),
 });
 
+/** Where the configured values and what Jira and GitHub hold do not agree. */
+export const DriftReportSchema = z.object({
+  compared: z.array(z.string()),
+  items: z.array(z.object({ area: z.string(), message: z.string() })),
+  notes: z.array(z.string()),
+});
+
 /** What a provider says to put in the file for sign-in by a proxy, or why it could not be asked. */
 export const IdentityDiscoverySchema = z.union([
   z.object({
