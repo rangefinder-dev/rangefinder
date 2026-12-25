@@ -30,6 +30,7 @@ export const TenantSettingsSchema = z.object({
   passable: z.object({ names: z.array(z.string()), prefixes: z.array(z.string()) }),
   platformSignIn: z.boolean().default(false),
   secrets: z.array(SecretUseSchema),
+  statusStages: z.array(z.string()).default([]),
   vault: z.boolean(),
 });
 export type TenantSettings = z.infer<typeof TenantSettingsSchema>;
@@ -43,3 +44,11 @@ export const TenantCheckSchema = z.object({
   signIn: z.enum(['unchanged', 'checked', 'failed']),
 });
 export type TenantCheck = z.infer<typeof TenantCheckSchema>;
+
+/** What Jira's project holds for the status map: each status with the stage its name suggests, if any. */
+export const JiraStatusesSchema = z.object({
+  statuses: z.array(z.object({ status: z.string(), stage: z.string().nullable() })),
+  map: z.record(z.string(), z.string()),
+  unplaced: z.array(z.string()),
+});
+export type JiraStatuses = z.infer<typeof JiraStatusesSchema>;

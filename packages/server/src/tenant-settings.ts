@@ -1,6 +1,8 @@
 import {
   isAdmin,
   type Live,
+  MissingCandidateSecret,
+  type StatusMapSuggestion,
   type TenantSettingsActor,
   type TenantSettingsCheck,
   type TenantSettingsEditor,
@@ -8,6 +10,7 @@ import {
   type TenantSettingsView,
 } from '@rangefinder-dev/compose';
 import type { User } from '@rangefinder-dev/core';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { StoreError } from '@rangefinder-dev/store';
 import { z } from 'zod';
 import { SettingsRequestError } from './settings.js';
@@ -31,6 +34,12 @@ const SaveBody = z.strictObject({
 const RevertBody = z.strictObject({
   seq: z.number().int().min(1).optional(),
   version: z.number().int().min(0),
+});
+
+const JiraLookupBody = z.strictObject({
+  baseUrl: z.string().max(300),
+  projectKey: z.string().max(100),
+  auth: z.strictObject({ emailEnv: z.string().max(100), tokenEnv: z.string().max(100) }),
 });
 
 const RESERVED = new Set(['__proto__', 'constructor', 'prototype']);
@@ -174,4 +183,49 @@ export function refuseSecretInUse(
       },
     ]);
   }
+}
+
+/** Why Jira could not be read, in words that name no secret and repeat nothing Jira said. */
+function jiraWhy(error: unknown): string {
+  if (error instanceof MissingCandidateSecret)
+    return 'A secret the settings name is not set. Add it under Secrets first.';
+  const status =
+    error instanceof PortUnavailableError &&
+    error.cause !== null &&
+    typeof error.cause === 'object' &&
+    'status' in error.cause &&
+    typeof error.cause.status === 'number'
+      ? error.cause.status
+      : null;
+  if (status === 401 || status === 403) {
+    return 'Jira did not accept the account. Check the email and token, and that the account can see the project.';
+  }
+  if (status === 404) return 'Jira has no such project, or the account cannot see it. Check the project key.';
+  return 'Jira could not be reached. Check the address, then try again.';
+}
+
+/**
+ * The statuses of the Jira project an admin has typed but not saved yet, with the stage each one's
+ * name suggests, so that the status map can be built in the app. It reads with the tenant's own
+ * secrets through the tenant's guarded fetch, shows no value of either, and changes nothing: the map
+ * is saved only when the admin saves the Jira settings.
+ */
+export function suggestTenantJiraStatuses(
+  live: Live,
+  user: User,
+  editor: TenantSettingsEditor | undefined,
+  body: unknown,
+): Promise<StatusMapSuggestion> {
+  const one = guard(live, user, editor);
+  const sent = plain(body) ? JiraLookupBody.safeParse(body) : null;
+  if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
+  return asRequest(async () => {
+    const candidate = await one.probeJira(actorOf(user), sent.data, secretNames(live));
+    try {
+      return await live.suggestStatusMapOf(candidate);
+    } catch (error) {
+      if (error instanceof TenantSettingsError) throw error;
+      throw new SettingsRequestError(503, 'jira_unreachable', [{ path: 'tracker', message: jiraWhy(error) }]);
+    }
+  });
 }

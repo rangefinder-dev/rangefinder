@@ -102,6 +102,60 @@ describe('signing in where Rangefinder does it itself', () => {
   });
 });
 
+describe('signed in but not a member', () => {
+  const notMember = (email = 'eve@elsewhere.example') => jsonResponse(403, { error: 'not_a_member', email });
+
+  it('says so in its own words, with the address they signed in as, and not that sign-in failed or cookies', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) =>
+      String(input).startsWith('/api/me') ? notMember() : jsonResponse(200, { slices: [], problems: [] }),
+    );
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByRole('heading', { name: 'You are not a member of this organisation' }),
+    ).toBeVisible();
+    expect(screen.getByText('eve@elsewhere.example')).toBeVisible();
+    expect(screen.getByText(/Ask an admin of this organisation to add your email address/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/cookies/);
+    expect(document.body).not.toHaveTextContent(/did not stay in effect/);
+    // It does not send the browser round to sign in again, and offers nothing of the organisation.
+    expect(assigned).toEqual([]);
+    expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
+    expect(document.title).toContain('Not a member');
+  });
+
+  it('says it without an address if the server named none, and offers signing out to use another', async () => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/auth/logout') return jsonResponse(200, { ok: true });
+      void init;
+      return url.startsWith('/api/me') ? jsonResponse(403, { error: 'not_a_member' }) : jsonResponse(200, {});
+    });
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/your address has not been added here/)).toBeVisible();
+    sessionStorage.setItem('rangefinder-sign-in-at', String(Date.now()));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(assigned).toEqual(['/']));
+    expect(fetchMock).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }));
+    expect(sessionStorage.getItem('rangefinder-sign-in-at')).toBeNull();
+  });
+
+  it('a person who is not signed in at all is still sent to sign in', async () => {
+    open(true);
+    await waitFor(() => expect(assigned).toEqual(['/auth/login?returnTo=%2Fslices%2FRAN-1%3Fx%3D1']));
+    expect(screen.queryByText(/not a member/i)).not.toBeInTheDocument();
+  });
+});
+
 describe('roles', () => {
   it('a viewer is told, at the top, that nothing here can be changed', async () => {
     open(false, { role: 'viewer' });

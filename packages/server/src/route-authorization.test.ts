@@ -39,6 +39,7 @@ const ADMIN_ONLY = [
   'POST /api/plan/server-draft/test-model',
   'POST /api/plan/server-draft/test-repos',
   'POST /api/tenant-settings/check',
+  'POST /api/tenant-settings/jira-statuses',
   'POST /api/tenant-settings/revert',
   'PUT /api/secrets/:name',
   'PUT /api/tenant-settings',

@@ -81,12 +81,35 @@ test('the whole round: the tenant starts, the public host answers with a token, 
   expect(user).toMatchObject({ id: 'ada-id', email: 'ada@acme.example', name: 'Ada', emailVerified: true });
 });
 
-test('a person who is not a member is not let in, and says so in fixed words', async () => {
-  const { flow } = tenant('acme');
-  const started = await begin(flow);
+test('a person who is not a member is not let in, but is known as signed in and not a member, by their own address only', async () => {
+  const { flow, set } = tenant('acme');
+  const started = await begin(flow, '/first-run');
   const code = handoff.issue('acme', started.state, { ...ADA, email: 'eve@elsewhere.example' });
   const done = await flow.finish({ code, state: started.state }, started.cookies);
-  expect(done).toMatchObject({ failed: 'this account is not allowed in' });
+  if ('failed' in done) throw new Error(done.failed);
+  const cookie = jar(done.setCookies);
+  // The session opens nothing: no user, and the address is said apart from "not signed in".
+  expect(await flow.identify({ headers: { cookie }, remoteAddress: '' })).toBeNull();
+  expect(flow.declined(cookie)).toBe('eve@elsewhere.example');
+  // Nobody with no session, and nobody who is let in, is a person who was turned away.
+  expect(flow.declined(undefined)).toBeNull();
+  expect(flow.declined('rangefinder_session_acme=junk')).toBeNull();
+  // Adding her to the list lets her in at once, and she is no longer turned away.
+  set({ emails: ['eve@elsewhere.example'] });
+  expect(await flow.identify({ headers: { cookie }, remoteAddress: '' })).toMatchObject({
+    email: 'eve@elsewhere.example',
+  });
+  expect(flow.declined(cookie)).toBeNull();
+});
+
+test('a session made for one tenant says nothing at another tenant', async () => {
+  const one = tenant('acme');
+  const other = tenant('globex');
+  const started = await begin(one.flow);
+  const code = handoff.issue('acme', started.state, { ...ADA, email: 'eve@elsewhere.example' });
+  const done = await one.flow.finish({ code, state: started.state }, started.cookies);
+  if ('failed' in done) throw new Error(done.failed);
+  expect(other.flow.declined(jar(done.setCookies))).toBeNull();
 });
 
 test('members come in by address or by domain, whatever the letter case, and not by a subdomain or a look-alike', async () => {
@@ -95,7 +118,8 @@ test('members come in by address or by domain, whatever the letter case, and not
     const started = await begin(flow);
     const code = handoff.issue('acme', started.state, { ...ADA, email });
     const done = await flow.finish({ code, state: started.state }, started.cookies);
-    return !('failed' in done);
+    if ('failed' in done) return false;
+    return (await flow.identify({ headers: { cookie: jar(done.setCookies) }, remoteAddress: '' })) !== null;
   };
   expect(await tryIn('bob@acme.example')).toBe(false);
   set({ emails: ['Bob@Acme.Example'] });
@@ -310,6 +334,10 @@ test('a look-alike letter that Unicode lower-cases to an ASCII one is not that l
     const started = await begin(flow);
     const code = handoff.issue('acme', started.state, { ...ADA, email });
     const done = await flow.finish({ code, state: started.state }, started.cookies);
-    expect(done, email).toMatchObject({ failed: 'this account is not allowed in' });
+    if ('failed' in done) throw new Error(done.failed);
+    expect(
+      await flow.identify({ headers: { cookie: jar(done.setCookies) }, remoteAddress: '' }),
+      email,
+    ).toBeNull();
   }
 });

@@ -1,3 +1,4 @@
+import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
 import { DEFAULT_TENANT_ID, tenantConsole } from '@rangefinder-dev/ports';
 import {
   isSecretName,
@@ -31,6 +32,7 @@ import {
   suggestPlatformStoriesFrom,
   suggestReposFrom,
   suggestStatusMapFrom,
+  suggestStatusMapOfCandidate,
   suggestTeamIdsFrom,
 } from './status-map.js';
 
@@ -183,6 +185,11 @@ export interface Live {
   storeProblem(): string | null;
   /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
+  /**
+   * The statuses of a Jira project that is not connected yet, read with the secrets the candidate names and
+   * the tenant's guarded fetch. For a tenant's admin setting Jira up from the app. Changes nothing.
+   */
+  suggestStatusMapOf(config: JiraTrackerConfig): Promise<StatusMapSuggestion>;
   /** The teams on recent tickets with the ids Jira gave them, or null where the tracker is not Jira. Changes nothing. */
   suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
   /** The GitHub repos the credential can see, of the owners listed, or null where source control is not GitHub. Changes nothing. */
@@ -328,6 +335,8 @@ export function composeLive(
       return problem;
     },
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
+    suggestStatusMapOf: (candidate) =>
+      suggestStatusMapOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
     suggestRepos: () => suggestReposFrom(current().deps.sourceControl),
@@ -357,6 +366,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     settings: () => effective,
     storeProblem: () => null,
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
+    suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
     suggestRepos: () => suggestReposFrom(deps.sourceControl),

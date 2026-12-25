@@ -152,12 +152,27 @@ test('the first admin signs in to their own tenant through the platform, and lan
   expect(steps.status).toBe(200);
 });
 
+/** What `/api/me` says to a person who has just signed in through the platform: 200 for a member, 403 for anyone else. */
+async function meAfterSignIn(host: string, email: string): Promise<number> {
+  const { jar } = await signInTo(host, email);
+  return (await at(host, '/api/me', { cookie: header(jar) })).status;
+}
+
 test('a person nobody let in is turned away at the tenant, though the platform signed them in', async () => {
   await signUp(ADA, { name: 'Acme', slug: 'acme' });
   const { jar, finished } = await signInTo('acme.rf.example', EVE);
-  expect(finished.status).toBe(400);
-  expect(await finished.text()).toMatch(/not allowed in/);
-  expect((await at('acme.rf.example', '/api/me', { cookie: header(jar) })).status).toBe(401);
+  // The hand-back works (so that the page can say who they are); the session it gives opens nothing.
+  expect(finished.status).toBe(302);
+  const me = await at('acme.rf.example', '/api/me', { cookie: header(jar) });
+  expect(me.status).toBe(403);
+  expect(await me.json()).toEqual({ error: 'not_a_member', email: EVE });
+  // Nothing of the tenant is open to them, whatever they ask for.
+  expect((await at('acme.rf.example', '/api/slices', { cookie: header(jar) })).status).toBe(403);
+  expect((await at('acme.rf.example', '/api/tenant-settings', { cookie: header(jar) })).status).toBe(403);
+  // And nobody who has no session at all is told anything but that they are not signed in.
+  const nobody = await at('acme.rf.example', '/api/me');
+  expect(nobody.status).toBe(401);
+  expect(await nobody.json()).toEqual({ error: 'unauthenticated', signIn: true });
 });
 
 test("the tenant's admin lets people in by address and by domain, and takes them out again, at once", async () => {
@@ -171,7 +186,7 @@ test("the tenant's admin lets people in by address and by domain, and takes them
       { method: 'PUT', body: JSON.stringify({ value }) },
     );
   const bob = async () => (await signInTo('acme.rf.example', BOB)).jar;
-  expect((await at('acme.rf.example', '/api/me', { cookie: header(await bob()) })).status).toBe(401);
+  expect((await at('acme.rf.example', '/api/me', { cookie: header(await bob()) })).status).toBe(403);
 
   expect((await put('members.emails', ['Bob@Globex.Example'])).status).toBe(200);
   const bobJar = await bob();
@@ -191,12 +206,12 @@ test("the tenant's admin lets people in by address and by domain, and takes them
 
   // Taken off the list: the session they hold stops working now.
   expect((await put('members.emails', [])).status).toBe(200);
-  expect((await at('acme.rf.example', '/api/me', { cookie: header(bobJar) })).status).toBe(401);
+  expect((await at('acme.rf.example', '/api/me', { cookie: header(bobJar) })).status).toBe(403);
 
   // A whole domain, but not its subdomains.
   expect((await put('members.domains', ['globex.example'])).status).toBe(200);
   expect((await at('acme.rf.example', '/api/me', { cookie: header(await bob()) })).status).toBe(200);
-  expect((await signInTo('acme.rf.example', 'x@sub.globex.example')).finished.status).toBe(400);
+  expect(await meAfterSignIn('acme.rf.example', 'x@sub.globex.example')).toBe(403);
 });
 
 test('the list of who is let in is shown in the settings of a tenant that signs in through the platform, and not in the others', async () => {
@@ -222,7 +237,7 @@ test('two tenants made through sign-up are strangers: a session, a token and a l
   expect((await at('globex.rf.example', '/api/me', { cookie: asGlobex })).status).toBe(401);
   expect((await at('globex.rf.example', '/api/me', { cookie: header(acme) })).status).toBe(401);
   // Ada is acme's admin, and not a person globex has let in.
-  expect((await signInTo('globex.rf.example', ADA)).finished.status).toBe(400);
+  expect(await meAfterSignIn('globex.rf.example', ADA)).toBe(403);
   // Letting someone into acme does not let them into globex.
   await at(
     'acme.rf.example',
@@ -231,7 +246,7 @@ test('two tenants made through sign-up are strangers: a session, a token and a l
     { method: 'PUT', body: JSON.stringify({ value: [EVE] }) },
   );
   expect((await signInTo('acme.rf.example', EVE)).finished.status).toBe(302);
-  expect((await signInTo('globex.rf.example', EVE)).finished.status).toBe(400);
+  expect(await meAfterSignIn('globex.rf.example', EVE)).toBe(403);
   // Each reads its own settings: the other's list is not in them.
   const globexSettings = await (
     await at('globex.rf.example', '/api/settings', { cookie: header(globex) })

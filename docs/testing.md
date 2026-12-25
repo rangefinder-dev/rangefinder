@@ -50,7 +50,7 @@ The browser window is 1700 by 2400, so that the whole Team board is on screen. A
 
 ### The multi-tenant UI
 
-The platform admin page, sign-up, tenant first-run, Settings > Connections, the suspended and pending pages and the isolation between tenants are in `tests/platform-admin.spec.ts`, `signup.spec.ts`, `tenant-settings.spec.ts`, `tenant-members.spec.ts`, `tenant-isolation.spec.ts`, `tenant-states.spec.ts` and `a11y-platform.spec.ts`. Import `test` and `expect` from `../support/platform-fixtures.ts`. Each test gets a `platform` fixture (`support/platform.ts`): a platform file and registry in a temporary directory, started with `startServer({ registry, platform, signup, ... })`, one tenant at a time through `platform.makeTenant({ id, admins, connected })`.
+The platform admin page, sign-up, tenant first-run, Settings > Connections, the suspended and pending pages and the isolation between tenants are in `tests/platform-admin.spec.ts`, `signup.spec.ts`, `tenant-settings.spec.ts`, `tenant-onboarding.spec.ts` (sign up, connect the fake Jira, map statuses, the boards load), `tenant-members.spec.ts`, `tenant-isolation.spec.ts`, `tenant-states.spec.ts` and `a11y-platform.spec.ts`. Import `test` and `expect` from `../support/platform-fixtures.ts`. Each test gets a `platform` fixture (`support/platform.ts`): a platform file and registry in a temporary directory, started with `startServer({ registry, platform, signup, ... })`, one tenant at a time through `platform.makeTenant({ id, admins, connected })`.
 
 How it works:
 

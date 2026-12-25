@@ -129,7 +129,7 @@ At most `maxHeld` (default 50) tenant runtimes are held; the one idle longest is
 
 ## Rotating the platform key
 
-The platform key seals every tenant's data key in the platform store (envelope encryption, see [multi-tenancy.md](multi-tenancy.md)). Rotation seals each data key again under a new platform key. It changes only the platform store: **no tenant's own store file is read or written, no tenant secret is decrypted, and no tenant's data key changes**. The command is `rangefinder tenants rotate-key`.
+The platform key seals every tenant's data key in the platform store (envelope encryption, see [multi-tenancy.md](multi-tenancy.md)). Rotation seals each data key again under a new platform key. It changes only the platform store: **no tenant's own store file is read or written, no tenant secret is decrypted, and no tenant's data key changes**. The command is `rangefinder tenants rotate-key`. It is not a button on the Platform page, on purpose: the new key has to reach the server from outside it and the server must be restarted with it. The tenant page (Platform, Tenants, a tenant) has a **Keys** panel that says this and shows when the platform key was last rotated, read from the audit log. A tenant's own data key is not changed by this rotation, and there is no way to change it yet.
 
 ```bash
 rangefinder tenants rotate-key --platform platform.yaml --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--old-key-env NAME] [--dry-run]

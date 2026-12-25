@@ -19,9 +19,9 @@ const plainTenant = async ({ platform }: { platform: PlatformStack }) => {
 const checkAndSave = async (page: Page, title: string, saved: string) => {
   const part = panel(page, title);
   await part.getByRole('button', { name: 'Check these settings' }).click();
-  await expect(part.getByRole('status')).toContainText('Checked. You can save.');
+  await expect(part.getByRole('status').last()).toContainText('Checked. You can save.');
   await part.getByRole('button', { name: 'Save' }).click();
-  await expect(part.getByRole('status')).toContainText(saved);
+  await expect(part.getByRole('status').last()).toContainText(saved);
 };
 
 test.describe('who may open the page', () => {
@@ -147,10 +147,11 @@ test.describe('Jira, on a tenant that has it connected', () => {
 test.describe('Jira, on a tenant that has nothing connected yet', () => {
   test.beforeEach(plainTenant);
 
-  // A gap, listed in the pull request: a new tenant's admin cannot connect Jira from this page,
-  // because a Jira connection must map at least one status to a stage and the page has nowhere to
-  // do that. The page does say what is wrong, in words, which is what is checked here.
-  test('says in words what stops it being connected', async ({ page, platform }) => {
+  test('with no status mapped, says beside the map what to do, and the map is filled from Jira', async ({
+    page,
+    platform,
+  }) => {
+    platform.fakeJiraFor('acme');
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
@@ -162,7 +163,37 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
     await part.getByRole('button', { name: 'Check these settings' }).click();
     await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
-    await expect(part).toContainText('tracker.statusMap: must map at least one Jira status to a stage');
+    const map = part.getByRole('group', { name: 'Jira statuses and their stages' });
+    await expect(map).toContainText('Choose a stage for at least one Jira status');
+    await expect(map).toHaveAccessibleDescription(/Read statuses from Jira/);
+
+    await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
+    await expect(map.getByRole('status')).toContainText('Filled in from Jira.');
+    await expect(map.getByLabel('Stage for Released')).toHaveValue('released');
+    await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
+  });
+
+  test('says why Jira cannot be read, in words, and keeps what was typed', async ({ page, platform }) => {
+    const jira = platform.fakeJiraFor('acme');
+    await openConnections(page, platform, HOST, ADA);
+    const part = panel(page, 'Jira');
+    await part.getByLabel('What holds your work').selectOption('jira');
+    await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
+    await part.getByLabel('Project key').fill('CLAIM');
+    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+    // The secrets are not set yet: said beside the settings that name them.
+    await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
+    const map = part.getByRole('group', { name: 'Jira statuses and their stages' });
+    await expect(map.getByRole('alert')).toContainText('Add it under Secrets first');
+    await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
+    await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
+    // Jira refuses the account.
+    jira.failNext(401);
+    await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
+    await expect(map.getByRole('alert')).toContainText('Jira did not accept the account');
+    await expect(map.getByRole('alert')).not.toContainText('simulated failure');
+    await expect(part.getByLabel('Project key')).toHaveValue('CLAIM');
   });
 });
 
@@ -207,6 +238,43 @@ test.describe('GitHub and Confluence', () => {
     await expect(
       panel(page, 'Confluence').getByLabel('Spaces pages may be read from, one on each line'),
     ).toHaveValue('CLAIMS\nDOCS');
+  });
+});
+
+test.describe('GitHub and Confluence, left half-filled', () => {
+  test.beforeEach(plainTenant);
+
+  test('GitHub with no repository, and Confluence with no space, say so beside their boxes, and save once filled', async ({
+    page,
+    platform,
+  }) => {
+    await openConnections(page, platform, HOST, ADA);
+    await addSecret(page, 'ACME_GITHUB_TOKEN', 'ghp-token-of-acme');
+    await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
+    await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
+
+    const github = panel(page, 'GitHub');
+    await github.getByLabel('What holds your code').selectOption('github');
+    await github.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
+    await github.getByRole('button', { name: 'Check these settings' }).click();
+    await expect(github.getByRole('alert')).toContainText('These settings cannot be saved yet.');
+    const repos = github.getByLabel('Repositories, one on each line');
+    await expect(repos).toHaveAttribute('aria-invalid', 'true');
+    await expect(repos).toHaveAccessibleDescription(/at least one repository/);
+    await repos.fill('acme-org/claims-service');
+    await checkAndSave(page, 'GitHub', 'Saved. GitHub is now in use.');
+
+    const confluence = panel(page, 'Confluence');
+    await confluence.getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }).check();
+    await confluence.getByLabel('Confluence address').fill('https://acme.atlassian.net');
+    await confluence.getByLabel('Name of the secret that holds the account email').fill('ACME_WIKI_EMAIL');
+    await confluence.getByLabel('Name of the secret that holds the token').fill('ACME_WIKI_TOKEN');
+    await confluence.getByRole('button', { name: 'Check these settings' }).click();
+    const spaces = confluence.getByLabel('Spaces pages may be read from, one on each line');
+    await expect(spaces).toHaveAttribute('aria-invalid', 'true');
+    await expect(spaces).toHaveAccessibleDescription(/at least one space/);
+    await spaces.fill('CLAIMS');
+    await checkAndSave(page, 'Confluence', 'Saved. Confluence is now in use.');
   });
 });
 

@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DiscoveryRefused, discoverIssuer } from '@rangefinder-dev/adapter-identity-proxy';
+import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
+import { STAGES, stageWritten } from '@rangefinder-dev/core';
 import type { ConfigVersionSummary, PlatformStore, TenantRecord } from '@rangefinder-dev/store';
 import { asciiLower, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
 import type { PlatformAuditLog } from './platform-audit.js';
@@ -17,6 +19,9 @@ import type { PlatformTenantRegistry } from './tenant-registry.js';
  * A config holds the NAMES of secrets, never a secret. A secret's value is set in the tenant's own
  * vault (write-only) and is never read, returned, logged or audited by anything in this file.
  */
+
+/** The one status the stand-in map of a Jira lookup holds. Never read: the lookup asks Jira for the real ones. */
+const PROBE_STATUS = 'rangefinder-lookup';
 
 /** The sections of a config a tenant's admins may replace. Everything else is the platform's. */
 export const EDITABLE_SECTIONS = [
@@ -102,6 +107,8 @@ export interface TenantSettingsView {
   /** Whether the platform's own sign-in can be chosen (the server offers sign-up). */
   platformSignIn: boolean;
   secrets: SecretUse[];
+  /** The stages a Jira status may be mapped to, as a config file writes them. */
+  statusStages: string[];
 }
 
 export interface TenantSettingsCheck {
@@ -153,7 +160,9 @@ const problemsOf = (error: {
     message:
       issue.code === 'unrecognized_keys'
         ? `unknown setting: ${(issue.keys ?? []).join(', ')}`
-        : issue.message,
+        : issue.path.map(String).join('.') === 'tracker.statusMap' && /at least one/.test(issue.message)
+          ? 'Choose a stage for at least one Jira status. Use "Read statuses from Jira" to fill the list in, then check again.'
+          : issue.message,
   }));
 
 /** Every `...Env` name in the sections, with where it is. */
@@ -353,6 +362,7 @@ export class TenantSettingsService {
       passable: this.#passableFor(record),
       platformSignIn: this.#options.platformSignIn === true,
       secrets: this.#uses(sections, secretNames, record, config).uses,
+      statusStages: STAGES.map(stageWritten),
     };
   }
 
@@ -590,6 +600,29 @@ export class TenantSettingsService {
     };
   }
 
+  /** @internal Problems with an address the tenant typed, as the platform's deny list sees it: none when it would be reached. */
+  async addressProblems(address: string): Promise<TenantSettingsProblem[]> {
+    const check = this.#options.checkHost;
+    if (!check) return [];
+    let host = '';
+    try {
+      host = new URL(address).hostname.toLowerCase();
+    } catch {
+      return [];
+    }
+    try {
+      await check(host);
+      return [];
+    } catch {
+      return [
+        {
+          path: '(address)',
+          message: `The address ${host.slice(0, 100)} is not one this server may reach (it is not a public name, or it could not be found).`,
+        },
+      ];
+    }
+  }
+
   #wasValidated(hash: string): boolean {
     const until = this.#validated.get(hash);
     if (until === undefined) return false;
@@ -688,6 +721,43 @@ export class TenantSettingsEditor {
       this.#service.markValidated(done.identityHash);
     }
     return done.check;
+  }
+
+  /**
+   * A Jira connection that is typed but not saved, read the way a save would read it, so that its
+   * statuses can be looked up before it is connected: the same checks (the names of the secrets, the
+   * address) with a stand-in status map, which the lookup does not use. Throws `invalid_config` with
+   * what to fix; returns the connection as the settings schema reads it.
+   */
+  async probeJira(
+    actor: TenantSettingsActor,
+    candidate: { baseUrl: string; projectKey: string; auth: { emailEnv: string; tokenEnv: string } },
+    secretNames: readonly string[],
+  ): Promise<JiraTrackerConfig> {
+    const done = await this.#service.evaluate(
+      this.#id,
+      { tracker: { kind: 'jira', ...candidate, statusMap: { [PROBE_STATUS]: 'ready' } } },
+      actor,
+      secretNames,
+      { signInMustBeChecked: false, tryProvider: false },
+    );
+    const problems = [...done.check.problems];
+    // Looked at now whether or not it is what is saved: the lookup is a request to that address.
+    if (!problems.some((one) => one.path === '(address)')) {
+      problems.push(...(await this.#service.addressProblems(candidate.baseUrl)));
+    }
+    for (const use of done.check.secrets) {
+      if (use.source !== 'missing' || !use.path.startsWith('tracker.')) continue;
+      if (problems.some((one) => one.path === use.path)) continue;
+      problems.push({
+        path: use.path,
+        message: `${use.path} names ${use.name}, which is not set. Add it under Secrets first (capital letters, digits and underscores).`,
+      });
+    }
+    if (problems.length > 0 || !done.next || done.next.tracker.kind !== 'jira') {
+      throw new TenantSettingsError('invalid_config', 'Jira cannot be read yet.', problems);
+    }
+    return done.next.tracker;
   }
 
   /** Saves a change, after the same checks. The previous config is kept for one-step revert. */

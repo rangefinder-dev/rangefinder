@@ -139,9 +139,13 @@ test.describe('two tenants made by sign-up', () => {
     // Ada's own cookie still works for her, at her own tenant.
     expect((await platform.rawCall(a, 'GET', '/api/me', { cookie: stolen })).status).toBe(200);
 
-    // And ada, a stranger at globex, is turned away at its door by the sign-in.
-    const turned = ada.page.waitForResponse((r) => r.url().includes('/auth/callback'));
+    // And ada, a stranger at globex, is told she is not a member there, and is shown nothing of it.
     await ada.page.goto(`${platform.origin(b)}/settings/connections`);
-    expect((await turned).status()).toBe(400);
+    await expect(
+      ada.page.getByRole('heading', { level: 1, name: 'You are not a member of this organisation' }),
+    ).toBeVisible();
+    await expect(ada.page.getByText(ADA)).toBeVisible();
+    await expect(ada.page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
+    expect((await answerAt(ada.page, platform, b, '/api/tenant-settings')).status).toBe(403);
   });
 });

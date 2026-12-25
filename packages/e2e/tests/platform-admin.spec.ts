@@ -264,6 +264,46 @@ test.describe('suspending, resuming and deleting', () => {
   });
 });
 
+test.describe('keys', () => {
+  test('a tenant says how the platform key is rotated (a command, not a button), and when it last was', async ({
+    page,
+    platform,
+  }) => {
+    await platform.makeTenant({ id: 'acme', admins: ['ada@acme.example'] });
+    await openPlatformPage(page, platform);
+    await page.goto(`${platform.origin(platform.hosts.platform)}/tenants/acme`);
+    const keys = page.getByRole('region', { name: 'Keys' });
+    await expect(keys).toContainText('rangefinder tenants rotate-key');
+    await expect(keys).toContainText('The audit log holds no rotation of the platform key.');
+    await expect(keys.getByRole('button')).toHaveCount(0);
+
+    // After the command is run (as an operator would, against the platform file), the page says when.
+    const out: string[] = [];
+    const nextKey = (await import('@rangefinder-dev/store')).newKey();
+    const code = await run(
+      [
+        'tenants',
+        'rotate-key',
+        '--platform',
+        `${platform.dir}/platform.json`,
+        '--new-key-env',
+        'E2E_NEXT_KEY',
+      ],
+      {
+        out: (line) => out.push(line),
+        err: (line) => out.push(line),
+        env: { ...platform.env, E2E_NEXT_KEY: nextKey, USER: 'operator' },
+      },
+    );
+    expect(code, out.join('\n')).toBe(0);
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Keys' })).toContainText(
+      /The platform key was last rotated at \d{4}-\d\d-\d\d \d\d:\d\d UTC, by command line \(operator\)/,
+    );
+    await expect(page.getByText(nextKey)).toHaveCount(0);
+  });
+});
+
 test.describe('the audit log', () => {
   test('lists each act with who did it, can be narrowed to one tenant, and shows the platform key rotated', async ({
     page,
