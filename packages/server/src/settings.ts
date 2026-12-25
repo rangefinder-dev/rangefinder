@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type AdminSuggestion,
   type BoardLimitSuggestion,
+  type DriftReport,
   type EffectiveSetting,
   exportSettings,
   type IdentityDiscovery,
@@ -275,6 +276,12 @@ export async function suggestBoardLimitsFor(
   const got = await live.suggestBoardLimits(id);
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** The configured values set against what Jira and GitHub hold now. Admin only; reads and changes nothing. */
+export async function checkDriftFor(live: Live, user: User): Promise<DriftReport> {
+  mustBeAdmin(live, user);
+  return live.checkDrift();
 }
 
 /** What a provider says to put in the file for sign-in by a proxy. Admin only; reads and changes nothing. */

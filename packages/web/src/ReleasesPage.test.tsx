@@ -400,6 +400,39 @@ describe('the release page', () => {
     vi.unstubAllGlobals();
   });
 
+  it('downloads all three documents as one Markdown file', async () => {
+    const user = userEvent.setup();
+    answering(() => jsonResponse(200, pack));
+    show();
+    const button = await screen.findByRole('button', { name: 'Download release pack' });
+    const made: Blob[] = [];
+    const clicked: string[] = [];
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: (blob: Blob) => {
+        made.push(blob);
+        return 'blob:pack';
+      },
+      revokeObjectURL: () => {},
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicked.push(`${this.download}|${this.getAttribute('href')}`);
+    });
+    await user.click(button);
+    expect(clicked).toEqual(['2026.11-release-pack.md|blob:pack']);
+    const text = (await made[0]?.text()) ?? '';
+    expect(made[0]?.type).toBe('text/markdown;charset=utf-8');
+    expect(text).toContain(`Pack ${pack.hash.slice(0, 12)}`);
+    expect(text).toContain(pack.documents.changeLog.trim());
+    expect(text).toContain(pack.documents.releaseNotes.trim());
+    expect(text).toContain(pack.documents.testSummary.trim());
+    expect(text.indexOf('# Technical change log')).toBeLessThan(text.indexOf('# Release notes'));
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('the owner records a decision bound to the pack they were shown, only on pressing the button', async () => {
     const user = userEvent.setup();
     const decided = {
