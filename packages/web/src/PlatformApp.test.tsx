@@ -192,6 +192,29 @@ describe('making a tenant', () => {
     expect(calls.map((call) => call.key)).toEqual(['GET /platform-api/me']);
   });
 
+  it('shows which variable names a tenant may name, and says plainly when none can be', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, {
+        ...me,
+        passableEnv: { names: ['ACME_TOKEN'], prefixes: ['TENANT_'] },
+      }),
+    });
+    show('/tenants/new');
+    await screen.findByRole('button', { name: 'Make the tenant' });
+    const note = screen.getByText(/Variables a tenant may name/);
+    expect(note).toHaveTextContent('ACME_TOKEN');
+    expect(note).toHaveTextContent('TENANT_ (any name that starts with it)');
+  });
+
+  it('says that no variable can be named when the platform file lists none', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, { ...me, passableEnv: { names: [], prefixes: [] } }),
+    });
+    show('/tenants/new');
+    await screen.findByRole('button', { name: 'Make the tenant' });
+    expect(screen.getByText(/No variable can be named/)).toBeVisible();
+  });
+
   it('says when a box of JSON is not JSON', async () => {
     routes({ 'GET /platform-api/me': jsonResponse(200, me) });
     const user = userEvent.setup();

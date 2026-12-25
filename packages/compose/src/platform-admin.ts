@@ -11,7 +11,7 @@ import { z } from 'zod';
 import type { Env } from './compose.js';
 import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
 import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from './platform-audit.js';
-import { envNamesOf } from './platform-config.js';
+import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
 
@@ -132,6 +132,13 @@ export interface PlatformAdminOptions {
   env?: Env;
   /** The name of the platform key's variable: no tenant may be passed it. */
   platformKeyEnv: string;
+  /** Every other variable the platform itself reads (sign-in and session secrets): no tenant may be passed one. */
+  ownEnv?: readonly string[];
+  /**
+   * The names (or prefixes ending in "_") a tenant made or edited here may be passed: the platform
+   * file's `platform.passableEnv`. Empty or left out: none.
+   */
+  passableEnv?: readonly string[];
 }
 
 const problemsOf = (error: z.ZodError): { path: string; message: string }[] =>
@@ -156,6 +163,11 @@ export class PlatformAdmin {
 
   async get(id: string): Promise<PlatformTenantView> {
     return this.#view(id);
+  }
+
+  /** Which variable names a tenant made or edited here may name: whole names and prefixes. For the create form. */
+  passable(): { names: string[]; prefixes: string[] } {
+    return describePassable(this.options.passableEnv ?? []);
   }
 
   audit(query: PlatformAuditQuery = {}): Promise<PlatformAuditEntry[]> {
@@ -391,14 +403,18 @@ export class PlatformAdmin {
     return parsed.data;
   }
 
+  /**
+   * The variables a tenant's config names, after the rules: never one the platform itself reads, and
+   * only those in `platform.passableEnv` (the tenant's own data key is its own and needs no listing).
+   */
   #passEnvOf(config: RangefinderConfig): string[] {
-    const names = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
-    if (names.includes(this.options.platformKeyEnv)) {
-      throw new PlatformAdminError(
-        'invalid_config',
-        'A tenant may not be passed the platform key: name another variable.',
-      );
-    }
+    const own = config.store?.keyEnv;
+    const names = envNamesOf(config).filter((name) => name !== own);
+    const problem = refuseEnv(names, {
+      passable: this.options.passableEnv ?? [],
+      own: [this.options.platformKeyEnv, ...(this.options.ownEnv ?? [])],
+    });
+    if (problem) throw new PlatformAdminError('invalid_config', problem);
     return names;
   }
 

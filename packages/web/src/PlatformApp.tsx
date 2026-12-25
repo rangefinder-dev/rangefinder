@@ -122,8 +122,8 @@ export function PlatformApp() {
         ) : (
           <Routes>
             <Route path="/" element={<PlatformTenantsPage />} />
-            <Route path="/tenants/new" element={<PlatformTenantPage />} />
-            <Route path="/tenants/:id" element={<PlatformTenantPage />} />
+            <Route path="/tenants/new" element={<PlatformTenantPage passable={me.passableEnv} />} />
+            <Route path="/tenants/:id" element={<PlatformTenantPage passable={me.passableEnv} />} />
             <Route path="/audit" element={<PlatformAuditPage />} />
             <Route
               path="*"

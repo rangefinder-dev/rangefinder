@@ -26,6 +26,11 @@ export const PlatformMeSchema = z.object({
   user: z.object({ name: z.string(), email: z.string() }),
   adminHost: z.string(),
   signOut: z.literal(true).optional(),
+  /**
+   * The environment variable names a tenant made or changed here may name in its settings: whole
+   * names, and prefixes (a name that starts with one is allowed). Empty: none. Names only.
+   */
+  passableEnv: z.object({ names: z.array(z.string()), prefixes: z.array(z.string()) }).optional(),
 });
 export type PlatformMe = z.infer<typeof PlatformMeSchema>;
 

@@ -287,6 +287,8 @@ describe('a multi-tenant deployment, end to end', () => {
           adminHost: ADMIN_HOST,
           admins: ['pat@platform.example'],
           identity: { ...identityOf('platform') },
+          // What a tenant made on the platform may name: its own prefix, and no variable of the platform's.
+          passableEnv: ['GLOBEX_', 'INITECH_'],
         },
         tenants: [
           {

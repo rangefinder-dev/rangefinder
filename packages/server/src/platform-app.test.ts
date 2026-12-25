@@ -79,6 +79,8 @@ function setup(staticDir?: string) {
     tenantsDir: join(dir, 'tenants'),
     adminHost: ADMIN_HOST,
     platformKeyEnv: 'K',
+    ownEnv: ['RF_SESSION_SECRET'],
+    passableEnv: ['TENANT_', 'ACME_'],
   });
   const platformIdentity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
@@ -390,4 +392,29 @@ test('the Platform page is the web app marked as the platform surface, on every 
   const csp = (await platform('/', { headers: {} })).headers.get('content-security-policy');
   expect(csp).toContain("default-src 'self'");
   expect(csp).toContain("frame-ancestors 'none'");
+});
+
+test('the page is told which variable names a tenant may name, and a tenant naming another is refused in plain words', async () => {
+  const me = (await (await send('GET', '/platform-api/me')).json()) as { passableEnv: unknown };
+  expect(me.passableEnv).toEqual({ names: [], prefixes: ['ACME_', 'TENANT_'] });
+  const webhook = (urlEnv: string) =>
+    acme({
+      config: {
+        modules: { plan: false, review: false, boardSummary: false },
+        tracker: { kind: 'memory' },
+        notifier: { kind: 'webhook', urlEnv },
+      },
+    });
+  for (const [name, words] of [
+    ['K', /belongs to the platform/],
+    ['RF_SESSION_SECRET', /belongs to the platform/],
+    ['SOMETHING_ELSE', /not one a tenant may be passed/],
+  ] as const) {
+    const refused = await send('POST', '/platform-api/tenants', webhook(name));
+    expect(refused.status).toBe(422);
+    const body = (await refused.json()) as { reason: string };
+    expect(body.reason).toContain(name);
+    expect(body.reason).toMatch(words);
+  }
+  expect((await send('POST', '/platform-api/tenants', webhook('TENANT_ACME_URL'))).status).toBe(201);
 });

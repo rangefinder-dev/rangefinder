@@ -32,21 +32,24 @@ Each tenant is found by its host name (`HostTenantResolver`): a tenant "acme" mi
 
 `PlatformLimits` (in `@rangefinder-dev/compose`) is given to `createTenantHost({ limits })` and to `buildTenantRuntime(tenant, options, log, limits)`. It is in memory and per process. Nothing is applied for a limit that is not set, and the default tenant is never limited unless `includeDefaultTenant` is set, so a deployment with one config file behaves exactly as before. `startServer` passes no limits.
 
-| Limit              | What it does                                                                                                                      | Default of `PlatformLimits.withDefaults()` |
-| :----------------- | :-------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- |
-| `tenantRequests`   | A token bucket per tenant. Over it: 429 `rate_limited` with `Retry-After`, before the tenant's runtime is built or touched.       | 1200 a minute, burst 200                   |
-| `platformRequests` | One bucket for every tenant together (the default tenant too, where set).                                                         | 12000 a minute, burst 2000                 |
-| `unknownHosts`     | Requests on a host that is no tenant's: one bucket for all of them and one per host name (at most 2000 names remembered).         | 120 a minute in all, 30 a minute a name    |
-| `tenantOutbound`   | Outbound HTTP requests from one tenant's notifier and model adapter, per window.                                                  | 20000 an hour                              |
-| `tenantModelCalls` | Model calls (`run`, `explore`, `edit`) from one tenant, per window. Over it: the call fails with the agent failure code `limits`. | 2000 a day                                 |
-| `denyPrivate`      | The deny list below.                                                                                                              | on, with no allowed hosts                  |
+| Limit                   | What it does                                                                                                                                         | Default of `PlatformLimits.withDefaults()` |
+| :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- |
+| `tenantRequests`        | A token bucket per tenant. Over it: 429 `rate_limited` with `Retry-After`, before the tenant's runtime is built or touched.                          | 1200 a minute, burst 200                   |
+| `platformRequests`      | One bucket for every tenant together (the default tenant too, where set).                                                                            | 12000 a minute, burst 2000                 |
+| `platformAdminRequests` | Requests on the platform admin host: one bucket for the host. Over it: 429 `rate_limited` with `Retry-After`, before the admin app sees the request. | 600 a minute, burst 60                     |
+| `unknownHosts`          | Requests on a host that is no tenant's: one bucket for all of them and one per host name (at most 2000 names remembered).                            | 120 a minute in all, 30 a minute a name    |
+| `tenantOutbound`        | Outbound HTTP requests from one tenant's notifier and model adapter, per window.                                                                     | 20000 an hour                              |
+| `tenantModelCalls`      | Model calls (`run`, `explore`, `edit`) from one tenant, per window. Over it: the call fails with the agent failure code `limits`.                    | 2000 a day                                 |
+| `denyPrivate`           | The deny list below.                                                                                                                                 | on, with no allowed hosts                  |
 
 The defaults are far above what one team does. They are meant to stop a runaway client, not to meter use (billing is out of scope). Measure real traffic before tightening them. Counts reset when the process restarts, and a second process has its own counts.
 
 Limits of this design, stated plainly:
 
-- The limit on unknown hosts is applied after the resolver has said "no tenant", so a flood of unknown hosts still costs one registry lookup each (cheap with the in-memory registry; a stored registry should cache a miss). The proxy should drop traffic for names that are not under the wildcard.
+- **The unknown-host limit is looked at before the registry is read.** A name that has not recently answered as a tenant's (the server remembers up to 2000 host names for 60 seconds after a request found them, and learns every listed tenant's host names each time it looks through the registry) is checked against the two buckets first, without spending anything. If either is already used up the answer is 429 at once and the registry (a database read for a stored one) is not touched. Until then each unknown name still costs one lookup, and is counted when the lookup says "no tenant". So a flood costs at most as many reads as the buckets allow, and none after. The proxy should still drop traffic for names that are not under the wildcard.
+- **The price of that:** while the all-hosts bucket is used up, a tenant host the server has not met yet (not seen in the last 60 seconds, and not yet found in a look through the registry) is also answered 429 with `Retry-After` until the bucket refills. A tenant that was just added is therefore slow to appear during a flood, never wrong.
 - The key of the unknown-host limiter is the `Host` header, which the sender chooses. The one bucket for all unknown hosts is what bounds a sender who varies it.
+- **The platform admin host is limited on its own** (`platformAdminRequests`), one bucket for the whole host and not per person: the sender's address is not known here. The default is far above what a few platform admins do. It is checked before the admin app reads anything, so a flood on that host cannot reach the sign-in or the store.
 - Requests are counted per tenant, not per person or per address. Per-address limiting belongs at the proxy, which sees the real client address.
 
 ## Network controls: the deny list

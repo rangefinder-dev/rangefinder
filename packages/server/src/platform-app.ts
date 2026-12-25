@@ -256,6 +256,7 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     c.json<PlatformMe>({
       user: actorOf(c),
       adminHost,
+      passableEnv: admin.passable(),
       ...(signIn ? { signOut: true as const } : {}),
     }),
   );

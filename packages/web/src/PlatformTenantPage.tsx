@@ -1,4 +1,4 @@
-import type { PlatformTenant } from '@rangefinder-dev/core/model';
+import type { PlatformMe, PlatformTenant } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { usePageTitle } from './load';
@@ -59,11 +59,31 @@ function Refusal({ error }: { error: unknown }) {
   );
 }
 
+type Passable = PlatformMe['passableEnv'];
+
+/** Which environment variables a tenant's settings may name: the platform file decides, and an empty list means none. */
+function PassableNote({ passable }: { passable: Passable }) {
+  if (!passable) return null;
+  const { names, prefixes } = passable;
+  if (names.length === 0 && prefixes.length === 0) {
+    return (
+      <p className="muted">
+        No variable can be named in a tenant's settings from this page. An operator lists the ones that may be
+        in the platform file (platform.passableEnv).
+      </p>
+    );
+  }
+  const listed = [...names, ...prefixes.map((prefix) => `${prefix} (any name that starts with it)`)];
+  return <p className="muted">Variables a tenant may name: {listed.join(', ')}.</p>;
+}
+
 function TenantForm({
   tenant,
+  passable,
   onSaved,
 }: {
   tenant: PlatformTenant | null;
+  passable: Passable;
   onSaved: (saved: PlatformTenant) => void;
 }) {
   const editing = tenant !== null;
@@ -183,6 +203,7 @@ function TenantForm({
         Secrets are never typed here. A setting names the environment variable that holds its secret, such as
         "tokenEnv": "ACME_JIRA_TOKEN", and the variable is set on the server.
       </p>
+      <PassableNote passable={passable} />
       {refused !== null && <Refusal error={refused} />}
       <p>
         <button type="submit" className="button" aria-disabled={busy}>
@@ -194,7 +215,7 @@ function TenantForm({
 }
 
 /** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
-export function PlatformTenantPage() {
+export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
   const [tenant, setTenant] = useState<PlatformTenant | null>(null);
@@ -231,6 +252,7 @@ export function PlatformTenantPage() {
         <Panel>
           <TenantForm
             tenant={null}
+            passable={passable}
             onSaved={(saved) => navigate(`/tenants/${encodeURIComponent(saved.id)}`)}
           />
         </Panel>
@@ -317,6 +339,7 @@ export function PlatformTenantPage() {
               <TenantForm
                 key={`${tenant.name}|${tenant.hosts.join(' ')}`}
                 tenant={tenant}
+                passable={passable}
                 onSaved={(saved) => {
                   setTenant(saved);
                   setSaid('Saved. The tenant starts again from what it is now on its next request.');

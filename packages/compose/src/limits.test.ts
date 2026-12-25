@@ -216,3 +216,44 @@ test('compose gives a tenant its budgets on the notifier and the model runtime',
     globalThis.fetch = real;
   }
 });
+
+test('looking at a token bucket spends nothing', () => {
+  let now = 0;
+  const bucket = new TokenBucketLimiter({ perMinute: 60, burst: 2, now: () => now });
+  for (let i = 0; i < 10; i++) expect(bucket.peek('k').ok).toBe(true);
+  expect([bucket.take('k').ok, bucket.take('k').ok, bucket.take('k').ok]).toEqual([true, true, false]);
+  const refused = bucket.peek('k');
+  expect(refused.ok).toBe(false);
+  expect(bucket.peek('k')).toEqual(refused);
+  now += 1000;
+  expect(bucket.peek('k').ok).toBe(true);
+  expect(bucket.take('k').ok).toBe(true);
+  expect(bucket.peek('never-seen').ok).toBe(true);
+});
+
+test('a host that would be refused as unknown is known to be so without spending anything', () => {
+  const limits = new PlatformLimits({
+    unknownHosts: { all: { perMinute: 1, burst: 3 }, perHost: { perMinute: 1, burst: 2 } },
+  });
+  expect(limits.unknownHostBlocked('a.example').ok).toBe(true);
+  expect(limits.admitUnknownHost('a.example').ok).toBe(true);
+  expect(limits.admitUnknownHost('a.example').ok).toBe(true);
+  // That name's own bucket is spent: it is blocked, others are not, and looking never counts.
+  for (let i = 0; i < 5; i++) expect(limits.unknownHostBlocked('A.example').ok).toBe(false);
+  expect(limits.unknownHostBlocked('b.example').ok).toBe(true);
+  expect(limits.admitUnknownHost('b.example').ok).toBe(true);
+  // Three in all are spent: now every name is blocked.
+  expect(limits.unknownHostBlocked('c.example').ok).toBe(false);
+  expect(new PlatformLimits().unknownHostBlocked('x.example').ok).toBe(true);
+});
+
+test('the platform admin host has a request limit of its own, and the defaults set one', () => {
+  expect(new PlatformLimits().admitPlatformAdmin().ok).toBe(true);
+  const limits = new PlatformLimits({ platformAdminRequests: { perMinute: 1, burst: 2 } });
+  expect([1, 2, 3].map(() => limits.admitPlatformAdmin().ok)).toEqual([true, true, false]);
+  // It is not the tenants' bucket: tenants are unaffected.
+  expect(limits.admit('acme').ok).toBe(true);
+  const defaults = PlatformLimits.withDefaults();
+  for (let i = 0; i < 60; i++) expect(defaults.admitPlatformAdmin().ok).toBe(true);
+  expect(defaults.admitPlatformAdmin().ok).toBe(false);
+});
