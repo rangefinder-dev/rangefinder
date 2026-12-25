@@ -409,6 +409,40 @@ describe('the audit log', () => {
   });
 });
 
+describe('the audit log, acts on the platform itself', () => {
+  it('labels an entry with no tenant as the platform, never "null" or a blank', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, {
+        entries: [
+          {
+            id: 3,
+            at: '2026-12-02T03:04:05.000Z',
+            by: { name: 'Pat Platform', email: 'pat@platform.example' },
+            action: 'platform.signed-in',
+            tenant: null,
+            detail: {},
+          },
+          {
+            id: 2,
+            at: '2026-12-01T03:04:05.000Z',
+            by: { name: 'Pat Platform', email: 'pat@platform.example' },
+            action: 'tenant.created',
+            tenant: 'acme',
+            detail: {},
+          },
+        ],
+      }),
+    });
+    show('/audit');
+    const signIn = await screen.findByRole('row', { name: /Platform admin signed in/ });
+    expect(signIn).toHaveTextContent('Platform (no tenant)');
+    expect(signIn).not.toHaveTextContent('null');
+    expect(within(signIn).getAllByRole('cell')[3]).toHaveTextContent(/^Platform \(no tenant\)$/);
+    expect(screen.getByRole('row', { name: /Tenant created/ })).toHaveTextContent('acme');
+  });
+});
+
 describe('what the page is', () => {
   it("has the navigation, one heading on a page, and asks for nothing of a tenant's app", async () => {
     const calls = routes(base);

@@ -39,3 +39,13 @@ test('the console says whose line it is, and an error stays an object', () => {
   ]);
   expect(warn.mock.calls).toEqual([['[tenant acme] careful']]);
 });
+
+test("a line carrying a new line cannot pass for another tenant's line", () => {
+  // Text from a tenant's own tracker or provider must not be able to start a line of its own that
+  // reads as another tenant's (log forging). The default tenant's lines stay exactly as they were.
+  const forged = 'It broke.\n[tenant globex] Scheduled board summary sent.\r\u2028x';
+  const made = tenantLine(forged, 'acme');
+  expect(made).not.toMatch(/[\r\n\u2028\u2029]/);
+  expect(made.startsWith('[tenant acme] It broke.')).toBe(true);
+  expect(tenantLine('a\nb')).toBe('a\nb');
+});
