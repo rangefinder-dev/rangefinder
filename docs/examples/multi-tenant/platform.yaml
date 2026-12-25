@@ -1,0 +1,45 @@
+# Platform config file: serves several organisations ("tenants") from one deployment.
+# Generic example, no real values. Read docs/multi-tenancy.md and docs/multi-tenant-quickstart.md.
+#
+# Paths here are the ones inside the container image (/config is mounted read-only, /data is the
+# volume). To run it on your own machine, see the quickstart, which swaps them for local ones.
+
+server:
+  host: 0.0.0.0
+  port: 4400
+
+# Tenants held in memory at once. Must be above the number of tenants that have a schedule.
+maxHeld: 50
+
+# The platform store, and the name of the variable holding the platform key
+# ("rangefinder store new-key" prints one). Tenants made on the Platform page live here. The files
+# beside it: platform-audit.jsonl (the platform audit log) and tenants/<id>.db (each such tenant's
+# own settings store).
+store:
+  path: /data/platform.db
+  keyEnv: RANGEFINDER_PLATFORM_KEY
+
+# The platform admin: its own host, its own sign-in, its own list of people.
+platform:
+  adminHost: platform.rf.example
+  admins: [pat@example.com]
+  identity:
+    kind: trusted-proxy
+    header: x-proxy-assertion
+    jwksUrl: https://idp.example/platform/keys
+    issuer: https://idp.example/platform
+    audience: rangefinder-platform
+
+# Tenants served exactly as written here. Tenants made on the Platform page need no entry.
+tenants:
+  - id: acme
+    name: Acme
+    hosts: [acme.rf.example]
+    config: tenants/acme.yaml
+    # The NAMES of the platform variables this tenant may read, and no others.
+    passEnv: [ACME_STORE_KEY, ACME_JIRA_EMAIL, ACME_JIRA_TOKEN, ACME_GITHUB_TOKEN]
+  - id: globex
+    name: Globex
+    hosts: [globex.rf.example]
+    config: tenants/globex.yaml
+    passEnv: [GLOBEX_STORE_KEY, GLOBEX_JIRA_EMAIL, GLOBEX_JIRA_TOKEN]

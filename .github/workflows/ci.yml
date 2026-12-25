@@ -30,6 +30,8 @@ jobs:
       - run: docker compose build --build-arg RANGEFINDER_VERSION=0.0.0-ci
       - run: docker compose up -d
       - run: EXPECT_VERSION=0.0.0-ci scripts/smoke.sh http://127.0.0.1:4400
+      # The same image in platform mode (several tenants), on the generic example.
+      - run: scripts/smoke-platform-image.sh rangefinder:dev
       - if: failure()
         run: docker compose logs
       - if: always()
