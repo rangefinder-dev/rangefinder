@@ -224,6 +224,35 @@ const fileStem = (name: string): string =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 60) || 'release';
 
+/** The three documents as one Markdown file: each under its own heading, with the pack's hash first. */
+export function combinedPack(pack: ReleasePackResponse): string {
+  const parts = DOCUMENTS.map(([field, title]) => `# ${title}\n\n${pack.documents[field].trim()}\n`);
+  return `<!-- Pack ${pack.hash.slice(0, 12)} of release ${pack.version.name.replace(/-->/g, '')} -->\n\n${parts.join('\n')}`;
+}
+
+function DownloadPack({ pack, file }: { pack: ReleasePackResponse; file: string }) {
+  // A Blob handed to the browser, as for one document.
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([combinedPack(pack)], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <p>
+      <button type="button" className="button" onClick={download}>
+        Download release pack
+      </button>{' '}
+      <span className="muted">
+        All three documents in one Markdown file, as drawn now. The same text as{' '}
+        <code>rangefinder release pack</code>.
+      </span>
+    </p>
+  );
+}
+
 function Document({
   title,
   about,
@@ -567,6 +596,7 @@ function Pack({
               }`
             : 'Made from the tracker and source control each time this page is read. None is written by hand.'}
         </p>
+        <DownloadPack pack={pack} file={`${stem}-release-pack.md`} />
         {DOCUMENTS.map(([field, title, name, about]) => (
           <Document
             key={field}
