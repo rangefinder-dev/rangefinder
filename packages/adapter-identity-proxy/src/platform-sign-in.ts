@@ -59,6 +59,9 @@ function checkSecret(secret: string): void {
   }
 }
 
+/** ASCII letters only: Unicode lower-casing turns some look-alikes (the Kelvin sign) into ASCII letters. */
+const asciiLower = (text: string): string => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 const keyFor = (secret: string, purpose: string, tenant: string): Buffer =>
   createHmac('sha256', secret)
     .update(`rangefinder platform sign-in v1\u0000${purpose}\u0000tenant:${tenant}`)
@@ -177,12 +180,12 @@ export class TenantPlatformSignIn implements Identity, SignIn {
   }
 
   #allowed(email: string): boolean {
-    const lower = email.toLowerCase();
-    if (this.#o.admins().some((one) => one.toLowerCase() === lower)) return true;
+    const lower = asciiLower(email);
+    if (this.#o.admins().some((one) => asciiLower(one) === lower)) return true;
     const { emails, domains } = this.#o.members();
-    if (emails.some((one) => one.toLowerCase() === lower)) return true;
+    if (emails.some((one) => asciiLower(one) === lower)) return true;
     const domain = lower.slice(lower.lastIndexOf('@') + 1);
-    return domains.some((one) => one.toLowerCase() === domain);
+    return domains.some((one) => asciiLower(one) === domain);
   }
 
   async identify(request: IdentityRequest): Promise<User | null> {

@@ -387,3 +387,21 @@ test('settings that name a secret that is not set are refused, and a secret the 
   await call('acme', ACME, 'PUT', '/api/secrets/SPARE', { value: 'x' });
   expect((await call('acme', ACME, 'DELETE', '/api/secrets/SPARE', {})).status).toBe(200);
 });
+
+test('the check routes, which make the server reach out to addresses an admin typed, are limited per admin', async () => {
+  const sections = { admins: [ACME] };
+  const statuses: number[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    statuses.push((await call('acme', ACME, 'POST', '/api/tenant-settings/check', { sections })).status);
+  }
+  expect(statuses).toContain(429);
+  expect(statuses.slice(0, 5).every((status) => status === 200)).toBe(true);
+  // The Setup check is held to the same limit.
+  const setup: number[] = [];
+  for (let i = 0; i < 40; i += 1) setup.push((await call('acme', ACME, 'GET', '/api/check')).status);
+  expect(setup).toContain(429);
+  // Another tenant's admin has a bucket of their own.
+  expect(
+    (await call('beta', BETA, 'POST', '/api/tenant-settings/check', { sections: { admins: [BETA] } })).status,
+  ).toBe(200);
+});

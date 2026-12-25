@@ -9,6 +9,7 @@ import {
   type Tenant,
   type TenantRegistry,
   type TenantResolver,
+  TokenBucketLimiter,
   tenantEnv,
 } from '@rangefinder-dev/compose';
 import { type Identity, runInTenant, type SignIn, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
@@ -507,6 +508,10 @@ export function buildTenantRuntime(
     ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
   });
   const app = createApp(live.deps(), {
+    // A shared server's tenant may not use the checks to make it reach out without limit.
+    ...(tenant.id !== DEFAULT_TENANT_ID
+      ? { checkLimiter: new TokenBucketLimiter({ perMinute: 12, burst: 6 }) }
+      : {}),
     ...appOptions,
     live,
     // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.

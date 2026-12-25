@@ -33,6 +33,9 @@ export type EditableSection = (typeof EDITABLE_SECTIONS)[number];
 const isEditable = (name: string): name is EditableSection =>
   (EDITABLE_SECTIONS as readonly string[]).includes(name);
 
+/** The start of the platform variable names a tenant may read: `ACME_` for `acme`, `ACME_CORP_` for `acme-corp`. */
+const prefixOf = (id: string): string => `${id.toUpperCase().replace(/-/g, '_')}_`;
+
 /** Largest change accepted, as JSON text. A config is a few kilobytes. */
 const MAX_CHANGE_BYTES = 64_000;
 /** How long a sign-in that was tried and worked may be saved (milliseconds). */
@@ -262,7 +265,24 @@ export class TenantSettingsService {
     const own = (this.#options.ownEnv ?? []).map(asciiLower);
     if (own.includes(asciiLower(name))) return false;
     if (refuseEnv([name], { passable: this.#options.passableEnv ?? [], own: [] }) !== null) return false;
-    return name.startsWith(`${record.id.toUpperCase().replace(/-/g, '_')}_`);
+    const mine = prefixOf(record.id);
+    if (!name.startsWith(mine)) return false;
+    // The prefix of "acme" is also the start of the prefix of "acme-corp": a name that is the longer
+    // tenant's belongs to that tenant, not to this one.
+    return !this.#belongsToAnother(name, record);
+  }
+
+  /** Whether a name starts with the prefix of another tenant whose prefix is longer than this one's. */
+  #belongsToAnother(name: string, record: TenantRecord): boolean {
+    const mine = prefixOf(record.id);
+    return this.#options.registry
+      .summaries()
+      .some(
+        (other) =>
+          other.id !== record.id &&
+          prefixOf(other.id).length > mine.length &&
+          name.startsWith(prefixOf(other.id)),
+      );
   }
 
   /**
@@ -293,6 +313,25 @@ export class TenantSettingsService {
     return null;
   }
 
+  /**
+   * What this tenant is told of `platform.passableEnv`: only what it could use, never another
+   * tenant's names or prefixes (they would give its neighbours away).
+   */
+  #passableFor(record: TenantRecord): { names: string[]; prefixes: string[] } {
+    const all = describePassable(this.#options.passableEnv ?? []);
+    const mine = prefixOf(record.id);
+    return {
+      names: all.names.filter(
+        (name) =>
+          record.passEnv.includes(name) || (name.startsWith(mine) && !this.#belongsToAnother(name, record)),
+      ),
+      prefixes: all.prefixes.filter(
+        (entry) =>
+          mine.startsWith(entry) || (entry.startsWith(mine) && !this.#belongsToAnother(entry, record)),
+      ),
+    };
+  }
+
   #config(record: TenantRecord): RangefinderConfig {
     try {
       return RangefinderConfigSchema.parse(JSON.parse(record.config));
@@ -311,7 +350,7 @@ export class TenantSettingsService {
       sections,
       hosts: record.hosts,
       history: this.#options.store.configVersions(id),
-      passable: describePassable(this.#options.passableEnv ?? []),
+      passable: this.#passableFor(record),
       platformSignIn: this.#options.platformSignIn === true,
       secrets: this.#uses(sections, secretNames, record, config).uses,
     };
