@@ -108,7 +108,7 @@ export function secretResolver(store: Store | null, env: Env): (name: string) =>
  * Nothing is copied: each read asks the vault, so a secret that was replaced is used at once, and
  * a value is never held anywhere but in the adapter that is about to use it.
  */
-export function tenantEnv(store: Store | null, env: Env): Env {
+export function tenantEnv(store: Store | null, env: Env, refused: readonly string[] = []): Env {
   const read = (name: string | symbol): string | undefined => {
     if (typeof name !== 'string') return undefined;
     if (store?.hasKey && isSecretName(name)) {
@@ -124,6 +124,8 @@ export function tenantEnv(store: Store | null, env: Env): Env {
       }
       if (held !== null) return held;
     }
+    // Only what the platform passed, and never the tenant's own store key (a connection cannot be pointed at it).
+    if (refused.includes(name)) return undefined;
     return Object.hasOwn(env, name) ? env[name] || undefined : undefined;
   };
   return new Proxy({} as Env, {
@@ -225,7 +227,9 @@ export function composeLive(
   // A tenant of a shared server reads the secrets its config names from its own vault first. One
   // config file (the default tenant) reads them from its environment, exactly as before.
   const adapterEnv =
-    options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID ? tenantEnv(store, env) : env;
+    options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID
+      ? tenantEnv(store, env, config.store ? [config.store.keyEnv] : [])
+      : env;
   const base = compose(config, adapterEnv, {
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),

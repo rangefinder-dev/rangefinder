@@ -149,6 +149,18 @@ const problemsOf = (error: {
   }));
 
 /** Every `...Env` name in the sections, with where it is. */
+/** The names a tenant's config uses for its own store key and sign-in secrets: never for a connection. */
+function reservedNames(config: RangefinderConfig): string[] {
+  const names: string[] = [];
+  if (config.store) names.push(config.store.keyEnv);
+  const identity = config.identity as { kind?: string; sessionSecretEnv?: string; clientSecretEnv?: string };
+  if (identity.kind === 'oidc') {
+    if (identity.sessionSecretEnv) names.push(identity.sessionSecretEnv);
+    if (identity.clientSecretEnv) names.push(identity.clientSecretEnv);
+  }
+  return names;
+}
+
 function envUses(value: unknown, path: string[] = [], found: Array<{ name: string; path: string }> = []) {
   if (found.length > 200 || path.length > 12 || value === null || typeof value !== 'object') return found;
   if (Array.isArray(value)) {
@@ -235,6 +247,47 @@ export class TenantSettingsService {
     throw new TenantSettingsError('not_found', 'This tenant is not kept in the platform store.');
   }
 
+  /**
+   * Whether this tenant may read a platform variable by this name: one it was passed already, or a
+   * new one that the platform lists as passable AND that starts with the tenant's own prefix
+   * (`ACME_` for the tenant `acme`), so a shared prefix cannot reach another tenant's variable.
+   */
+  #mayPass(name: string, record: TenantRecord): boolean {
+    if (record.passEnv.includes(name)) return true;
+    const own = (this.#options.ownEnv ?? []).map(asciiLower);
+    if (own.includes(asciiLower(name))) return false;
+    if (refuseEnv([name], { passable: this.#options.passableEnv ?? [], own: [] }) !== null) return false;
+    return name.startsWith(`${record.id.toUpperCase().replace(/-/g, '_')}_`);
+  }
+
+  /**
+   * A message if another tenant already signs people in with this provider and client and the two
+   * could both accept the same person (no email domains, or domains in common).
+   */
+  #sharedProvider(id: string, identity: unknown): string | null {
+    const mine = identity as { issuer: string; clientId: string; allowedEmailDomains?: string[] };
+    const norm = (url: string) => url.replace(/\/+$/, '').toLowerCase();
+    const domains = (list: string[] | undefined) => (list ?? []).map(asciiLower);
+    for (const other of this.#options.store.list()) {
+      if (other.id === id || other.deletedAt !== null) continue;
+      let theirs:
+        | { issuer?: string; clientId?: string; kind?: string; allowedEmailDomains?: string[] }
+        | undefined;
+      try {
+        theirs = (JSON.parse(other.config) as { identity?: typeof theirs }).identity;
+      } catch {
+        continue;
+      }
+      if (theirs?.kind !== 'oidc' || theirs.clientId !== mine.clientId) continue;
+      if (norm(theirs.issuer ?? '') !== norm(mine.issuer)) continue;
+      const a = domains(mine.allowedEmailDomains);
+      const b = domains(theirs.allowedEmailDomains);
+      if (a.length > 0 && b.length > 0 && !a.some((one) => b.includes(one))) continue;
+      return 'Another tenant on this server signs in with the same provider and client, and the same people could get into both. Use a client of your own, or limit each tenant to its own email domains.';
+    }
+    return null;
+  }
+
   #config(record: TenantRecord): RangefinderConfig {
     try {
       return RangefinderConfigSchema.parse(JSON.parse(record.config));
@@ -254,16 +307,18 @@ export class TenantSettingsService {
       hosts: record.hosts,
       history: this.#options.store.configVersions(id),
       passable: describePassable(this.#options.passableEnv ?? []),
-      secrets: this.#uses(sections, secretNames).uses,
+      secrets: this.#uses(sections, secretNames, record, config).uses,
     };
   }
 
   #uses(
     sections: Record<string, unknown>,
     secretNames: readonly string[],
+    record: TenantRecord,
+    config: RangefinderConfig,
   ): { uses: SecretUse[]; problems: TenantSettingsProblem[] } {
     const own = (this.#options.ownEnv ?? []).map(asciiLower);
-    const passable = this.#options.passableEnv ?? [];
+    const reserved = reservedNames(config);
     const uses: SecretUse[] = [];
     const problems: TenantSettingsProblem[] = [];
     for (const one of envUses(sections)) {
@@ -273,12 +328,15 @@ export class TenantSettingsService {
           message: `The name ${one.name} belongs to the platform itself and cannot be used here: choose another name.`,
         });
         uses.push({ name: one.name, path: one.path, source: 'missing' });
+      } else if (reserved.includes(one.name) && !one.path.startsWith('identity.')) {
+        problems.push({
+          path: one.path,
+          message: `The name ${one.name} is this tenant's own store key or sign-in secret and cannot be used for a connection: choose another name.`,
+        });
+        uses.push({ name: one.name, path: one.path, source: 'missing' });
       } else if (secretNames.includes(one.name)) {
         uses.push({ ...one, source: 'secret' });
-      } else if (
-        refuseEnv([one.name], { passable, own: [] }) === null &&
-        (this.#options.envSet?.(one.name) ?? true)
-      ) {
+      } else if (this.#mayPass(one.name, record) && (this.#options.envSet?.(one.name) ?? true)) {
         uses.push({ ...one, source: 'platform' });
       } else {
         uses.push({ ...one, source: 'missing' });
@@ -352,7 +410,7 @@ export class TenantSettingsService {
     const changed = EDITABLE_SECTIONS.filter((name) => canonical(before[name]) !== canonical(after[name]));
 
     // The names of secrets a config uses, and where each will come from.
-    const { uses, problems: nameProblems } = this.#uses(after, secretNames);
+    const { uses, problems: nameProblems } = this.#uses(after, secretNames, record, next);
     problems.push(...nameProblems);
     // A name that is neither a secret of the tenant nor passed from the platform stops the tenant
     // from being built at all (its connection cannot be made), and then nobody could open this page
@@ -404,6 +462,8 @@ export class TenantSettingsService {
             });
           }
         }
+        const overlap = this.#sharedProvider(id, identity);
+        if (overlap) problems.push({ path: 'identity.clientId', message: overlap });
         if (options.tryProvider && problems.length === 0) {
           try {
             const fetchWith = this.#options.fetchFor?.(id);
@@ -440,7 +500,6 @@ export class TenantSettingsService {
 
     // The names this tenant may read from the platform: those it was passed already and still
     // uses, and any new one that the platform lists as passable. Never one the platform itself reads.
-    const passable = this.#options.passableEnv ?? [];
     const own = (this.#options.ownEnv ?? []).map(asciiLower);
     const outside = envUses(
       Object.fromEntries(
@@ -451,11 +510,7 @@ export class TenantSettingsService {
     ).map((one) => one.name);
     const used = new Set([...uses.map((use) => use.name), ...outside]);
     const passEnv = [...used]
-      .filter(
-        (name) =>
-          !own.includes(asciiLower(name)) &&
-          (record.passEnv.includes(name) || refuseEnv([name], { passable, own: [] }) === null),
-      )
+      .filter((name) => !own.includes(asciiLower(name)) && this.#mayPass(name, record))
       .sort();
 
     return {
