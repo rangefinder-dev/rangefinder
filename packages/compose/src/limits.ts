@@ -3,7 +3,7 @@ import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { isInternalAddress } from '@rangefinder-dev/adapter-identity-proxy';
 import {
@@ -195,7 +195,16 @@ export interface PinOptions {
   request?: (options: RequestOptions, onResponse: (response: IncomingMessage) => void) => ClientRequest;
   /** Most redirects followed (each one checked again). Default 5. */
   maxRedirects?: number;
+  /**
+   * Most bytes of an answer, after it is unpacked. Past it the answer fails as it is read: a server
+   * a tenant points us at cannot fill this process's memory with endless data or a compressed
+   * bomb. Default `DEFAULT_MAX_RESPONSE_BYTES`.
+   */
+  maxResponseBytes?: number;
 }
+
+/** 64 MiB: far above any answer a tracker, code host, model or sign-in provider gives. */
+export const DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const NO_BODY = new Set([204, 205, 304]);
@@ -257,7 +266,9 @@ export function pinnedFetch(
         }) as RequestOptions['lookup'],
       };
       const make = pin.request ?? (secure ? httpsRequest : httpRequest);
-      const clientRequest = make(options, (response) => resolve(toResponse(response, method)));
+      const clientRequest = make(options, (response) =>
+        resolve(toResponse(response, method, pin.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES)),
+      );
       clientRequest.on('error', reject);
       if (body !== undefined) clientRequest.write(body);
       clientRequest.end();
@@ -316,7 +327,7 @@ export function pinnedFetch(
   };
 }
 
-function toResponse(message: IncomingMessage, method: string): Response {
+function toResponse(message: IncomingMessage, method: string, maxBytes: number): Response {
   const headers = new Headers();
   for (const [name, value] of Object.entries(message.headers)) {
     if (Array.isArray(value)) for (const one of value) headers.append(name, one);
@@ -344,7 +355,22 @@ function toResponse(message: IncomingMessage, method: string): Response {
     headers.delete('content-encoding');
     headers.delete('content-length');
   }
-  return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, init);
+  // The cap counts what is handed on, after unpacking: that is what the caller would hold in memory.
+  let seen = 0;
+  const capped = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      seen += chunk.length;
+      if (seen > maxBytes) done(new OutboundRefused('The answer is larger than a tenant may be sent.'));
+      else done(null, chunk);
+    },
+  });
+  stream.on('error', (error) => capped.destroy(error));
+  // The rest of a refused answer is not downloaded.
+  capped.on('error', () => {
+    stream.destroy();
+    message.destroy();
+  });
+  return new Response(Readable.toWeb(stream.pipe(capped)) as unknown as ReadableStream<Uint8Array>, init);
 }
 
 type LookupCallback = (

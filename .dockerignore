@@ -5,3 +5,8 @@
 .github
 .superpowers
 docs
+# Real configs and secrets never enter an image (git keeps them out too).
+config/local
+**/.env*
+**/*.pem
+**/*.key
