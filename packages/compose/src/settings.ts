@@ -7,6 +7,7 @@ import {
 } from '@rangefinder-dev/adapter-jira';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
+import { isRef } from '@rangefinder-dev/ports';
 import type {
   Actor,
   SecretPurpose,
@@ -343,6 +344,14 @@ export const SETTINGS: readonly SettingDefinition[] = [
       ...config,
       operate: { ...operateSettings(config), mainLine: mainLine as string[] },
     }),
+    // A name the source control adapter would never ask for (it takes only plain branch names) is
+    // refused here, so a saved branch is one that does something.
+    check: (_file, mainLine) =>
+      (Array.isArray(mainLine) ? mainLine : []).flatMap((branch, row) =>
+        typeof branch === 'string' && isRef(branch)
+          ? []
+          : [{ path: String(row), message: 'is not a plain branch name (letters, digits and . _ / @ + -)' }],
+      ),
   }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is

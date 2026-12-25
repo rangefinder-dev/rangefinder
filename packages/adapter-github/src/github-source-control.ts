@@ -70,6 +70,8 @@ const MAX_COMMENTS = 5000;
 const MAX_DIRECTORY_ENTRIES = 1000;
 /** A page of a hundred pull requests with long descriptions is several megabytes; nothing real is larger than this. */
 const MAX_JSON_BYTES = 16_000_000;
+/** What a suggestion of an organisation's owners keeps of each. */
+const MAX_OWNERS_PER_ORG = 100;
 /** A whole paged listing may take this many times the single-request timeout. */
 const LIST_BUDGET = 4;
 const UNKNOWN_TIME = '1970-01-01T00:00:00.000Z';
@@ -558,6 +560,7 @@ export class GitHubSourceControl implements SourceControl {
       const list = listKey ? (value as Record<string, unknown> | null)?.[listKey] : value;
       if (!Array.isArray(list)) return false;
       for (const one of list) {
+        if (one === null || typeof one !== 'object') continue;
         const raw = one as { full_name?: unknown; archived?: unknown; disabled?: unknown };
         if (typeof raw.full_name !== 'string' || raw.archived === true || raw.disabled === true) continue;
         const parsed = RepoSchema.safeParse(raw.full_name);
@@ -618,10 +621,13 @@ export class GitHubSourceControl implements SourceControl {
         continue;
       }
       if (!Array.isArray(reply?.value)) continue;
-      const logins = reply.value.flatMap((one: unknown) => {
-        const login = (one as { login?: unknown }).login;
-        return typeof login === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) ? [login] : [];
-      });
+      const logins = reply.value
+        .flatMap((one: unknown) => {
+          const login =
+            one !== null && typeof one === 'object' ? (one as { login?: unknown }).login : undefined;
+          return typeof login === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) ? [login] : [];
+        })
+        .slice(0, MAX_OWNERS_PER_ORG);
       found.push({ org, logins });
     }
     return found;
