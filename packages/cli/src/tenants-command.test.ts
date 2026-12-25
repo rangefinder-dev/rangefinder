@@ -463,3 +463,62 @@ test('rotate-key with no audit log leaves none behind, and one that cannot be wr
   expect(failed.err.join('\n')).toMatch(/audit log could not be written/);
   expect(failed.out.join('\n')).toMatch(/Sealed 1 tenant data key again/);
 });
+
+const OIDC_TENANT = `modules: { plan: false, review: false, boardSummary: true }
+tracker: { kind: memory }
+identity:
+  kind: oidc
+  issuer: https://idp.example
+  clientId: c
+  clientSecretEnv: TENANT_CS
+  sessionSecretEnv: TENANT_SS
+  redirectUri: https://acme.rf.example/auth/callback
+`;
+
+test('with a platform admin section, import passes only what platform.passableEnv lists, and says which variable is not', async () => {
+  const cfg = join(dir, 'oidc.yaml');
+  writeFileSync(cfg, OIDC_TENANT);
+  const importAcme = (platform: string) => {
+    const t = io(env());
+    return run(
+      ['tenants', 'import', cfg, '--platform', platform, '--id', 'acme', '--host', 'acme.rf.example'],
+      t.value,
+    ).then((code) => ({ code, said: [...t.out, ...t.err].join('\n') }));
+  };
+  // Nothing listed: nothing passes, and the first name is said.
+  const none = await importAcme(platformFile(PLATFORM_SECTION));
+  expect(none.code).toBe(1);
+  expect(none.said).toMatch(/TENANT_CS.*not one a tenant may be passed/);
+  expect(none.said).not.toContain(PLATFORM_KEY);
+  // One name listed is not enough for two.
+  const partly = await importAcme(platformFile(`${PLATFORM_SECTION}  passableEnv: [TENANT_CS]\n`));
+  expect(partly.code).toBe(1);
+  expect(partly.said).toContain('TENANT_SS');
+  // A prefix covers both.
+  const all = await importAcme(platformFile(`${PLATFORM_SECTION}  passableEnv: [TENANT_]\n`));
+  expect(all.code).toBe(0);
+  expect(all.said).toMatch(/names only\): TENANT_CS, TENANT_SS/);
+});
+
+test("import refuses the platform's own variables even where the list covers them, and with no platform section", async () => {
+  const cfg = join(dir, 'own.yaml');
+  writeFileSync(cfg, OIDC_TENANT.replace('TENANT_SS', 'PLATFORM_KEY'));
+  const t = io(env());
+  const withList = platformFile(`${PLATFORM_SECTION}  passableEnv: [TENANT_]\n`);
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', withList, '--id', 'acme', '--host', 'acme.rf.example'],
+      t.value,
+    ),
+  ).toBe(1);
+  expect(t.err.join(' ')).toMatch(/PLATFORM_KEY.*belongs to the platform/);
+  // No platform section: no list, but the platform key is still the platform's.
+  const bare = io(env());
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', platformFile(), '--id', 'acme', '--host', 'acme.rf.example'],
+      bare.value,
+    ),
+  ).toBe(1);
+  expect(bare.err.join(' ')).toMatch(/PLATFORM_KEY.*belongs to the platform/);
+});
