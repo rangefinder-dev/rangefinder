@@ -127,6 +127,17 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
 describe('the settings page, for everyone', () => {
+  it('points an admin, and nobody else, to the setup check', async () => {
+    start(adminReads());
+    expect(await screen.findByRole('link', { name: 'Setup check' })).toHaveAttribute('href', '/check');
+  });
+
+  it('shows no setup check link to someone who is not an admin', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    await sectionOf('Work-in-progress limits');
+    expect(screen.queryByRole('link', { name: 'Setup check' })).toBeNull();
+  });
+
   it("says which limits are the book's suggestions and not the config file's", async () => {
     start({
       '/api/settings': settings({ admin: false }, { 'board.limits': { suggested: ['ready', 'in-testing'] } }),

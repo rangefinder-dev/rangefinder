@@ -2224,6 +2224,12 @@ export function SettingsPage() {
           Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
         </p>
       )}
+      {data.admin && (
+        <p className="muted">
+          Is everything working? The <Link to="/check">Setup check</Link> tries each integration and says what
+          to fix.
+        </p>
+      )}
       {!data.store.configured &&
         (data.demo ? (
           <p className="notice">

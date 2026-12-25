@@ -95,6 +95,16 @@ import { type BoardResponse, buildBoard } from './board.js';
 import { BuildStates, buildBoardTopRow } from './board-top-row.js';
 import { buildBoardColumns } from './board-views.js';
 import { buildChanges, FreshAsks } from './changes.js';
+import {
+  type CheckOptions,
+  type CheckResponse,
+  type CheckSectionResponse,
+  type CheckSectionsResponse,
+  checkAllFor,
+  checkSectionFor,
+  checkSectionsFor,
+  checkSymptomsFor,
+} from './check-routes.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
@@ -235,6 +245,8 @@ export interface AppOptions {
   serverDraft?: ServerDraftOptions;
   /** For a release's page: how long its pack is held between requests. Tests pass their own. */
   releasePack?: PackOptions;
+  /** For the Setup check page: where secrets are read from and how long a section may take. Tests pass their own. */
+  check?: CheckOptions;
   /** For moving work from the boards: the clock its bound on how often is held by. Tests pass one. */
   moves?: Pick<MovesOptions, 'now'>;
   /** For a second opinion on a plan: its clock and daily limits. Tests pass their own. */
@@ -1372,6 +1384,21 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     return c.json<ShapesResponse>(await shapesFor(c.get('deps'), keys));
   });
+
+  // --- the Setup check: what "rangefinder check" says, a section at a time, for an admin. Reads only. ---
+
+  app.get('/api/check/sections', (c) => c.json<CheckSectionsResponse>(checkSectionsFor(live, c.get('user'))));
+  app.get('/api/check/symptoms', async (c) =>
+    c.json(await checkSymptomsFor(live, c.get('user'), c.req.query('team'))),
+  );
+  app.get('/api/check/section/:name', async (c) =>
+    c.json<CheckSectionResponse>(
+      await checkSectionFor(live, c.get('user'), options.check ?? {}, c.req.param('name')),
+    ),
+  );
+  app.get('/api/check', async (c) =>
+    c.json<CheckResponse>(await checkAllFor(live, c.get('user'), options.check ?? {})),
+  );
 
   // --- settings, the vault and their history: see ./settings.ts ---
 
