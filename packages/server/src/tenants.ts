@@ -1,6 +1,13 @@
-import { composeLive, type Live, type Tenant, type TenantResolver } from '@rangefinder-dev/compose';
+import {
+  composeLive,
+  hostOf,
+  type Live,
+  type PlatformLimits,
+  type Tenant,
+  type TenantResolver,
+} from '@rangefinder-dev/compose';
 import { runInTenant } from '@rangefinder-dev/ports';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
 
 /** What one tenant's requests are answered with. Built from the tenant alone: nothing here is shared. */
@@ -15,6 +22,11 @@ export interface TenantHostOptions {
   build(tenant: Tenant): TenantRuntime | Promise<TenantRuntime>;
   /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. Default 50. */
   maxHeld?: number;
+  /**
+   * Request limits at the edge (see PlatformLimits). Left out: none, as before. A tenant over its
+   * limit, and a host that is no tenant's, are answered 429 with Retry-After before anything is built.
+   */
+  limits?: PlatformLimits;
   /** Shown by /healthz. The check needs no tenant. */
   version?: string;
   logError?: (error: unknown) => void;
@@ -36,6 +48,11 @@ interface Held {
   runtime: Promise<TenantRuntime>;
   busy: number;
   lastUsed: number;
+}
+
+function tooMany(c: Context, retryAfterMs: number): Response {
+  c.header('retry-after', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
+  return c.json({ error: 'rate_limited' }, 429);
 }
 
 /**
@@ -78,7 +95,11 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       host: c.req.header('host') ?? new URL(c.req.url).host,
       path: c.req.path,
     });
-    if (!tenant) return c.json({ error: 'unknown_tenant' }, 404);
+    if (!tenant) {
+      const unknown = options.limits?.admitUnknownHost(hostOf(c.req.header('host') ?? c.req.url));
+      if (unknown && !unknown.ok) return tooMany(c, unknown.retryAfterMs);
+      return c.json({ error: 'unknown_tenant' }, 404);
+    }
     if (tenant.status !== 'active') {
       const stale = held.get(tenant.id);
       if (stale) {
@@ -87,6 +108,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       }
       return c.json({ error: 'tenant_suspended' }, 403);
     }
+    const admitted = options.limits?.admit(tenant.id);
+    if (admitted && !admitted.ok) return tooMany(c, admitted.retryAfterMs);
     let entry = held.get(tenant.id);
     // A tenant edited since it was built is built again from what it is now.
     if (entry && entry.tenant !== tenant) {
@@ -147,9 +170,12 @@ export function buildTenantRuntime(
   tenant: Tenant,
   appOptions: AppOptions = {},
   log?: (line: string) => void,
+  limits?: PlatformLimits,
 ): TenantRuntime {
+  const outbound = limits?.outboundFor(tenant.id);
   const live = composeLive(tenant.config, tenant.env, {
     tenant: tenant.id,
+    ...(outbound ? { outbound } : {}),
     ...(log ? { logError: log } : {}),
   });
   const app = createApp(live.deps(), {

@@ -93,6 +93,7 @@ import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/
 import { groupsOfInterest } from './admins.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import { FixVersionDeployments } from './fix-version-deployments.js';
+import type { OutboundControls } from './limits.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
@@ -192,6 +193,7 @@ export function compose(
 ): Deps {
   // The sample is dated from the clock given, where one is: never from another clock beside it.
   const today = options.today ?? options.clock;
+  const outbound = options.outbound;
   const {
     tracker,
     trackerWriter,
@@ -215,7 +217,7 @@ export function compose(
     ...(config.modules.release === true
       ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
       : {}),
-    agent: makeAgent(config, env),
+    agent: makeAgent(config, env, 'agent', outbound),
     // Only where the config switches it on: with it off this is not there at all, as before.
     ...(config.handoff?.cloud?.enabled === true ? { cloudDispatch: makeCloudDispatch(config, env) } : {}),
     // Only where the config names one: a different model for the second check of a high-tier change.
@@ -225,12 +227,13 @@ export function compose(
             { ...config, agent: config.review.disprove.highTierAgent },
             env,
             'review.disprove.highTierAgent',
+            outbound,
           ),
         }
       : {}),
     sourceControl: makeSourceControl(config, env),
     githubUserAuth: makeGithubUserAuth(config, env),
-    notifier: makeNotifier(config, env),
+    notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env),
     ...makeIdentity(config, env, options.tenant),
     clock: options.clock ?? { now: () => new Date() },
@@ -245,6 +248,8 @@ export interface ComposeOptions {
   today?: Clock;
   /** The tenant this composition is for (see tenant.ts). Left out: the default tenant, as before. */
   tenant?: string;
+  /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
+  outbound?: OutboundControls;
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
@@ -847,7 +852,22 @@ function makeDocuments(config: RangefinderConfig, env: Env): Documents | null {
   });
 }
 
-function makeAgent(config: RangefinderConfig, env: Env, setting = 'agent'): AgentRuntime | null {
+function makeAgent(
+  config: RangefinderConfig,
+  env: Env,
+  setting = 'agent',
+  outbound?: OutboundControls,
+): AgentRuntime | null {
+  const made = makeAgentRaw(config, env, setting, outbound);
+  return made && outbound ? outbound.wrapAgent(made) : made;
+}
+
+function makeAgentRaw(
+  config: RangefinderConfig,
+  env: Env,
+  setting: string,
+  outbound?: OutboundControls,
+): AgentRuntime | null {
   const agent = config.agent;
   switch (agent.kind) {
     case 'none':
@@ -856,7 +876,7 @@ function makeAgent(config: RangefinderConfig, env: Env, setting = 'agent'): Agen
       return new CommandAgent(agent, env);
     case 'api':
       try {
-        return ApiAgent.fromEnv(agent, env);
+        return ApiAgent.fromEnv(agent, env, outbound ? { fetch: outbound.fetch } : {});
       } catch (error) {
         // Not thrown on: a missing key must not stop what needs no model. The adapter's words name
         // the variable and never the key.
@@ -903,13 +923,14 @@ function secret(env: Env, name: string, setting: string): string {
   return value;
 }
 
-function makeNotifier(config: RangefinderConfig, env: Env): Notifier | null {
+function makeNotifier(config: RangefinderConfig, env: Env, outbound?: OutboundControls): Notifier | null {
+  const options = outbound ? { fetch: outbound.fetch } : {};
   const notifier = config.notifier;
   if (notifier.kind === 'none') return null;
   try {
     return notifier.kind === 'teams'
-      ? TeamsNotifier.fromEnv(notifier, env)
-      : WebhookNotifier.fromEnv(notifier, env);
+      ? TeamsNotifier.fromEnv(notifier, env, options)
+      : WebhookNotifier.fromEnv(notifier, env, options);
   } catch (error) {
     // The adapter's message names the variable and never the address, which is itself the secret.
     if (error instanceof WebhookConfigError || error instanceof TeamsConfigError) {
