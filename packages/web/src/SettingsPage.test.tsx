@@ -127,6 +127,13 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
 describe('the settings page, for everyone', () => {
+  it('offers the settings in use as a YAML download, for anyone', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    const link = await screen.findByRole('link', { name: 'Download the settings in use as YAML' });
+    expect(link).toHaveAttribute('href', '/api/settings/export');
+    expect(link).toHaveAttribute('download', 'rangefinder-settings.yaml');
+  });
+
   it("says which limits are the book's suggestions and not the config file's", async () => {
     start({
       '/api/settings': settings({ admin: false }, { 'board.limits': { suggested: ['ready', 'in-testing'] } }),
@@ -628,6 +635,22 @@ describe('the settings page, for an admin', () => {
     await user.click(screen.getByRole('button', { name: 'Look up' }));
     expect(await screen.findByText(/jwksUrl: https:\/\/acme.cloudflareaccess.com/)).toBeVisible();
     expect(screen.getByText(/Enter the audience yourself/)).toBeVisible();
+  });
+
+  it('checks the configured values against Jira and GitHub and lists where they differ', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/drift': {
+          compared: ['Status map against the workflow statuses'],
+          items: [{ area: 'tracker.statusMap', message: 'Jira has no status called "Gone".' }],
+          notes: [],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Check against Jira and GitHub' });
+    await user.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/Jira has no status called "Gone"/)).toBeVisible();
   });
 
   it('says in plain words what is wrong with a number before sending anything', async () => {
@@ -1380,5 +1403,95 @@ describe('what a secret is for', () => {
     // A secret from before purposes were is for nothing in particular.
     expect(rows[2]).toHaveTextContent('Something else');
     expect(await screen.findByText('Set the secret GIT_TOKEN, as: a token for cloning repos')).toBeVisible();
+  });
+});
+
+describe('the settings page: a long page that is easy to move about in', () => {
+  it('has an index of links to every section, and a link takes the keyboard to its heading', async () => {
+    const user = userEvent.setup();
+    start(adminReads());
+    const index = await screen.findByRole('navigation', { name: 'Settings sections' });
+    const links = within(index).getAllByRole('link');
+    const names = links.map((link) => link.textContent);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'Work-in-progress limits',
+        'Who could be an admin',
+        'Find sign-in details',
+        'Stories that are really tasks',
+        'Slices with no repo link',
+        'Secrets',
+        'Changes',
+      ]),
+    );
+    // Every link points at a section that is on the page.
+    for (const link of links) {
+      const id = link.getAttribute('href')?.slice(1) ?? '';
+      expect(document.getElementById(id), `section for ${link.textContent}`).not.toBeNull();
+    }
+    await user.click(within(index).getByRole('link', { name: 'Secrets' }));
+    expect(screen.getByRole('heading', { name: 'Secrets' })).toHaveFocus();
+  });
+
+  it('lists only the sections a person who cannot edit can see', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    const index = await screen.findByRole('navigation', { name: 'Settings sections' });
+    const names = within(index)
+      .getAllByRole('link')
+      .map((link) => link.textContent);
+    expect(names).not.toContain('Secrets');
+    expect(names).toContain('Work-in-progress limits');
+  });
+
+  it('moves the keyboard to what a lookup found, and says what it is', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/suggest/admins': { emails: ['ada@example.com'], hidden: [], owners: [], notes: [] },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Who could be an admin' });
+    await user.click(screen.getByRole('button', { name: 'Look up who runs Jira and GitHub' }));
+    const result = await screen.findByRole('region', { name: 'Who could be an admin: result' });
+    await waitFor(() => expect(result).toHaveFocus());
+    expect(within(result).getByText(/ada@example.com/)).toBeVisible();
+  });
+
+  it('announces a lookup that failed, and one the server refused', async () => {
+    const user = userEvent.setup();
+    start(adminReads());
+    await screen.findByRole('heading', { name: 'Find sign-in details' });
+    await user.type(screen.getByLabelText(/Team name or issuer address/), 'acme');
+    await user.click(screen.getByRole('button', { name: 'Look up' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The provider could not be asked.');
+  });
+
+  it('announces a refusal that came back with the answer', async () => {
+    const user = userEvent.setup();
+    start(adminReads({ '/api/settings/suggest/identity?team=acme': { refused: 'That is not a team.' } }));
+    await screen.findByRole('heading', { name: 'Find sign-in details' });
+    await user.type(screen.getByLabelText(/Team name or issuer address/), 'acme');
+    await user.click(screen.getByRole('button', { name: 'Look up' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That is not a team.');
+  });
+
+  it('gives every box and menu a name, and keeps the headings in order', async () => {
+    start(adminReads());
+    await screen.findByRole('navigation', { name: 'Settings sections' });
+    for (const box of [
+      ...screen.getAllByRole('textbox'),
+      ...screen.getAllByRole('spinbutton'),
+      ...screen.getAllByRole('combobox'),
+    ]) {
+      expect(box, box.outerHTML).toHaveAccessibleName(/\S/);
+    }
+    const levels = screen.getAllByRole('heading').map((heading) => Number(heading.tagName.slice(1)));
+    expect(levels[0]).toBe(1);
+    expect(levels.filter((level) => level === 1)).toHaveLength(1);
+    // Never a jump of more than one level down.
+    levels.forEach((level, i) => {
+      if (i > 0) expect(level - (levels[i - 1] ?? 0)).toBeLessThanOrEqual(1);
+    });
   });
 });

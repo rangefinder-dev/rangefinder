@@ -1,6 +1,15 @@
 import { AUDIT_KINDS, type AuditFinding, type AuditKind, type AuditReport } from '@rangefinder-dev/core';
 import { plainLine } from './audit.js';
 
+/** What the app answers an audit with: the report, and the same reading as files to keep. */
+export interface TicketAuditResponse {
+  report: AuditReport;
+  /** The findings as CSV, for a spreadsheet. */
+  csv: string;
+  /** The report as Markdown. */
+  markdown: string;
+}
+
 /** No line of the text report is longer than this, whatever a ticket holds. */
 const MAX_LINE = 200;
 const MAX_TITLE_SHOWN = 80;

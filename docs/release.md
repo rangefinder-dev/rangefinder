@@ -99,7 +99,7 @@ The underscore form is for languages whose test names cannot hold a hyphen. The 
 - A flag-off pass is **pointed out, not blocked**, when its commit differs from that of the newest flag-on run in the same environment, or when it held fewer than half as many tests as that run.
 - The last ten runs keep their counts, and the page lists them all.
 - Nothing of a test's own name is kept or printed: only the slice's example ids, counts, and tags made of letters, digits, hyphens and underscores.
-- It writes one proof note and a line in the gate log, as the tracker's service account, and nothing else. It is the only way a run's evidence is ever written: the app has no route for it.
+- It writes one proof note and a line in the gate log, as the tracker's service account, and nothing else. It is the only way a run's evidence is ever written: the app has no route for it, on purpose: the app signs in people only and has no credential for a build, so a CI job reports with the CLI (which holds the tracker's service account), not by posting JUnit to the server. A slice's proof (examples against environments, flag, dark label) is read in the app under "Proof and learning" on the slice's page.
 - It exits 0 when the evidence was recorded, whatever the tests did: the evidence of a failure is evidence too, and failing the build is the test step's job. Exit codes are those of the other commands: 1 for the config (the module or tracker writes off), 2 for usage (a missing `--flag` among them), 3 when the tracker cannot be reached, 5 for an input that cannot be used (a slice that is not there, a file that is not a JUnit report, a note that cannot be read or kept).
 
 **Which files.** `--junit` takes files, directories (every `.xml` file under them, eight levels deep, links not followed) and patterns with `*`, and may be repeated. One report reads at most 2,000 files and 200 MB in all; more is an error that says so, and nothing is recorded. `--at` gives the time the tests ran when it is not now.
@@ -275,7 +275,7 @@ The page also lists:
 
 ### The three documents
 
-None is written by hand, and none is written by a model. Each is Markdown, made afresh from the tracker and source control, shown as text with **Copy** and **Download**.
+None is written by hand, and none is written by a model. Each is Markdown, made afresh from the tracker and source control, shown as text with **Copy** and **Download**. **Download release pack**, above them, saves all three as one Markdown file (`<release>-release-pack.md`, each under its own heading, with the pack's hash in a comment first): the same text `rangefinder release pack` prints.
 
 | Document             | For                          | From                                                                                                                                                                                                                 |
 | :------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

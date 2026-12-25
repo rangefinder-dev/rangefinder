@@ -44,6 +44,11 @@
  * Lanes: one row per repo across the columns. The column names sit once across the top, and the lanes
  * below share their widths, so what would deploy from a repo reads left to right.
  */
+/* Narrower than its columns, the board scrolls sideways inside itself, never the page. */
+.release-scroll {
+  overflow-x: auto;
+}
+
 .release-lanes {
   display: flex;
   flex-direction: column;

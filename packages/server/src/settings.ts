@@ -2,7 +2,9 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   type AdminSuggestion,
   type BoardLimitSuggestion,
+  type DriftReport,
   type EffectiveSetting,
+  exportSettings,
   type IdentityDiscovery,
   isAdmin,
   type Live,
@@ -162,6 +164,15 @@ export function readSettings(live: Live, user: User): SettingsResponse {
 }
 
 /**
+ * The settings in use as YAML for the config file: the same text "rangefinder settings export"
+ * prints, with a warning as a comment for each stored value that was left out.
+ */
+export function exportSettingsText(live: Live): string {
+  const { out, err } = exportSettings(live.settings());
+  return `${[...err.map((line) => `# ${line}`), ...out].join('\n')}\n`;
+}
+
+/**
  * What Jira's workflow suggests for `tracker.statusMap`. Admin only, like the setting. It reads and
  * changes nothing: the suggestion is saved only when an admin saves it as the setting.
  */
@@ -265,6 +276,12 @@ export async function suggestBoardLimitsFor(
   const got = await live.suggestBoardLimits(id);
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** The configured values set against what Jira and GitHub hold now. Admin only; reads and changes nothing. */
+export async function checkDriftFor(live: Live, user: User): Promise<DriftReport> {
+  mustBeAdmin(live, user);
+  return live.checkDrift();
 }
 
 /** What a provider says to put in the file for sign-in by a proxy. Admin only; reads and changes nothing. */

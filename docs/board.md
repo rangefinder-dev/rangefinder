@@ -374,6 +374,18 @@ rangefinder board            # print it
 rangefinder board --send     # print it and post it
 ```
 
+### Post it from the page
+
+On the Walk the board page, "Post to the team's chat" does what `rangefinder board --send` does, from the app. It goes through the notifier above and **nothing else**: the page cannot say where to post, and with no `notifier` in the file it says so and offers nothing.
+
+1. Pressing the button shows the exact text that would be posted, in a box you can read, and posts nothing. The text is the same summary the schedule and the command post, with one line added at the end, "Sent from Rangefinder by <your name>", so the channel always knows who sent it. (A card adds your name to its title.)
+2. "Post it" posts that text and no other. The page sends back a digest of the words it showed; if the board has changed since, the digest no longer matches, nothing is posted, and the page says so and asks you to look again.
+3. It posts as the signed-in person and uses no credential of theirs: the webhook is the server's, as for the schedule. A viewer (see [roles.md](roles.md)) cannot post, and a page of another site cannot ask for a post.
+4. A second post within 60 seconds of one is refused ("The summary was posted a moment ago"), so a button pressed twice cannot post twice. The pause is held in the server, so it is per server, not per person.
+5. When the chat cannot be reached, the page says so and says nothing was posted; the reason is not shown, because it can carry the webhook address.
+
+Routes: `GET /api/board/send` (the preview: `{ available, via, text, digest }`, where `via` is the notifier's kind and never its address) and `POST /api/board/send` with `{ "digest": "..." }`. Both take `?team=` as the board does.
+
 ### On a schedule
 
 The server can post it by itself:
