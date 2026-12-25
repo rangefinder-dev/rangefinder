@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { App } from './App';
 import { routedFetch } from './test/moves-fixtures';
 
-const open = async () => {
+const open = async (extra: Record<string, unknown> = {}) => {
   routedFetch({
     '/api/me': {
+      ...extra,
       user: { id: 'u', name: 'Ada Lovelace', email: 'ada@example.com' },
       modules: { plan: false, review: false, boardSummary: false },
     },
@@ -69,5 +70,23 @@ describe('the menu under the person’s name', () => {
     await userEvent.keyboard('{Escape}');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveFocus();
+  });
+});
+
+describe('the Audit and Setup check pages can be found', () => {
+  it('Audit is a tab for everyone signed in, and Setup check is not shown to a non-admin', async () => {
+    const button = await open();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(nav).getByRole('link', { name: 'Audit' })).toHaveAttribute('href', '/audit');
+    await userEvent.click(button);
+    expect(screen.queryByRole('link', { name: 'Setup check' })).not.toBeInTheDocument();
+  });
+
+  it('Setup check is in the menu for an admin, next to Settings', async () => {
+    const button = await open({ admin: true });
+    await userEvent.click(button);
+    const panel = button.nextElementSibling as HTMLElement;
+    expect(within(panel).getByRole('link', { name: 'Setup check' })).toHaveAttribute('href', '/check');
+    expect(within(panel).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
   });
 });

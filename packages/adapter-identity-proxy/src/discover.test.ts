@@ -309,3 +309,39 @@ test('a fetch that fails is refused in fixed words that leave out its own', asyn
   expect(String(error.message)).not.toContain('MARKER');
   expect(String(error.message)).not.toContain('10.0.0.5');
 });
+
+test.each([
+  'https://127.0.0.1/keys',
+  'https://10.1.2.3/keys',
+  'https://[::1]/keys',
+  'https://[::ffff:127.0.0.1]/keys',
+  'https://0x7f.1/keys',
+  'https://2130706433/keys',
+  'https://localhost/keys',
+  'https://LOCALHOST/keys',
+  'https://keys.localhost/keys',
+  'https://vault/keys',
+  'https://idp.internal/keys',
+  'https://idp.local/keys',
+  'https://id.example.com./keys',
+])('a keys address of %s is refused, and the refusal says why', async (keysAddress) => {
+  const refusal = await discoverIssuer('https://id.example.com', {
+    fetch: answer(doc({ jwks_uri: keysAddress })),
+    resolve: PUBLIC,
+  }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(refusal).toBeInstanceOf(DiscoveryRefused);
+  expect((refusal as Error).message).toContain('keys address that is not a public name');
+  // What the provider sent is not echoed back.
+  expect((refusal as Error).message).not.toContain(keysAddress);
+});
+
+test('a keys address on another public host is still offered', async () => {
+  const found = await discoverIssuer('https://id.example.com', {
+    fetch: answer(doc({ jwks_uri: 'https://keys.cdn.example.net/jwks' })),
+    resolve: PUBLIC,
+  });
+  expect(found.jwksUrl).toBe('https://keys.cdn.example.net/jwks');
+});
