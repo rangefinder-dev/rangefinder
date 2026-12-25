@@ -14,6 +14,10 @@ const detailWords = (detail: Entry['detail']): string =>
     .map(([key, value]) => `${key}: ${String(value)}`)
     .join(', ');
 
+/** An act on the platform itself (a sign-in, a key rotation) names no tenant: say so, never show "null" or a blank. */
+export const tenantWords = (tenant: string | null): string =>
+  tenant === null || tenant.trim() === '' ? 'Platform (no tenant)' : tenant;
+
 /** What the platform admins did, newest first. Holds ids and counts only, never a tenant's content. */
 export function PlatformAuditPage() {
   usePageTitle('Audit log');
@@ -45,7 +49,7 @@ export function PlatformAuditPage() {
     { key: 'at', header: 'When (UTC)', render: (entry) => entry.at.replace('T', ' ').slice(0, 19) },
     { key: 'by', header: 'Who', render: (entry) => `${entry.by.name} (${entry.by.email})` },
     { key: 'what', header: 'What', render: (entry) => actionWords(entry.action) },
-    { key: 'tenant', header: 'Tenant', render: (entry) => entry.tenant ?? 'The platform' },
+    { key: 'tenant', header: 'Tenant', render: (entry) => tenantWords(entry.tenant) },
     { key: 'detail', header: 'Details', render: (entry) => detailWords(entry.detail) },
   ];
 
