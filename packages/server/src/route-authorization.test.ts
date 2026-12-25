@@ -19,6 +19,7 @@ const ADMIN_ONLY = [
   'DELETE /api/settings/:key',
   'GET /api/audit',
   'GET /api/secrets',
+  'GET /api/settings/drift',
   'GET /api/settings/suggest/admins',
   'GET /api/settings/suggest/board-limits',
   'GET /api/settings/suggest/fields',
@@ -37,7 +38,7 @@ const ADMIN_ONLY = [
 
 /**
  * Any signed-in person may ask. Each reads what the boards show, or acts as the person with their
- * own credential. `GET /api/settings` is here on purpose: the values in use are no secret (docs/settings.md).
+ * own credential. `GET /api/settings` and `GET /api/settings/export` are here on purpose: the values in use are no secret (docs/settings.md), and the export holds nothing the page does not show.
  */
 const SIGNED_IN = [
   'DELETE /api/connection',
@@ -45,6 +46,7 @@ const SIGNED_IN = [
   'DELETE /api/slices/:key',
   'GET /api/board',
   'GET /api/board/columns',
+  'GET /api/board/send',
   'GET /api/board/top-row',
   'GET /api/changes',
   'GET /api/connection',
@@ -84,6 +86,7 @@ const SIGNED_IN = [
   'GET /api/roadmap',
   'GET /api/roadmap.md',
   'GET /api/settings',
+  'GET /api/settings/export',
   'GET /api/shaped-ahead',
   'GET /api/shapes',
   'GET /api/slice-cards',
@@ -106,9 +109,11 @@ const SIGNED_IN = [
   'GET /api/slices/:key/specify',
   'GET /api/systems',
   'GET /api/teams',
+  'GET /api/ticket-audit',
   'GET /api/toil',
   'GET /api/upstream',
   'PATCH /api/slices/:key',
+  'POST /api/board/send',
   'POST /api/connection/github/start',
   'POST /api/connection/github/test',
   'POST /api/connection/oauth/start',
@@ -255,7 +260,11 @@ test('every registered /api route is recorded as admin only or open to anyone si
 test('no route about settings, the vault, the history or drafting tests is left out of the admin list', () => {
   const sensitive = /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft)/;
   const unlisted = registered.filter(
-    (route) => sensitive.test(route) && !ADMIN_ONLY.includes(route) && route !== 'GET /api/settings',
+    (route) =>
+      sensitive.test(route) &&
+      !ADMIN_ONLY.includes(route) &&
+      route !== 'GET /api/settings' &&
+      route !== 'GET /api/settings/export',
   );
   expect(unlisted).toEqual([]);
 });
