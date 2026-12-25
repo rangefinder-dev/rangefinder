@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   ConfigError,
@@ -98,6 +99,32 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
   }
 }
 
+/** Where the platform audit log is: beside the platform store. */
+export const platformAuditPath = (storePath: string): string =>
+  join(dirname(storePath), 'platform-audit.jsonl');
+
+/**
+ * Notes a key rotation in the platform audit log, but only when that log already exists (the
+ * deployment uses the platform admin). Returns a line to show when it could not be written: the
+ * rotation itself is done by then and is not undone. Records no key, and no name of one.
+ */
+async function recordRotation(storePath: string, env: Env, tenantKeys: number): Promise<string | null> {
+  const path = platformAuditPath(storePath);
+  if (!existsSync(path)) return null;
+  const user = (env.USER ?? env.USERNAME ?? '').trim() || 'unknown user';
+  try {
+    await new FilePlatformAuditLog(path).record({
+      by: { name: `command line (${user})`, email: 'command-line' },
+      action: 'platform.key-rotated',
+      tenant: null,
+      detail: { tenantKeys },
+    });
+    return null;
+  } catch {
+    return 'The key was rotated, but the platform audit log could not be written. Note the rotation in your own change record.';
+  }
+}
+
 /**
  * The platform admin page and API for a deployment whose platform file names one: its own sign-in,
  * its admins, the platform store and an audit log beside it. Undefined where the file names none.
@@ -117,7 +144,7 @@ export function platformServing(
   const platformAdmin = new PlatformAdmin({
     store: opened.store,
     registry: opened.stored,
-    audit: new FilePlatformAuditLog(join(base, 'platform-audit.jsonl')),
+    audit: new FilePlatformAuditLog(platformAuditPath(storeConfig.path)),
     tenantsDir: join(base, 'tenants'),
     adminHost: admin.adminHost,
     env,
@@ -161,14 +188,16 @@ const when = (ms: number): string => new Date(ms).toISOString();
 export function formatTenants(rows: readonly TenantSummary[]): string[] {
   if (rows.length === 0) return ['No tenants.'];
   const width = Math.max(...rows.map((row) => row.id.length));
-  return rows.map(
-    (row) =>
-      `${row.id.padEnd(width)}  ${row.status.padEnd(9)}  ${row.hosts.join(',')}  (${row.source}${
-        row.carryOverUntil !== null
-          ? `; earlier sign-in cookie accepted until ${when(row.carryOverUntil)}`
-          : ''
-      })`,
-  );
+  // Only what the record says (no health, no tenant data is read): its name, hosts, where it is kept and whether it has its own store.
+  return rows.map((row) => {
+    const named = row.name && row.name !== row.id ? `"${row.name}"; ` : '';
+    const store = row.storePath !== null ? '; own store' : '; no store';
+    const carried =
+      row.carryOverUntil !== null
+        ? `; earlier sign-in cookie accepted until ${when(row.carryOverUntil)}`
+        : '';
+    return `${row.id.padEnd(width)}  ${row.status.padEnd(9)}  ${row.hosts.join(',')}  (${named}${row.source}${store}${carried})`;
+  });
 }
 
 /**
@@ -176,7 +205,10 @@ export function formatTenants(rows: readonly TenantSummary[]): string[] {
  * transaction, and (unless a dry run) opens each of them again with the new key afterwards. Names
  * of variables only are ever printed.
  */
-function rotatePlatformKey(input: TenantsInput, platformPath: string): { out: string[]; err: string[] } {
+async function rotatePlatformKey(
+  input: TenantsInput,
+  platformPath: string,
+): Promise<{ out: string[]; err: string[] }> {
   const platform = loadPlatform(platformPath, input.env);
   const config = platform.file.store;
   if (!config) {
@@ -276,18 +308,22 @@ function rotatePlatformKey(input: TenantsInput, platformPath: string): { out: st
       `The key was changed, but checking it afterwards failed${problems.length > 0 ? ` for: ${problems.join(', ')}` : ''}${oldStillOpens ? ' (the old key still opens the store)' : ''}. Restore the platform store from the backup made before the rotation and keep the old key.`,
     );
   }
+  const auditWarning = await recordRotation(config.path, input.env, result.rotated.length);
   return {
     out: [
       `Sealed ${count} again under the key in ${newName}, in one transaction, and opened each of them again with it. The key in ${oldName} no longer opens the platform store.`,
       ...none,
+      ...(existsSync(platformAuditPath(config.path)) && !auditWarning
+        ? ['Noted in the platform audit log as "platform.key-rotated".']
+        : []),
       `Next: put the new key in ${config.keyEnv}, remove ${newName}, and restart the server. Keep the old key until every backup made before this is gone.`,
     ],
-    err: [],
+    err: auditWarning ? [auditWarning] : [],
   };
 }
 
 /** `rangefinder tenants import|list|suspend|resume|rotate-key`. Returns lines for stdout and stderr; throws ConfigError. */
-export function tenantsCommand(input: TenantsInput): { out: string[]; err: string[] } {
+export async function tenantsCommand(input: TenantsInput): Promise<{ out: string[]; err: string[] }> {
   const { sub, rest } = input;
   if (sub !== 'import' && sub !== 'list' && sub !== 'suspend' && sub !== 'resume' && sub !== 'rotate-key') {
     throw new UsageError(
@@ -301,7 +337,7 @@ export function tenantsCommand(input: TenantsInput): { out: string[]; err: strin
   }
   if (sub === 'rotate-key') {
     if (rest.length > 0) throw new UsageError('tenants rotate-key takes no argument.');
-    return rotatePlatformKey(input, input.platformPath);
+    return await rotatePlatformKey(input, input.platformPath);
   }
   if (sub === 'list') {
     if (rest.length > 0) throw new UsageError('tenants list takes no argument.');

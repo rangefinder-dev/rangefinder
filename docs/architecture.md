@@ -46,6 +46,10 @@ packages/
              imports no other package of this repository.
 ```
 
+## Serving many organisations
+
+`serve --config` is one tenant, "default", answered on every host. `serve --platform` serves many: `server/src/tenants.ts` (`createTenantHost`) finds the tenant by the `Host` header before anything else, builds that tenant's own runtime (`buildTenantRuntime`: its composition, store, sign-in and limiters, nothing shared) and holds at most `maxHeld` of them. A tenant with a schedule has its work started from its own runtime (`tenant-background.ts`), is pinned while it runs, and is kept up to date as the registry changes. `start.ts` wires the registry and that background in for both paths, and `/readyz` answers 503 until the registry was read and every scheduled tenant was tried. The platform admin is a separate app (`platform-app.ts`) on its own host, writing only through `PlatformAdmin` in `compose`, and recording each act (and each admin sign-in) in a platform audit log that holds nothing of any tenant's work. Server runtime code still never imports an adapter: it reaches the tracker through `compose`. How to run it: [multi-tenancy.md](multi-tenancy.md) and [operations-multi-tenant.md](operations-multi-tenant.md); the design: [design/multi-tenancy.md](design/multi-tenancy.md). All of it is checked with fakes, not against a live deployment.
+
 ## The rules
 
 - `core` depends on nothing else here.
