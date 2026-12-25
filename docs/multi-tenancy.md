@@ -208,6 +208,13 @@ Every act is written to the platform audit log, a file next to the platform stor
 
 Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post. Tenant settings were checked with fakes too: the sign-in provider is a stand-in, no real Jira, GitHub or Confluence is asked, and the Connections page was run only by component tests, not in a browser. Whether a real provider's discovery document passes the check, and whether a saved Jira or GitHub connection works, is shown by the Setup check after saving, not by the check on the page.
 
+## Known gaps
+
+- **Tier 1 settings from the app and self-service sign-up are in progress.** Today the platform admin makes a tenant and sets its connections, identity and admins; a tenant admin cannot yet change them from the app, and nobody can sign up on their own.
+- **Limits are one set for the platform.** They are on by default with `serve --platform` (`limits: off` applies none) but cannot be set per tenant, are kept in memory per process, and do not apply to a single-config deployment. See [operations-multi-tenant.md](operations-multi-tenant.md).
+- **No usage view.** Neither a tenant nor the platform admin can see how much of a limit a tenant has used.
+- **Untried against live systems.** See the next section.
+
 ## What was not checked
 
 Everything here is checked against fakes and stand-ins. Nothing was run against a live Jira, GitHub, Confluence or identity provider, and no multi-host deployment (a wildcard certificate, a proxy sending many hosts) has been tried: that is phase 9 of the design. What has been run: the built command line serving two tenants and the platform admin on `*.localhost` names with a stand-in sign-in ([multi-tenant-quickstart.md](multi-tenant-quickstart.md)), and the end-to-end test above. The image itself in platform mode is run only by the CI job "image" (the place this was written had no Docker).

@@ -8,6 +8,14 @@ Notes for whoever runs a deployment that serves several organisations ("tenants"
 - Built: tenant settings, so that a tenant's own admins change its connections, admins, sign-in and modules from the app (below, and [multi-tenancy.md](multi-tenancy.md#a-tenants-own-settings)).
 - Not checked: any of it against a live proxy, certificate authority or site.
 
+## Known gaps
+
+- **Per-tenant limits.** The limits below are one set for the platform file. They cannot be set for one tenant, and a tenant cannot see or change them. They are on by default for `serve --platform` (`limits: off` applies none), in memory, and per process: a restart, or a second process behind a router, counts again from nothing.
+- **Tenant settings and sign-up.** A tenant admin editing the tenant's tier 1 settings from the app, and self-service sign-up, are in progress. Until they land, the platform admin and the platform file do both.
+- **Usage is not reported.** There is no view of how much of a limit a tenant has used.
+- **Outbound proxies and unusual address forms** are not handled by the pinned connection: see "What remains" under the deny list.
+- **Nothing here was checked against a live proxy, certificate authority or site.**
+
 ## Health, readiness and scheduled work
 
 - **`GET /healthz`** answers 200 `{"status":"ok","version":...}` as soon as the process listens, on any host, with no tenant looked for. It says the process is up, nothing more. Use it for "restart if this fails".

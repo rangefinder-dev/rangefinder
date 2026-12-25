@@ -70,8 +70,8 @@ A separate role with its own sign-in (its own host and its own identity), a list
 
 ### Rate limits, outbound budgets and SSRF
 
-- Per tenant: today's limiters already live in the tenant's app, so each tenant has its own. Phase 5 adds an overall budget per tenant (requests a minute, outbound calls a minute, model calls a day) that the platform admin sets, with a platform-wide ceiling above it, so one tenant cannot use the deployment up.
-- Outbound: every tenant's calls go only to hosts its own config names (its Jira site, GitHub API, Confluence site, model hosts, notifier). The tier 1 allow-lists (`allowedModelHosts`, `allowedGitHosts`, documents) stay per tenant. The sign-in discovery lookup keeps its existing rules (https, no IP or internal name, no redirect, 64 KB). Phase 7 adds a platform-wide deny list (private and link-local ranges, resolved once and connected to at that address) that applies to every tenant, since a tenant admin may type an address.
+- Per tenant: today's limiters already live in the tenant's app, so each tenant has its own. Built (phase 7): an overall budget per tenant (requests a minute, outbound calls an hour, model calls a day), with a platform-wide ceiling above it, so one tenant cannot use the deployment up. The numbers are one set for the whole platform, from the platform file's optional `limits` section; a deployment started with `serve --platform` has them on with the defaults when the section is left out, and `limits: off` applies none. A platform admin cannot yet set them for one tenant (see Known gaps).
+- Outbound: every tenant's calls go only to hosts its own config names (its Jira site, GitHub API, Confluence site, model hosts, notifier). The tier 1 allow-lists (`allowedModelHosts`, `allowedGitHosts`, documents) stay per tenant. The sign-in discovery lookup keeps its existing rules (https, no IP or internal name, no redirect, 64 KB). Built (phase 7): a platform-wide deny list (private and link-local ranges, resolved once and connected to at that address) that applies to every tenant, since a tenant admin may type an address.
 - Unknown hosts are refused before any work is done. Phase 5 adds a cheap limiter on them so that guessing host names costs nothing.
 
 ### Background work
@@ -146,6 +146,17 @@ The review of the multi-tenancy build (merged as the isolation review change) le
 | The unknown-host limiter ran after the registry lookup, so a flood of unknown hosts cost a registry read each.                                                                                                                                                          | Low      | **Fixed.** A host that has not recently answered as a tenant's is checked against the buckets first, without spending, and refused with no read once they are used up. A tenant host not yet met is slowed for the same time (see [operations-multi-tenant.md](../operations-multi-tenant.md)).                                                                                                                              |
 | `startServer` serves with no limits at all.                                                                                                                                                                                                                             | Done     | `startServer` takes `limits` (a `TenantServing` field) and `serve --platform` sets them from the platform file's optional `limits` section: on with the generous defaults when the section is left out, `limits: off` to apply none. Single-config serving is unchanged.                                                                                                                                                     |
 | A prefix in `platform.passableEnv` lets one tenant name another tenant's variable under the same prefix.                                                                                                                                                                | Noted    | Documented: give each tenant its own prefix, or list names.                                                                                                                                                                                                                                                                                                                                                                  |
+
+## Known gaps
+
+What is not built, stated so that none is lost:
+
+- **Tier 1 settings from the app.** A tenant admin cannot change a tenant's tier 1 settings (its connections, identity, admins) from the app; only the platform admin sets them. In progress.
+- **Self-service sign-up.** Tenants are made only by a platform admin. In progress.
+- **Limits per tenant.** The request, outbound and model budgets are one set for the whole platform; none can be set for one tenant. Limits are on by default for `serve --platform`, are in memory and per process (a restart or a second process starts its own count), and are not applied to a single-config deployment.
+- **Nothing was run against a live Jira, GitHub, Confluence, identity provider, proxy or wildcard certificate.**
+- **One process.** Tenants are not spread over several processes.
+- Pinned connections do not use an outbound proxy, and the egress firewall stays the real control: [operations-multi-tenant.md](../operations-multi-tenant.md).
 
 ## Phases
 
