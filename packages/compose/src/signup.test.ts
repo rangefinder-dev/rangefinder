@@ -6,8 +6,8 @@ import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefi
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { PlatformAdmin } from './platform-admin.js';
 import { InMemoryPlatformAuditLog, type PlatformAuditLog } from './platform-audit.js';
-import { enabledSignup, SignupConfigSchema } from './signup-config.js';
 import { personTag, SignupError, type SignupPerson, TenantSignup } from './signup.js';
+import { enabledSignup, SignupConfigSchema } from './signup-config.js';
 import { PlatformTenantRegistry } from './tenant-registry.js';
 
 const ADMIN_HOST = 'admin.rf.example';
@@ -22,7 +22,11 @@ let audit: InMemoryPlatformAuditLog;
 let registry: PlatformTenantRegistry;
 let admin: PlatformAdmin;
 
-function build(over: Record<string, unknown> = {}, env: Record<string, string> = {}, log: PlatformAuditLog = audit) {
+function build(
+  over: Record<string, unknown> = {},
+  env: Record<string, string> = {},
+  log: PlatformAuditLog = audit,
+) {
   const config = enabledSignup(
     SignupConfigSchema.parse({
       enabled: true,
@@ -81,7 +85,11 @@ test('open: the tenant is made at once, at its own host, with the person as its 
   const made = await signup.signUp(ada, { name: '  Acme Claims  ', slug: 'acme' });
   expect(made).toEqual({ id: 'acme', name: 'Acme Claims', host: 'acme.rf.example', status: 'active' });
   const record = store.get('acme');
-  expect(record).toMatchObject({ status: 'active', hosts: ['acme.rf.example'], createdBy: 'ada@acme.example' });
+  expect(record).toMatchObject({
+    status: 'active',
+    hosts: ['acme.rf.example'],
+    createdBy: 'ada@acme.example',
+  });
   const config = JSON.parse(record?.config ?? '{}');
   expect(config.admins).toEqual(['ada@acme.example']);
   expect(config.identity).toMatchObject({ kind: 'platform' });
@@ -95,7 +103,12 @@ test('open: the tenant is made at once, at its own host, with the person as its 
 });
 
 test('the template is the starting config, and never decides identity, admins or the store', async () => {
-  const { signup } = build({ template: { board: { releasedWithinDays: 9 }, modules: { plan: false, review: false, boardSummary: true } } });
+  const { signup } = build({
+    template: {
+      board: { releasedWithinDays: 9 },
+      modules: { plan: false, review: false, boardSummary: true },
+    },
+  });
   await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
   const config = JSON.parse(store.get('acme')?.config ?? '{}');
   expect(config.board.releasedWithinDays).toBe(9);
@@ -153,7 +166,9 @@ test('a rejected address is free again, and a rejected person may ask again', as
   expect(signup.availability('acme')).toEqual({ available: false, reason: 'unavailable' });
   await admin.reject(PAT, 'acme');
   expect(signup.availability('acme')).toEqual({ available: true });
-  await expect(signup.signUp(ada, { name: 'Acme', slug: 'acme' })).resolves.toMatchObject({ status: 'pending' });
+  await expect(signup.signUp(ada, { name: 'Acme', slug: 'acme' })).resolves.toMatchObject({
+    status: 'pending',
+  });
 });
 
 test('audit: the request and the creation are written with a short tag of the person, never their address', async () => {
@@ -193,15 +208,21 @@ test('audit failing after the tenant exists is logged and does not undo it', asy
     list: async () => [],
   };
   const { signup, logged } = build({}, {}, flaky);
-  await expect(signup.signUp(ada, { name: 'Acme', slug: 'acme' })).resolves.toMatchObject({ status: 'active' });
+  await expect(signup.signUp(ada, { name: 'Acme', slug: 'acme' })).resolves.toMatchObject({
+    status: 'active',
+  });
   expect(store.get('acme')).not.toBeNull();
   expect(logged.join()).toMatch(/signup\.created/);
 });
 
 test('an unverified address is refused, even from a provider that signed the person in', async () => {
   const { signup } = build();
-  expect(await refusal(signup.signUp({ ...ada, emailVerified: false }, { name: 'A', slug: 'acme' }))).toBe('email_not_verified');
-  expect(await refusal(signup.signUp({ ...ada, emailVerified: undefined }, { name: 'A', slug: 'acme' }))).toBe('email_not_verified');
+  expect(await refusal(signup.signUp({ ...ada, emailVerified: false }, { name: 'A', slug: 'acme' }))).toBe(
+    'email_not_verified',
+  );
+  expect(
+    await refusal(signup.signUp({ ...ada, emailVerified: undefined }, { name: 'A', slug: 'acme' })),
+  ).toBe('email_not_verified');
   expect(store.list()).toHaveLength(0);
 });
 
@@ -210,8 +231,14 @@ test('only addresses at the allowed domains may sign up, whatever the letter cas
   expect(await refusal(signup.signUp(bob, { name: 'B', slug: 'bobs' }))).toBe('email_domain');
   await expect(signup.signUp(ada, { name: 'A', slug: 'acme' })).resolves.toMatchObject({ id: 'acme' });
   // A look-alike domain, or a subdomain, is not the domain.
-  expect(await refusal(signup.signUp({ ...bob, email: 'x@acme.example.evil.example' }, { name: 'B', slug: 'bobs' }))).toBe('email_domain');
-  expect(await refusal(signup.signUp({ ...bob, email: 'x@sub.acme.example' }, { name: 'B', slug: 'bobs' }))).toBe('email_domain');
+  expect(
+    await refusal(
+      signup.signUp({ ...bob, email: 'x@acme.example.evil.example' }, { name: 'B', slug: 'bobs' }),
+    ),
+  ).toBe('email_domain');
+  expect(
+    await refusal(signup.signUp({ ...bob, email: 'x@sub.acme.example' }, { name: 'B', slug: 'bobs' })),
+  ).toBe('email_domain');
 });
 
 test('a bad name or address is refused in plain words', async () => {
@@ -254,15 +281,21 @@ test('the total quota stops sign-up, and a rejected or deleted tenant does not c
   const { signup } = build({ maxTenants: 2, maxTenantsPerPerson: 5, mode: 'approval' });
   await signup.signUp(ada, { name: 'One', slug: 'one' });
   await signup.signUp(bob, { name: 'Two', slug: 'two' });
-  expect(await refusal(signup.signUp({ ...bob, email: 'c@c.example' }, { name: 'Three', slug: 'three' }))).toBe('quota_total');
+  expect(
+    await refusal(signup.signUp({ ...bob, email: 'c@c.example' }, { name: 'Three', slug: 'three' })),
+  ).toBe('quota_total');
   await admin.reject(PAT, 'two');
-  await expect(signup.signUp({ ...bob, email: 'c@c.example' }, { name: 'Three', slug: 'three' })).resolves.toBeTruthy();
+  await expect(
+    signup.signUp({ ...bob, email: 'c@c.example' }, { name: 'Three', slug: 'three' }),
+  ).resolves.toBeTruthy();
 });
 
 test('one person may have the number of tenants the file says, by address whatever its case', async () => {
   const { signup } = build({ maxTenantsPerPerson: 1 });
   await signup.signUp(ada, { name: 'One', slug: 'one' });
-  expect(await refusal(signup.signUp({ ...ada, email: 'ADA@ACME.EXAMPLE' }, { name: 'Two', slug: 'two' }))).toBe('quota_person');
+  expect(
+    await refusal(signup.signUp({ ...ada, email: 'ADA@ACME.EXAMPLE' }, { name: 'Two', slug: 'two' })),
+  ).toBe('quota_person');
   await expect(signup.signUp(bob, { name: 'Bob', slug: 'bobs' })).resolves.toBeTruthy();
   const { signup: more } = build({ maxTenantsPerPerson: 2 });
   await expect(more.signUp(ada, { name: 'Two', slug: 'two' })).resolves.toBeTruthy();
@@ -295,17 +328,25 @@ test('mine lists only the tenants the person asked for, with where each stands',
   await signup.signUp(bob, { name: 'Globex', slug: 'globex' });
   await admin.approve(PAT, 'acme');
   expect(signup.mine(ada)).toEqual([{ id: 'acme', name: 'Acme', host: 'acme.rf.example', status: 'active' }]);
-  expect(signup.mine(bob)).toEqual([{ id: 'globex', name: 'Globex', host: 'globex.rf.example', status: 'pending' }]);
+  expect(signup.mine(bob)).toEqual([
+    { id: 'globex', name: 'Globex', host: 'globex.rf.example', status: 'pending' },
+  ]);
   expect(signup.mine({ ...ada, email: 'someone@else.example' })).toEqual([]);
 });
 
-test('a tenant a platform admin made is not any sign-up person\'s', async () => {
+test("a tenant a platform admin made is not any sign-up person's", async () => {
   const { signup } = build();
   await admin.create(PAT, {
     id: 'made',
     hosts: ['made.rf.example'],
     admins: ['ada@acme.example'],
-    identity: { kind: 'trusted-proxy', header: 'x', jwksUrl: 'https://p.example/k', issuer: 'i', audience: 'a' },
+    identity: {
+      kind: 'trusted-proxy',
+      header: 'x',
+      jwksUrl: 'https://p.example/k',
+      issuer: 'i',
+      audience: 'a',
+    },
   });
   expect(signup.mine(ada)).toEqual([]);
   // And it counts toward no person's quota.
@@ -322,7 +363,12 @@ test('a platform admin may not give a tenant the platform sign-in unless sign-up
     platformKeyEnv: 'RF_PLATFORM_KEY',
   });
   await expect(
-    off.create(PAT, { id: 'x1', hosts: ['x1.rf.example'], admins: ['a@a.example'], identity: { kind: 'platform' } }),
+    off.create(PAT, {
+      id: 'x1',
+      hosts: ['x1.rf.example'],
+      admins: ['a@a.example'],
+      identity: { kind: 'platform' },
+    }),
   ).rejects.toMatchObject({ code: 'invalid_config' });
 });
 
@@ -330,15 +376,25 @@ test('"signup" and the platform words cannot be a platform-made tenant\'s id eit
   build();
   for (const id of ['signup', 'platform', 'default']) {
     await expect(
-      admin.create(PAT, { id, hosts: [`${id}.rf.example`], admins: ['a@a.example'], identity: { kind: 'platform' } }),
+      admin.create(PAT, {
+        id,
+        hosts: [`${id}.rf.example`],
+        admins: ['a@a.example'],
+        identity: { kind: 'platform' },
+      }),
     ).rejects.toMatchObject({ code: 'invalid' });
   }
 });
 
-test('the sign-up host cannot be a tenant\'s host', async () => {
+test("the sign-up host cannot be a tenant's host", async () => {
   build();
   await expect(
-    admin.create(PAT, { id: 'x1', hosts: [SIGNUP_HOST], admins: ['a@a.example'], identity: { kind: 'platform' } }),
+    admin.create(PAT, {
+      id: 'x1',
+      hosts: [SIGNUP_HOST],
+      admins: ['a@a.example'],
+      identity: { kind: 'platform' },
+    }),
   ).rejects.toMatchObject({ code: 'conflict' });
 });
 
@@ -349,19 +405,31 @@ const CODES = { RF_INVITES: 'alpha-code-1234, beta-code-5678\ngamma-code-9012' }
 test('invite: no code, a wrong code and a near miss are refused; a right one makes the tenant, whichever of the codes it is', async () => {
   const { signup } = build({ mode: 'invite', inviteCodesEnv: 'RF_INVITES', maxTenantsPerPerson: 9 }, CODES);
   expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one' }))).toBe('invite_needed');
-  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: '   ' }))).toBe('invite_needed');
-  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'alpha-code-123' }))).toBe('invite_wrong');
-  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'ALPHA-CODE-1234' }))).toBe('invite_wrong');
+  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: '   ' }))).toBe(
+    'invite_needed',
+  );
+  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'alpha-code-123' }))).toBe(
+    'invite_wrong',
+  );
+  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'ALPHA-CODE-1234' }))).toBe(
+    'invite_wrong',
+  );
   expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 42 }))).toBe('invite_needed');
   expect(store.list()).toHaveLength(0);
-  await expect(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'alpha-code-1234' })).resolves.toMatchObject({ status: 'active' });
-  await expect(signup.signUp(ada, { name: 'B', slug: 'two', inviteCode: ' gamma-code-9012 ' })).resolves.toMatchObject({ status: 'active' });
+  await expect(
+    signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'alpha-code-1234' }),
+  ).resolves.toMatchObject({ status: 'active' });
+  await expect(
+    signup.signUp(ada, { name: 'B', slug: 'two', inviteCode: ' gamma-code-9012 ' }),
+  ).resolves.toMatchObject({ status: 'active' });
 });
 
 test('invite: with no codes set on the server, nothing is accepted, and the empty string is not a code', async () => {
   const { signup } = build({ mode: 'invite', inviteCodesEnv: 'RF_INVITES' }, {});
   expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: '' }))).toBe('invite_needed');
-  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'anything' }))).toBe('invite_wrong');
+  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'anything' }))).toBe(
+    'invite_wrong',
+  );
 });
 
 test('invite: the code is not recorded anywhere, in the audit or the store, and a wrong code is not echoed', async () => {
@@ -377,16 +445,28 @@ test('invite: the code is not recorded anywhere, in the audit or the store, and 
 });
 
 test('invite, single use: a code works once, another code still works, and a failed sign-up does not use one up', async () => {
-  const { signup } = build({ mode: 'invite', inviteCodesEnv: 'RF_INVITES', inviteSingleUse: true, maxTenantsPerPerson: 9 }, CODES);
+  const { signup } = build(
+    { mode: 'invite', inviteCodesEnv: 'RF_INVITES', inviteSingleUse: true, maxTenantsPerPerson: 9 },
+    CODES,
+  );
   // A sign-up that fails (the address is reserved) leaves the code unused.
-  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'www', inviteCode: 'alpha-code-1234' }))).toBe('unavailable');
+  expect(await refusal(signup.signUp(ada, { name: 'A', slug: 'www', inviteCode: 'alpha-code-1234' }))).toBe(
+    'unavailable',
+  );
   await signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'alpha-code-1234' });
-  expect(await refusal(signup.signUp(bob, { name: 'B', slug: 'two', inviteCode: 'alpha-code-1234' }))).toBe('invite_wrong');
-  await expect(signup.signUp(bob, { name: 'B', slug: 'two', inviteCode: 'beta-code-5678' })).resolves.toBeTruthy();
+  expect(await refusal(signup.signUp(bob, { name: 'B', slug: 'two', inviteCode: 'alpha-code-1234' }))).toBe(
+    'invite_wrong',
+  );
+  await expect(
+    signup.signUp(bob, { name: 'B', slug: 'two', inviteCode: 'beta-code-5678' }),
+  ).resolves.toBeTruthy();
 });
 
 test('invite, single use: the same code used twice at once makes one tenant', async () => {
-  const { signup } = build({ mode: 'invite', inviteCodesEnv: 'RF_INVITES', inviteSingleUse: true, maxTenantsPerPerson: 9 }, CODES);
+  const { signup } = build(
+    { mode: 'invite', inviteCodesEnv: 'RF_INVITES', inviteSingleUse: true, maxTenantsPerPerson: 9 },
+    CODES,
+  );
   const results = await Promise.allSettled([
     signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'gamma-code-9012' }),
     signup.signUp(bob, { name: 'B', slug: 'two', inviteCode: 'gamma-code-9012' }),

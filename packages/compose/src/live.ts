@@ -8,7 +8,14 @@ import {
   StoreError,
   VaultError,
 } from '@rangefinder-dev/store';
-import { compose, type ComposeOptions, type Deps, type Env, makeSourceControl, makeTracker } from './compose.js';
+import {
+  type ComposeOptions,
+  compose,
+  type Deps,
+  type Env,
+  makeSourceControl,
+  makeTracker,
+} from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import type { OutboundControls } from './limits.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';

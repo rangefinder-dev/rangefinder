@@ -1857,9 +1857,9 @@ function checkIdentity({ config }: CheckParts): CheckSection {
                 'Not tested: signing in needs a browser and the platform host.',
               ]
             : [
-              'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
-              'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
-            ];
+                'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
+                'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
+              ];
   const roles = config.roles;
   if (roles) {
     const groups = roles.adminGroups.length + roles.viewerGroups.length + roles.memberGroups.length;

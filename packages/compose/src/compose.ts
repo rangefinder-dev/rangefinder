@@ -107,9 +107,9 @@ import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
 import type { PlatformAdminConfig } from './platform-config.js';
+import { releaseSettings } from './release.js';
 import type { EnabledSignup } from './signup-config.js';
 import type { Tenant } from './tenant.js';
-import { releaseSettings } from './release.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
 
@@ -1167,7 +1167,8 @@ export function makeSignupHandoff(
       secret: key,
       handoff,
       tenantSignIn: (tenant, members) => {
-        const sessionHours = tenant.config.identity.kind === 'platform' ? tenant.config.identity.sessionHours : 8;
+        const sessionHours =
+          tenant.config.identity.kind === 'platform' ? tenant.config.identity.sessionHours : 8;
         const flow = new TenantPlatformSignIn({
           tenant: tenant.id,
           secret: key,

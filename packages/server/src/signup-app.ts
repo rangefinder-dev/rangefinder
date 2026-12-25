@@ -37,7 +37,11 @@ export interface SignupAppOptions {
   signIn: SignIn | null;
   /** Makes the token a tenant's host takes in place of an identity provider's answer (`PlatformHandoff`). */
   handoff: {
-    issue(tenant: string, state: string, person: { id: string; email: string; name: string; emailVerified: boolean }): string;
+    issue(
+      tenant: string,
+      state: string,
+      person: { id: string; email: string; name: string; emailVerified: boolean },
+    ): string;
   };
   /** At least 32 characters: signs the form's CSRF token. */
   secret: string;
@@ -233,7 +237,9 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
         (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket
           ?.remoteAddress ?? '',
     });
-    return user ? { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified === true } : null;
+    return user
+      ? { id: user.id, name: user.name, email: user.email, emailVerified: user.emailVerified === true }
+      : null;
   };
 
   // The tenants' sign-in: the provider is visited here, and the tenant's own host gets a short token.
@@ -248,17 +254,22 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
     }
     const person = await who(c);
     if (!person) {
-      if (!signIn) return page(c, 401, 'You are not signed in. Sign in through your organisation, then try again.');
+      if (!signIn)
+        return page(c, 401, 'You are not signed in. Sign in through your organisation, then try again.');
       const back = `/tenant-signin?tenant=${encodeURIComponent(tenantId)}&state=${encodeURIComponent(state)}`;
       return c.redirect(`/auth/login?returnTo=${encodeURIComponent(back)}`, 302);
     }
     if (!person.emailVerified) {
-      return page(c, 400, 'Your sign-in provider has not confirmed your email address, so you cannot be signed in here.');
+      return page(
+        c,
+        400,
+        'Your sign-in provider has not confirmed your email address, so you cannot be signed in here.',
+      );
     }
     // A tenant that is missing, waiting, suspended or signs in another way all look the same from here.
     const tenant = await registry.get(tenantId);
     const target = tenant?.hosts[0];
-    if (!tenant || tenant.status !== 'active' || tenant.config.identity.kind !== 'platform' || !target) {
+    if (tenant?.status !== 'active' || tenant.config.identity.kind !== 'platform' || !target) {
       return page(c, 404, 'There is no place to sign you in to. Go back to the page you came from.');
     }
     const code = handoff.issue(tenant.id, state, {
@@ -292,12 +303,18 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
     }
     const person = await who(c);
     if (!person) {
-      return c.json<ErrorBody>({ error: 'unauthenticated', ...(signIn ? { signIn: true as const } : {}) }, 401);
+      return c.json<ErrorBody>(
+        { error: 'unauthenticated', ...(signIn ? { signIn: true as const } : {}) },
+        401,
+      );
     }
     c.set('person', person);
     await next();
   });
-  app.use('/signup-api/*', bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }));
+  app.use(
+    '/signup-api/*',
+    bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.json({ error: 'too_large' }, 413) }),
+  );
 
   app.get('/signup-api/me', (c) => {
     const person = c.get('person');
@@ -324,7 +341,10 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
       return c.json<ErrorBody>({ error: 'json_needed' }, 415);
     }
     if (!csrfValid(person, c.req.header('x-csrf-token'))) {
-      return c.json<ErrorBody>({ error: 'csrf', reason: 'This page is out of date. Reload it and try again.' }, 403);
+      return c.json<ErrorBody>(
+        { error: 'csrf', reason: 'This page is out of date. Reload it and try again.' },
+        403,
+      );
     }
     const limited = spend(
       c,
@@ -341,7 +361,11 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
     }
     const input = (body ?? {}) as { name?: unknown; slug?: unknown; inviteCode?: unknown };
     try {
-      const made = await signup.signUp(person, { name: input.name, slug: input.slug, inviteCode: input.inviteCode });
+      const made = await signup.signUp(person, {
+        name: input.name,
+        slug: input.slug,
+        inviteCode: input.inviteCode,
+      });
       return c.json({ tenant: made, url: `${scheme}://${made.host}/first-run` }, 201);
     } catch (error) {
       if (error instanceof SignupError) {
@@ -353,7 +377,10 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
         return c.json<ErrorBody>({ error: 'unavailable', reason: 'That could not be made just now.' }, 409);
       }
       logError(error instanceof ConfigError ? error : new Error('Sign-up could not make a tenant.'));
-      return c.json<ErrorBody>({ error: 'unavailable', reason: 'That could not be done just now. Nothing was changed.' }, 500);
+      return c.json<ErrorBody>(
+        { error: 'unavailable', reason: 'That could not be done just now. Nothing was changed.' },
+        500,
+      );
     }
   });
 
@@ -366,7 +393,10 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
   if (staticDir) {
     let indexHtml: string;
     try {
-      indexHtml = readFileSync(join(staticDir, 'index.html'), 'utf8').replace('</head>', `${SIGNUP_META}</head>`);
+      indexHtml = readFileSync(join(staticDir, 'index.html'), 'utf8').replace(
+        '</head>',
+        `${SIGNUP_META}</head>`,
+      );
     } catch {
       throw new ConfigError(`The web app directory ${staticDir} has no readable index.html`);
     }

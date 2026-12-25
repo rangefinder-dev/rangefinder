@@ -536,7 +536,9 @@ const SIGNUP_SECRET = 'a-long-random-secret-that-is-at-least-32-chars';
 
 /** A tenant held for approval, made as the sign-up page makes one. */
 async function waitingTenant(id: string, email: string) {
-  const { FilePlatformAuditLog, PlatformAdmin, PlatformTenantRegistry } = await import('@rangefinder-dev/compose');
+  const { FilePlatformAuditLog, PlatformAdmin, PlatformTenantRegistry } = await import(
+    '@rangefinder-dev/compose'
+  );
   const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'K') });
   try {
     const admin = new PlatformAdmin({
@@ -548,7 +550,14 @@ async function waitingTenant(id: string, email: string) {
       signupHost: 'join.rf.example',
       platformKeyEnv: 'PLATFORM_KEY',
     });
-    await admin.createForSignup({ id, name: id, host: `${id}.rf.example`, admin: email, config: {}, pending: true });
+    await admin.createForSignup({
+      id,
+      name: id,
+      host: `${id}.rf.example`,
+      admin: email,
+      config: {},
+      pending: true,
+    });
   } finally {
     store.close();
   }
@@ -651,7 +660,10 @@ test('serve with sign-up on needs its secret and answers the sign-up host; with 
   const cfg = configFile('c.yaml');
   const refused = io(env());
   expect(
-    await run(['tenants', 'import', cfg, '--platform', on, '--id', 'acme', '--host', 'join.rf.example'], refused.value),
+    await run(
+      ['tenants', 'import', cfg, '--platform', on, '--id', 'acme', '--host', 'join.rf.example'],
+      refused.value,
+    ),
   ).toBe(1);
   expect(refused.err.join(' ')).toContain('platform admin host');
 });

@@ -169,7 +169,7 @@ signup:
   baseDomain: rf.localhost # no port: see below
 ```
 
-Host names have no port, so use a base domain that resolves to this machine without one, such as `rf.localhost` (browsers and many systems resolve `*.rf.localhost` to 127.0.0.1), set `host: join.rf.localhost`, and give `secretEnv` a variable holding a random string of 32 characters or more. Restart the server. Then, as a person the stand-in provider knows:
+Host names carry no port. Use a base domain that resolves to this machine, such as `rf.localhost` (many systems resolve `*.rf.localhost` to 127.0.0.1), set `host: join.rf.localhost`, and give `secretEnv` a variable holding a random string of 32 characters or more. Restart the server. Then, as a person the stand-in provider knows:
 
 ```bash
 # the page's token, then the sign-up (csrf comes from the first answer)

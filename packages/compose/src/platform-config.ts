@@ -160,7 +160,8 @@ export const PlatformConfigSchema = z
       if (!platform.platform) {
         issue(['enabled'], 'needs "platform": people sign in at the sign-up host with the platform sign-in');
       }
-      if (!platform.store) issue(['enabled'], 'needs "store": the tenants made here are kept in the platform store');
+      if (!platform.store)
+        issue(['enabled'], 'needs "store": the tenants made here are kept in the platform store');
       if (platform.platform && signup.host === platform.platform.adminHost) {
         issue(['host'], 'is the platform admin host: sign-up needs a host of its own');
       }
@@ -185,7 +186,10 @@ export const PlatformConfigSchema = z
       });
       if (!sample.success) {
         for (const one of sample.error.issues.slice(0, 5)) {
-          issue(['template', ...one.path.map((part) => (typeof part === 'symbol' ? String(part) : part))], one.message);
+          issue(
+            ['template', ...one.path.map((part) => (typeof part === 'symbol' ? String(part) : part))],
+            one.message,
+          );
         }
       } else {
         const problem = notForSharedHosting(sample.data);

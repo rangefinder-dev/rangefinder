@@ -1,6 +1,6 @@
+import { TokenBucketLimiter } from '@rangefinder-dev/compose';
 import { expect, test } from 'vitest';
 import { as, ask, csrfOf, harness, SIGNUP_HOST } from './signup-test-support.js';
-import { TokenBucketLimiter } from '@rangefinder-dev/compose';
 
 const ADA = as('ada@acme.example');
 const BOB = as('bob@globex.example');
@@ -10,14 +10,24 @@ const signUp = async (
   who: Record<string, string>,
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
-) => ask(h, 'POST', '/signup-api/signup', { who, body, headers: { 'x-csrf-token': await csrfOf(h, who), ...headers } });
+) =>
+  ask(h, 'POST', '/signup-api/signup', {
+    who,
+    body,
+    headers: { 'x-csrf-token': await csrfOf(h, who), ...headers },
+  });
 
 test('the page can ask how sign-up works before anyone is signed in, and learns nothing of any tenant', async () => {
   const h = harness();
   await signUp(h, ADA, { name: 'Acme', slug: 'acme' });
   const res = await ask(h, 'GET', '/signup-api/info');
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ mode: 'open', baseDomain: 'rf.example', inviteNeeded: false, signIn: true });
+  expect(await res.json()).toEqual({
+    mode: 'open',
+    baseDomain: 'rf.example',
+    inviteNeeded: false,
+    signIn: true,
+  });
   expect((await ask(h, 'GET', '/signup-api/info')).headers.get('cache-control')).toBe('no-store');
 });
 
@@ -35,13 +45,18 @@ test.each([
 test('the address check says yes or no, and no is the same word for taken, reserved and waiting', async () => {
   const h = harness({ mode: 'approval' });
   await signUp(h, ADA, { name: 'Acme', slug: 'acme' });
-  const check = async (slug: string) => (await ask(h, 'GET', `/signup-api/slug?slug=${slug}`, { who: BOB })).json();
+  const check = async (slug: string) =>
+    (await ask(h, 'GET', `/signup-api/slug?slug=${slug}`, { who: BOB })).json();
   expect(await check('globex')).toEqual({ available: true });
   const taken = await check('acme');
   const reserved = await check('www');
   expect(taken).toEqual({ available: false, reason: 'unavailable' });
   expect(reserved).toEqual(taken);
-  expect(await check('Bad_Slug')).toMatchObject({ available: false, reason: 'invalid', message: expect.stringMatching(/lower case letters/) });
+  expect(await check('Bad_Slug')).toMatchObject({
+    available: false,
+    reason: 'invalid',
+    message: expect.stringMatching(/lower case letters/),
+  });
   expect(JSON.stringify([taken, reserved])).not.toMatch(/acme|www|pending|waiting|reserved|tenant/i);
 });
 
@@ -60,11 +75,21 @@ test('the address check is limited by client address and by person, and the limi
   expect(await limited?.json()).toEqual({ error: 'rate_limited' });
   expect(Number(limited?.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
   // Another address is not held up by it.
-  expect((await ask(h, 'GET', '/signup-api/slug?slug=abc', { who: BOB, headers: { 'x-forwarded-for': '203.0.113.10' } })).status).toBe(200);
+  expect(
+    (
+      await ask(h, 'GET', '/signup-api/slug?slug=abc', {
+        who: BOB,
+        headers: { 'x-forwarded-for': '203.0.113.10' },
+      })
+    ).status,
+  ).toBe(200);
   // One person from many addresses: the person runs out.
   let person: Response | null = null;
   for (let i = 0; i < 40 && !person; i += 1) {
-    const res = await ask(h, 'GET', '/signup-api/slug?slug=abc', { who: ADA, headers: { 'x-forwarded-for': `198.51.100.${i}` } });
+    const res = await ask(h, 'GET', '/signup-api/slug?slug=abc', {
+      who: ADA,
+      headers: { 'x-forwarded-for': `198.51.100.${i}` },
+    });
     if (res.status === 429) person = res;
   }
   expect(person?.status).toBe(429);
@@ -116,12 +141,23 @@ test('signing up makes the tenant, tells the person where it is, and lists it fo
     tenant: { id: 'acme', name: 'Acme Claims', host: 'acme.rf.example', status: 'active' },
     url: 'https://acme.rf.example/first-run',
   });
-  const me = (await (await ask(h, 'GET', '/signup-api/me', { who: ADA })).json()) as { tenants: unknown[]; user: unknown };
+  const me = (await (await ask(h, 'GET', '/signup-api/me', { who: ADA })).json()) as {
+    tenants: unknown[];
+    user: unknown;
+  };
   expect(me.tenants).toEqual([
-    { id: 'acme', name: 'Acme Claims', host: 'acme.rf.example', status: 'active', url: 'https://acme.rf.example/first-run' },
+    {
+      id: 'acme',
+      name: 'Acme Claims',
+      host: 'acme.rf.example',
+      status: 'active',
+      url: 'https://acme.rf.example/first-run',
+    },
   ]);
   // Another person sees none of it.
-  const other = (await (await ask(h, 'GET', '/signup-api/me', { who: BOB })).json()) as { tenants: unknown[] };
+  const other = (await (await ask(h, 'GET', '/signup-api/me', { who: BOB })).json()) as {
+    tenants: unknown[];
+  };
   expect(other.tenants).toEqual([]);
 });
 
@@ -133,13 +169,24 @@ test('in approval mode the person is told it waits', async () => {
   expect(h.store.get('acme')?.status).toBe('pending');
 });
 
-test('the form needs its token: none, a wrong one, another person\'s, an expired one and a mended one are all refused, and nothing is made', async () => {
+test("the form needs its token: none, a wrong one, another person's, an expired one and a mended one are all refused, and nothing is made", async () => {
   const h = harness();
   const adaToken = await csrfOf(h, ADA);
   const bobToken = await csrfOf(h, BOB);
   const post = (token: string | undefined) =>
-    ask(h, 'POST', '/signup-api/signup', { who: ADA, body: { name: 'Acme', slug: 'acme' }, headers: token ? { 'x-csrf-token': token } : {} });
-  for (const token of [undefined, '', 'nonsense', bobToken, `${adaToken}x`, adaToken.replace(/^\d+/, '9999999999999')]) {
+    ask(h, 'POST', '/signup-api/signup', {
+      who: ADA,
+      body: { name: 'Acme', slug: 'acme' },
+      headers: token ? { 'x-csrf-token': token } : {},
+    });
+  for (const token of [
+    undefined,
+    '',
+    'nonsense',
+    bobToken,
+    `${adaToken}x`,
+    adaToken.replace(/^\d+/, '9999999999999'),
+  ]) {
     const res = await post(token);
     expect(res.status, String(token)).toBe(403);
     expect(await res.json()).toMatchObject({ error: 'csrf' });
@@ -150,7 +197,7 @@ test('the form needs its token: none, a wrong one, another person\'s, an expired
   expect((await post(await csrfOf(h, ADA))).status).toBe(201);
 });
 
-test('the token is the person\'s, whatever the address they write it for', async () => {
+test("the token is the person's, whatever the address they write it for", async () => {
   const h = harness();
   const token = await csrfOf(h, as('ada@acme.example', { id: 'one' }));
   const res = await ask(h, 'POST', '/signup-api/signup', {
@@ -197,7 +244,11 @@ test('the form is JSON, small, and well formed', async () => {
     body: '{not json',
   });
   expect(broken.status).toBe(400);
-  const big = await ask(h, 'POST', '/signup-api/signup', { who: ADA, body: { name: 'x'.repeat(20_000) }, headers: { 'x-csrf-token': token } });
+  const big = await ask(h, 'POST', '/signup-api/signup', {
+    who: ADA,
+    body: { name: 'x'.repeat(20_000) },
+    headers: { 'x-csrf-token': token },
+  });
   expect(big.status).toBe(413);
   expect(h.store.list()).toHaveLength(0);
 });
@@ -226,9 +277,17 @@ test('an address the provider has not confirmed cannot sign up', async () => {
 });
 
 test('quota, invitation and domain refusals are plain, and carry no secret', async () => {
-  const h = harness({ mode: 'invite', inviteCodesEnv: 'RF_INVITES', allowedEmailDomains: ['acme.example'] }, {}, { RF_INVITES: 'open-sesame-1234' });
-  expect(await (await signUp(h, BOB, { name: 'B', slug: 'bobs', inviteCode: 'open-sesame-1234' })).json()).toMatchObject({ error: 'email_domain' });
-  expect(await (await signUp(h, ADA, { name: 'A', slug: 'one' })).json()).toMatchObject({ error: 'invite_needed' });
+  const h = harness(
+    { mode: 'invite', inviteCodesEnv: 'RF_INVITES', allowedEmailDomains: ['acme.example'] },
+    {},
+    { RF_INVITES: 'open-sesame-1234' },
+  );
+  expect(
+    await (await signUp(h, BOB, { name: 'B', slug: 'bobs', inviteCode: 'open-sesame-1234' })).json(),
+  ).toMatchObject({ error: 'email_domain' });
+  expect(await (await signUp(h, ADA, { name: 'A', slug: 'one' })).json()).toMatchObject({
+    error: 'invite_needed',
+  });
   const wrong = await signUp(h, ADA, { name: 'A', slug: 'one', inviteCode: 'guess-guess-guess' });
   expect(wrong.status).toBe(403);
   expect(JSON.stringify(await wrong.json())).not.toContain('open-sesame-1234');
@@ -246,12 +305,16 @@ test('asking too often is limited by address, by person and for everyone togethe
     signUp(h, as(email), { name: 'N', slug }, { 'x-forwarded-for': ip });
   // One address: a few, then no more, however many people.
   const statuses: number[] = [];
-  for (let i = 0; i < 6; i += 1) statuses.push((await from('203.0.113.1', `p${i}@x.example`, `abc${String.fromCharCode(97 + i)}`)).status);
+  for (let i = 0; i < 6; i += 1)
+    statuses.push((await from('203.0.113.1', `p${i}@x.example`, `abc${String.fromCharCode(97 + i)}`)).status);
   expect(statuses.slice(0, 3)).toEqual([201, 201, 201]);
   expect(statuses).toContain(429);
   // Another address is let through, but one person is held to their own few.
   const person: number[] = [];
-  for (let i = 0; i < 6; i += 1) person.push((await from(`203.0.113.${20 + i}`, 'solo@x.example', `solo${String.fromCharCode(97 + i)}`)).status);
+  for (let i = 0; i < 6; i += 1)
+    person.push(
+      (await from(`203.0.113.${20 + i}`, 'solo@x.example', `solo${String.fromCharCode(97 + i)}`)).status,
+    );
   expect(person.filter((status) => status === 201).length).toBeLessThanOrEqual(3);
   expect(person).toContain(429);
   // Everyone together: many people at many addresses are still a flood.
@@ -265,7 +328,7 @@ test('asking too often is limited by address, by person and for everyone togethe
   expect(h.store.list().every((one) => one.createdBy !== null)).toBe(true);
 });
 
-test('a limit hit by the form does not spend a person\'s allowance for looking at addresses', async () => {
+test("a limit hit by the form does not spend a person's allowance for looking at addresses", async () => {
   const h = harness();
   for (let i = 0; i < 5; i += 1) await signUp(h, ADA, { name: 'A', slug: 'www' });
   expect((await ask(h, 'GET', '/signup-api/slug?slug=abc', { who: ADA })).status).toBe(200);
@@ -297,7 +360,7 @@ async function made(h: ReturnType<typeof harness>) {
   expect(res.status).toBe(201);
 }
 
-test('a person who is signed in is sent back to their tenant with a token that the tenant accepts, and only the tenant\'s own host is ever used', async () => {
+test("a person who is signed in is sent back to their tenant with a token that the tenant accepts, and only the tenant's own host is ever used", async () => {
   const h = harness();
   await made(h);
   const flow = h.tenantSignIn('acme');
@@ -309,7 +372,10 @@ test('a person who is signed in is sent back to their tenant with a token that t
   const back = new URL(res.headers.get('location') as string);
   expect(back.origin).toBe('https://acme.rf.example');
   expect(back.pathname).toBe('/auth/callback');
-  const done = await flow.finish({ code: back.searchParams.get('code') ?? '', state: back.searchParams.get('state') ?? '' }, cookies);
+  const done = await flow.finish(
+    { code: back.searchParams.get('code') ?? '', state: back.searchParams.get('state') ?? '' },
+    cookies,
+  );
   expect(done).toMatchObject({ redirectTo: '/first-run' });
   expect(res.headers.get('cache-control')).toBe('no-store');
 });
@@ -336,7 +402,18 @@ test('a hand-off to a tenant that is missing, waiting, suspended or signs in ano
   await made(h);
   await h.admin.create(
     { name: 'P', email: 'p@p.example' },
-    { id: 'other', hosts: ['other.rf.example'], admins: ['a@a.example'], identity: { kind: 'trusted-proxy', header: 'x', jwksUrl: 'https://p.example/k', issuer: 'i', audience: 'a' } },
+    {
+      id: 'other',
+      hosts: ['other.rf.example'],
+      admins: ['a@a.example'],
+      identity: {
+        kind: 'trusted-proxy',
+        header: 'x',
+        jwksUrl: 'https://p.example/k',
+        issuer: 'i',
+        audience: 'a',
+      },
+    },
   );
   const bodies = new Set<string>();
   for (const tenant of ['nobody', 'acme', 'other']) {
@@ -358,7 +435,10 @@ test.each([
   ['a tenant name in capitals', `/tenant-signin?tenant=ACME&state=${STATE}`],
   ['a missing state', '/tenant-signin?tenant=acme'],
   ['a short state', '/tenant-signin?tenant=acme&state=abc'],
-  ['a state with markup', `/tenant-signin?tenant=acme&state=${encodeURIComponent('<script>alert(1)</script>aaaaaaaaaaaaaa')}`],
+  [
+    'a state with markup',
+    `/tenant-signin?tenant=acme&state=${encodeURIComponent('<script>alert(1)</script>aaaaaaaaaaaaaa')}`,
+  ],
 ])('a hand-off with %s is refused before anyone is looked up', async (_what, path) => {
   const h = harness();
   await made(h);
@@ -371,7 +451,9 @@ test.each([
 test('a hand-off for an address the provider has not confirmed is refused', async () => {
   const h = harness();
   await made(h);
-  const res = await ask(h, 'GET', `/tenant-signin?tenant=acme&state=${STATE}`, { who: as('ada@acme.example', { verified: false }) });
+  const res = await ask(h, 'GET', `/tenant-signin?tenant=acme&state=${STATE}`, {
+    who: as('ada@acme.example', { verified: false }),
+  });
   expect(res.status).toBe(400);
   expect(res.headers.get('location')).toBeNull();
 });
@@ -381,7 +463,10 @@ test('the hand-off is limited by client address', async () => {
   await made(h);
   let blocked = 0;
   for (let i = 0; i < 40; i += 1) {
-    const res = await ask(h, 'GET', `/tenant-signin?tenant=acme&state=${STATE}`, { who: ADA, headers: { 'x-forwarded-for': '203.0.113.7' } });
+    const res = await ask(h, 'GET', `/tenant-signin?tenant=acme&state=${STATE}`, {
+      who: ADA,
+      headers: { 'x-forwarded-for': '203.0.113.7' },
+    });
     if (res.status === 429) blocked += 1;
   }
   expect(blocked).toBeGreaterThan(0);
@@ -401,4 +486,45 @@ test('a token for one tenant does not sign a person in to another, though both w
   // Ada's token is for acme: globex refuses it, though she is signed in here and the state matches.
   expect(await globex.finish({ code, state }, cookies)).toMatchObject({ failed: expect.any(String) });
   expect(acme).toBeDefined();
+});
+
+test('nothing but the name, the address and the code comes from the person: no config, identity, admins, store or variable names', async () => {
+  const h = harness();
+  const res = await signUp(h, ADA, {
+    name: 'Acme',
+    slug: 'acme',
+    config: { tracker: { kind: 'jira', tokenEnv: 'PLATFORM_SECRET' } },
+    identity: { kind: 'local' },
+    admins: ['mallory@evil.example'],
+    store: { path: '/etc/passwd', keyEnv: 'RANGEFINDER_PLATFORM_KEY' },
+    passEnv: ['RANGEFINDER_PLATFORM_KEY', 'SIGNUP_SECRET'],
+    hosts: ['www.victim.example'],
+  });
+  expect(res.status).toBe(201);
+  const tenant = await h.registry.get('acme');
+  expect(tenant?.config.identity.kind).toBe('platform');
+  expect(tenant?.config.admins).toEqual(['ada@acme.example']);
+  expect(tenant?.hosts).toEqual(['acme.rf.example']);
+  expect(JSON.stringify(tenant?.config)).not.toMatch(
+    /PLATFORM_SECRET|RANGEFINDER_PLATFORM_KEY|SIGNUP_SECRET|passwd|mallory/,
+  );
+  // The one variable name it has is the tenant's own data key, which the platform hands over.
+  expect(JSON.stringify(tenant?.config).match(/"\w*Env":"[^"]+"/g)).toEqual([
+    '"keyEnv":"RANGEFINDER_TENANT_STORE_KEY"',
+  ]);
+  // The tenant is passed no platform variable: only its own data key, if it has a store.
+  const passed = Object.keys(tenant?.env ?? {}).filter((name) => /PLATFORM|SIGNUP/.test(name));
+  expect(passed).toEqual([]);
+});
+
+test('two tenants made by sign-up read nothing of each other: each has its own member list', async () => {
+  const h = harness();
+  await signUp(h, ADA, { name: 'Acme', slug: 'acme' });
+  await signUp(h, BOB, { name: 'Globex', slug: 'globex' });
+  const acme = (await h.registry.get('acme'))?.config;
+  const globex = (await h.registry.get('globex'))?.config;
+  expect(acme?.admins).toEqual(['ada@acme.example']);
+  expect(globex?.admins).toEqual(['bob@globex.example']);
+  expect(acme?.members).toBeUndefined();
+  expect(globex?.members).toBeUndefined();
 });

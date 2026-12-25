@@ -122,7 +122,10 @@ test('taking someone off the list ends their session at once, and adding them ba
   const { flow, set } = tenant('acme', { admins: () => [] });
   set({ emails: ['ada@acme.example'] });
   const started = await begin(flow);
-  const done = await flow.finish({ code: handoff.issue('acme', started.state, ADA), state: started.state }, started.cookies);
+  const done = await flow.finish(
+    { code: handoff.issue('acme', started.state, ADA), state: started.state },
+    started.cookies,
+  );
   if ('failed' in done) throw new Error(done.failed);
   const cookie = jar(done.setCookies);
   expect(await flow.identify({ headers: { cookie }, remoteAddress: '' })).not.toBeNull();
@@ -132,7 +135,7 @@ test('taking someone off the list ends their session at once, and adding them ba
   expect(await flow.identify({ headers: { cookie }, remoteAddress: '' })).not.toBeNull();
 });
 
-test("a token made for one tenant is no use at another, even with the same secret and the same state", async () => {
+test('a token made for one tenant is no use at another, even with the same secret and the same state', async () => {
   const acme = tenant('acme').flow;
   const globex = tenant('globex', { admins: () => ['ada@acme.example'] }).flow;
   const a = await begin(acme);
@@ -143,10 +146,12 @@ test("a token made for one tenant is no use at another, even with the same secre
     failed: 'the provider sent something we would not accept',
   });
   // Even if the attacker could make the state the same (they cannot), the key differs.
-  expect(await globex.finish({ code: stolen, state: a.state }, a.cookies)).toMatchObject({ failed: expect.any(String) });
+  expect(await globex.finish({ code: stolen, state: a.state }, a.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
 });
 
-test("a session cookie of one tenant is not one at another", async () => {
+test('a session cookie of one tenant is not one at another', async () => {
   const acme = tenant('acme').flow;
   const globex = tenant('globex', { admins: () => ['ada@acme.example'] }).flow;
   const a = await begin(acme);
@@ -165,12 +170,18 @@ test('a token is for one attempt: another state, a state with no login cookie, o
   const one = await begin(flow);
   const two = await begin(flow);
   const code = handoff.issue('acme', one.state, ADA);
-  expect(await flow.finish({ code, state: two.state }, two.cookies)).toMatchObject({ failed: expect.any(String) });
-  expect(await flow.finish({ code, state: one.state }, two.cookies)).toMatchObject({ failed: expect.any(String) });
+  expect(await flow.finish({ code, state: two.state }, two.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
+  expect(await flow.finish({ code, state: one.state }, two.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
   expect(await flow.finish({ code, state: one.state }, undefined)).toMatchObject({
     failed: 'sign-in was not started here, took too long, or was used twice',
   });
-  expect(await flow.finish({ code, state: undefined }, one.cookies)).toMatchObject({ failed: expect.any(String) });
+  expect(await flow.finish({ code, state: undefined }, one.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
 });
 
 test('a token lasts a minute and a login lasts ten', async () => {
@@ -178,7 +189,9 @@ test('a token lasts a minute and a login lasts ten', async () => {
   const one = await begin(flow);
   const code = handoff.issue('acme', one.state, ADA);
   clock += 61_000;
-  expect(await flow.finish({ code, state: one.state }, one.cookies)).toMatchObject({ failed: expect.any(String) });
+  expect(await flow.finish({ code, state: one.state }, one.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
   const two = await begin(flow);
   const fresh = handoff.issue('acme', two.state, ADA);
   clock += 11 * 60_000;
@@ -190,7 +203,10 @@ test('a token lasts a minute and a login lasts ten', async () => {
 test('a session ends when it is old, whatever the cookie says', async () => {
   const { flow } = tenant('acme', { sessionHours: 1 });
   const one = await begin(flow);
-  const done = await flow.finish({ code: handoff.issue('acme', one.state, ADA), state: one.state }, one.cookies);
+  const done = await flow.finish(
+    { code: handoff.issue('acme', one.state, ADA), state: one.state },
+    one.cookies,
+  );
   if ('failed' in done) throw new Error(done.failed);
   const cookie = jar(done.setCookies);
   expect(await flow.identify({ headers: { cookie }, remoteAddress: '' })).not.toBeNull();
@@ -202,19 +218,32 @@ test('a token made with another secret, a tampered token, a login cookie made as
   const { flow } = tenant('acme');
   const one = await begin(flow);
   const foreign = new PlatformHandoff(OTHER_SECRET, { now }).issue('acme', one.state, ADA);
-  expect(await flow.finish({ code: foreign, state: one.state }, one.cookies)).toMatchObject({ failed: expect.any(String) });
+  expect(await flow.finish({ code: foreign, state: one.state }, one.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
   const good = handoff.issue('acme', one.state, ADA);
   const [body = '', mac = ''] = good.split('.');
-  const forged = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(body, 'base64url').toString()), email: 'eve@elsewhere.example' })).toString('base64url');
-  expect(await flow.finish({ code: `${forged}.${mac}`, state: one.state }, one.cookies)).toMatchObject({ failed: expect.any(String) });
+  const forged = Buffer.from(
+    JSON.stringify({
+      ...JSON.parse(Buffer.from(body, 'base64url').toString()),
+      email: 'eve@elsewhere.example',
+    }),
+  ).toString('base64url');
+  expect(await flow.finish({ code: `${forged}.${mac}`, state: one.state }, one.cookies)).toMatchObject({
+    failed: expect.any(String),
+  });
   for (const junk of ['', 'x', 'a.b', 'a.b.c', '.', `${body}.`, 'x'.repeat(5000)]) {
-    expect(await flow.finish({ code: junk, state: one.state }, one.cookies)).toMatchObject({ failed: expect.any(String) });
+    expect(await flow.finish({ code: junk, state: one.state }, one.cookies)).toMatchObject({
+      failed: expect.any(String),
+    });
   }
   // The login cookie, offered as a session cookie, is not one: the purpose is signed in.
   const login = one.cookies.replace('rangefinder_login_acme', 'rangefinder_session_acme');
   expect(await flow.identify({ headers: { cookie: login }, remoteAddress: '' })).toBeNull();
   expect(await flow.identify({ headers: {}, remoteAddress: '' })).toBeNull();
-  expect(await flow.identify({ headers: { cookie: '__Host-rangefinder_session_acme=junk' }, remoteAddress: '' })).toBeNull();
+  expect(
+    await flow.identify({ headers: { cookie: '__Host-rangefinder_session_acme=junk' }, remoteAddress: '' }),
+  ).toBeNull();
 });
 
 test('the provider reporting an error is a refusal', async () => {
@@ -223,14 +252,19 @@ test('the provider reporting an error is a refusal', async () => {
   expect(await flow.finish({ error: 'access_denied', state: one.state }, one.cookies)).toMatchObject({
     failed: 'the provider refused the sign-in',
   });
-  expect(await flow.finish({ state: one.state }, one.cookies)).toMatchObject({ failed: 'the provider refused the sign-in' });
+  expect(await flow.finish({ state: one.state }, one.cookies)).toMatchObject({
+    failed: 'the provider refused the sign-in',
+  });
 });
 
 test('only a path on the tenant itself can be returned to', async () => {
   const { flow } = tenant('acme');
   for (const bad of ['https://evil.example/', '//evil.example', '/\\evil', '/auth/login']) {
     const one = await begin(flow, bad);
-    const done = await flow.finish({ code: handoff.issue('acme', one.state, ADA), state: one.state }, one.cookies);
+    const done = await flow.finish(
+      { code: handoff.issue('acme', one.state, ADA), state: one.state },
+      one.cookies,
+    );
     if ('failed' in done) throw new Error(done.failed);
     expect(done.redirectTo, bad).toBe('/');
   }
@@ -253,14 +287,17 @@ test('a short secret and a bad tenant name are refused, and say nothing of the s
   try {
     new PlatformHandoff('short');
   } catch (error) {
-    expect((error as Error).message).not.toContain('short\'');
+    expect((error as Error).message).not.toContain("short'");
   }
 });
 
 test('two cookies of one name are ambiguous, and so are none', async () => {
   const { flow } = tenant('acme');
   const one = await begin(flow);
-  const done = await flow.finish({ code: handoff.issue('acme', one.state, ADA), state: one.state }, one.cookies);
+  const done = await flow.finish(
+    { code: handoff.issue('acme', one.state, ADA), state: one.state },
+    one.cookies,
+  );
   if ('failed' in done) throw new Error(done.failed);
   const cookie = jar(done.setCookies);
   expect(await flow.identify({ headers: { cookie: `${cookie}; ${cookie}` }, remoteAddress: '' })).toBeNull();

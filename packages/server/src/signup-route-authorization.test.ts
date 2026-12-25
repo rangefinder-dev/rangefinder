@@ -38,14 +38,17 @@ test.each(SIGNED_IN_PERSON)('%s refuses anyone who is not signed in', async (rou
   expect(res.status).toBe(401);
 });
 
-test.each(SIGNED_IN_PERSON)('%s answers a platform admin exactly as it answers anyone else', async (route) => {
-  const [method = 'GET', path = ''] = route.split(' ');
-  const admin = await ask(h, method, path, { who: as(PAT.email) });
-  const other = await ask(h, method, path, { who: as('someone@elsewhere.example') });
-  expect(admin.status).toBe(other.status);
-  // Signed in is not "unauthenticated", and a platform admin is no more "forbidden" than anyone.
-  expect([401]).not.toContain(admin.status);
-});
+test.each(SIGNED_IN_PERSON)(
+  '%s answers a platform admin exactly as it answers anyone else',
+  async (route) => {
+    const [method = 'GET', path = ''] = route.split(' ');
+    const admin = await ask(h, method, path, { who: as(PAT.email) });
+    const other = await ask(h, method, path, { who: as('someone@elsewhere.example') });
+    expect(admin.status).toBe(other.status);
+    // Signed in is not "unauthenticated", and a platform admin is no more "forbidden" than anyone.
+    expect([401]).not.toContain(admin.status);
+  },
+);
 
 test('the public routes need nobody and say nothing of any tenant', async () => {
   for (const path of ['/signup-api/info', '/auth/login', '/tenant-signin']) {
@@ -54,8 +57,11 @@ test('the public routes need nobody and say nothing of any tenant', async () => 
   }
 });
 
-test('a write is only ever answered for a person who sent the page\'s token', async () => {
-  const res = await ask(h, 'POST', '/signup-api/signup', { who: as('ada@acme.example'), body: { name: 'Acme', slug: 'acme' } });
+test("a write is only ever answered for a person who sent the page's token", async () => {
+  const res = await ask(h, 'POST', '/signup-api/signup', {
+    who: as('ada@acme.example'),
+    body: { name: 'Acme', slug: 'acme' },
+  });
   expect(res.status).toBe(403);
   expect(h.store.list()).toHaveLength(0);
 });

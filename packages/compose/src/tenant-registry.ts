@@ -349,7 +349,9 @@ export class PlatformTenantRegistry implements TenantRegistry {
       throw new ConfigError(`The tenant "${id}" is deleted: restore it from the platform page first.`);
     }
     if (this.#store.get(id)?.status === 'pending') {
-      throw new ConfigError(`The tenant "${id}" waits for approval: approve or reject it from the platform page.`);
+      throw new ConfigError(
+        `The tenant "${id}" waits for approval: approve or reject it from the platform page.`,
+      );
     }
     if (!this.#store.setStatus(id, status)) throw new ConfigError(`There is no tenant "${id}".`);
     const found = this.summaries().find((one) => one.id === id);

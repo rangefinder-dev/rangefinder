@@ -323,18 +323,41 @@ const viaPlatform = (over: Record<string, unknown> = {}) => ({
 test('identity.kind platform takes only how long a session lasts, and whether an admin needs a verified address', () => {
   const parsed = RangefinderConfigSchema.parse(viaPlatform());
   expect(parsed.identity).toEqual({ kind: 'platform', sessionHours: 8, adminsNeedVerifiedEmail: true });
-  expect(RangefinderConfigSchema.safeParse(viaPlatform({ identity: { kind: 'platform', issuer: 'https://x.example' } })).success).toBe(false);
-  expect(RangefinderConfigSchema.safeParse(viaPlatform({ identity: { kind: 'platform', sessionHours: 0 } })).success).toBe(false);
+  expect(
+    RangefinderConfigSchema.safeParse(
+      viaPlatform({ identity: { kind: 'platform', issuer: 'https://x.example' } }),
+    ).success,
+  ).toBe(false);
+  expect(
+    RangefinderConfigSchema.safeParse(viaPlatform({ identity: { kind: 'platform', sessionHours: 0 } }))
+      .success,
+  ).toBe(false);
 });
 
 test('members are addresses and domains, tidied: lower case, no repeats, and nothing that is not an address or a domain', () => {
   const parsed = RangefinderConfigSchema.parse(
-    viaPlatform({ members: { emails: ['Bob@Acme.Example', 'bob@acme.example'], domains: ['ACME.example', 'acme.example'] } }),
+    viaPlatform({
+      members: {
+        emails: ['Bob@Acme.Example', 'bob@acme.example'],
+        domains: ['ACME.example', 'acme.example'],
+      },
+    }),
   );
   expect(parsed.members).toEqual({ emails: ['bob@acme.example'], domains: ['acme.example'] });
-  expect(RangefinderConfigSchema.parse(viaPlatform({ members: {} })).members).toEqual({ emails: [], domains: [] });
-  for (const bad of [{ emails: ['not an address'] }, { domains: ['@acme.example'] }, { domains: ['acme'] }, { surprise: 1 }]) {
-    expect(RangefinderConfigSchema.safeParse(viaPlatform({ members: bad })).success, JSON.stringify(bad)).toBe(false);
+  expect(RangefinderConfigSchema.parse(viaPlatform({ members: {} })).members).toEqual({
+    emails: [],
+    domains: [],
+  });
+  for (const bad of [
+    { emails: ['not an address'] },
+    { domains: ['@acme.example'] },
+    { domains: ['acme'] },
+    { surprise: 1 },
+  ]) {
+    expect(
+      RangefinderConfigSchema.safeParse(viaPlatform({ members: bad })).success,
+      JSON.stringify(bad),
+    ).toBe(false);
   }
 });
 
@@ -343,5 +366,7 @@ test('a platform sign-in cannot map groups to roles: it passes none on', () => {
   const refused = RangefinderConfigSchema.safeParse(viaPlatform({ roles }));
   expect(refused.success).toBe(false);
   expect(refused.error?.issues.map((one) => one.message).join()).toMatch(/does not pass groups on/);
-  expect(RangefinderConfigSchema.safeParse(viaPlatform({ roles: { defaultRole: 'viewer', viewers: [] } })).success).toBe(true);
+  expect(
+    RangefinderConfigSchema.safeParse(viaPlatform({ roles: { defaultRole: 'viewer', viewers: [] } })).success,
+  ).toBe(true);
 });

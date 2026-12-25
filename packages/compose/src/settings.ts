@@ -17,11 +17,11 @@ import type {
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
 import {
+  MemberDomainsSchema,
+  MemberEmailsSchema,
   operateSettings,
   type RangefinderConfig,
   RangefinderConfigSchema,
-  MemberDomainsSchema,
-  MemberEmailsSchema,
   ServerDraftModelSchema,
   ServerDraftReposSchema,
   type SettingProblem,
@@ -427,7 +427,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
       'Email addresses, besides the admins, that may sign in to this tenant. Letter case is ignored. The sign-in must say the address is verified. Only for a tenant whose sign-in is the platform\u2019s.',
     schema: MemberEmailsSchema,
     read: (config) =>
-      config.identity.kind === 'platform' ? { value: config.members?.emails ?? [] } : { whyNot: NOT_PLATFORM_SIGN_IN },
+      config.identity.kind === 'platform'
+        ? { value: config.members?.emails ?? [] }
+        : { whyNot: NOT_PLATFORM_SIGN_IN },
     write: (config, emails) => ({ ...config, members: { emails, domains: config.members?.domains ?? [] } }),
   }),
   define({
@@ -437,7 +439,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
       'Email domains (such as example.com), besides the admins, whose people may sign in to this tenant. Subdomains are not included. Only for a tenant whose sign-in is the platform\u2019s.',
     schema: MemberDomainsSchema,
     read: (config) =>
-      config.identity.kind === 'platform' ? { value: config.members?.domains ?? [] } : { whyNot: NOT_PLATFORM_SIGN_IN },
+      config.identity.kind === 'platform'
+        ? { value: config.members?.domains ?? [] }
+        : { whyNot: NOT_PLATFORM_SIGN_IN },
     write: (config, domains) => ({ ...config, members: { emails: config.members?.emails ?? [], domains } }),
   }),
 ];

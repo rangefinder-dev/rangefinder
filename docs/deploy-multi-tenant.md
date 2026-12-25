@@ -49,7 +49,7 @@ The tenants made on the Platform page keep their stores under the directory of `
 | One store key per listed tenant with a `store`  | If it has one    | Named by that tenant's `store.keyEnv`, and listed in its `passEnv`.                                                                                     |
 | The tokens a tenant's config names              | If it names them | For example `ACME_JIRA_EMAIL`, `ACME_JIRA_TOKEN`, `ACME_GITHUB_TOKEN`. Listed in that tenant's `passEnv`. A tenant reads only what its `passEnv` lists. |
 | The sign-in secrets the platform file names     | If OIDC          | For example `clientSecretEnv` and `sessionSecretEnv` of the platform admin's identity.                                                                  |
-| `SIGNUP_SECRET`, `SIGNUP_INVITES` (any names)  | With sign-up     | The secret `signup.secretEnv` names (32 characters or more), and the invitation codes `signup.inviteCodesEnv` names. Not in any tenant's `passEnv`. |
+| `SIGNUP_SECRET`, `SIGNUP_INVITES` (any names)   | With sign-up     | The secret `signup.secretEnv` names (32 characters or more), and the invitation codes `signup.inviteCodesEnv` names. Not in any tenant's `passEnv`.     |
 | `RANGEFINDER_STATIC_DIR`, `RANGEFINDER_VERSION` | No               | Set by the image.                                                                                                                                       |
 
 A tenant whose named variable is not set answers `503 {"error":"tenant_unavailable"}` and is shown with the variable's name under "missing" in the platform health view. The other tenants are not held back.

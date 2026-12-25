@@ -1,7 +1,6 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PlatformHandoff, TenantPlatformSignIn } from '@rangefinder-dev/adapter-identity-proxy';
 import {
   enabledSignup,
   InMemoryPlatformAuditLog,
@@ -11,6 +10,7 @@ import {
   TenantSignup,
 } from '@rangefinder-dev/compose';
 import { newKey, openPlatformStore, readKey } from '@rangefinder-dev/store';
+import { PlatformHandoff, TenantPlatformSignIn } from '../../adapter-identity-proxy/src/platform-sign-in.js';
 import { createSignupApp, type SignupAppOptions } from './signup-app.js';
 
 /** Shared by the sign-up app's tests: real store, registry, platform admin and sign-up service, and a header-driven identity. */
@@ -36,7 +36,10 @@ export interface Harness {
 }
 
 /** Who is signed in on the sign-up host is read from these headers, standing in for the platform's identity. */
-export const as = (email: string, over: { verified?: boolean; id?: string } = {}): Record<string, string> => ({
+export const as = (
+  email: string,
+  over: { verified?: boolean; id?: string } = {},
+): Record<string, string> => ({
   'x-test-email': email,
   ...(over.verified === false ? { 'x-test-unverified': '1' } : {}),
   ...(over.id ? { 'x-test-id': over.id } : {}),

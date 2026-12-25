@@ -60,7 +60,9 @@ function checkSecret(secret: string): void {
 }
 
 const keyFor = (secret: string, purpose: string, tenant: string): Buffer =>
-  createHmac('sha256', secret).update(`rangefinder platform sign-in v1\u0000${purpose}\u0000tenant:${tenant}`).digest();
+  createHmac('sha256', secret)
+    .update(`rangefinder platform sign-in v1\u0000${purpose}\u0000tenant:${tenant}`)
+    .digest();
 
 function mac(key: Buffer, purpose: string, body: string): string {
   return createHmac('sha256', key).update(`${purpose}.${body}`).digest('base64url');

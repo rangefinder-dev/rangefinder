@@ -3,8 +3,8 @@ import type { PlatformStore } from '@rangefinder-dev/store';
 import { PlatformConflictError } from '@rangefinder-dev/store';
 import type { Env } from './compose.js';
 import { asciiLower } from './config.js';
-import type { PlatformAuditLog } from './platform-audit.js';
 import { type PlatformAdmin, PlatformAdminError } from './platform-admin.js';
+import type { PlatformAuditLog } from './platform-audit.js';
 import {
   type EnabledSignup,
   hostOfSlug,
@@ -122,7 +122,9 @@ export class TenantSignup {
     const email = asciiLower(person.email);
     return this.#o.registry
       .summaries()
-      .filter((one) => one.source === 'platform store' && one.requestedBy === email && one.status !== 'deleted')
+      .filter(
+        (one) => one.source === 'platform store' && one.requestedBy === email && one.status !== 'deleted',
+      )
       .map((one) => ({
         id: one.id,
         name: one.name,
@@ -136,7 +138,10 @@ export class TenantSignup {
    * `PlatformAdminError`. The checks and the insert are one step with no await between them, so two
    * requests cannot both pass a quota.
    */
-  async signUp(person: SignupPerson, input: { name: unknown; slug: unknown; inviteCode?: unknown }): Promise<SignupResult> {
+  async signUp(
+    person: SignupPerson,
+    input: { name: unknown; slug: unknown; inviteCode?: unknown },
+  ): Promise<SignupResult> {
     const { config } = this.#o;
     if (person.emailVerified !== true) {
       throw new SignupError(
@@ -164,7 +169,9 @@ export class TenantSignup {
     if (!this.availability(slug).available) {
       throw new SignupError('unavailable', 'That address is not available: choose another.');
     }
-    const made = this.#o.store.list().filter((record) => record.createdBy !== null && record.deletedAt === null);
+    const made = this.#o.store
+      .list()
+      .filter((record) => record.createdBy !== null && record.deletedAt === null);
     if (made.length >= config.maxTenants) {
       throw new SignupError('quota_total', 'Sign-up is full for now. Ask the people who run this service.');
     }
@@ -205,7 +212,12 @@ export class TenantSignup {
         this.#o.logError?.('A sign-up was done, but "signup.created" could not be written to the audit log.');
       }
     }
-    return { id: view.id, name: view.name, host: view.hosts[0] ?? this.hostOf(slug), status: pending ? 'pending' : 'active' };
+    return {
+      id: view.id,
+      name: view.name,
+      host: view.hosts[0] ?? this.hostOf(slug),
+      status: pending ? 'pending' : 'active',
+    };
   }
 
   /** The invitation code's hash when one was needed and is right, null when none is needed. Throws when it is missing or wrong. */
@@ -216,7 +228,8 @@ export class TenantSignup {
       throw new SignupError('invite_needed', 'Sign-up here needs an invitation code.');
     }
     const wanted = digest(given.trim());
-    const raw = config.inviteCodesEnv === undefined ? undefined : (this.#o.env ?? process.env)[config.inviteCodesEnv];
+    const raw =
+      config.inviteCodesEnv === undefined ? undefined : (this.#o.env ?? process.env)[config.inviteCodesEnv];
     const codes = (raw ?? '').split(/[\s,]+/).filter((code) => code !== '');
     // Every code is compared, whatever the first said: the time taken does not say which one it was.
     let right = false;
@@ -245,7 +258,10 @@ export class TenantSignup {
         detail: { ...detail, person: tag },
       });
     } catch {
-      throw new SignupError('audit_failed', 'Sign-up could not be written to the audit log, so nothing was made. Try again later.');
+      throw new SignupError(
+        'audit_failed',
+        'Sign-up could not be written to the audit log, so nothing was made. Try again later.',
+      );
     }
   }
 }

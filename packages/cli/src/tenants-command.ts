@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   ConfigError,
+  enabledSignup,
   FilePlatformAuditLog,
   InMemoryTenantRegistry,
   type LoadedPlatform,
   loadConfig,
-  enabledSignup,
   loadPlatform,
   makePlatformIdentity,
   makeSignupHandoff,
@@ -15,8 +15,8 @@ import {
   PlatformAdminError,
   PlatformTenantRegistry,
   platformOwnEnv,
-  TenantSignup,
   type TenantRegistry,
+  TenantSignup,
   type TenantSummary,
 } from '@rangefinder-dev/compose';
 import {
@@ -102,7 +102,14 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
       fixed: platform.tenants,
       env,
       ...(adminHost
-        ? { reservedHosts: [adminHost, ...(enabledSignup(platform.file.signup)?.host ? [enabledSignup(platform.file.signup)?.host as string] : [])] }
+        ? {
+            reservedHosts: [
+              adminHost,
+              ...(enabledSignup(platform.file.signup)?.host
+                ? [enabledSignup(platform.file.signup)?.host as string]
+                : []),
+            ],
+          }
         : {}),
       ownEnv: platformOwnEnv(platform.file),
       // With a platform admin, an import follows its allow-list too; with none there is no list to follow.
@@ -142,7 +149,10 @@ async function recordRotation(storePath: string, env: Env, tenantKeys: number): 
 }
 
 /** The platform admin's acts over an opened platform, with the one audit log beside its store. */
-function adminOf(opened: OpenedPlatform, env: Env): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
+function adminOf(
+  opened: OpenedPlatform,
+  env: Env,
+): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) {
@@ -444,7 +454,9 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
         if (sub === 'approve') {
           await platformAdmin.approve(actor, id);
           return {
-            out: [`The tenant "${id}" is approved: it answers from now on. A running server sees this on the next request.`],
+            out: [
+              `The tenant "${id}" is approved: it answers from now on. A running server sees this on the next request.`,
+            ],
             err: [],
           };
         }

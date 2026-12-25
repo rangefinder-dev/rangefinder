@@ -648,7 +648,10 @@ function platformPart(
     io.env.RANGEFINDER_VERSION,
     (line) => io.err(line),
   );
-  return { ...(parts.platform ? { platform: parts.platform } : {}), ...(parts.signup ? { signup: parts.signup } : {}) };
+  return {
+    ...(parts.platform ? { platform: parts.platform } : {}),
+    ...(parts.signup ? { signup: parts.signup } : {}),
+  };
 }
 
 async function startWithStatic(

@@ -131,7 +131,9 @@ test('every entry reads from a config what it writes to it', () => {
   };
   for (const setting of SETTINGS) {
     // The members lists are only there for a tenant that signs in through the platform.
-    const config = setting.key.startsWith('members.') ? { ...config0, identity: { kind: 'platform' } } : config0;
+    const config = setting.key.startsWith('members.')
+      ? { ...config0, identity: { kind: 'platform' } }
+      : config0;
     expect(Object.keys(samples)).toContain(setting.key);
     const value = setting.schema.parse(samples[setting.key]);
     const written = setting.write(config, value);

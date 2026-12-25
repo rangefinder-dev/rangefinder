@@ -1,6 +1,6 @@
 import { HostTenantResolver, makeSignupHandoff } from '@rangefinder-dev/compose';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { as, harness, type Harness, PAT, SECRET, SIGNUP_HOST } from './signup-test-support.js';
+import { as, type Harness, harness, PAT, SECRET, SIGNUP_HOST } from './signup-test-support.js';
 import { buildTenantRuntime, createTenantHost, type TenantHost } from './tenants.js';
 
 /**
@@ -20,7 +20,10 @@ let built: string[];
 function setup(over: Record<string, unknown> = {}) {
   h = harness({ maxTenantsPerPerson: 5, ...over });
   built = [];
-  const hand = makeSignupHandoff({ host: SIGNUP_HOST, scheme: 'https', secretEnv: 'SIGNUP_SECRET' }, { SIGNUP_SECRET: SECRET });
+  const hand = makeSignupHandoff(
+    { host: SIGNUP_HOST, scheme: 'https', secretEnv: 'SIGNUP_SECRET' },
+    { SIGNUP_SECRET: SECRET },
+  );
   host = createTenantHost({
     resolver: new HostTenantResolver(h.registry),
     signup: { host: SIGNUP_HOST, app: h.app },
@@ -39,7 +42,10 @@ afterEach(async () => {
 });
 
 const at = (name: string, path: string, headers: Record<string, string> = {}, init: RequestInit = {}) =>
-  host.app.request(`http://${name}${path}`, { ...init, headers: { ...headers, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  host.app.request(`http://${name}${path}`, {
+    ...init,
+    headers: { ...headers, ...(init.body ? { 'content-type': 'application/json' } : {}) },
+  });
 
 /** The cookies a browser would hold after these answers. */
 const cookiesOf = (res: Response, into = new Map<string, string>()) => {
@@ -74,7 +80,12 @@ async function signUp(email: string, body: Record<string, unknown>) {
   const who = as(email);
   const me = (await (await at(SIGNUP_HOST, '/signup-api/me', who)).json()) as { csrf: string };
   h.clock.now += 60_000;
-  return at(SIGNUP_HOST, '/signup-api/signup', { ...who, 'x-csrf-token': me.csrf }, { method: 'POST', body: JSON.stringify(body) });
+  return at(
+    SIGNUP_HOST,
+    '/signup-api/signup',
+    { ...who, 'x-csrf-token': me.csrf },
+    { method: 'POST', body: JSON.stringify(body) },
+  );
 }
 
 test('the sign-up host is answered before any tenant is looked for, and builds no tenant', async () => {
@@ -85,7 +96,7 @@ test('the sign-up host is answered before any tenant is looked for, and builds n
   expect((await at('nobody.rf.example', '/signup-api/info')).status).toBe(404);
 });
 
-test('a tenant\'s own host does not answer the sign-up API or the platform API', async () => {
+test("a tenant's own host does not answer the sign-up API or the platform API", async () => {
   await signUp(ADA, { name: 'Acme', slug: 'acme' });
   for (const path of ['/signup-api/info', '/platform-api/tenants', '/tenant-signin?tenant=acme&state=x']) {
     const res = await at('acme.rf.example', path, as(ADA));
@@ -121,7 +132,7 @@ test('once approved the tenant answers at once, and is built for the first time'
   expect(built).toEqual(['acme']);
 });
 
-test('a rejected tenant\'s address answers as no tenant at all', async () => {
+test("a rejected tenant's address answers as no tenant at all", async () => {
   setup({ mode: 'approval' });
   await signUp(ADA, { name: 'Acme', slug: 'acme' });
   await h.admin.reject(PLATFORM_ADMIN, 'acme');
@@ -149,11 +160,16 @@ test('a person nobody let in is turned away at the tenant, though the platform s
   expect((await at('acme.rf.example', '/api/me', { cookie: header(jar) })).status).toBe(401);
 });
 
-test('the tenant\'s admin lets people in by address and by domain, and takes them out again, at once', async () => {
+test("the tenant's admin lets people in by address and by domain, and takes them out again, at once", async () => {
   await signUp(ADA, { name: 'Acme', slug: 'acme' });
   const admin = (await signInTo('acme.rf.example', ADA)).jar;
   const put = (key: string, value: unknown) =>
-    at('acme.rf.example', `/api/settings/${key}`, { cookie: header(admin) }, { method: 'PUT', body: JSON.stringify({ value }) });
+    at(
+      'acme.rf.example',
+      `/api/settings/${key}`,
+      { cookie: header(admin) },
+      { method: 'PUT', body: JSON.stringify({ value }) },
+    );
   const bob = async () => (await signInTo('acme.rf.example', BOB)).jar;
   expect((await at('acme.rf.example', '/api/me', { cookie: header(await bob()) })).status).toBe(401);
 
@@ -165,7 +181,12 @@ test('the tenant\'s admin lets people in by address and by domain, and takes the
   expect(body.user.email).toBe(BOB);
   expect(body.admin).toBeUndefined();
   // A member is not an admin: they cannot change who is let in.
-  const tryPut = await at('acme.rf.example', '/api/settings/members.emails', { cookie: header(bobJar) }, { method: 'PUT', body: JSON.stringify({ value: [EVE, BOB] }) });
+  const tryPut = await at(
+    'acme.rf.example',
+    '/api/settings/members.emails',
+    { cookie: header(bobJar) },
+    { method: 'PUT', body: JSON.stringify({ value: [EVE, BOB] }) },
+  );
   expect(tryPut.status).toBe(403);
 
   // Taken off the list: the session they hold stops working now.
@@ -203,11 +224,18 @@ test('two tenants made through sign-up are strangers: a session, a token and a l
   // Ada is acme's admin, and not a person globex has let in.
   expect((await signInTo('globex.rf.example', ADA)).finished.status).toBe(400);
   // Letting someone into acme does not let them into globex.
-  await at('acme.rf.example', '/api/settings/members.emails', { cookie: header(acme) }, { method: 'PUT', body: JSON.stringify({ value: [EVE] }) });
+  await at(
+    'acme.rf.example',
+    '/api/settings/members.emails',
+    { cookie: header(acme) },
+    { method: 'PUT', body: JSON.stringify({ value: [EVE] }) },
+  );
   expect((await signInTo('acme.rf.example', EVE)).finished.status).toBe(302);
   expect((await signInTo('globex.rf.example', EVE)).finished.status).toBe(400);
   // Each reads its own settings: the other's list is not in them.
-  const globexSettings = await (await at('globex.rf.example', '/api/settings', { cookie: header(globex) })).text();
+  const globexSettings = await (
+    await at('globex.rf.example', '/api/settings', { cookie: header(globex) })
+  ).text();
   expect(globexSettings).not.toContain(EVE);
 });
 

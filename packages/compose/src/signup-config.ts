@@ -9,15 +9,62 @@ import { TENANT_HOST } from './tenant.js';
  */
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const EnvName = z.string().max(100).regex(ENV_NAME, 'must be the NAME of an environment variable, not its value');
+const EnvName = z
+  .string()
+  .max(100)
+  .regex(ENV_NAME, 'must be the NAME of an environment variable, not its value');
 
 /** Words a tenant may never be called, whatever the operator adds: they are the platform's own or a likely trick. */
 export const BUILT_IN_RESERVED_SLUGS: readonly string[] = [
-  'abuse', 'admin', 'administrator', 'api', 'app', 'assets', 'auth', 'billing', 'blog', 'cdn', 'console',
-  'dashboard', 'default', 'dev', 'dns', 'docs', 'ftp', 'health', 'healthz', 'help', 'hostmaster', 'internal',
-  'join', 'localhost', 'login', 'logout', 'mail', 'oauth', 'platform', 'postmaster', 'prod', 'production',
-  'rangefinder', 'readyz', 'register', 'root', 'security', 'signin', 'signup', 'smtp', 'sso', 'staging',
-  'static', 'status', 'support', 'system', 'test', 'webmaster', 'www',
+  'abuse',
+  'admin',
+  'administrator',
+  'api',
+  'app',
+  'assets',
+  'auth',
+  'billing',
+  'blog',
+  'cdn',
+  'console',
+  'dashboard',
+  'default',
+  'dev',
+  'dns',
+  'docs',
+  'ftp',
+  'health',
+  'healthz',
+  'help',
+  'hostmaster',
+  'internal',
+  'join',
+  'localhost',
+  'login',
+  'logout',
+  'mail',
+  'oauth',
+  'platform',
+  'postmaster',
+  'prod',
+  'production',
+  'rangefinder',
+  'readyz',
+  'register',
+  'root',
+  'security',
+  'signin',
+  'signup',
+  'smtp',
+  'sso',
+  'staging',
+  'static',
+  'status',
+  'support',
+  'system',
+  'test',
+  'webmaster',
+  'www',
 ]; // prettier-ignore
 
 export const SLUG_MIN = 3;
@@ -42,16 +89,27 @@ export function nameProblem(name: unknown): string | null {
   if (typeof name !== 'string') return 'Give the name of your organisation.';
   const trimmed = name.trim();
   if (trimmed.length < 1 || trimmed.length > 100) return 'The name must be 1 to 100 characters.';
-  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(trimmed)) return 'The name must be plain text, with no control or invisible characters.';
+  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(trimmed))
+    return 'The name must be plain text, with no control or invisible characters.';
   return null;
 }
 
-const Slug = z.string().max(SLUG_MAX).refine((slug) => slugProblem(slug) === null, SLUG_RULE);
+const Slug = z
+  .string()
+  .max(SLUG_MAX)
+  .refine((slug) => slugProblem(slug) === null, SLUG_RULE);
 const DomainName = z
   .string()
   .max(253)
   .transform(asciiLower)
-  .pipe(z.string().regex(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/, 'must be a domain such as rf.example'));
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/,
+        'must be a domain such as rf.example',
+      ),
+  );
 
 export const SignupModeSchema = z.enum(['open', 'approval', 'invite']);
 export type SignupMode = z.infer<typeof SignupModeSchema>;
@@ -113,10 +171,22 @@ export const SignupConfigSchema = z
       }
     }
     if (!signup.enabled) return;
-    need('baseDomain', signup.baseDomain !== undefined, 'is needed: tenants are served at <slug>.<baseDomain>');
+    need(
+      'baseDomain',
+      signup.baseDomain !== undefined,
+      'is needed: tenants are served at <slug>.<baseDomain>',
+    );
     need('host', signup.host !== undefined, 'is needed: the public host the sign-up page answers on');
-    need('secretEnv', signup.secretEnv !== undefined, 'is needed: the variable holding the secret that signs the sign-in hand-off');
-    need('inviteCodesEnv', signup.mode !== 'invite' || signup.inviteCodesEnv !== undefined, 'is needed with mode invite');
+    need(
+      'secretEnv',
+      signup.secretEnv !== undefined,
+      'is needed: the variable holding the secret that signs the sign-in hand-off',
+    );
+    need(
+      'inviteCodesEnv',
+      signup.mode !== 'invite' || signup.inviteCodesEnv !== undefined,
+      'is needed with mode invite',
+    );
   });
 export type SignupConfig = z.infer<typeof SignupConfigSchema>;
 

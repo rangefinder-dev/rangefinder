@@ -48,7 +48,18 @@ test('the name is plain text of 1 to 100 characters', () => {
   expect(nameProblem('Acme Claims Ltd')).toBeNull();
   expect(nameProblem('Société Générale 日本')).toBeNull();
   expect(nameProblem('  padded  ')).toBeNull();
-  for (const bad of ['', '   ', 'a'.repeat(101), 'two\nlines', 'tab\there', 'bell\u0007', 'hidden\u200bspace', 'flip\u202eed', 42, undefined]) {
+  for (const bad of [
+    '',
+    '   ',
+    'a'.repeat(101),
+    'two\nlines',
+    'tab\there',
+    'bell\u0007',
+    'hidden\u200bspace',
+    'flip\u202eed',
+    42,
+    undefined,
+  ]) {
     expect(nameProblem(bad), String(bad)).not.toBeNull();
   }
 });
@@ -73,7 +84,11 @@ test('sign-up is off unless the file turns it on, and says nothing is offered', 
   expect(enabledSignup(undefined)).toBeNull();
   const off = PlatformConfigSchema.parse(platformFile(undefined));
   expect(off.signup).toBeUndefined();
-  expect(enabledSignup(SignupConfigSchema.parse({ baseDomain: 'rf.example', host: 'join.rf.example', secretEnv: 'S' }))).toBeNull();
+  expect(
+    enabledSignup(
+      SignupConfigSchema.parse({ baseDomain: 'rf.example', host: 'join.rf.example', secretEnv: 'S' }),
+    ),
+  ).toBeNull();
 });
 
 test('the defaults are the cautious ones', () => {
@@ -103,9 +118,15 @@ test.each([
 });
 
 test('the secrets are named by variable, never given', () => {
-  expect(SignupConfigSchema.safeParse({ ...ON, secretEnv: 'a long secret value with spaces' }).success).toBe(false);
-  expect(SignupConfigSchema.safeParse({ ...ON, mode: 'invite', inviteCodesEnv: 'code one, code two' }).success).toBe(false);
-  expect(SignupConfigSchema.safeParse({ ...ON, mode: 'invite', inviteCodesEnv: 'RF_INVITES' }).success).toBe(true);
+  expect(SignupConfigSchema.safeParse({ ...ON, secretEnv: 'a long secret value with spaces' }).success).toBe(
+    false,
+  );
+  expect(
+    SignupConfigSchema.safeParse({ ...ON, mode: 'invite', inviteCodesEnv: 'code one, code two' }).success,
+  ).toBe(false);
+  expect(SignupConfigSchema.safeParse({ ...ON, mode: 'invite', inviteCodesEnv: 'RF_INVITES' }).success).toBe(
+    true,
+  );
 });
 
 test('an unknown setting is refused', () => {
@@ -117,7 +138,9 @@ test('a template may not decide who signs in or who admins', () => {
     const parsed = SignupConfigSchema.safeParse({ ...ON, template: { [key]: {} } });
     expect(parsed.success, key).toBe(false);
   }
-  expect(SignupConfigSchema.safeParse({ ...ON, template: { board: { releasedWithinDays: 7 } } }).success).toBe(true);
+  expect(
+    SignupConfigSchema.safeParse({ ...ON, template: { board: { releasedWithinDays: 7 } } }).success,
+  ).toBe(true);
 });
 
 test('in a platform file, sign-up needs the platform sign-in and the store', () => {
@@ -148,7 +171,9 @@ test('the sign-up host is not the admin host, and no listed tenant answers to it
 test('a template that could never make a tenant stops start-up, and one that names a variable does too', () => {
   const bad = PlatformConfigSchema.safeParse(platformFile({ ...ON, template: { modules: { plan: 'yes' } } }));
   expect(bad.success).toBe(false);
-  const machine = PlatformConfigSchema.safeParse(platformFile({ ...ON, template: { handoff: { enabled: true } } }));
+  const machine = PlatformConfigSchema.safeParse(
+    platformFile({ ...ON, template: { handoff: { enabled: true } } }),
+  );
   expect(machine.success).toBe(false);
   const env = PlatformConfigSchema.safeParse(
     platformFile({ ...ON, template: { notifier: { kind: 'webhook', urlEnv: 'SHARED_HOOK' } } }),
@@ -158,11 +183,26 @@ test('a template that could never make a tenant stops start-up, and one that nam
   expect(PlatformConfigSchema.safeParse(platformFile(ON)).success).toBe(true);
 });
 
-test('the reserved words are the built-in ones, the operator\'s, and the platform hosts under the base domain', () => {
+test("the reserved words are the built-in ones, the operator's, and the platform hosts under the base domain", () => {
   const on = enabledSignup(SignupConfigSchema.parse({ ...ON, reservedSlugs: ['billing-team'] }));
   if (!on) throw new Error('not on');
-  const reserved = reservedSlugsOf(on, ['admin.rf.example', 'join.rf.example', 'elsewhere.example', 'a.b.rf.example']);
-  for (const word of ['www', 'admin', 'api', 'app', 'default', 'platform', 'signup', 'billing-team', 'join']) {
+  const reserved = reservedSlugsOf(on, [
+    'admin.rf.example',
+    'join.rf.example',
+    'elsewhere.example',
+    'a.b.rf.example',
+  ]);
+  for (const word of [
+    'www',
+    'admin',
+    'api',
+    'app',
+    'default',
+    'platform',
+    'signup',
+    'billing-team',
+    'join',
+  ]) {
     expect(reserved.has(word), word).toBe(true);
   }
   expect(reserved.has('elsewhere')).toBe(false);
