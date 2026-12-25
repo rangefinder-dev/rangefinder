@@ -127,6 +127,17 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
 describe('the settings page, for everyone', () => {
+  it('points an admin, and nobody else, to the setup check', async () => {
+    start(adminReads());
+    expect(await screen.findByRole('link', { name: 'Setup check' })).toHaveAttribute('href', '/check');
+  });
+
+  it('shows no setup check link to someone who is not an admin', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    await sectionOf('Work-in-progress limits');
+    expect(screen.queryByRole('link', { name: 'Setup check' })).toBeNull();
+  });
+
   it('offers the settings in use as a YAML download, for anyone', async () => {
     start({ '/api/settings': settings({ admin: false }) });
     const link = await screen.findByRole('link', { name: 'Download the settings in use as YAML' });

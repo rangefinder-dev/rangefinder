@@ -186,7 +186,23 @@ For the record; the Settings page is the only client.
 | `POST /api/plan/server-draft/test-model`         | admins           | Whether the saved model answers one small request. The body is `{}`; the answer is a fixed sentence.     |
 | `POST /api/plan/server-draft/test-repos`         | admins           | Whether each repo listed by hand can be cloned or fetched. The body is `{}`; fixed sentences.            |
 
+| `GET /api/check/sections` | admins | The sections of the setup check this config has, in order. See "The Setup check page" below. |
+| `GET /api/check/section/:name` | admins | One section tried now, as `rangefinder check` would say it. 404 `unknown_section` for one the config lacks. |
+| `GET /api/check` | admins | Every section at once. The page does not use it: it asks for each section on its own. |
+| `GET /api/check/symptoms` | admins | What `rangefinder check --symptoms` prints. `symptoms` is `null` when the board is switched off. |
+
 A person who is not an admin gets 403. With no store, a change gets 409 `no_store`. A change must be sent as `application/json`, a `DELETE` included, which a form on another site cannot do: the same protection every other writing route has. A key that is not in the registry is 404, whatever the body says; the one exception is `DELETE` for a name that still has a stored row, which clears it. A refusal never repeats a field name or a value that was sent.
+
+## The Setup check page
+
+Admins have **Setup check** at `/check`, linked from the Settings page. It is `rangefinder check` for someone with no terminal: a card for each section (config, tracker, source control, agent, notifier, identity, settings and store, and the optional ones the config turns on), each saying "Working", "Needs attention" or "Not set up", with every problem and its **Fix** text under it, and the symptoms from `rangefinder check --symptoms` at the end.
+
+- **Each section is tried on its own.** The page asks for each one separately and shows each as its answer arrives, so a slow tracker does not hold up the rest. **Check now** on a card tries just that one again; **Check everything again** at the top tries them all.
+- **It only reads**, exactly as the command does: nothing is written to Jira, GitHub or a notifier. The command and the page run the same code (it lives in the server package, and the command calls it).
+- **The agent is not tried from the page.** `rangefinder check --agent` sends the agent a prompt, which costs money, so the page leaves it out and says so. Use the command for that.
+- **Secrets never appear.** The adapters keep them out of their own words, and every answer has each secret the config names taken out again before it is sent.
+- **Admins only.** Everyone else gets 403 from each route and a plain sentence from the page. The config file lists the admins, as for settings.
+- The page says "the config file" where the command prints the file's path: the server does not send its own file paths to the browser.
 
 ## Not yet proved
 
