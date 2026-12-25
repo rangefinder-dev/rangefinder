@@ -15,7 +15,7 @@ import {
   type TrackerProblem,
   tallyDefects,
 } from '@rangefinder-dev/core';
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { PortUnavailableError, tenantConsole } from '@rangefinder-dev/ports';
 
 /**
  * The defects of one team's boards, or of every team's: what the Team board, its summary and the
@@ -162,7 +162,7 @@ export async function readBoardDefects(
     };
   } catch (error) {
     if (!(error instanceof PortUnavailableError)) throw error;
-    (options.logError ?? ((cause: unknown) => console.error(cause)))(error);
+    (options.logError ?? ((cause: unknown) => tenantConsole.error(cause)))(error);
     return {
       ...NONE,
       read: true,

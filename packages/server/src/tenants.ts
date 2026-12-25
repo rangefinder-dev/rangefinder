@@ -1,5 +1,11 @@
-import { composeLive, type Live, type Tenant, type TenantResolver } from '@rangefinder-dev/compose';
-import { runInTenant } from '@rangefinder-dev/ports';
+import {
+  composeLive,
+  type Live,
+  type Tenant,
+  type TenantRegistry,
+  type TenantResolver,
+} from '@rangefinder-dev/compose';
+import { runInTenant, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
 import { Hono } from 'hono';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
 
@@ -9,12 +15,29 @@ export interface TenantRuntime {
   readonly live: Live;
 }
 
+/**
+ * Work a tenant does on its own, with no request to start it (a scheduled post, say). It is started
+ * from that tenant's own runtime and stopped when the tenant is suspended, removed, edited or let
+ * go. A tenant whose work is running is pinned: it is never let go to make room.
+ */
+export interface TenantBackground {
+  /** Whether this tenant has background work, judged from its record alone, so it can be built at start. */
+  wanted(tenant: Tenant): boolean;
+  /** Starts it, inside the tenant's scope. Null: there turned out to be nothing to run. */
+  start(tenant: Tenant, runtime: TenantRuntime): { stop(): void } | null;
+}
+
 export interface TenantHostOptions {
   resolver: TenantResolver;
   /** Builds a tenant's runtime. Called once per tenant while it is held, and again after it was let go. */
   build(tenant: Tenant): TenantRuntime | Promise<TenantRuntime>;
   /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. Default 50. */
   maxHeld?: number;
+  /** The tenants to look through for background work, at `start` and `sync`. Left out: there is none to look for. */
+  registry?: TenantRegistry;
+  background?: TenantBackground;
+  /** How often `sync` runs by itself once `start` was called. 0 turns it off. Default 60 000. */
+  syncEveryMs?: number;
   /** Shown by /healthz. The check needs no tenant. */
   version?: string;
   logError?: (error: unknown) => void;
@@ -26,6 +49,16 @@ export interface TenantHost {
   readonly app: Hono;
   /** Tenants held now, by id. For tests and for an operator. */
   held(): string[];
+  /**
+   * Builds every active tenant that has background work and starts it. Call once the server is
+   * listening. From then on the registry is looked through again every `syncEveryMs`, so a tenant
+   * that was suspended, edited, removed or added is brought up to date without a request.
+   */
+  start(): Promise<void>;
+  /** One look through the registry now: stops work of tenants that went, starts work of tenants that came. */
+  sync(): Promise<void>;
+  /** Tenants whose background work is running now, by id. */
+  running(): string[];
   /** Lets go of one tenant's runtime (it was edited, suspended or removed). Closes its store. */
   release(id: string): Promise<void>;
   close(): Promise<void>;
@@ -34,6 +67,8 @@ export interface TenantHost {
 interface Held {
   tenant: Tenant;
   runtime: Promise<TenantRuntime>;
+  /** Stops this tenant's background work. Set once it is running; its presence is what pins the tenant. */
+  stopBackground?: () => void;
   busy: number;
   lastUsed: number;
 }
@@ -47,15 +82,46 @@ interface Held {
 export function createTenantHost(options: TenantHostOptions): TenantHost {
   const maxHeld = options.maxHeld ?? 50;
   const now = options.now ?? Date.now;
-  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const held = new Map<string, Held>();
 
   const dispose = async (entry: Held): Promise<void> => {
     try {
-      (await entry.runtime).live.close();
+      const runtime = await entry.runtime;
+      // The work stops before the store it reads from is closed.
+      stopBackground(entry);
+      runtime.live.close();
     } catch {
       // A build that failed has nothing to close.
     }
+  };
+
+  const stopBackground = (entry: Held): void => {
+    const stop = entry.stopBackground;
+    delete entry.stopBackground;
+    try {
+      stop?.();
+    } catch (error) {
+      logError(error);
+    }
+  };
+
+  /** Builds a tenant's runtime and, if it has background work, starts it in the tenant's scope. */
+  const make = async (tenant: Tenant, entry: () => Held | undefined): Promise<TenantRuntime> => {
+    const runtime = await options.build(tenant);
+    const background = options.background;
+    if (background?.wanted(tenant)) {
+      try {
+        const running = runInTenant(tenant.id, () => background.start(tenant, runtime));
+        const mine = entry();
+        if (running && mine) mine.stopBackground = () => running.stop();
+        else running?.stop();
+      } catch (error) {
+        // One tenant's work failing to start is its own: it is logged and the tenant still answers.
+        runInTenant(tenant.id, () => logError(error));
+      }
+    }
+    return runtime;
   };
 
   /** Makes room for one more: lets go of the idle one used longest ago. False when every one is busy. */
@@ -63,13 +129,73 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     if (held.size < maxHeld) return true;
     let oldest: [string, Held] | null = null;
     for (const pair of held) {
-      if (pair[1].busy === 0 && (oldest === null || pair[1].lastUsed < oldest[1].lastUsed)) oldest = pair;
+      if (
+        pair[1].busy === 0 &&
+        !pair[1].stopBackground &&
+        (oldest === null || pair[1].lastUsed < oldest[1].lastUsed)
+      )
+        oldest = pair;
     }
     if (oldest === null) return false;
     held.delete(oldest[0]);
     void dispose(oldest[1]);
     return true;
   };
+
+  /** The held runtime of a tenant, made if there is none. Null when every held tenant is busy or pinned. */
+  const obtain = (tenant: Tenant): Held | null => {
+    let entry = held.get(tenant.id);
+    if (entry && entry.tenant !== tenant) {
+      held.delete(tenant.id);
+      void dispose(entry);
+      entry = undefined;
+    }
+    if (entry) return entry;
+    if (!makeRoom()) return null;
+    const made: Held = {
+      tenant,
+      runtime: Promise.resolve().then(() =>
+        make(tenant, () => (held.get(tenant.id) === made ? made : undefined)),
+      ),
+      busy: 0,
+      lastUsed: now(),
+    };
+    // A build that failed is not kept: the next request tries again.
+    made.runtime.catch(() => {
+      if (held.get(tenant.id) === made) held.delete(tenant.id);
+    });
+    held.set(tenant.id, made);
+    return made;
+  };
+
+  const sync = async (): Promise<void> => {
+    const registry = options.registry;
+    if (!registry) return;
+    const tenants = await registry.list();
+    // A tenant that is gone, suspended or edited is dropped, which stops its work; it is built again below if it has any.
+    for (const [id, entry] of [...held]) {
+      const current = tenants.find((tenant) => tenant.id === id);
+      if (current === undefined || current.status !== 'active' || current !== entry.tenant) {
+        held.delete(id);
+        void dispose(entry);
+      }
+    }
+    const background = options.background;
+    if (!background) return;
+    const building: Promise<unknown>[] = [];
+    for (const tenant of tenants) {
+      if (tenant.status !== 'active' || !background.wanted(tenant)) continue;
+      const entry = obtain(tenant);
+      // A runtime that cannot be built is logged, and tried again at the next look.
+      if (entry)
+        building.push(entry.runtime.catch((error: unknown) => runInTenant(tenant.id, () => logError(error))));
+      else runInTenant(tenant.id, () => logError(new Error('No room to start background work.')));
+    }
+    await Promise.all(building);
+  };
+
+  let syncTimer: ReturnType<typeof setInterval> | undefined;
+  let syncing = false;
 
   const app = new Hono();
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
@@ -87,35 +213,16 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       }
       return c.json({ error: 'tenant_suspended' }, 403);
     }
-    let entry = held.get(tenant.id);
     // A tenant edited since it was built is built again from what it is now.
-    if (entry && entry.tenant !== tenant) {
-      held.delete(tenant.id);
-      void dispose(entry);
-      entry = undefined;
-    }
-    if (!entry) {
-      if (!makeRoom()) return c.json({ error: 'busy' }, 503);
-      const made: Held = {
-        tenant,
-        runtime: Promise.resolve().then(() => options.build(tenant)),
-        busy: 0,
-        lastUsed: now(),
-      };
-      // A build that failed is not kept: the next request tries again.
-      made.runtime.catch(() => {
-        if (held.get(tenant.id) === made) held.delete(tenant.id);
-      });
-      held.set(tenant.id, made);
-      entry = made;
-    }
+    const entry = obtain(tenant);
+    if (!entry) return c.json({ error: 'busy' }, 503);
     entry.busy += 1;
     entry.lastUsed = now();
     try {
       const runtime = await entry.runtime;
       return await runInTenant(tenant.id, () => Promise.resolve(runtime.app.fetch(c.req.raw, c.env)));
     } catch (error) {
-      logError(error);
+      runInTenant(tenant.id, () => logError(error));
       return c.json({ error: 'tenant_unavailable' }, 503);
     } finally {
       entry.busy -= 1;
@@ -125,6 +232,25 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   return {
     app,
     held: () => [...held.keys()],
+    running: () => [...held].filter(([, entry]) => entry.stopBackground).map(([id]) => id),
+    sync,
+    start: async () => {
+      await sync();
+      const every = options.syncEveryMs ?? 60_000;
+      if (every > 0 && options.registry && options.background && !syncTimer) {
+        syncTimer = setInterval(() => {
+          // A look still going on is not started again over itself.
+          if (syncing) return;
+          syncing = true;
+          sync()
+            .catch((error: unknown) => logError(error))
+            .finally(() => {
+              syncing = false;
+            });
+        }, every);
+        syncTimer.unref();
+      }
+    },
     release: async (id) => {
       const entry = held.get(id);
       if (!entry) return;
@@ -132,6 +258,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       await dispose(entry);
     },
     close: async () => {
+      if (syncTimer) clearInterval(syncTimer);
+      syncTimer = undefined;
       const all = [...held.values()];
       held.clear();
       await Promise.all(all.map(dispose));
@@ -148,10 +276,9 @@ export function buildTenantRuntime(
   appOptions: AppOptions = {},
   log?: (line: string) => void,
 ): TenantRuntime {
-  const live = composeLive(tenant.config, tenant.env, {
-    tenant: tenant.id,
-    ...(log ? { logError: log } : {}),
-  });
+  // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
+  const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
+  const live = composeLive(tenant.config, tenant.env, { tenant: tenant.id, logError: line });
   const app = createApp(live.deps(), {
     ...appOptions,
     live,

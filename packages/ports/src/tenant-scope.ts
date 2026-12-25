@@ -18,3 +18,37 @@ export function runInTenant<T>(tenantId: string, work: () => T): T {
 export function currentTenantId(): string {
   return scope.getStore() ?? DEFAULT_TENANT_ID;
 }
+
+/**
+ * A log line with the running tenant in front of it, so that lines from different tenants can be
+ * told apart. The default tenant's line is returned exactly as it was: a deployment with one
+ * config file sees no change.
+ */
+export function tenantLine(line: string, tenantId: string = currentTenantId()): string {
+  return tenantId === DEFAULT_TENANT_ID ? line : `[tenant ${tenantId}] ${line}`;
+}
+
+/** Wraps a line logger so that every line carries the tenant. */
+export function tenantLogger(tenantId: string, log: (line: string) => void): (line: string) => void {
+  return (line) => log(tenantLine(line, tenantId));
+}
+
+type Sink = (...args: unknown[]) => void;
+
+/**
+ * Writes to the console with the running tenant first. For the default tenant it is the plain
+ * console call, with the same arguments. For another tenant the id is added as a leading
+ * argument, so an error object is still logged as an object.
+ */
+export const tenantConsole = {
+  error: ((...args: unknown[]) => emit(console.error, args)) as Sink,
+  warn: ((...args: unknown[]) => emit(console.warn, args)) as Sink,
+};
+
+function emit(sink: Sink, args: unknown[]): void {
+  const tenant = currentTenantId();
+  const [first, ...rest] = args;
+  if (tenant === DEFAULT_TENANT_ID) sink(...args);
+  else if (typeof first === 'string') sink(tenantLine(first, tenant), ...rest);
+  else sink(`[tenant ${tenant}]`, ...args);
+}

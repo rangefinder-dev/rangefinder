@@ -1,3 +1,4 @@
+import { tenantConsole } from '@rangefinder-dev/ports';
 import {
   isSecretName,
   KeyError,
@@ -182,7 +183,7 @@ export function composeLive(
     ...(options.tenant ? { tenant: options.tenant } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
-  const logError = options.logError ?? ((line: string) => console.error(line));
+  const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
 
   let held: { signature: string; effective: Effective; deps: Deps } = {
     signature: '',
