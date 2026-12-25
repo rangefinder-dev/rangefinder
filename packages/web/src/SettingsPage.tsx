@@ -1293,7 +1293,12 @@ function SuggestStatusMap({
       <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
         Suggest from Jira
       </button>
-      {problem && <span className="field-error"> {problem}</span>}
+      {problem && (
+        <span role="alert" className="field-error">
+          {' '}
+          {problem}
+        </span>
+      )}
     </>
   );
 }
@@ -1316,7 +1321,11 @@ function PlatformStoriesSection() {
     }
   };
   return (
-    <section className="panel setting" aria-labelledby="platform-stories-heading">
+    <section
+      id="section-platform-stories"
+      className="panel setting"
+      aria-labelledby="platform-stories-heading"
+    >
       <h2 id="platform-stories-heading" className="setting-heading">
         Stories that are really tasks
       </h2>
@@ -1330,10 +1339,15 @@ function PlatformStoriesSection() {
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
           Look for platform stories
         </button>
-        {problem && <span className="field-error"> {problem}</span>}
+        {problem && (
+          <span role="alert" className="field-error">
+            {' '}
+            {problem}
+          </span>
+        )}
       </p>
       {found && (
-        <>
+        <Result label="Stories that are really tasks: result" value={found}>
           {found.groups.map((one) => (
             <p key={one.title}>
               {one.title}: {one.prefixes.join(' ')}
@@ -1347,7 +1361,7 @@ function PlatformStoriesSection() {
               {note}
             </p>
           ))}
-        </>
+        </Result>
       )}
     </section>
   );
@@ -1439,7 +1453,7 @@ function IdentitySection() {
     }
   };
   return (
-    <section className="panel setting" aria-labelledby="identity-heading">
+    <section id="section-identity" className="panel setting" aria-labelledby="identity-heading">
       <h2 id="identity-heading" className="setting-heading">
         Find sign-in details
       </h2>
@@ -1456,11 +1470,20 @@ function IdentitySection() {
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
           Look up
         </button>
-        {problem && <span className="field-error"> {problem}</span>}
+        {problem && (
+          <span role="alert" className="field-error">
+            {' '}
+            {problem}
+          </span>
+        )}
       </p>
-      {found && 'refused' in found && <p className="field-error">{found.refused}</p>}
+      {found && 'refused' in found && (
+        <p role="alert" className="field-error">
+          {found.refused}
+        </p>
+      )}
       {found && 'found' in found && (
-        <>
+        <Result label="Sign-in details found" value={found}>
           <pre>
             {[
               `issuer: ${found.found.issuer}`,
@@ -1476,9 +1499,55 @@ function IdentitySection() {
               {note}
             </p>
           ))}
-        </>
+        </Result>
       )}
     </section>
+  );
+}
+
+/** The key of a setting's section, which the index at the top of the page links to. */
+const settingSectionId = (key: string): string => `setting-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+/**
+ * What a lookup found. It takes the keyboard when it appears (the button that asked is still there, one
+ * Shift+Tab away), and says what it is, so a person using a screen reader hears that something came.
+ */
+function Result({ label, value, children }: { label: string; value: unknown; children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new answer takes the keyboard again.
+  useEffect(() => {
+    box.current?.focus();
+  }, [value]);
+  return (
+    <section aria-label={label} tabIndex={-1} ref={box} className="setting-result">
+      {children}
+    </section>
+  );
+}
+
+/** Links to each section, for a page that is long. Moves the keyboard to the heading it scrolls to. */
+function SettingsIndex({ items }: { items: Array<{ id: string; label: string }> }) {
+  return (
+    <nav aria-label="Settings sections" className="settings-index">
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>
+            <a
+              href={`#${item.id}`}
+              onClick={(event) => {
+                const target = document.getElementById(item.id);
+                if (!target) return;
+                event.preventDefault();
+                target.scrollIntoView?.({ block: 'start' });
+                target.querySelector<HTMLElement>('h2')?.focus();
+              }}
+            >
+              {item.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -1500,7 +1569,7 @@ function AdminsSection() {
     }
   };
   return (
-    <section className="panel setting" aria-labelledby="admins-heading">
+    <section id="section-admins" className="panel setting" aria-labelledby="admins-heading">
       <h2 id="admins-heading" className="setting-heading">
         Who could be an admin
       </h2>
@@ -1513,10 +1582,15 @@ function AdminsSection() {
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
           Look up who runs Jira and GitHub
         </button>
-        {problem && <span className="field-error"> {problem}</span>}
+        {problem && (
+          <span role="alert" className="field-error">
+            {' '}
+            {problem}
+          </span>
+        )}
       </p>
       {found && (
-        <>
+        <Result label="Who could be an admin: result" value={found}>
           {found.emails.length > 0 && (
             <>
               <p>Jira site admins, to paste under admins in the config file:</p>
@@ -1536,7 +1610,7 @@ function AdminsSection() {
               {note}
             </p>
           ))}
-        </>
+        </Result>
       )}
     </section>
   );
@@ -1560,7 +1634,7 @@ function UnlinkedSlicesSection() {
     }
   };
   return (
-    <section className="panel setting" aria-labelledby="unlinked-heading">
+    <section id="section-unlinked" className="panel setting" aria-labelledby="unlinked-heading">
       <h2 id="unlinked-heading" className="setting-heading">
         Slices with no repo link
       </h2>
@@ -1572,10 +1646,15 @@ function UnlinkedSlicesSection() {
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
           Check the slices
         </button>
-        {problem && <span className="field-error"> {problem}</span>}
+        {problem && (
+          <span role="alert" className="field-error">
+            {' '}
+            {problem}
+          </span>
+        )}
       </p>
       {found && (
-        <>
+        <Result label="Slices with no repo link: result" value={found}>
           <p role="status">
             {found.unlinked.length === 0
               ? `All ${found.checked} slices checked have a repo link.`
@@ -1595,7 +1674,7 @@ function UnlinkedSlicesSection() {
               ))}
             </ul>
           )}
-        </>
+        </Result>
       )}
     </section>
   );
@@ -1626,7 +1705,12 @@ function SuggestBoardLimits({
       <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
         Suggest from the Jira board
       </button>
-      {problem && <span className="field-error"> {problem}</span>}
+      {problem && (
+        <span role="alert" className="field-error">
+          {' '}
+          {problem}
+        </span>
+      )}
     </p>
   );
 }
@@ -1654,7 +1738,12 @@ function SuggestMainLine({ onSuggest }: { onSuggest: (branches: string[], repos:
       <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
         Suggest from GitHub
       </button>
-      {problem && <span className="field-error"> {problem}</span>}
+      {problem && (
+        <span role="alert" className="field-error">
+          {' '}
+          {problem}
+        </span>
+      )}
     </p>
   );
 }
@@ -1681,7 +1770,12 @@ function SuggestRepos({ onSuggest }: { onSuggest: (repos: string[], cut: boolean
       <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
         Suggest from GitHub
       </button>
-      {problem && <span className="field-error"> {problem}</span>}
+      {problem && (
+        <span role="alert" className="field-error">
+          {' '}
+          {problem}
+        </span>
+      )}
     </p>
   );
 }
@@ -1711,7 +1805,12 @@ function SuggestTeamIds({ onSuggest }: { onSuggest: (map: Record<string, string>
       <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
         Suggest from Jira
       </button>
-      {problem && <span className="field-error"> {problem}</span>}
+      {problem && (
+        <span role="alert" className="field-error">
+          {' '}
+          {problem}
+        </span>
+      )}
     </>
   );
 }
@@ -1785,7 +1884,7 @@ function SettingSection({
   const heading = useRef<HTMLHeadingElement>(null);
   const allowed = setting.applies ? boundsOf(setting.key, bounds) : null;
   return (
-    <section className="panel setting" aria-labelledby={headingId}>
+    <section id={settingSectionId(setting.key)} className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         {setting.label}
       </h2>
@@ -1937,7 +2036,7 @@ function SecretsSection({ onChanged }: { onChanged: () => void }) {
   };
 
   return (
-    <section className="panel setting" aria-labelledby={headingId}>
+    <section id="section-secrets" className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Secrets
       </h2>
@@ -2168,7 +2267,7 @@ function ChangesSection({ version }: { version: number }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <section className="panel setting" aria-labelledby={headingId}>
+    <section id="section-changes" className="panel setting" aria-labelledby={headingId}>
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Changes
       </h2>
@@ -2247,6 +2346,19 @@ export function SettingsPage() {
   }
   const data = fresh && fresh.over === loaded ? fresh.now : loaded;
   const canEdit = data.admin && data.store.configured;
+  const sections = [
+    ...data.settings.map((setting) => ({ id: settingSectionId(setting.key), label: setting.label })),
+    ...(canEdit
+      ? [
+          { id: 'section-admins', label: 'Who could be an admin' },
+          { id: 'section-identity', label: 'Find sign-in details' },
+          { id: 'section-platform-stories', label: 'Stories that are really tasks' },
+          { id: 'section-unlinked', label: 'Slices with no repo link' },
+          { id: 'section-secrets', label: 'Secrets' },
+          { id: 'section-changes', label: 'Changes' },
+        ]
+      : []),
+  ];
   const changed = (now: SettingsResponse) => {
     setFresh({ over: loaded, now });
     setVersion((n) => n + 1);
@@ -2289,6 +2401,12 @@ export function SettingsPage() {
           to fix.
         </p>
       )}
+      <p className="muted">
+        <a href="/api/settings/export" download="rangefinder-settings.yaml">
+          Download the settings in use as YAML
+        </a>{' '}
+        to paste into the config file. It holds the settings below as they are now, and never a secret.
+      </p>
       {!data.store.configured &&
         (data.demo ? (
           <p className="notice">
@@ -2334,6 +2452,7 @@ export function SettingsPage() {
           )}
         </section>
       )}
+      {sections.length > 3 && <SettingsIndex items={sections} />}
       {data.settings.map((setting) => (
         <SettingSection
           key={setting.key}

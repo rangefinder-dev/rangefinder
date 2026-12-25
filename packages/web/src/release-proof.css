@@ -53,7 +53,7 @@
 
 .proof-hash {
   display: block;
-  font-family: var(--mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 400;
   color: var(--muted);

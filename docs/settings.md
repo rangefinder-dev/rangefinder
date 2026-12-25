@@ -58,6 +58,8 @@ One feature reads secrets from the vault: drafting plans on the server ([plan-ch
 
 **Three of the tier 2 settings point outward, and the file bounds them.** `plan.serverDraft.model` says which model API is asked; `plan.serverDraft.repos` lists repos to clone; `plan.serverDraft.gitSecret` names the secret holding the token. An admin's session must not be enough to send the deployment's secrets or its repos somewhere new, so what these may point at is tier 1: `plan.serverDraft.allowedModelHosts`, `allowedGitHosts` and `allowedRepos` in the file. A value is checked against those when it is saved, whenever it is read from the store, and each time it is used; one that points outside is left out and reported, exactly as a value of the wrong shape is. The three apply only where the file sets `plan.serverDraft`; elsewhere each says it does not apply and cannot be set. Each has a form of its own on the page, and a secret is only ever chosen there by name.
 
+The Settings page is long, so it starts with a row of links to each section ("Settings sections"); choosing one scrolls to it and puts the keyboard on its heading. When a lookup (who could be an admin, sign-in details, slices with no repo link) finds something, the keyboard moves to the result.
+
 ## Turning it on
 
 ```yaml
@@ -160,6 +162,14 @@ The command-line tools that read the tracker (`slices`, `board`, `audit` and the
 
 The file's alone, none changed from the app: `release.deploymentMeaning` (`deployment` or `release`), `release.deploymentMarker`, `tracker.releases` (`issueType`, `linkType`, `neededByField`, `neededByLabelPrefix`, `ownerField`, `ownerLabelPrefix`) and `tracker.deployment` (`field`, `label`). Every setting that read before still reads. See [release.md](release.md) and [jira-setup.md](jira-setup.md).
 
+## Exporting the settings
+
+`rangefinder settings export`, and "Download the settings in use as YAML" at the top of the Settings page, give the settings that can be changed in the app as they are in use now, as YAML that can be pasted under the same keys in the config file. Each one changed in the app has a comment saying who changed it and on what day. A value the store holds that no longer fits is left out and named in a comment, and the file's value is exported. Only settings are in it: no secret, no key, and no name of an environment variable beyond what a setting itself names. Anyone signed in may download it, as anyone may read the settings.
+
+### Why `store new-key` stays at the command line
+
+`rangefinder store new-key` has no button, on purpose. The key opens every secret in the store, and the store cannot be opened without it, so a key made in a page would pass through the server's memory, the browser and its history on its way to the person, and would be made by the very program the key protects. At the command line it is made on the machine of the person who will keep it, printed once, and never held by the app. Make it there, put it in the environment variable `store.keyEnv` names, and keep a copy in a password manager.
+
 ## The API
 
 For the record; the Settings page is the only client.
@@ -170,6 +180,7 @@ For the record; the Settings page is the only client.
 | `PUT /api/settings/:key` with `{"value": ...}`   | admins           | Override a setting. `DELETE` returns it to the file's value.                                             |
 | `GET /api/secrets`                               | admins           | Names, who and when. Never a value.                                                                      |
 | `PUT /api/secrets/:name` with `{"value": "..."}` | admins           | Set or replace; `"purpose"` is `model-key`, `git-token` or `other` (the default). `DELETE` removes.      |
+| `GET /api/settings/export`                       | anyone signed in | The settings in use as YAML, the same text as `rangefinder settings export`, as a file to download.      |
 | `GET /api/audit`                                 | admins           | The history, newest first; `?limit=` up to 500.                                                          |
 | `GET`, `PUT`, `DELETE /api/connection`           | anyone signed in | The asker's own Jira connection, where moves are on: see [moves.md](moves.md). Never anyone else's.      |
 | `POST /api/plan/server-draft/test-model`         | admins           | Whether the saved model answers one small request. The body is `{}`; the answer is a fixed sentence.     |

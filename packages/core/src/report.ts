@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  type Distribution,
   DoraMeasureSchema,
   FLOW_COLUMNS,
   FlowMeasuresSchema,
@@ -7,6 +8,7 @@ import {
   historySince,
   MAX_FORECAST_ITEMS,
   MAX_HISTORY_WEEKS,
+  type WeekSeries,
   weekStart,
 } from './flow.js';
 import { GateIdSchema, GateWeekSchema } from './gates.js';
@@ -549,3 +551,107 @@ export type FlowResponse = z.infer<typeof FlowResponseSchema>;
 
 export const ReportResponseSchema = z.strictObject({ report: ReportSchema });
 export type ReportResponse = z.infer<typeof ReportResponseSchema>;
+
+/** A weekly figure, with what was left out of it said beside it. */
+const weekly = (series: WeekSeries, entered = ''): string => {
+  if (series.why !== null) return series.why;
+  const left =
+    series.leftOut > 0 && entered !== ''
+      ? ` ${series.leftOut} not counted: created already at or past ${entered}, so ${series.leftOut === 1 ? 'its history shows' : 'their histories show'} no entry.`
+      : '';
+  return `${series.weeks.map((n) => n ?? '-').join(', ')} (${series.total} in all).${left}`;
+};
+const spread = (stat: Distribution): string =>
+  stat.median === null || stat.p85 === null
+    ? (stat.why ?? 'n/a')
+    : `median ${stat.median} days, 85th percentile ${stat.p85} days, from ${stat.n} ${stat.n === 1 ? 'slice' : 'slices'}.${stat.leftOut ? ` ${stat.leftOut}` : ''}`;
+
+/** The measures in words. Every figure says what it rests on, or says n/a and why. */
+export function formatFlow(data: FlowResponse): string[] {
+  const out = [
+    REPORT_BANNER,
+    `Read at ${data.generatedAt.slice(0, 16).replace('T', ' ')} UTC.`,
+    ...(data.historyFrom ? [historyFromSays(data.historyFrom)] : []),
+    '',
+  ];
+  const { flow } = data;
+  if (flow === null) out.push('The flow measures are n/a: there is no history to work them out from.', '');
+  else {
+    out.push(
+      `${flow.historyWeeks} of ${flow.weeks.length} whole weeks of history, from the week starting ${flow.weeks[0] ?? '-'}. Weeks are Monday to Sunday in UTC; "-" is a week the history does not reach.`,
+      '',
+      // What weakens the figures is said with them, before the first of them.
+      ...(data.notes.length > 0
+        ? ['The figures below are weakened by this:', ...data.notes.map((note) => `  ${note}`), '']
+        : []),
+      `Slices reaching proved each week (the team's throughput): ${weekly(flow.throughput.teamDone, 'proved')}`,
+      `Tasks reaching proved each week: ${weekly(flow.throughput.tasksTeamDone, 'proved')}`,
+      `Slices released each week (the slice's own measure): ${weekly(flow.throughput.released, 'released')}`,
+      '',
+      `The team's cycle time, planning to proved: ${spread(flow.cycleTime.planningToTeamDone)}`,
+      `The slice's cycle time, committed to released: ${spread(flow.cycleTime.committedToReleased)}`,
+      ...(flow.sliceMeasures
+        ? [
+            `The slice's cycle time, committed to proved: ${spread(flow.sliceMeasures.committedToProved)}`,
+            `The slice's cycle time, proved to released: ${spread(flow.sliceMeasures.provedToReleased)}`,
+            `Slices proved or deployed and not yet released: ${flow.sliceMeasures.stockBetween.now}`,
+          ]
+        : []),
+      '',
+    );
+  }
+  out.push('Work in progress now:');
+  if (data.columns === null) out.push('  n/a: the Team board could not be read.');
+  for (const column of data.columns ?? []) out.push(`  ${columnSays(column, data.countBy)}`);
+  out.push('');
+  if (flow !== null) {
+    out.push(
+      `Ageing: ${flow.ageing.items.length + flow.ageing.notListed} in flight, ${flow.ageing.over} longer in their stage than 85 in a hundred finished stays there.`,
+    );
+    for (const item of flow.ageing.items.filter((one) => one.over === true).slice(0, 10)) {
+      out.push(`  ${item.key}: ${item.days} days (85th percentile ${item.p85}).`);
+    }
+    const back = flow.rework.wentBackwards;
+    out.push(
+      '',
+      `Defects raised each week: ${weekly(flow.rework.defectsRaised)}`,
+      `Defects found after release: ${flow.rework.defectsAfterRelease.why}`,
+      `Slices that went back to an earlier stage after build began: ${back.count} of ${back.of}${back.share === null ? `. ${back.why ?? ''}` : ` (${Math.round(back.share * 100)}%).`}`,
+      `Slices reopened after release: ${flow.rework.reopened.count} of ${flow.rework.reopened.of} the history knows to have been released.`,
+      '',
+      'Trends:',
+    );
+    for (const trend of flow.trends) {
+      out.push(
+        `  ${trend.label}: ${trend.word === 'n/a' ? (trend.why ?? 'n/a') : `${trend.word}. ${trend.earlier} then ${trend.later}: ${trend.unit}.`}`,
+      );
+    }
+    out.push('');
+  }
+  out.push('The DORA measures (of deployments, which a release is not):');
+  for (const measure of data.dora) {
+    out.push(
+      `  ${measure.name}: ${measure.value === null ? (measure.why ?? 'n/a') : `${measure.value} ${measure.unit}, from ${measure.n}`} ${measure.beside}`,
+    );
+  }
+  out.push('');
+  const { forecast } = data;
+  if (forecast === null) out.push('Forecast: n/a: there is no history to forecast from.');
+  else if (forecast.why !== null) out.push(`Forecast: ${forecast.why}`);
+  else {
+    out.push(
+      `Forecast: from the slices released in each of the last ${forecast.weeksOfHistory} whole weeks (${forecast.released} in all), by ${forecast.trials} seeded trials. Each date is the end of a week.`,
+      `Whose rate: ${data.team === null ? "every team's weeks added together" : `the ${data.team} team's own weeks`}.`,
+      ...(forecast.smallSample === true
+        ? [
+            `Small sample: only ${forecast.released} ${forecast.released === 1 ? 'slice was' : 'slices were'} released in these ${forecast.weeksOfHistory} weeks, which is too few to read a narrow range from: read the range as wide, and do not plan to its first date.`,
+          ]
+        : []),
+    );
+    data.queue.forEach((slice, index) => {
+      const item = forecast.items[index];
+      out.push(`  ${slice.key}: 50% by ${item?.p50 ?? 'n/a'}, 85% by ${item?.p85 ?? 'n/a'}.`);
+    });
+  }
+  return out;
+}

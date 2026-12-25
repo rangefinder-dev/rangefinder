@@ -121,6 +121,13 @@ pre {
   font-size: 0.925em;
 }
 
+/* A long line wraps: a block of code never makes the page scroll sideways on a small screen. */
+pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The shell */
 
 .site-header {
@@ -892,6 +899,28 @@ td.key {
   margin: 0 0 var(--space-1);
 }
 
+/* The links to each section: a wrapping row, not a column the length of the page. */
+.settings-index ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.settings-index a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+}
+
+/* What a lookup found takes the keyboard, so it shows where it is. */
+.setting-result:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .setting-value {
   margin: 0 0 var(--space-1);
   font-weight: 600;
@@ -933,7 +962,7 @@ td.key {
 .setting-field textarea {
   display: block;
   width: 100%;
-  min-width: min(28rem, 80vw);
+  max-width: 100%;
 }
 
 .setting-field input[type="number"] {
@@ -1093,7 +1122,7 @@ td.key {
 
 .slices-unowned-heading {
   font-size: 1rem;
-  color: var(--warning, #8a5a00);
+  color: var(--warn);
 }
 
 .next-action {

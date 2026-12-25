@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import './ui.css';
 
 /**
@@ -17,13 +17,20 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
   useEffect(() => {
     if (!open) return;
     const away = (event: Event) => {
       if (box.current && !box.current.contains(event.target as Node)) setOpen(false);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      // The panel goes away with the keyboard inside it: the keyboard goes back to the button that opened it.
+      if (box.current?.contains(document.activeElement) && document.activeElement !== trigger.current) {
+        trigger.current?.focus();
+      }
+      setOpen(false);
     };
     document.addEventListener('mousedown', away);
     document.addEventListener('keydown', key);
@@ -34,13 +41,21 @@ export function Menu({
   }, [open]);
   return (
     <div className={className ? `menu ${className}` : 'menu'} ref={box}>
-      <button type="button" className="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button
+        type="button"
+        className="button"
+        ref={trigger}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen(!open)}
+      >
         {label}
         <span aria-hidden="true" className="menu-caret" />
       </button>
       {/* A link chosen in the panel leaves the page, so the panel is put away. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents lint/a11y/noStaticElementInteractions: the click only closes the panel; each link inside is itself keyboard-operable */}
       <div
+        id={panelId}
         className={open ? 'menu-panel' : 'menu-panel menu-closed'}
         onClick={(event) => {
           if ((event.target as HTMLElement).closest('a')) setOpen(false);
