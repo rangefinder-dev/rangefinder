@@ -16,7 +16,14 @@ import {
   StoreConfigSchema,
 } from './config.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
-import { InMemoryTenantRegistry, TENANT_HOST, TENANT_ID, type Tenant } from './tenant.js';
+import { SignupConfigSchema } from './signup-config.js';
+import {
+  InMemoryTenantRegistry,
+  notForSharedHosting,
+  TENANT_HOST,
+  TENANT_ID,
+  type Tenant,
+} from './tenant.js';
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -138,8 +145,57 @@ export const PlatformConfigSchema = z
     tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
     /** The platform admin page and API. Left out, tenants are managed from the command line alone. Needs `store`. */
     platform: PlatformAdminConfigSchema.optional(),
+    /**
+     * Self-service sign-up (docs/multi-tenancy.md): a person signs in at the public host, picks a name
+     * and an address, and gets a tenant of their own. Off unless `enabled: true`. Needs `platform`
+     * (its sign-in is the one people use here) and `store`.
+     */
+    signup: SignupConfigSchema.optional(),
   })
   .superRefine((platform, ctx) => {
+    const signup = platform.signup;
+    if (signup?.enabled) {
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path: ['signup', ...path], message });
+      if (!platform.platform) {
+        issue(['enabled'], 'needs "platform": people sign in at the sign-up host with the platform sign-in');
+      }
+      if (!platform.store)
+        issue(['enabled'], 'needs "store": the tenants made here are kept in the platform store');
+      if (platform.platform && signup.host === platform.platform.adminHost) {
+        issue(['host'], 'is the platform admin host: sign-up needs a host of its own');
+      }
+      if (
+        signup.host !== undefined &&
+        platform.tenants.some((tenant) => tenant.hosts.includes(signup.host as string))
+      ) {
+        issue(['host'], 'is a host a tenant listed in this file answers to');
+      }
+      if (envNamesOf(signup.template).length > 0) {
+        issue(['template'], 'may not name environment variables: every tenant made from it would share them');
+      }
+      // The template is checked once now, with stand-ins for what a person's sign-up fills in, as a
+      // tenant would be checked when made: a template that could never make a tenant stops start-up.
+      const sample = RangefinderConfigSchema.safeParse({
+        modules: { plan: false, review: false, boardSummary: false },
+        tracker: { kind: 'none' },
+        ...signup.template,
+        identity: { kind: 'platform' },
+        admins: ['first@example.com'],
+        store: { path: '/sample/store.db', keyEnv: 'SAMPLE_KEY' },
+      });
+      if (!sample.success) {
+        for (const one of sample.error.issues.slice(0, 5)) {
+          issue(
+            ['template', ...one.path.map((part) => (typeof part === 'symbol' ? String(part) : part))],
+            one.message,
+          );
+        }
+      } else {
+        const problem = notForSharedHosting(sample.data);
+        if (problem) issue(['template'], `cannot be used on a shared server: ${problem}`);
+      }
+    }
     if (platform.tenants.length === 0 && !platform.store) {
       ctx.addIssue({
         code: 'custom',
@@ -175,10 +231,23 @@ const isPrefix = (entry: string): boolean => entry.endsWith('_');
  * secrets (every `...Env` setting of `server`, `store` and `platform`). A tenant is never passed
  * one of these, whatever `platform.passableEnv` lists.
  */
-export function platformOwnEnv(file: { server?: unknown; store?: unknown; platform?: unknown }): string[] {
-  const { server, store, platform } = file;
-  const names = new Set(envNamesOf({ server, store, platform: withoutAllowList(platform) }));
+export function platformOwnEnv(file: {
+  server?: unknown;
+  store?: unknown;
+  platform?: unknown;
+  signup?: unknown;
+}): string[] {
+  const { server, store, platform, signup } = file;
+  const names = new Set(
+    envNamesOf({ server, store, platform: withoutAllowList(platform), signup: withoutTemplate(signup) }),
+  );
   return [...names].sort();
+}
+
+function withoutTemplate(signup: unknown): unknown {
+  if (signup === null || typeof signup !== 'object') return signup;
+  const { template: _ignored, ...rest } = signup as Record<string, unknown>;
+  return rest;
 }
 
 function withoutAllowList(platform: unknown): unknown {

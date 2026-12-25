@@ -283,3 +283,63 @@ test('a rotation never reads or writes a tenant store file, and never prints a k
   expect(JSON.stringify(result)).not.toContain(next.toString('base64'));
   expect(readFileSync(tenantPath).equals(tenantBytes)).toBe(true);
 });
+
+// Self-service sign-up ---------------------------------------------------------------------------
+
+test('a tenant made by sign-up that waits is "pending", stored suspended, who asked is kept, and it is approved or discarded', () => {
+  const store = open(keyOf());
+  const made = store.insert(record('acme', { pending: true, createdBy: 'ada@acme.example' }), null);
+  expect(made).toMatchObject({ status: 'pending', createdBy: 'ada@acme.example' });
+  // Resuming does not approve it.
+  expect(store.setStatus('acme', 'active')?.status).toBe('pending');
+  expect(store.setStatus('acme', 'suspended')?.status).toBe('pending');
+  expect(store.approve('acme')).toMatchObject({ status: 'active', createdBy: 'ada@acme.example' });
+  expect(store.approve('acme')).toBeNull();
+  expect(store.discardPending('acme')).toBe(false);
+  store.insert(record('beta', { pending: true, createdBy: 'bob@beta.example' }), null);
+  expect(store.discardPending('beta')).toBe(true);
+  expect(store.get('beta')).toBeNull();
+  expect(store.byHost('beta.rf.example')).toBeNull();
+  // The address is free for another tenant now.
+  expect(() => store.insert(record('beta'), null)).not.toThrow();
+  expect(store.approve('nobody')).toBeNull();
+  expect(store.discardPending('nobody')).toBe(false);
+});
+
+test('a tenant a platform admin made has no one who asked, and is never pending', () => {
+  const store = open(keyOf());
+  expect(store.insert(record('acme'), null)).toMatchObject({ status: 'active', createdBy: null });
+});
+
+test('an invitation code is kept by its hash in the same step as the tenant, and a second use is refused with nothing kept', () => {
+  const store = open(keyOf());
+  expect(store.inviteUsed('abc')).toBe(false);
+  store.insert(record('acme', { inviteHash: 'abc' }), null);
+  expect(store.inviteUsed('abc')).toBe(true);
+  expect(() => store.insert(record('beta', { inviteHash: 'abc' }), null)).toThrow(/already used/);
+  expect(store.get('beta')).toBeNull();
+  // A tenant that fails for another reason does not use a code up.
+  expect(() => store.insert(record('acme', { inviteHash: 'def' }), null)).toThrow(PlatformConflictError);
+  expect(store.inviteUsed('def')).toBe(false);
+});
+
+test('a platform store made before sign-up is upgraded in place and keeps its tenants', async () => {
+  const path = join(dir, 'old.db');
+  const key = keyOf();
+  // The file as version 2 left it: made by the first two migrations alone.
+  const sqlite = process.getBuiltinModule('node:sqlite');
+  if (!sqlite) throw new Error('no node:sqlite');
+  const store = open(key, path);
+  store.insert(record('acme'), null);
+  store.close();
+  const db = new sqlite.DatabaseSync(path);
+  db.exec('ALTER TABLE tenants DROP COLUMN created_by');
+  db.exec('ALTER TABLE tenants DROP COLUMN pending_since');
+  db.exec('DROP TABLE used_invites');
+  db.exec('DELETE FROM migrations WHERE version = 3');
+  db.close();
+  const upgraded = open(key, path);
+  expect(upgraded.get('acme')).toMatchObject({ id: 'acme', status: 'active', createdBy: null });
+  upgraded.insert(record('beta', { pending: true, createdBy: 'b@b.example' }), null);
+  expect(upgraded.get('beta')?.status).toBe('pending');
+});

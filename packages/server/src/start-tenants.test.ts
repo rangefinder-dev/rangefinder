@@ -226,3 +226,19 @@ test('assertRoomForScheduled counts only active tenants that want background wor
   expect(() => assertRoomForScheduled(some, 2, wanted)).toThrow(StartupError);
   expect(() => assertRoomForScheduled([tenantWith('s1')], 1, wanted)).toThrow(/1 tenant has scheduled work/);
 });
+
+test('a tenant that signs in through the platform stops start-up where sign-up is not served, and says why', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-start-signup-'));
+  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'PK') });
+  const registry = new PlatformTenantRegistry({ store, env: {} });
+  registry.importTenant({
+    id: 'viaplatform',
+    hosts: ['viaplatform.rf.example'],
+    config: config({ identity: { kind: 'platform' } }),
+    env: {},
+  });
+  await expect(startServer({ registry, server: { host: '127.0.0.1', port: 0 } }, {})).rejects.toThrow(
+    /viaplatform.*identity\.kind platform.*signup\.enabled/,
+  );
+  store.close();
+});

@@ -1851,15 +1851,20 @@ function checkIdentity({ config }: CheckParts): CheckSection {
               `Identity is aws-alb: people sign in at the AWS load balancer in front of Rangefinder (${config.identity.loadBalancerArn}), which says who they are.`,
               'Not tested: that needs a request signed by the load balancer. docs/sign-in.md says how to try it.',
             ]
-          : [
-              'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
-              'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
-            ];
+          : config.identity.kind === 'platform'
+            ? [
+                "Identity is platform: people sign in through the platform's own sign-in, and only the admins and the addresses and domains under Members are let in.",
+                'Not tested: signing in needs a browser and the platform host.',
+              ]
+            : [
+                'Identity is trusted-proxy: people sign in at the proxy in front of Rangefinder, which says who they are.',
+                'Not tested: that needs a request signed by the proxy. docs/sign-in.md says how to try it.',
+              ];
   const roles = config.roles;
   if (roles) {
     const groups = roles.adminGroups.length + roles.viewerGroups.length + roles.memberGroups.length;
     lines.push(
-      `Roles: everyone else is a ${roles.defaultRole}; ${config.admins.length} admin address${config.admins.length === 1 ? '' : 'es'}, ${roles.viewers.length} viewer${roles.viewers.length === 1 ? '' : 's'} and ${roles.members.length} member${roles.members.length === 1 ? '' : 's'} listed${groups > 0 ? `, ${groups} group name${groups === 1 ? '' : 's'} mapped (read from the "${config.identity.kind === 'local' ? '' : (config.identity.claims.groups ?? '')}" claim)` : ''}. A viewer may read everything and change nothing.`,
+      `Roles: everyone else is a ${roles.defaultRole}; ${config.admins.length} admin address${config.admins.length === 1 ? '' : 'es'}, ${roles.viewers.length} viewer${roles.viewers.length === 1 ? '' : 's'} and ${roles.members.length} member${roles.members.length === 1 ? '' : 's'} listed${groups > 0 ? `, ${groups} group name${groups === 1 ? '' : 's'} mapped (read from the "${config.identity.kind === 'local' || config.identity.kind === 'platform' ? '' : (config.identity.claims.groups ?? '')}" claim)` : ''}. A viewer may read everything and change nothing.`,
     );
     if (roles.defaultRole === 'viewer' && roles.members.length === 0 && roles.memberGroups.length === 0) {
       lines.push(

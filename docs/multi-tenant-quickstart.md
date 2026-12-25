@@ -157,7 +157,30 @@ rf tenants list --platform platform.yaml
 
 prints `acme` (from the config file) and `globex` (from the platform store), each with its hosts and whether it has its own store. It reads only the records.
 
-## 11. Clean up
+## 11. Optional: let people sign up
+
+To try self-service sign-up, add a section to `platform.yaml` (it needs the `platform` and `store` sections you already have):
+
+```yaml
+signup:
+  enabled: true
+  mode: open
+  scheme: http # for this walk-through only
+  baseDomain: rf.localhost # no port: see below
+```
+
+Host names carry no port. Use a base domain that resolves to this machine, such as `rf.localhost` (many systems resolve `*.rf.localhost` to 127.0.0.1), set `host: join.rf.localhost`, and give `secretEnv` a variable holding a random string of 32 characters or more. Restart the server. Then, as a person the stand-in provider knows:
+
+```bash
+# the page's token, then the sign-up (csrf comes from the first answer)
+curl -s -H "Host: join.rf.localhost" -H "x-proxy-assertion: $ADA" localhost:4400/signup-api/me
+curl -s -H "Host: join.rf.localhost" -H "x-proxy-assertion: $ADA" -H "x-csrf-token: <csrf>" \
+  -H "content-type: application/json" -d '{"name":"Initech","slug":"initech"}' localhost:4400/signup-api/signup
+```
+
+`initech.rf.localhost` is now a tenant with Ada as its first admin. In `approval` mode it answers `tenant_pending` until `rf tenants approve initech --platform platform.yaml`. This part was only run as the test `packages/cli/src/platform-signup-e2e.test.ts` does (fake sign-in, real listening server), not by hand.
+
+## 12. Clean up
 
 ```bash
 kill %1 %2        # the stand-in and the server, if you started them with & in this shell

@@ -10,7 +10,7 @@ import {
   type TenantRegistry,
   type TenantResolver,
 } from '@rangefinder-dev/compose';
-import { runInTenant, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
+import { type Identity, runInTenant, type SignIn, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
 
@@ -53,6 +53,11 @@ export interface TenantHostOptions {
    * any tenant is looked for, and no other host reaches it: `/platform-api` is a 404 everywhere else.
    */
   platform?: { host: string; app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } };
+  /**
+   * The public sign-up app and the one host it answers on (docs/multi-tenancy.md, "Self-service
+   * sign-up"). A request to that host goes to it before any tenant is looked for.
+   */
+  signup?: { host: string; app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } };
   /** Shown by /healthz. The check needs no tenant. */
   version?: string;
   logError?: (error: unknown) => void;
@@ -142,6 +147,22 @@ class KnownHosts {
   forget(host: string): void {
     this.#until.delete(host);
   }
+}
+
+const PENDING_WORDS =
+  'This workspace has been asked for and is waiting for a platform administrator to approve it. Nothing can be opened here until then. Try again later.';
+
+/** The answer for a tenant that waits for approval: a plain page for a browser, a fixed code for anything else. */
+function pending(c: Context): Response {
+  c.header('cache-control', 'no-store');
+  c.header('retry-after', '300');
+  if ((c.req.header('accept') ?? '').includes('text/html')) {
+    return c.html(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Waiting for approval</title></head><body><main><h1>Waiting for approval</h1><p>${PENDING_WORDS}</p></main></body></html>`,
+      503,
+    );
+  }
+  return c.json({ error: 'tenant_pending' }, 503);
 }
 
 function tooMany(c: Context, retryAfterMs: number): Response {
@@ -324,6 +345,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       if (verdict && !verdict.ok) return tooMany(c, verdict.retryAfterMs);
       return platform.app.fetch(c.req.raw, c.env);
     }
+    const signup = options.signup;
+    if (signup && host === signup.host) return signup.app.fetch(c.req.raw, c.env);
     // The platform's API is on its own host and nowhere else: a tenant's host does not answer for it.
     if (platform && (c.req.path === '/platform-api' || c.req.path.startsWith('/platform-api/'))) {
       return c.json({ error: 'not_found' }, 404);
@@ -358,6 +381,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
         held.delete(tenant.id);
         void dispose(stale);
       }
+      // Asked for through sign-up, not yet approved: a person is told so in words; anything else gets the fixed code.
+      if (tenant.status === 'pending') return pending(c);
       // Plain on purpose: no page, no name of the tenant, nothing but the fact that it is not answering.
       return c.json({ error: 'tenant_suspended' }, 503);
     }
@@ -449,6 +474,12 @@ export function buildTenantRuntime(
   appOptions: AppOptions = {},
   log?: (line: string) => void,
   limits?: PlatformLimits,
+  signup?: {
+    tenantSignIn(
+      tenant: Tenant,
+      members: () => { emails: readonly string[]; domains: readonly string[] },
+    ): { identity: Identity; signIn: SignIn };
+  },
 ): TenantRuntime {
   // A record stored before a rule existed is still held to it: nothing that reaches the machine runs for a tenant.
   if (tenant.id !== DEFAULT_TENANT_ID) {
@@ -458,8 +489,18 @@ export function buildTenantRuntime(
   // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
   const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
   const outbound = limits?.outboundFor(tenant.id);
-  const live = composeLive(tenant.config, tenant.env, {
+  // A tenant signed in through the platform reads who it lets in from its own settings, at each request.
+  let live: Live | undefined;
+  const platformSignIn =
+    tenant.config.identity.kind === 'platform' && signup
+      ? signup.tenantSignIn(tenant, () => {
+          const members = live?.deps().config.members;
+          return { emails: members?.emails ?? [], domains: members?.domains ?? [] };
+        })
+      : undefined;
+  live = composeLive(tenant.config, tenant.env, {
     tenant: tenant.id,
+    ...(platformSignIn ? { platformSignIn } : {}),
     ...(outbound ? { outbound } : {}),
     logError: line,
     ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),

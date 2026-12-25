@@ -473,3 +473,82 @@ describe('which page a host serves', () => {
     document.head.innerHTML = '';
   });
 });
+
+describe('sign-ups waiting for a decision', () => {
+  const waiting = tenant({
+    id: 'globex',
+    name: 'Globex',
+    status: 'pending',
+    hosts: ['globex.rf.example'],
+    identityKind: 'platform',
+    adminCount: 1,
+    env: [],
+    requestedBy: 'ada@acme.example',
+  });
+  const list = { tenants: [tenant(), waiting] };
+
+  it('says how many wait, who asked, and offers approve and reject for them only', async () => {
+    routes({ ...base, 'GET /platform-api/tenants': jsonResponse(200, list) });
+    show();
+    const table = await screen.findByRole('table', { name: 'Tenants' });
+    const row = within(table).getByRole('row', { name: /Globex/ });
+    expect(row).toHaveTextContent('Waiting for approval');
+    expect(row).toHaveTextContent('Asked for by ada@acme.example');
+    expect(row).toHaveTextContent('The platform sign-in');
+    expect(screen.getByText('1 sign-up is waiting for you to approve or reject.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Approve globex' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Reject globex' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Approve acme' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Suspend acme' })).toBeVisible();
+  });
+
+  it('approves one and reads the list again', async () => {
+    const calls = routes({
+      ...base,
+      'GET /platform-api/tenants': jsonResponse(200, list),
+      'POST /platform-api/tenants/globex/approve': jsonResponse(200, {
+        tenant: { ...waiting, status: 'active' },
+      }),
+    });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Approve globex' }));
+    expect(await screen.findByText(/Globex is approved and active/)).toBeVisible();
+    expect(calls.filter((call) => call.key === 'GET /platform-api/tenants')).toHaveLength(2);
+  });
+
+  it('asks before rejecting, and does nothing if told to keep waiting', async () => {
+    const calls = routes({ ...base, 'GET /platform-api/tenants': jsonResponse(200, list) });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Reject globex' }));
+    expect(screen.getByText('Reject Globex and remove it?')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Keep waiting' }));
+    expect(screen.getByRole('button', { name: 'Reject globex' })).toBeVisible();
+    expect(calls.some((call) => call.key.includes('reject'))).toBe(false);
+  });
+
+  it('rejects once confirmed', async () => {
+    const calls = routes({
+      ...base,
+      'GET /platform-api/tenants': jsonResponse(200, list),
+      'POST /platform-api/tenants/globex/reject': jsonResponse(200, { id: 'globex', rejected: true }),
+    });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Reject globex' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, reject globex' }));
+    expect(await screen.findByText(/Globex is rejected and removed/)).toBeVisible();
+    expect(calls.some((call) => call.key === 'POST /platform-api/tenants/globex/reject')).toBe(true);
+  });
+
+  it('shows a waiting tenant on its own page with approve, and no edit or stop panels', async () => {
+    routes({ ...base, 'GET /platform-api/tenants/globex': jsonResponse(200, { tenant: waiting }) });
+    show('/tenants/globex');
+    expect(await screen.findByRole('heading', { name: 'Waiting for approval' })).toBeVisible();
+    expect(screen.getByText(/ada@acme.example asked for this tenant/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Change the tenant' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Stop, delete or bring back' })).not.toBeInTheDocument();
+  });
+});

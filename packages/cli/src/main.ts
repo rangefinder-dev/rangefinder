@@ -20,6 +20,7 @@ import {
   DEV_VERSION,
   listSliceSummaries,
   type PlatformServing,
+  type SignupServing,
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
@@ -58,7 +59,7 @@ import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 import { symptomsCommand } from './symptoms-command.js';
-import { openPlatform, platformServing, tenantsCommand, UsageError } from './tenants-command.js';
+import { openPlatform, platformDeployment, tenantsCommand, UsageError } from './tenants-command.js';
 
 export interface Io {
   out(line: string): void;
@@ -125,6 +126,8 @@ Commands:
                                store file: needs --platform, --id and --host (repeatable), and the old store
                                key in its environment variable, which is sealed under the platform key
   tenants list                 Print the tenants: id, status, hosts, where each is kept
+  tenants approve <id>         Approve a tenant that someone asked for through sign-up and that waits (needs --platform)
+  tenants reject <id>          Turn it down: it is removed and its address is free again (needs --platform)
   tenants suspend <id>         Make a tenant answer 503 until it is resumed. Keeps all its data
   tenants resume <id>          Let a suspended tenant answer again
   tenants rotate-key           Seal every tenant's data key again under a new platform key, in one transaction,
@@ -633,16 +636,22 @@ function limitsPart(limits: Parameters<typeof platformLimitsFromFile>[0]): { lim
   return made ? { limits: made } : {};
 }
 
-/** The platform admin, where the platform file names one. */
-function platformPart(opened: ReturnType<typeof openPlatform>, io: Io): { platform?: PlatformServing } {
-  const platform = platformServing(
+/** The platform admin, and the public sign-up page, where the platform file names them. */
+function platformPart(
+  opened: ReturnType<typeof openPlatform>,
+  io: Io,
+): { platform?: PlatformServing; signup?: SignupServing } {
+  const parts = platformDeployment(
     opened,
     io.env,
     io.env.RANGEFINDER_STATIC_DIR,
     io.env.RANGEFINDER_VERSION,
     (line) => io.err(line),
   );
-  return platform ? { platform } : {};
+  return {
+    ...(parts.platform ? { platform: parts.platform } : {}),
+    ...(parts.signup ? { signup: parts.signup } : {}),
+  };
 }
 
 async function startWithStatic(

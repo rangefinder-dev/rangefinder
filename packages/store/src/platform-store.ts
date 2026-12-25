@@ -13,7 +13,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 2;
+export const PLATFORM_SCHEMA_VERSION = 3;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -47,15 +47,33 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 2,
     sql: 'ALTER TABLE tenants ADD COLUMN deleted_at TEXT;',
   },
+  {
+    // Self-service sign-up: who asked for a tenant, whether it still waits for approval (while it does
+    // its stored status stays "suspended", so nothing that only looks at status serves it), and which
+    // invitation codes were used (by hash: a code itself is never kept).
+    version: 3,
+    sql: `
+      ALTER TABLE tenants ADD COLUMN created_by TEXT;
+      ALTER TABLE tenants ADD COLUMN pending_since TEXT;
+      CREATE TABLE used_invites (
+        code_hash TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        used_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** A tenant as the platform store keeps it. `config` is the tenant's config as JSON text: the store does not read it. */
 export interface TenantRecord {
   id: string;
   name: string;
-  status: 'active' | 'suspended';
+  /** "pending": made by self-service sign-up and not yet approved; it answers nothing until it is. */
+  status: 'active' | 'suspended' | 'pending';
   hosts: string[];
   config: string;
+  /** Who asked for it through sign-up (lower case address), or null for a tenant a platform admin made. */
+  createdBy: string | null;
   /** Names (never values) of platform environment variables this tenant may read. */
   passEnv: string[];
   /** The tenant's own store file, kept here so that two tenants can be refused one file. */
@@ -80,12 +98,18 @@ export interface NewTenantRecord {
   passEnv: readonly string[];
   storePath: string | null;
   legacySessionsUntil: number | null;
+  /** Made by self-service sign-up: who asked (lower case address). */
+  createdBy?: string | null;
+  /** Made by sign-up and held for a platform admin to approve. */
+  pending?: boolean;
+  /** The hash of the invitation code used, kept so that a single-use code cannot be used twice. */
+  inviteHash?: string;
 }
 
 /** A tenant may not share an id, a host name or a store file with another. Says which, in plain words. */
 export class PlatformConflictError extends Error {
-  readonly what: 'id' | 'host' | 'store-path';
-  constructor(what: 'id' | 'host' | 'store-path', message: string) {
+  readonly what: 'id' | 'host' | 'store-path' | 'invite';
+  constructor(what: 'id' | 'host' | 'store-path' | 'invite', message: string) {
     super(message);
     this.name = 'PlatformConflictError';
     this.what = what;
@@ -116,6 +140,12 @@ export interface PlatformStore {
   setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null;
   /** Changes a tenant's name, hosts, config or passEnv in one step. Null when there is no such tenant; refuses a host another tenant has. */
   update(id: string, patch: TenantPatch): TenantRecord | null;
+  /** Approves a tenant made by sign-up that waits: it becomes active. Null when there is no such tenant, or it is not waiting. */
+  approve(id: string): TenantRecord | null;
+  /** Removes a tenant made by sign-up that still waits (it never ran, so nothing of it exists). False when it is not waiting. */
+  discardPending(id: string): boolean;
+  /** Whether an invitation code (by hash) was used. */
+  inviteUsed(hash: string): boolean;
   /** Deletes a tenant in the first, kept way: it is suspended and marked, with its hosts and key. Restoring clears the mark and leaves it suspended. */
   setDeleted(id: string, deleted: boolean): TenantRecord | null;
   /** Removes a tenant that was deleted: its record, its hosts and its sealed key (so its store file can no longer be opened). False when it was not deleted first. */
@@ -310,9 +340,15 @@ class SqlitePlatformStore implements PlatformStore {
     return {
       id,
       name: String(row.name),
-      status: row.status === 'suspended' ? 'suspended' : 'active',
+      status:
+        row.pending_since !== null && row.pending_since !== undefined
+          ? 'pending'
+          : row.status === 'suspended'
+            ? 'suspended'
+            : 'active',
       hosts,
       config: String(row.config),
+      createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
       passEnv: JSON.parse(String(row.pass_env)) as string[],
       storePath: row.store_path === null ? null : String(row.store_path),
       legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),
@@ -382,12 +418,22 @@ class SqlitePlatformStore implements PlatformStore {
         dataKey !== null && this.#key !== null
           ? seal(this.#key, sealedAs(record.id), dataKey.toString('base64'))
           : null;
+      if (record.inviteHash !== undefined) {
+        if (db.prepare('SELECT 1 AS one FROM used_invites WHERE code_hash = ?').get(record.inviteHash)) {
+          throw new PlatformConflictError('invite', 'That invitation code was already used.');
+        }
+        db.prepare('INSERT INTO used_invites (code_hash, tenant_id, used_at) VALUES (?, ?, ?)').run(
+          record.inviteHash,
+          record.id,
+          at,
+        );
+      }
       db.prepare(
-        'INSERT INTO tenants (id, name, status, config, pass_env, store_path, legacy_until, sealed_key, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+        'INSERT INTO tenants (id, name, status, config, pass_env, store_path, legacy_until, sealed_key, version, created_at, updated_at, created_by, pending_since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)',
       ).run(
         record.id,
         record.name,
-        'active',
+        record.pending === true ? 'suspended' : 'active',
         record.config,
         JSON.stringify(record.passEnv),
         record.storePath,
@@ -395,6 +441,8 @@ class SqlitePlatformStore implements PlatformStore {
         sealed,
         at,
         at,
+        record.createdBy ?? null,
+        record.pending === true ? at : null,
       );
       for (const host of hosts)
         db.prepare('INSERT INTO hosts (host, tenant_id) VALUES (?, ?)').run(host, record.id);
@@ -414,10 +462,48 @@ class SqlitePlatformStore implements PlatformStore {
 
   setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null {
     const db = this.#open();
+    // A tenant that waits for approval is approved (or rejected), never resumed.
     db.prepare(
-      'UPDATE tenants SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND status <> ? AND deleted_at IS NULL',
+      'UPDATE tenants SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND status <> ? AND deleted_at IS NULL AND pending_since IS NULL',
     ).run(status, this.#now().toISOString(), id, status);
     return this.get(id);
+  }
+
+  approve(id: string): TenantRecord | null {
+    const db = this.#open();
+    const changed = db
+      .prepare(
+        "UPDATE tenants SET status = 'active', pending_since = NULL, version = version + 1, updated_at = ? WHERE id = ? AND pending_since IS NOT NULL AND deleted_at IS NULL",
+      )
+      .run(this.#now().toISOString(), id).changes;
+    return Number(changed) > 0 ? this.get(id) : null;
+  }
+
+  discardPending(id: string): boolean {
+    const db = this.#open();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT pending_since FROM tenants WHERE id = ?').get(id);
+      if (!row || row.pending_since === null) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
+      db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      return true;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+  }
+
+  inviteUsed(hash: string): boolean {
+    return Boolean(this.#open().prepare('SELECT 1 AS one FROM used_invites WHERE code_hash = ?').get(hash));
   }
 
   update(id: string, patch: TenantPatch): TenantRecord | null {
