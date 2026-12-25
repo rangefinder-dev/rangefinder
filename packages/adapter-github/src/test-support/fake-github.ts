@@ -259,6 +259,20 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
   function route(method: string, url: URL, accept: string, body: unknown): Response {
     const path = url.pathname;
     if (method === 'GET' && path === '/user') return json(200, { login: seed.account });
+    // The repositories a person's token can reach, for the Settings page's suggestion. Like the
+    // adapter that asks, the shape is from memory of GitHub's REST API and unverified.
+    if (method === 'GET' && path === '/user/repos') {
+      return page(
+        url,
+        seed.repos.map((r) => ({ full_name: r.repo, archived: false, disabled: false })),
+        { affiliation: 'owner,organization_member,collaborator' },
+      );
+    }
+    // The people with the admin role in an organisation (the page's list of who could be an admin).
+    const members = path.match(/^\/orgs\/([^/]+)\/members$/);
+    if (method === 'GET' && members) {
+      return json(200, [{ login: `${members[1]}-owner`, type: 'User' }]);
+    }
 
     const repoMatch = path.match(/^\/repos\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!repoMatch) throw new Error(`fake GitHub: unsupported ${method} ${path}`);

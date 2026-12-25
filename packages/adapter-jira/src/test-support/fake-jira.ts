@@ -1057,6 +1057,20 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       if (url.search) throw new Error(`fake Jira: unexpected fields query ${url.search}`);
       return json(200, options.fieldList ?? DEFAULT_FIELD_LIST);
     }
+    // The people in the site-admins group, for the Settings page's list of who could be an admin.
+    // From memory of Jira Cloud's REST API v3; not verified.
+    if (method === 'GET' && url.pathname === '/rest/api/3/group/member') {
+      return json(200, {
+        values: [
+          {
+            displayName: 'Site Admin',
+            emailAddress: 'site.admin@example.test',
+            accountType: 'atlassian',
+            active: true,
+          },
+        ],
+      });
+    }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
       if (account) {
         return json(200, {

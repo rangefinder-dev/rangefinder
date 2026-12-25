@@ -7,3 +7,7 @@ coverage/
 
 # Real configs name real sites, projects and repos. Keep them here, or outside the repository.
 config/local/
+
+# Playwright output
+packages/e2e/test-results/
+packages/e2e/playwright-report/

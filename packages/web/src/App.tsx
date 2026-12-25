@@ -295,7 +295,16 @@ export function App() {
                             type="button"
                             className="button"
                             onClick={() => {
-                              void api.signOut().then(() => window.location.assign('/'));
+                              void api.signOut().then(() => {
+                                // Signing out on purpose is not a sign-in that failed to stay: the
+                                // next visit may go straight to sign in again, however soon it is.
+                                try {
+                                  sessionStorage.removeItem(SIGN_IN_KEY);
+                                } catch {
+                                  // No storage: nothing was remembered, so nothing to forget.
+                                }
+                                window.location.assign('/');
+                              });
                             }}
                           >
                             Sign out

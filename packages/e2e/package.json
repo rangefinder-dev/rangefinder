@@ -1,0 +1,26 @@
+{
+  "name": "@rangefinder-dev/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "list": "playwright test --list",
+    "typecheck": "node typecheck.mjs"
+  },
+  "dependencies": {
+    "@rangefinder-dev/adapter-memory": "workspace:*",
+    "@rangefinder-dev/compose": "workspace:*",
+    "@rangefinder-dev/core": "workspace:*",
+    "@rangefinder-dev/server": "workspace:*",
+    "@rangefinder-dev/store": "workspace:*"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@playwright/test": "^1.55.0",
+    "@rangefinder-dev/adapter-confluence": "workspace:*",
+    "@rangefinder-dev/adapter-github": "workspace:*",
+    "@rangefinder-dev/adapter-jira": "workspace:*",
+    "jose": "^6.2.18"
+  }
+}

@@ -75,6 +75,16 @@ describe('signing in where Rangefinder does it itself', () => {
     expect(fetchMock).toHaveBeenCalledWith('/auth/logout', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('signing out forgets a sign-in made a moment ago, so the next visit is sent to sign in, not told it failed', async () => {
+    sessionStorage.setItem('rangefinder-sign-in-at', String(Date.now()));
+    open(false, { signOut: true });
+    await screen.findByText('Ann');
+    await userEvent.click(screen.getByRole('button', { name: /Ann/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(assigned).toEqual(['/']));
+    expect(sessionStorage.getItem('rangefinder-sign-in-at')).toBeNull();
+  });
+
   it('a plain 401 (a proxy in front) is still just an error, with no redirect', async () => {
     const fetchMock = mockFetch();
     fetchMock.mockImplementation(async (input) =>

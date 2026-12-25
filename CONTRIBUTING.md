@@ -15,6 +15,10 @@ pnpm build
 
 A change is ready when `npx tsc -b`, `npx tsc --noEmit -p packages/web`, `npx biome check` and `npx vitest run` pass. CI runs the same, and builds the Docker image.
 
+### Browser tests
+
+`pnpm e2e` runs the Playwright suite in `packages/e2e`: the built web app, served by the real server, against fakes only (docs/testing.md). It needs a browser, once: `pnpm --filter @rangefinder-dev/e2e exec playwright install chromium`. CI runs it as its own job, `e2e`. A change to a page should come with a test there as well as in `packages/web`.
+
 ## Ground rules
 
 - **Points out; people decide.** Nothing approves, merges or moves a ticket by itself. It writes to another system only as a signed-in person, with that person's own credential.
