@@ -156,6 +156,7 @@ import {
 import { buildRoadmap } from './roadmap.js';
 import {
   type AuditResponse,
+  checkDriftFor,
   deleteSecret,
   deleteSetting,
   type FieldSuggestionResponse,
@@ -1406,6 +1407,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/settings/suggest/identity', async (c) =>
     c.json(await suggestIdentityFor(live, c.get('user'), c.req.query('team'), c.req.query('issuer'))),
   );
+  app.get('/api/settings/drift', async (c) => c.json(await checkDriftFor(live, c.get('user'))));
   app.get('/api/settings/suggest/board-limits', async (c) =>
     c.json(await suggestBoardLimitsFor(live, c.get('user'), c.req.query('board'))),
   );

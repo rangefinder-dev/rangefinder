@@ -630,6 +630,22 @@ describe('the settings page, for an admin', () => {
     expect(screen.getByText(/Enter the audience yourself/)).toBeVisible();
   });
 
+  it('checks the configured values against Jira and GitHub and lists where they differ', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/drift': {
+          compared: ['Status map against the workflow statuses'],
+          items: [{ area: 'tracker.statusMap', message: 'Jira has no status called "Gone".' }],
+          notes: [],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Check against Jira and GitHub' });
+    await user.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/Jira has no status called "Gone"/)).toBeVisible();
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

@@ -942,3 +942,12 @@ test('sign-in details are looked up for an admin only, and a refused address com
     'Give a',
   );
 });
+
+test('the check against Jira and GitHub is for an admin only and says when nothing could be compared', async () => {
+  const h = harness();
+  expect((await h.as('someone.else@example.com').get('/api/settings/drift')).status).toBe(403);
+  const got = await h.as('ada.admin@example.com').get('/api/settings/drift');
+  expect(got.status).toBe(200);
+  expect(got.body.items).toEqual([]);
+  expect(got.body.notes.join(' ')).toContain('Nothing could be compared');
+});
