@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { settingSchemas } from '@rangefinder-dev/compose';
-import { newKey, openStore, readKey } from '@rangefinder-dev/store';
+import { newKey, openPlatformStore, openStore, readKey } from '@rangefinder-dev/store';
 import { beforeEach, expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
@@ -232,4 +232,114 @@ test('serve with a platform file listens, and a single-tenant serve is as it was
   expect(t.out).toEqual([`Rangefinder is listening on http://127.0.0.1:${port}`]);
   const health = await fetch(`http://127.0.0.1:${port}/healthz`);
   expect(health.status).toBe(200);
+});
+
+async function importWithStore(platform: string, id: string, tenantKey: string, e: Record<string, string>) {
+  const storePath = join(dir, `${id}.db`);
+  openStore({ path: storePath, key: readKey(tenantKey, 'K'), schemas: settingSchemas() }).close();
+  const cfg = configFile(`${id}.yaml`, `store: { path: ${storePath}, keyEnv: ${id.toUpperCase()}_KEY }`);
+  const t = io({ ...e, [`${id.toUpperCase()}_KEY`]: tenantKey });
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', platform, '--id', id, '--host', `${id}.example`],
+      t.value,
+    ),
+  ).toBe(0);
+  return storePath;
+}
+
+test('rotate-key: a dry run changes nothing, the real run moves every tenant to the new key and checks it', async () => {
+  const platform = platformFile();
+  const tenantKey = newKey();
+  const acmeStore = await importWithStore(platform, 'acme', tenantKey, env());
+  await importWithStore(platform, 'beta', newKey(), env());
+  const next = newKey();
+  const both = env({ PLATFORM_KEY_NEXT: next });
+
+  const dry = io(both);
+  expect(
+    await run(
+      ['tenants', 'rotate-key', '--platform', platform, '--new-key-env', 'PLATFORM_KEY_NEXT', '--dry-run'],
+      dry.value,
+    ),
+  ).toBe(0);
+  expect(dry.out.join('\n')).toMatch(/Dry run: 2 tenant data keys would be sealed again/);
+  // Still the old key that opens the store.
+  const listed = io(env());
+  expect(await run(['tenants', 'list', '--platform', platform], listed.value)).toBe(0);
+
+  const real = io(both);
+  expect(
+    await run(
+      ['tenants', 'rotate-key', '--platform', platform, '--new-key-env', 'PLATFORM_KEY_NEXT'],
+      real.value,
+    ),
+  ).toBe(0);
+  const said = real.out.join('\n');
+  expect(said).toMatch(/Sealed 2 tenant data keys again under the key in PLATFORM_KEY_NEXT/);
+  expect(said).toMatch(/PLATFORM_KEY no longer opens the platform store/);
+  expect(said).toMatch(/put the new key in PLATFORM_KEY, remove PLATFORM_KEY_NEXT/);
+  expect(said + real.err.join('\n')).not.toContain(PLATFORM_KEY);
+  expect(said + real.err.join('\n')).not.toContain(next);
+
+  // The old platform key no longer opens it; the new one does, and the tenant's own store opens with its data key.
+  const oldNow = io(env({ PLATFORM_KEY_NEXT: next }));
+  expect(
+    await run(
+      ['tenants', 'rotate-key', '--platform', platform, '--new-key-env', 'PLATFORM_KEY_NEXT'],
+      oldNow.value,
+    ),
+  ).toBe(1);
+  expect(oldNow.err.join('\n')).toMatch(/not the one this platform store was made with/);
+  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(next, 'N') });
+  const dataKey = store.dataKeyOf('acme');
+  store.close();
+  expect(dataKey?.equals(readKey(tenantKey, 'K'))).toBe(true);
+  if (!dataKey) throw new Error('no key');
+  openStore({ path: acmeStore, key: dataKey, schemas: settingSchemas() }).close();
+});
+
+test('rotate-key asks for what it needs and refuses what cannot work, without changing anything', async () => {
+  const platform = platformFile();
+  await importWithStore(platform, 'acme', newKey(), env());
+  const next = newKey();
+  const go = async (args: string[], e: Record<string, string | undefined>) => {
+    const t = io(e);
+    const code = await run(['tenants', 'rotate-key', '--platform', platform, ...args], t.value);
+    return { code, err: t.err.join('\n') };
+  };
+  expect(await go([], env())).toMatchObject({ code: 2, err: expect.stringMatching(/needs --new-key-env/) });
+  expect(await go(['--new-key-env', 'PLATFORM_KEY'], env())).toMatchObject({
+    code: 2,
+    err: expect.stringMatching(/different variables/),
+  });
+  expect(await go(['--new-key-env', 'NEXT'], env())).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/NEXT is not set/),
+  });
+  expect(await go(['--new-key-env', 'NEXT'], env({ NEXT: 'not a key' }))).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/NEXT does not hold a key/),
+  });
+  expect(await go(['--new-key-env', 'NEXT'], env({ NEXT: PLATFORM_KEY }))).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/same key/),
+  });
+  // The old key may be named by any variable, not only the one the file names.
+  const named = io({ OLD: PLATFORM_KEY, NEXT: next });
+  expect(
+    await run(
+      ['tenants', 'rotate-key', '--platform', platform, '--old-key-env', 'OLD', '--new-key-env', 'NEXT'],
+      named.value,
+    ),
+  ).toBe(0);
+  // A platform file with no store has nothing to rotate.
+  const bare = join(dir, 'bare.yaml');
+  configFile('listed.yaml');
+  writeFileSync(bare, 'tenants:\n  - { id: listed, hosts: [listed.example], config: listed.yaml }\n');
+  const none = io({ NEXT: next });
+  expect(await run(['tenants', 'rotate-key', '--platform', bare, '--new-key-env', 'NEXT'], none.value)).toBe(
+    1,
+  );
+  expect(none.err.join('\n')).toMatch(/sets no store/);
 });

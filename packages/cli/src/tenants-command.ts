@@ -8,7 +8,14 @@ import {
   type TenantRegistry,
   type TenantSummary,
 } from '@rangefinder-dev/compose';
-import { KeyError, openPlatformStore, type PlatformStore, readKey, StoreError } from '@rangefinder-dev/store';
+import {
+  KeyError,
+  type KeyRotation,
+  openPlatformStore,
+  type PlatformStore,
+  readKey,
+  StoreError,
+} from '@rangefinder-dev/store';
 
 type Env = Record<string, string | undefined>;
 
@@ -84,6 +91,12 @@ export interface TenantsInput {
   hosts: readonly string[];
   name: string | undefined;
   env: Env;
+  /** With rotate-key: the NAME of the variable holding the current platform key. Default: the platform file's store.keyEnv. */
+  oldKeyEnv?: string | undefined;
+  /** With rotate-key: the NAME of the variable holding the new platform key. */
+  newKeyEnv?: string | undefined;
+  /** With rotate-key: do everything, check it, and roll it back. */
+  dryRun?: boolean | undefined;
 }
 
 const when = (ms: number): string => new Date(ms).toISOString();
@@ -101,18 +114,137 @@ export function formatTenants(rows: readonly TenantSummary[]): string[] {
   );
 }
 
-/** `rangefinder tenants import|list|suspend|resume`. Returns lines for stdout and stderr; throws ConfigError. */
+/**
+ * `tenants rotate-key`: seals every tenant's data key again under a new platform key, in one
+ * transaction, and (unless a dry run) opens each of them again with the new key afterwards. Names
+ * of variables only are ever printed.
+ */
+function rotatePlatformKey(input: TenantsInput, platformPath: string): { out: string[]; err: string[] } {
+  const platform = loadPlatform(platformPath, input.env);
+  const config = platform.file.store;
+  if (!config) {
+    throw new ConfigError(
+      'The platform config file sets no store (store.path and store.keyEnv), so there is no platform key to rotate.',
+    );
+  }
+  const oldName = input.oldKeyEnv ?? config.keyEnv;
+  const newName = input.newKeyEnv;
+  if (!newName)
+    throw new UsageError(
+      'tenants rotate-key needs --new-key-env: the NAME of the variable that holds the new key.',
+    );
+  if (oldName === newName) {
+    throw new UsageError(
+      'The current and the new key must be in different variables: --old-key-env and --new-key-env name the same one.',
+    );
+  }
+  const read = (name: string, what: string): Buffer => {
+    try {
+      return readKey(input.env[name], name);
+    } catch (error) {
+      if (error instanceof KeyError) throw new ConfigError(`${error.message} (the ${what} platform key)`);
+      throw error;
+    }
+  };
+  const oldKey = read(oldName, 'current');
+  const newKey = read(newName, 'new');
+  if (oldKey.equals(newKey)) {
+    throw new ConfigError(
+      `${newName} holds the same key as ${oldName}: a rotation needs a new one ("rangefinder store new-key" prints one).`,
+    );
+  }
+  const dryRun = input.dryRun === true;
+  const openWith = (key: Buffer): PlatformStore => {
+    try {
+      return openPlatformStore({ path: config.path, key });
+    } catch (error) {
+      if (error instanceof StoreError) {
+        throw new ConfigError(`The platform store at ${config.path} cannot be used: ${error.message}`);
+      }
+      throw error;
+    }
+  };
+  const store = openWith(oldKey);
+  let result: KeyRotation;
+  try {
+    try {
+      result = store.rotateKey(newKey, { dryRun });
+    } catch (error) {
+      if (error instanceof StoreError) throw new ConfigError(`${error.message} Nothing was changed.`);
+      throw error;
+    }
+  } finally {
+    store.close();
+  }
+  const count = `${result.rotated.length} tenant data key${result.rotated.length === 1 ? '' : 's'}`;
+  const none =
+    result.withoutKey.length > 0
+      ? [
+          `${result.withoutKey.length} tenant${result.withoutKey.length === 1 ? ' holds' : 's hold'} no data key and ${result.withoutKey.length === 1 ? 'was' : 'were'} left as they are: ${result.withoutKey.join(', ')}.`,
+        ]
+      : [];
+  if (dryRun) {
+    return {
+      out: [
+        `Dry run: ${count} would be sealed again under the key in ${newName}, and each opened again with it. Every one did, and nothing was changed.`,
+        ...none,
+        `Run it again without --dry-run to do it, with the server stopped.`,
+      ],
+      err: [],
+    };
+  }
+  // The file as it is now, opened as the next start would open it.
+  const problems: string[] = [];
+  const after = openWith(newKey);
+  try {
+    for (const id of result.rotated) {
+      try {
+        if (after.dataKeyOf(id) === null) problems.push(id);
+      } catch {
+        problems.push(id);
+      }
+    }
+  } finally {
+    after.close();
+  }
+  let oldStillOpens = false;
+  try {
+    openPlatformStore({ path: config.path, key: oldKey }).close();
+    oldStillOpens = true;
+  } catch {
+    // Expected: the old key must no longer be the store's.
+  }
+  if (problems.length > 0 || oldStillOpens) {
+    throw new ConfigError(
+      `The key was changed, but checking it afterwards failed${problems.length > 0 ? ` for: ${problems.join(', ')}` : ''}${oldStillOpens ? ' (the old key still opens the store)' : ''}. Restore the platform store from the backup made before the rotation and keep the old key.`,
+    );
+  }
+  return {
+    out: [
+      `Sealed ${count} again under the key in ${newName}, in one transaction, and opened each of them again with it. The key in ${oldName} no longer opens the platform store.`,
+      ...none,
+      `Next: put the new key in ${config.keyEnv}, remove ${newName}, and restart the server. Keep the old key until every backup made before this is gone.`,
+    ],
+    err: [],
+  };
+}
+
+/** `rangefinder tenants import|list|suspend|resume|rotate-key`. Returns lines for stdout and stderr; throws ConfigError. */
 export function tenantsCommand(input: TenantsInput): { out: string[]; err: string[] } {
   const { sub, rest } = input;
-  if (sub !== 'import' && sub !== 'list' && sub !== 'suspend' && sub !== 'resume') {
+  if (sub !== 'import' && sub !== 'list' && sub !== 'suspend' && sub !== 'resume' && sub !== 'rotate-key') {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend or resume.',
+        : 'tenants needs a sub-command: import, list, suspend, resume or rotate-key.',
     );
   }
   if (!input.platformPath) {
     throw new ConfigError('No platform config given: use --platform or RANGEFINDER_PLATFORM.');
+  }
+  if (sub === 'rotate-key') {
+    if (rest.length > 0) throw new UsageError('tenants rotate-key takes no argument.');
+    return rotatePlatformKey(input, input.platformPath);
   }
   if (sub === 'list') {
     if (rest.length > 0) throw new UsageError('tenants list takes no argument.');

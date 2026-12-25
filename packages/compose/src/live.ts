@@ -214,6 +214,8 @@ export function composeLive(
     releaseFlags: base.releaseFlags ?? null,
     deployments: base.deployments ?? null,
   };
+  // The sign-in provider's description is asked for through the tenant's guarded fetch, where it has one.
+  const discoveryDeps = options.outbound ? { fetch: options.outbound.fetch } : undefined;
   let problem: string | null = null;
   let askAgainAt = 0;
   const now = options.now ?? Date.now;
@@ -243,14 +245,15 @@ export function composeLive(
     const trackerConfig = JSON.stringify(effective.config.tracker);
     if (trackerConfig !== trackerBuiltFrom) {
       // Only Jira has settings here. The sample tracker holds what was written to it: never rebuilt.
-      if (effective.config.tracker.kind === 'jira') tracker = makeTracker(effective.config, env);
+      if (effective.config.tracker.kind === 'jira')
+        tracker = makeTracker(effective.config, env, undefined, options.outbound);
       trackerBuiltFrom = trackerConfig;
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
       // Only GitHub has settings here; the sample is never rebuilt.
       if (effective.config.sourceControl.kind === 'github') {
-        sourceControl = makeSourceControl(effective.config, env);
+        sourceControl = makeSourceControl(effective.config, env, options.outbound);
       }
       sourceBuiltFrom = sourceConfig;
     }
@@ -274,7 +277,7 @@ export function composeLive(
     suggestMainLine: () => suggestMainLineFrom(current().deps.sourceControl),
     suggestAdmins: () => suggestAdminsFrom(current().deps.tracker, current().deps.sourceControl),
     suggestPlatformStories: () => suggestPlatformStoriesFrom(current().deps.tracker),
-    suggestIdentity: (input) => suggestIdentityFrom(input),
+    suggestIdentity: (input) => suggestIdentityFrom(input, discoveryDeps),
     checkDrift: () =>
       checkDriftFrom(
         driftInputOf(current().effective.config),
