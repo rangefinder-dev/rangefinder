@@ -286,6 +286,9 @@ export class PlatformTenantRegistry implements TenantRegistry {
       config.identity.kind === 'oidc'
         ? this.#now() + (config.identity.sessionHours ?? DEFAULT_SESSION_HOURS) * 3_600_000
         : null;
+    if (carryOverUntil !== null && config.identity.kind === 'oidc') {
+      this.#refuseSharedSessionSecret(id, config.identity.sessionSecretEnv);
+    }
     let record: TenantRecord;
     try {
       record = this.#store.insert(
@@ -305,6 +308,32 @@ export class PlatformTenantRegistry implements TenantRegistry {
       throw error;
     }
     return { tenant: this.#fromRecord(record), passEnv, keyFrom, carryOverUntil };
+  }
+
+  /**
+   * The old, pre-tenant sign-in cookie has no tenant in its name or its key. Two tenants that both
+   * still accept it, and hold the same session secret, would accept each other's old sessions: so
+   * the second import is refused until the first one's carry-over has run out.
+   */
+  #refuseSharedSessionSecret(id: string, secretEnv: string): void {
+    const mine = this.#env[secretEnv];
+    if (mine === undefined || mine === '') return;
+    const at = this.#now();
+    for (const record of this.#store.list()) {
+      if (record.legacySessionsUntil === null || record.legacySessionsUntil <= at) continue;
+      let other: Tenant;
+      try {
+        other = this.#fromRecord(record);
+      } catch {
+        continue;
+      }
+      const identity = other.config.identity;
+      if (identity.kind === 'oidc' && other.env[identity.sessionSecretEnv] === mine) {
+        throw new ConfigError(
+          `The tenant "${id}" has the same session secret as the tenant "${record.id}", and both still accept the sign-in cookie from before there were tenants, so each would accept the other's sessions. Give one of them its own session secret (identity.sessionSecretEnv), or import it after the carry-over of "${record.id}" has run out.`,
+        );
+      }
+    }
   }
 
   /** Suspends or resumes a stored tenant. One listed in the platform config file is changed in that file. */

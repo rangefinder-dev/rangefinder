@@ -25,7 +25,10 @@ export function currentTenantId(): string {
  * config file sees no change.
  */
 export function tenantLine(line: string, tenantId: string = currentTenantId()): string {
-  return tenantId === DEFAULT_TENANT_ID ? line : `[tenant ${tenantId}] ${line}`;
+  if (tenantId === DEFAULT_TENANT_ID) return line;
+  // Words from a tenant's own tracker or provider must not start a line of their own that reads as
+  // another tenant's: a line break (or a Unicode line separator) becomes a space.
+  return `[tenant ${tenantId}] ${line.replace(/[\r\n\u2028\u2029]/g, ' ')}`;
 }
 
 /** Wraps a line logger so that every line carries the tenant. */
