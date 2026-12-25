@@ -4,6 +4,10 @@ server:
   host: 127.0.0.1
   port: 4400
 maxHeld: 10
+# Limits are on by default for a platform deployment, and the deny list refuses hosts inside a
+# network. The stand-in sign-in provider is on localhost, so this walk-through allows that one name.
+limits:
+  allowHosts: [localhost]
 store:
   path: __DIR__/data/platform.db
   keyEnv: RANGEFINDER_PLATFORM_KEY

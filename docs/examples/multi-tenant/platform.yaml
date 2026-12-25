@@ -11,6 +11,20 @@ server:
 # Tenants held in memory at once. Must be above the number of tenants that have a schedule.
 maxHeld: 50
 
+# Limits on requests, outbound calls and model calls. They are ON by default for a platform
+# deployment, with generous values that only stop a runaway client. Leave this section out to keep
+# the defaults, write "limits: off" to apply none, or set any of these (each one is optional; one
+# left out keeps its default, shown here). Counts are per process and start again on a restart.
+# limits:
+#   perTenantRequestsPerMinute: 1200   # requests to any one tenant (burst 200)
+#   platformRequestsPerMinute: 12000   # requests to every tenant together (burst 2000)
+#   adminRequestsPerMinute: 600        # requests on the platform admin host (burst 60)
+#   unknownHostPerMinute: 120          # requests on hosts that are no tenant's, in all; each name gets a quarter
+#   outboundPerHour: 20000             # outbound HTTP requests from one tenant's adapters
+#   modelCallsPerDay: 2000             # model calls by one tenant
+#   pinConnections: true               # connect to the address the deny list checked; false only behind a proxy
+#   allowHosts: []                     # lower case names a tenant may reach although they resolve inside a network
+
 # The platform store, and the name of the variable holding the platform key
 # ("rangefinder store new-key" prints one). Tenants made on the Platform page live here. The files
 # beside it: platform-audit.jsonl (the platform audit log) and tenants/<id>.db (each such tenant's

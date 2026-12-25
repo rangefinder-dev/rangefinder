@@ -15,6 +15,7 @@ import {
   readConfigData,
   StoreConfigSchema,
 } from './config.js';
+import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
 import { InMemoryTenantRegistry, TENANT_HOST, TENANT_ID, type Tenant } from './tenant.js';
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -87,6 +88,36 @@ export const PlatformAdminConfigSchema = z
   });
 export type PlatformAdminConfig = z.infer<typeof PlatformAdminConfigSchema>;
 
+const perMinute = (what: string) =>
+  z.number().int().min(1).max(10_000_000).describe(`${what}, requests a minute`).optional();
+
+/**
+ * The `limits` section of the platform file. Every field is optional: one left out keeps the
+ * generous default (see `DEFAULT_PLATFORM_LIMITS`). Units are in the names.
+ */
+export const PlatformLimitsFileSchema = z.strictObject({
+  /** Requests to any one tenant, a minute. */
+  perTenantRequestsPerMinute: perMinute('Requests to any one tenant'),
+  /** Requests to every tenant together, a minute. */
+  platformRequestsPerMinute: perMinute('Requests to every tenant together'),
+  /** Requests on the platform admin host, a minute. */
+  adminRequestsPerMinute: perMinute('Requests on the platform admin host'),
+  /** Requests on a host that is no tenant's, a minute in all; each name gets a quarter of it (at least 1). */
+  unknownHostPerMinute: perMinute("Requests on hosts that are no tenant's"),
+  /** Outbound HTTP requests from one tenant's adapters, an hour. */
+  outboundPerHour: z.number().int().min(1).max(100_000_000).optional(),
+  /** Model calls by one tenant, a day. */
+  modelCallsPerDay: z.number().int().min(1).max(100_000_000).optional(),
+  /** Connect to the address the deny list checked (default true). False only to go through a proxy. */
+  pinConnections: z.boolean().optional(),
+  /** Lower case host names a tenant may reach although they resolve inside a network. */
+  allowHosts: z
+    .array(z.string().regex(TENANT_HOST, 'must be a lower case host name with no port'))
+    .max(100)
+    .optional(),
+});
+export type PlatformLimitsFile = z.infer<typeof PlatformLimitsFileSchema>;
+
 /**
  * The platform config file: what a deployment serving several tenants is, in place of one
  * config file. A deployment with one config file never needs this.
@@ -98,6 +129,11 @@ export const PlatformConfigSchema = z
     store: StoreConfigSchema.optional(),
     /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. */
     maxHeld: z.number().int().min(1).max(500).default(50),
+    /**
+     * Limits on requests, outbound calls and model calls (docs/operations-multi-tenant.md). Left
+     * out: the generous defaults apply. `off`: none. A section: those fields, the rest default.
+     */
+    limits: z.union([z.literal('off'), PlatformLimitsFileSchema]).optional(),
     /** Tenants listed here are served as they are written; they cannot be changed from the command line. */
     tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
     /** The platform admin page and API. Left out, tenants are managed from the command line alone. Needs `store`. */
@@ -281,4 +317,42 @@ export function loadPlatform(path: string, env: Env = process.env): LoadedPlatfo
     }
   }
   return { file, tenants };
+}
+
+/**
+ * The limits a platform file asks for. No section: the generous defaults, because a deployment
+ * serving several tenants should not run unlimited unless it says so. `limits: off`: undefined
+ * (nothing applied). Fields left out keep their defaults.
+ */
+export function platformLimitsFromFile(
+  limits: PlatformConfig['limits'],
+  now?: () => number,
+): PlatformLimits | undefined {
+  if (limits === 'off') return undefined;
+  const given = limits ?? {};
+  const config: PlatformLimitsConfig = {};
+  if (given.perTenantRequestsPerMinute !== undefined) {
+    config.tenantRequests = { perMinute: given.perTenantRequestsPerMinute };
+  }
+  if (given.platformRequestsPerMinute !== undefined) {
+    config.platformRequests = { perMinute: given.platformRequestsPerMinute };
+  }
+  if (given.adminRequestsPerMinute !== undefined) {
+    config.platformAdminRequests = { perMinute: given.adminRequestsPerMinute };
+  }
+  if (given.unknownHostPerMinute !== undefined) {
+    config.unknownHosts = {
+      all: { perMinute: given.unknownHostPerMinute },
+      perHost: { perMinute: Math.max(1, Math.floor(given.unknownHostPerMinute / 4)) },
+    };
+  }
+  if (given.outboundPerHour !== undefined) {
+    config.tenantOutbound = { limit: given.outboundPerHour, windowMs: 3_600_000 };
+  }
+  if (given.modelCallsPerDay !== undefined) {
+    config.tenantModelCalls = { limit: given.modelCallsPerDay, windowMs: 86_400_000 };
+  }
+  if (given.allowHosts !== undefined) config.denyPrivate = { allowHosts: given.allowHosts };
+  if (given.pinConnections !== undefined) config.pinConnections = given.pinConnections;
+  return PlatformLimits.withDefaults(config, now);
 }

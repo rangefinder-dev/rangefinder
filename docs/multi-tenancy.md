@@ -22,6 +22,9 @@ YAML or JSON, like the config file.
 ```yaml
 server: { host: 0.0.0.0, port: 4400 } # as server in a config file; the tenants' own server settings are not used
 maxHeld: 50 # tenants held in memory at once; the one idle longest is let go (default 50)
+limits: # optional; on by default for a platform deployment (see operations-multi-tenant.md); "limits: off" applies none
+  perTenantRequestsPerMinute: 1200 # also platformRequestsPerMinute, adminRequestsPerMinute, unknownHostPerMinute,
+  outboundPerHour: 20000 #   modelCallsPerDay, pinConnections and allowHosts: all optional, each with a default
 store: # the platform store (below); leave out to serve only the tenants listed here
   path: /var/lib/rangefinder/platform.db
   keyEnv: RANGEFINDER_PLATFORM_KEY # the NAME of the variable that holds the platform key
