@@ -103,6 +103,7 @@ import type { OutboundControls } from './limits.js';
 import { LocalIdentity } from './local-identity.js';
 import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
+import type { PlatformAdminConfig } from './platform-config.js';
 import { releaseSettings } from './release.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
@@ -1027,6 +1028,56 @@ function makeIdentity(
             keepGroups,
             ...(tenant ? { tenant } : {}),
             ...(carryOverUntil !== undefined ? { carryOverUntil } : {}),
+          },
+        );
+        return { identity: flow, signIn: flow };
+      } catch (error) {
+        if (error instanceof OidcConfigError) throw new ConfigError(error.message);
+        throw error;
+      }
+    }
+  }
+}
+
+/** The cookie name and key of the platform admin's sign-in are a tenant's of this name, so no tenant's cookie is one here. */
+export const PLATFORM_COOKIE_TENANT = 'platform';
+
+/**
+ * How platform admins are signed in: the platform file's own identity and secrets, apart from every
+ * tenant's. Its cookies are named for "platform", which no tenant may be called.
+ */
+export function makePlatformIdentity(
+  admin: Pick<PlatformAdminConfig, 'identity'>,
+  env: Env,
+): { identity: Identity; signIn: SignIn | null } {
+  const identity = admin.identity;
+  switch (identity.kind) {
+    case 'trusted-proxy':
+      return {
+        identity: new TrustedProxyIdentity(identity, {
+          logger: { warn: (message) => tenantConsole.warn(message) },
+        }),
+        signIn: null,
+      };
+    case 'aws-alb':
+      return {
+        identity: new AwsAlbIdentity(identity, {
+          logger: { warn: (message) => tenantConsole.warn(message) },
+        }),
+        signIn: null,
+      };
+    case 'oidc': {
+      try {
+        const flow = new OidcSignIn(
+          identity,
+          {
+            clientSecret: secret(env, identity.clientSecretEnv, 'platform.identity.clientSecretEnv'),
+            sessionSecret: secret(env, identity.sessionSecretEnv, 'platform.identity.sessionSecretEnv'),
+            redirectUri: identity.redirectUri ?? '',
+          },
+          {
+            logger: { warn: (message) => tenantConsole.warn(message) },
+            tenant: PLATFORM_COOKIE_TENANT,
           },
         );
         return { identity: flow, signIn: flow };

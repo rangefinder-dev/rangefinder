@@ -1,7 +1,13 @@
 import { dirname, isAbsolute, resolve } from 'node:path';
+import {
+  AwsAlbIdentityConfigSchema,
+  OidcIdentityConfigSchema,
+  TrustedProxyIdentityConfigSchema,
+} from '@rangefinder-dev/adapter-identity-proxy';
 import { z } from 'zod';
 import type { Env } from './compose.js';
 import {
+  asciiLower,
   ConfigError,
   loadConfig,
   type RangefinderConfig,
@@ -33,6 +39,38 @@ export const PlatformTenantEntrySchema = z.strictObject({
 });
 
 /**
+ * The platform admin: a separate role on its own host, with its own sign-in. It manages tenants and
+ * can see no tenant's work. Its identity is never `local`: everyone would be the one person.
+ */
+export const PlatformAdminConfigSchema = z
+  .strictObject({
+    /** The one host the platform admin page and API answer on. No tenant may have it. */
+    adminHost: z.string().regex(TENANT_HOST, 'must be a lower case host name with no port'),
+    /** How platform admins sign in: the same kinds as a tenant's `identity`, but its own provider settings and secrets. */
+    identity: z.discriminatedUnion('kind', [
+      TrustedProxyIdentityConfigSchema,
+      AwsAlbIdentityConfigSchema,
+      OidcIdentityConfigSchema,
+    ]),
+    /** The platform admins, by the address their sign-in gives. Letter case is ignored. Only set here. */
+    admins: z
+      .array(z.email().max(254))
+      .min(1)
+      .max(50)
+      .transform((emails) => [...new Set(emails.map(asciiLower))]),
+  })
+  .superRefine((admin, ctx) => {
+    if (admin.identity.kind === 'oidc' && admin.identity.redirectUri === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['identity', 'redirectUri'],
+        message: 'is needed: it is the callback registered with the identity provider, on the admin host',
+      });
+    }
+  });
+export type PlatformAdminConfig = z.infer<typeof PlatformAdminConfigSchema>;
+
+/**
  * The platform config file: what a deployment serving several tenants is, in place of one
  * config file. A deployment with one config file never needs this.
  */
@@ -45,6 +83,8 @@ export const PlatformConfigSchema = z
     maxHeld: z.number().int().min(1).max(500).default(50),
     /** Tenants listed here are served as they are written; they cannot be changed from the command line. */
     tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
+    /** The platform admin page and API. Left out, tenants are managed from the command line alone. Needs `store`. */
+    platform: PlatformAdminConfigSchema.optional(),
   })
   .superRefine((platform, ctx) => {
     if (platform.tenants.length === 0 && !platform.store) {
@@ -52,6 +92,13 @@ export const PlatformConfigSchema = z
         code: 'custom',
         path: ['tenants'],
         message: 'lists no tenant, and no store is set to keep any: set "tenants" or "store"',
+      });
+    }
+    if (platform.platform && !platform.store) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['platform'],
+        message: 'needs "store": the platform admin keeps the tenants it makes in the platform store',
       });
     }
   });
@@ -137,5 +184,14 @@ export function loadPlatform(path: string, env: Env = process.env): LoadedPlatfo
   }
   // The registry's own refusals, said now and not at the first request.
   new InMemoryTenantRegistry(tenants);
+  const adminHost = file.platform?.adminHost;
+  if (adminHost !== undefined) {
+    const clash = tenants.find((one) => one.hosts.includes(adminHost));
+    if (clash) {
+      throw new ConfigError(
+        `The host ${adminHost} is the platform admin host (platform.adminHost), so the tenant "${clash.id}" may not answer to it.`,
+      );
+    }
+  }
   return { file, tenants };
 }

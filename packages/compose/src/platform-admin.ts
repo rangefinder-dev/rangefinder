@@ -1,0 +1,441 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  newKey,
+  PlatformConflictError,
+  type PlatformStore,
+  readKey,
+  type TenantRecord,
+} from '@rangefinder-dev/store';
+import { z } from 'zod';
+import type { Env } from './compose.js';
+import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from './platform-audit.js';
+import { envNamesOf } from './platform-config.js';
+import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
+import type { PlatformTenantRegistry } from './tenant-registry.js';
+
+/**
+ * What the platform admin may do to tenants. It writes only through the platform store and the
+ * registry, records every act in the platform audit log, and reads nothing of any tenant's work: a
+ * tenant is shown by id, name, status, host names, counts and the names of environment variables.
+ * No config, no admin address, no key and no secret is ever returned.
+ */
+
+/** The id the platform's own sign-in cookies carry: no tenant may have it. */
+const RESERVED_IDS: readonly string[] = [DEFAULT_TENANT_ID, 'platform'];
+/** The variable a new tenant's data key is handed over in. The key itself never leaves the store. */
+export const TENANT_STORE_KEY_ENV = 'RANGEFINDER_TENANT_STORE_KEY';
+
+export interface PlatformActor {
+  name: string;
+  email: string;
+}
+
+export type PlatformAdminErrorCode =
+  | 'invalid'
+  | 'invalid_config'
+  | 'not_found'
+  | 'conflict'
+  | 'listed_in_file'
+  | 'deleted'
+  | 'not_deleted'
+  | 'confirm_mismatch'
+  | 'audit_failed';
+
+/** A refusal in plain words that is safe to show: it names no secret and no tenant data. */
+export class PlatformAdminError extends Error {
+  readonly code: PlatformAdminErrorCode;
+  /** For `invalid_config`: where, and what is wrong (never the value). */
+  readonly problems: readonly { path: string; message: string }[];
+  constructor(
+    code: PlatformAdminErrorCode,
+    message: string,
+    problems: readonly { path: string; message: string }[] = [],
+  ) {
+    super(message);
+    this.name = 'PlatformAdminError';
+    this.code = code;
+    this.problems = problems;
+  }
+}
+
+/** What the platform admin sees of one tenant. Counts and names only. */
+export interface PlatformTenantView {
+  id: string;
+  name: string;
+  status: 'active' | 'suspended' | 'deleted';
+  hosts: string[];
+  source: 'config file' | 'platform store';
+  /** The kind of sign-in the tenant uses ("oidc", "trusted-proxy", "aws-alb"), or null when its config cannot be read. */
+  identityKind: string | null;
+  /** How many tenant admins are named. Their addresses are not shown. */
+  adminCount: number | null;
+  /** Names of the platform environment variables the tenant is passed, and whether each is set. Never a value. */
+  env: { name: string; set: boolean }[];
+  deletedAt: string | null;
+}
+
+const Hosts = z
+  .array(
+    z
+      .string()
+      .transform(asciiLower)
+      .pipe(z.string().regex(TENANT_HOST, 'must be a lower case host name with no port')),
+  )
+  .min(1)
+  .max(20);
+const Admins = z
+  .array(z.email().max(254))
+  .min(1)
+  .max(50)
+  .transform((emails) => [...new Set(emails.map(asciiLower))]);
+
+export const CreateTenantSchema = z.strictObject({
+  id: z.string().regex(TENANT_ID, 'must be lower case letters, digits and hyphens, starting with a letter'),
+  name: z.string().trim().min(1).max(100).optional(),
+  hosts: Hosts,
+  /** The tenant's first admins, by address. */
+  admins: Admins,
+  /** The tenant's sign-in: the same as `identity` in a config file. Secrets are named by environment variable. */
+  identity: z.record(z.string(), z.unknown()),
+  /** The rest of the tenant's config (modules, tracker, source control and so on), as in a config file. */
+  config: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const EditTenantSchema = z
+  .strictObject({
+    name: z.string().trim().min(1).max(100).optional(),
+    hosts: Hosts.optional(),
+    identity: z.record(z.string(), z.unknown()).optional(),
+    admins: Admins.optional(),
+  })
+  .refine((edit) => Object.keys(edit).length > 0, 'says nothing to change');
+
+export const ConfirmSchema = z.strictObject({ confirm: z.string().max(100) });
+
+export interface PlatformAdminOptions {
+  store: PlatformStore;
+  registry: PlatformTenantRegistry;
+  audit: PlatformAuditLog;
+  /** Where a new tenant's settings store file is made: `<dir>/<id>.db`. */
+  tenantsDir: string;
+  /** The platform admin host: no tenant may answer to it. */
+  adminHost: string;
+  /** The platform's environment, only to say which named variables are set. Values are never read out. */
+  env?: Env;
+  /** The name of the platform key's variable: no tenant may be passed it. */
+  platformKeyEnv: string;
+}
+
+const problemsOf = (error: z.ZodError): { path: string; message: string }[] =>
+  error.issues.slice(0, 20).map((issue) => ({
+    path: issue.path.join('.') || '(root)',
+    message: issue.code === 'unrecognized_keys' ? `unknown setting: ${issue.keys.join(', ')}` : issue.message,
+  }));
+
+const MISSING = (id: string): PlatformAdminError =>
+  new PlatformAdminError('not_found', `There is no tenant "${id}".`);
+
+export class PlatformAdmin {
+  constructor(private readonly options: PlatformAdminOptions) {}
+
+  // Reading ---------------------------------------------------------------------------------
+
+  async list(): Promise<PlatformTenantView[]> {
+    const views: PlatformTenantView[] = [];
+    for (const summary of this.options.registry.summaries()) views.push(await this.#view(summary.id));
+    return views;
+  }
+
+  async get(id: string): Promise<PlatformTenantView> {
+    return this.#view(id);
+  }
+
+  audit(query: PlatformAuditQuery = {}): Promise<PlatformAuditEntry[]> {
+    return this.options.audit.list(query);
+  }
+
+  // Acts ------------------------------------------------------------------------------------
+
+  /**
+   * Makes a tenant: its own settings store file and its own data key (sealed under the platform key
+   * and never handed back), its first admins, its sign-in and the rest of its config, all checked as
+   * a config file is.
+   */
+  async create(actor: PlatformActor, input: unknown): Promise<PlatformTenantView> {
+    const parsed = CreateTenantSchema.safeParse(input);
+    if (!parsed.success)
+      throw new PlatformAdminError('invalid', 'That is not a tenant.', problemsOf(parsed.error));
+    const { id, hosts, admins, identity } = parsed.data;
+    if (RESERVED_IDS.includes(id)) {
+      throw new PlatformAdminError('invalid', `The id "${id}" is kept for the platform: choose another.`);
+    }
+    if ('store' in parsed.data.config) {
+      throw new PlatformAdminError(
+        'invalid',
+        'The platform decides where a tenant keeps its settings: leave "store" out.',
+      );
+    }
+    this.#refuseAdminHost(hosts);
+    const storePath = join(this.options.tenantsDir, `${id}.db`);
+    const config = this.#checked({
+      ...parsed.data.config,
+      identity,
+      admins,
+      store: { path: storePath, keyEnv: TENANT_STORE_KEY_ENV },
+    });
+    if (existsSync(storePath)) {
+      throw new PlatformAdminError(
+        'conflict',
+        `A settings file from an earlier tenant "${id}" is still on disk. Remove it, or choose another id.`,
+      );
+    }
+    const passEnv = this.#passEnvOf(config);
+    try {
+      this.options.registry.refuseClash(id, hosts, storePath);
+      mkdirSync(this.options.tenantsDir, { recursive: true, mode: 0o700 });
+      this.options.store.insert(
+        {
+          id,
+          name: parsed.data.name ?? id,
+          hosts,
+          config: JSON.stringify(config),
+          passEnv,
+          storePath,
+          legacySessionsUntil: null,
+        },
+        readKey(newKey(), 'tenant key'),
+      );
+    } catch (error) {
+      throw this.#asConflict(error);
+    }
+    await this.#record(actor, 'tenant.created', id, {
+      hosts: hosts.length,
+      admins: admins.length,
+      identity: config.identity.kind,
+    });
+    return this.#view(id);
+  }
+
+  /** Renames, moves to other hosts, or changes the sign-in or first admins. Each change is its own audit entry. */
+  async edit(actor: PlatformActor, id: string, input: unknown): Promise<PlatformTenantView> {
+    const parsed = EditTenantSchema.safeParse(input);
+    if (!parsed.success)
+      throw new PlatformAdminError('invalid', 'That is not a change.', problemsOf(parsed.error));
+    const record = this.#stored(id);
+    if (record.deletedAt !== null) {
+      throw new PlatformAdminError(
+        'deleted',
+        `The tenant "${id}" is deleted: restore it before changing it.`,
+      );
+    }
+    const edit = parsed.data;
+    if (edit.hosts) this.#refuseAdminHost(edit.hosts);
+    let config: string | undefined;
+    if (edit.identity !== undefined || edit.admins !== undefined) {
+      let current: Record<string, unknown>;
+      try {
+        current = JSON.parse(record.config) as Record<string, unknown>;
+      } catch {
+        throw new PlatformAdminError('invalid', 'The stored config of this tenant cannot be read.');
+      }
+      const next = this.#checked({
+        ...current,
+        ...(edit.identity !== undefined ? { identity: edit.identity } : {}),
+        ...(edit.admins !== undefined ? { admins: edit.admins } : {}),
+      });
+      config = JSON.stringify(next);
+    }
+    const passEnv = config ? this.#passEnvOf(JSON.parse(config) as RangefinderConfig) : undefined;
+    try {
+      if (edit.hosts) this.options.registry.refuseClash(id, edit.hosts, record.storePath);
+      this.options.store.update(id, {
+        ...(edit.name !== undefined ? { name: edit.name } : {}),
+        ...(edit.hosts ? { hosts: edit.hosts } : {}),
+        ...(config ? { config } : {}),
+        ...(passEnv ? { passEnv } : {}),
+      });
+    } catch (error) {
+      throw this.#asConflict(error);
+    }
+    if (edit.name !== undefined) await this.#record(actor, 'tenant.renamed', id, {});
+    if (edit.hosts) await this.#record(actor, 'tenant.hosts-changed', id, { hosts: edit.hosts.length });
+    if (edit.identity !== undefined)
+      await this.#record(actor, 'tenant.config-changed', id, { changed: 'identity' });
+    if (edit.admins !== undefined)
+      await this.#record(actor, 'tenant.admins-changed', id, { admins: edit.admins.length });
+    return this.#view(id);
+  }
+
+  async suspend(actor: PlatformActor, id: string): Promise<PlatformTenantView> {
+    this.#stored(id);
+    this.options.registry.setStatus(id, 'suspended');
+    await this.#record(actor, 'tenant.suspended', id, {});
+    return this.#view(id);
+  }
+
+  async resume(actor: PlatformActor, id: string): Promise<PlatformTenantView> {
+    const record = this.#stored(id);
+    if (record.deletedAt !== null) {
+      throw new PlatformAdminError('deleted', `The tenant "${id}" is deleted: restore it first.`);
+    }
+    this.options.registry.setStatus(id, 'active');
+    await this.#record(actor, 'tenant.resumed', id, {});
+    return this.#view(id);
+  }
+
+  /** The first delete: the tenant stops answering and is marked, with all it holds kept. The person types its id to confirm. */
+  async remove(actor: PlatformActor, id: string, input: unknown): Promise<PlatformTenantView> {
+    this.#confirmed(id, input);
+    const record = this.#stored(id);
+    if (record.deletedAt !== null) {
+      throw new PlatformAdminError('deleted', `The tenant "${id}" is already deleted.`);
+    }
+    this.options.store.setDeleted(id, true);
+    await this.#record(actor, 'tenant.deleted', id, { stage: 'soft' });
+    return this.#view(id);
+  }
+
+  /** Undoes the first delete. The tenant stays suspended until it is resumed. */
+  async restore(actor: PlatformActor, id: string): Promise<PlatformTenantView> {
+    const record = this.#stored(id);
+    if (record.deletedAt === null) {
+      throw new PlatformAdminError('not_deleted', `The tenant "${id}" is not deleted.`);
+    }
+    this.options.store.setDeleted(id, false);
+    await this.#record(actor, 'tenant.restored', id, {});
+    return this.#view(id);
+  }
+
+  /**
+   * The second, permanent delete: the record, the host names and the sealed data key go, so the
+   * tenant's settings file can no longer be opened by anyone. The file itself is left on disk for an
+   * operator to remove: the platform admin does not delete files.
+   */
+  async purge(actor: PlatformActor, id: string, input: unknown): Promise<{ id: string; purged: true }> {
+    this.#confirmed(id, input);
+    const record = this.#stored(id);
+    if (record.deletedAt === null) {
+      throw new PlatformAdminError(
+        'not_deleted',
+        `Delete the tenant "${id}" first: only a deleted tenant is purged.`,
+      );
+    }
+    this.options.store.purge(id);
+    await this.#record(actor, 'tenant.purged', id, { stage: 'purged' });
+    return { id, purged: true };
+  }
+
+  // Inside ----------------------------------------------------------------------------------
+
+  #stored(id: string): TenantRecord {
+    const record = this.options.store.get(id);
+    if (record) return record;
+    if (this.options.registry.summaries().some((one) => one.id === id)) {
+      throw new PlatformAdminError(
+        'listed_in_file',
+        `The tenant "${id}" is listed in the platform config file: change it there.`,
+      );
+    }
+    throw MISSING(id);
+  }
+
+  #confirmed(id: string, input: unknown): void {
+    const parsed = ConfirmSchema.safeParse(input);
+    if (!parsed.success || parsed.data.confirm !== id) {
+      throw new PlatformAdminError('confirm_mismatch', `Type the tenant's id, "${id}", to confirm.`);
+    }
+  }
+
+  #refuseAdminHost(hosts: readonly string[]): void {
+    if (hosts.includes(this.options.adminHost)) {
+      throw new PlatformAdminError(
+        'conflict',
+        `The host ${this.options.adminHost} is the platform admin host.`,
+      );
+    }
+  }
+
+  /** A tenant's config, checked as a config file is, and as a shared host requires. */
+  #checked(raw: unknown): RangefinderConfig {
+    const parsed = RangefinderConfigSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new PlatformAdminError('invalid_config', 'The settings are not valid.', problemsOf(parsed.error));
+    }
+    const problem = notForSharedHosting(parsed.data);
+    if (problem) throw new PlatformAdminError('invalid_config', `Not for a shared server: ${problem}`);
+    return parsed.data;
+  }
+
+  #passEnvOf(config: RangefinderConfig): string[] {
+    const names = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
+    if (names.includes(this.options.platformKeyEnv)) {
+      throw new PlatformAdminError(
+        'invalid_config',
+        'A tenant may not be passed the platform key: name another variable.',
+      );
+    }
+    return names;
+  }
+
+  #asConflict(error: unknown): unknown {
+    if (error instanceof PlatformConflictError || error instanceof ConfigError) {
+      return new PlatformAdminError('conflict', error.message);
+    }
+    return error;
+  }
+
+  async #record(
+    actor: PlatformActor,
+    action: Parameters<PlatformAuditLog['record']>[0]['action'],
+    tenant: string,
+    detail: Record<string, string | number | boolean>,
+  ): Promise<void> {
+    try {
+      await this.options.audit.record({
+        by: { name: actor.name, email: actor.email },
+        action,
+        tenant,
+        detail,
+      });
+    } catch {
+      throw new PlatformAdminError(
+        'audit_failed',
+        'It was done, but the audit log could not be written. Check the log file, then look at the tenant.',
+      );
+    }
+  }
+
+  async #view(id: string): Promise<PlatformTenantView> {
+    const summary = this.options.registry.summaries().find((one) => one.id === id);
+    if (!summary) throw MISSING(id);
+    const record = summary.source === 'platform store' ? this.options.store.get(id) : null;
+    let config: RangefinderConfig | null = null;
+    let passEnv: string[] = [];
+    if (record) {
+      passEnv = record.passEnv;
+      try {
+        config = RangefinderConfigSchema.parse(JSON.parse(record.config));
+      } catch {
+        config = null;
+      }
+    } else {
+      const fixed = await this.options.registry.get(id);
+      config = fixed?.config ?? null;
+      passEnv = config ? envNamesOf(config) : [];
+    }
+    const env = this.options.env ?? {};
+    return {
+      id: summary.id,
+      name: summary.name,
+      status: summary.status,
+      hosts: [...summary.hosts],
+      source: summary.source,
+      identityKind: config?.identity.kind ?? null,
+      adminCount: config ? config.admins.length : null,
+      env: passEnv.map((name) => ({ name, set: (env[name] ?? '') !== '' })),
+      deletedAt: record?.deletedAt ?? null,
+    };
+  }
+}

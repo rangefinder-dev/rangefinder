@@ -234,6 +234,71 @@ test('serve with a platform file listens, and a single-tenant serve is as it was
   expect(health.status).toBe(200);
 });
 
+const PLATFORM_SECTION = `platform:
+  adminHost: platform.rf.example
+  admins: [pat@platform.example]
+  identity:
+    kind: trusted-proxy
+    header: x-platform-assertion
+    jwksUrl: https://platform-proxy.example/keys
+    issuer: https://platform-proxy.example
+    audience: rangefinder-platform
+`;
+
+test('serve with a platform admin section answers the platform host and refuses a tenant on that host', async () => {
+  const { createServer } = await import('node:net');
+  const { request } = await import('node:http');
+  const probe = createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => probe.once('listening', r));
+  const port = (probe.address() as { port: number }).port;
+  probe.close();
+  await new Promise((r) => probe.once('close', r));
+  const asked = (host: string, path: string) =>
+    new Promise<number>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path, headers: { host } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  const platform = platformFile(`server: { host: 127.0.0.1, port: ${port} }\n${PLATFORM_SECTION}`);
+  const t = io(env());
+  expect(await run(['serve', '--platform', platform], t.value)).toBe(0);
+  expect(await asked('platform.rf.example', '/platform-api/tenants')).toBe(401);
+  expect(await asked('other.rf.example', '/platform-api/tenants')).toBe(404);
+  // A tenant may not be imported onto the platform host.
+  const cfg = configFile('c.yaml');
+  const refused = io(env());
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', platform, '--id', 'acme', '--host', 'platform.rf.example'],
+      refused.value,
+    ),
+  ).toBe(1);
+  expect(refused.err.join(' ')).toContain('platform admin host');
+});
+
+test('a platform admin section naming an OIDC sign-in without its secrets stops the server before it listens', async () => {
+  const platform = platformFile(
+    `${PLATFORM_SECTION.replace(
+      /identity:[\s\S]*$/,
+      `identity:
+    kind: oidc
+    issuer: https://login.example
+    clientId: x
+    clientSecretEnv: PLATFORM_CLIENT_SECRET
+    sessionSecretEnv: PLATFORM_SESSION_SECRET
+    redirectUri: https://platform.rf.example/auth/callback
+`,
+    )}`,
+  );
+  const t = io(env());
+  expect(await run(['serve', '--platform', platform], t.value)).not.toBe(0);
+  expect(t.err.join(' ')).toContain('PLATFORM_CLIENT_SECRET');
+  expect(t.err.join(' ')).not.toContain(PLATFORM_KEY);
+});
+
 async function importWithStore(platform: string, id: string, tenantKey: string, e: Record<string, string>) {
   const storePath = join(dir, `${id}.db`);
   openStore({ path: storePath, key: readKey(tenantKey, 'K'), schemas: settingSchemas() }).close();

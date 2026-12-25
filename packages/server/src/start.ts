@@ -9,8 +9,9 @@ import {
   type TenantRegistry,
 } from '@rangefinder-dev/compose';
 import type { AppOptions } from './app.js';
+import type { PlatformHealthSource } from './platform-app.js';
 import { scheduleBackground } from './tenant-background.js';
-import { buildTenantRuntime, createTenantHost } from './tenants.js';
+import { buildTenantRuntime, createTenantHost, type TenantHost } from './tenants.js';
 
 export interface RunningServer {
   url: string;
@@ -49,12 +50,21 @@ export interface StartOptions extends AppOptions {
   log?: (line: string) => void;
 }
 
+/** The platform admin's app, and the one host it answers on (see `createPlatformApp`). */
+export interface PlatformServing {
+  host: string;
+  /** Made once the tenant host exists, since it reports on the tenant host's runtimes. */
+  app(health: PlatformHealthSource): { fetch(request: Request, env?: unknown): Response | Promise<Response> };
+}
+
 /** Many tenants, one deployment: who is served is whatever the registry says, found by host name. */
 export interface TenantServing {
   registry: TenantRegistry;
   server: { host: string; port: number };
   /** How many tenants' runtimes are held at once. Default 50. */
   maxHeld?: number;
+  /** The platform admin page and API, on their own host. Left out, tenants are managed from the command line alone. */
+  platform?: PlatformServing;
   /** Called when the server closes, after every runtime has been let go (to close the registry's store). */
   onClose?: () => void;
 }
@@ -74,8 +84,12 @@ export async function startServer(
 async function startTenants(serving: TenantServing, options: StartOptions): Promise<RunningServer> {
   // Every tenant is checked as the single-tenant server checks its config, before anything listens.
   for (const tenant of await serving.registry.list()) assertSafeToServe(tenant.config);
-  const tenants = createTenantHost({
+  const platform = serving.platform;
+  const tenants: TenantHost = createTenantHost({
     resolver: new HostTenantResolver(serving.registry),
+    ...(platform
+      ? { platform: { host: platform.host, app: platform.app({ health: (id) => tenants.health(id) }) } }
+      : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
       return buildTenantRuntime(tenant, options, options.log);

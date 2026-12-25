@@ -1,0 +1,24 @@
+/* The Platform page: a few touches on top of the shared look. */
+
+.platform-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.platform-facts dt {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.platform-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.plain-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

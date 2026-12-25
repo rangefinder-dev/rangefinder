@@ -1,0 +1,123 @@
+import {
+  PlatformAuditResponseSchema,
+  PlatformHealthResponseSchema,
+  PlatformMeSchema,
+  PlatformTenantSchema,
+  PlatformTenantsResponseSchema,
+} from '@rangefinder-dev/core/model';
+import { z } from 'zod';
+
+/** A call to the platform API that did not work. `reason` is the server's own plain words, where it gave some. */
+export class PlatformError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly reason: string | null = null,
+    readonly problems: readonly { path: string; message: string }[] = [],
+    /** True when the server signs platform admins in itself, and says that this is what is needed. */
+    readonly signIn = false,
+  ) {
+    super(`Platform request failed: ${status} ${code}`);
+    this.name = 'PlatformError';
+  }
+}
+
+const TenantAnswerSchema = z.object({ tenant: PlatformTenantSchema });
+const PurgedSchema = z.object({ id: z.string(), purged: z.literal(true) });
+
+async function call<S extends z.ZodType>(
+  path: string,
+  schema: S,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'GET',
+  body?: unknown,
+): Promise<z.infer<S>> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: {
+        accept: 'application/json',
+        ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(method === 'GET' ? {} : { body: JSON.stringify(body ?? {}) }),
+    });
+  } catch {
+    throw new PlatformError(0, 'network');
+  }
+  const answer: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const said = (answer ?? {}) as {
+      error?: unknown;
+      reason?: unknown;
+      problems?: unknown;
+      signIn?: unknown;
+    };
+    const problems = z
+      .array(z.object({ path: z.string(), message: z.string() }))
+      .max(20)
+      .safeParse(said.problems);
+    throw new PlatformError(
+      response.status,
+      typeof said.error === 'string' ? said.error : 'unknown',
+      typeof said.reason === 'string' ? said.reason.slice(0, 600) : null,
+      problems.success ? problems.data : [],
+      said.signIn === true,
+    );
+  }
+  const parsed = schema.safeParse(answer);
+  if (!parsed.success) throw new PlatformError(response.status, 'bad_response');
+  return parsed.data;
+}
+
+const tenantPath = (id: string) => `/platform-api/tenants/${encodeURIComponent(id)}`;
+
+export const platformApi = {
+  me: () => call('/platform-api/me', PlatformMeSchema),
+  tenants: async () => (await call('/platform-api/tenants', PlatformTenantsResponseSchema)).tenants,
+  health: async () => (await call('/platform-api/health', PlatformHealthResponseSchema)).tenants,
+  audit: async (tenant?: string) =>
+    (
+      await call(
+        `/platform-api/audit${tenant ? `?tenant=${encodeURIComponent(tenant)}` : ''}`,
+        PlatformAuditResponseSchema,
+      )
+    ).entries,
+  tenant: async (id: string) => (await call(tenantPath(id), TenantAnswerSchema)).tenant,
+  create: async (body: unknown) =>
+    (await call('/platform-api/tenants', TenantAnswerSchema, 'POST', body)).tenant,
+  edit: async (id: string, body: unknown) =>
+    (await call(tenantPath(id), TenantAnswerSchema, 'PATCH', body)).tenant,
+  act: async (id: string, verb: 'suspend' | 'resume' | 'restore') =>
+    (await call(`${tenantPath(id)}/${verb}`, TenantAnswerSchema, 'POST')).tenant,
+  remove: async (id: string, confirm: string) =>
+    (await call(tenantPath(id), TenantAnswerSchema, 'DELETE', { confirm })).tenant,
+  purge: (id: string, confirm: string) => call(`${tenantPath(id)}/purge`, PurgedSchema, 'POST', { confirm }),
+  signOut: async (): Promise<void> => {
+    await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });
+  },
+};
+
+/** Why a call failed, in words a person can act on. */
+export function whyFailed(error: unknown): string {
+  if (!(error instanceof PlatformError)) return 'That could not be done just now.';
+  if (error.reason) return error.reason;
+  switch (error.code) {
+    case 'network':
+      return 'The server could not be reached.';
+    case 'unauthenticated':
+      return 'You are not signed in.';
+    case 'forbidden':
+      return 'You are signed in, but you are not a platform admin.';
+    case 'cross_site':
+      return 'That request came from another site, so it was refused.';
+    case 'bad_response':
+      return 'The answer could not be read. This page may be older or newer than the server: reload it.';
+    default:
+      return `The server answered ${error.status} (${error.code}).`;
+  }
+}
+
+/** Whether this page was served by the platform admin host: only that host's page carries the marker. */
+export function onPlatformHost(doc: Document = document): boolean {
+  return doc.querySelector('meta[name="rangefinder-surface"]')?.getAttribute('content') === 'platform';
+}

@@ -17,6 +17,7 @@ import {
   buildBoard,
   DEV_VERSION,
   listSliceSummaries,
+  type PlatformServing,
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
@@ -55,7 +56,7 @@ import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 import { symptomsCommand } from './symptoms-command.js';
-import { openPlatform, tenantsCommand, UsageError } from './tenants-command.js';
+import { openPlatform, platformServing, tenantsCommand, UsageError } from './tenants-command.js';
 
 export interface Io {
   out(line: string): void;
@@ -559,6 +560,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               registry: opened.registry,
               server: opened.platform.file.server,
               maxHeld: opened.platform.file.maxHeld,
+              ...platformPart(opened, io),
               onClose: opened.close,
             },
             io.env.RANGEFINDER_STATIC_DIR,
@@ -620,6 +622,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     throw error;
   }
+}
+
+/** The platform admin, where the platform file names one. */
+function platformPart(opened: ReturnType<typeof openPlatform>, io: Io): { platform?: PlatformServing } {
+  const platform = platformServing(
+    opened,
+    io.env,
+    io.env.RANGEFINDER_STATIC_DIR,
+    io.env.RANGEFINDER_VERSION,
+    (line) => io.err(line),
+  );
+  return platform ? { platform } : {};
 }
 
 async function startWithStatic(

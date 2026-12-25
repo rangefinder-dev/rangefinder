@@ -2,7 +2,7 @@
 
 One deployment can serve many organisations ("tenants"), each with its own Jira, GitHub and Confluence connections, settings, secrets, admins and sign-in, and strict walls between them. The reasoning is in [design/multi-tenancy.md](design/multi-tenancy.md). **A deployment with one config file is unchanged, and never needs anything here.**
 
-What is built so far: the platform config file, the platform store, the `tenants` commands, and the move of an existing deployment in as a tenant. There is no platform admin page or API yet: tenants are made and changed from the command line.
+What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, and the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below).
 
 ## Choose one mode
 
@@ -23,6 +23,16 @@ maxHeld: 50 # tenants held in memory at once; the one idle longest is let go (de
 store: # the platform store (below); leave out to serve only the tenants listed here
   path: /var/lib/rangefinder/platform.db
   keyEnv: RANGEFINDER_PLATFORM_KEY # the NAME of the variable that holds the platform key
+platform: # the platform admin (below); leave out to manage tenants from the command line only
+  adminHost: platform.rf.example # the one host the platform admin answers on; no tenant may have it
+  admins: [pat@example.com] # who may use it, by the address their sign-in gives (letter case is ignored)
+  identity: # how platform admins sign in: the same kinds as a tenant's identity, with its own provider settings and secrets
+    kind: oidc
+    issuer: https://login.example
+    clientId: platform-admin
+    clientSecretEnv: PLATFORM_CLIENT_SECRET
+    sessionSecretEnv: PLATFORM_SESSION_SECRET
+    redirectUri: https://platform.rf.example/auth/callback # needed here: there is no server.publicUrl
 tenants: # tenants served exactly as written here
   - id: acme # lower case letters, digits and hyphens, starting with a letter; at most 40
     name: Acme # optional
@@ -72,6 +82,57 @@ rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--ol
 3. Serve with `--platform` in place of `--config`.
 
 People who were signed in stay signed in. For a tenant, sign-in cookies carry the tenant in their name and key, so the cookie of a deployment that was one config has a different name. Import keeps accepting the **old cookie** for one session length (`identity.sessionHours`, default 8) from the time of the import, and only for this tenant. Sessions made after the move use the tenant's own name. When the time is up the old cookie is ignored, and nothing needs to be cleaned up. `tenants list` shows until when.
+
+## The platform admin
+
+A separate role, on its own host, for the people who run the deployment. It makes and manages tenants and **sees nothing of any tenant's work**: no slices, no settings values, no secrets, no keys, no admin addresses, and no config. It sees a tenant's id, name, status, host names, the kind of sign-in it uses, how many admins it has, the **names** (never values) of the environment variables it is passed, and error classes.
+
+### Set up
+
+Add the `platform` section to the platform file (above). It needs `store`: tenants made here are kept in the platform store. Then:
+
+1. Give the platform admin its own sign-in. It is not a tenant's: its own provider settings, its own secrets (named by environment variable), and its own cookie, which no tenant's sign-in accepts, and the other way round. `identity.kind: local` is not allowed. For OIDC, `identity.redirectUri` is the callback registered with the provider, on the admin host.
+2. Point the admin host name at the server, as any tenant's.
+3. Serve with `--platform` as before. Requests to `platform.adminHost` reach the platform admin before any tenant is looked for. The page and `/platform-api` are served **only** on that host: on any other host `/platform-api` answers `404 {"error":"not_found"}`, and on the admin host there is no `/api` at all, so no tenant's runtime is built to answer it.
+
+Platform admins are the addresses in `platform.admins`, and no one else: a tenant's own admin signed in on the admin host is refused (`403 {"error":"forbidden"}`). The list is in the file and not editable from the page. As with tenant admins, an address counts only when the provider says it is verified, unless `identity.adminsNeedVerifiedEmail` is false.
+
+### The page
+
+The Platform page (the same web app, marked by the server as the platform surface on that host) has three parts: **Tenants** (each tenant with its status, host names, sign-in, admin count and how it is running, and Suspend or Resume), **a tenant's page** (its facts, a form to change it, and the acts that delete or bring back), and the **Audit log**.
+
+- **New tenant** takes an id, a name, host names, the first admins (by address), the sign-in as JSON (the same as `identity` in a config file) and the other settings as JSON (the same as the rest of a config file: at least `modules` and `tracker`). All of it is checked as a config file is, and a refusal says where a setting is wrong. The platform gives the tenant its own settings file (`tenants/<id>.db` beside the platform store) and its own data key, sealed under the platform key. **You cannot set `store` yourself, and the key is never shown to anyone.**
+- **Secrets are never typed.** A setting names the environment variable that holds its secret, such as `tokenEnv: ACME_JIRA_TOKEN`, and the variable is set on the server. The tenant is passed exactly the variables its config names, and the page shows each name and whether it is set. A tenant may not be passed the platform key. (Writing a tenant's vault secrets at creation, which the design allows, is not built: a tenant admin puts them in the vault from the Settings page on the tenant's host.)
+- **Changing** a tenant: its name, host names, sign-in and tenant admins. Leaving the sign-in or admins empty keeps what is set. The tenant is built again from what it is now on its next request.
+- **Suspend and resume** act at once, as from the command line.
+- **Delete is two steps.** The first (type the tenant's id to confirm) stops the tenant and marks it deleted, keeping everything (its record, host names, key and settings file). A deleted tenant can be **restored** (it comes back suspended). **Purge** (type the id again) then removes the record, the host names and the sealed key, so the settings file can never be opened again. The file itself is left on the server for an operator to remove: the platform admin does not delete files. A purged id can be used again only once that file is gone.
+- Tenants listed in the platform file are shown, and are changed in the file, not here.
+
+### The API
+
+All under `/platform-api`, on the admin host, as JSON. Writes must be sent as JSON, and a write from another site is refused.
+
+| Route                                                         | What it does                                                                                                                                                      |
+| :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /platform-api/me`                                        | Who is signed in.                                                                                                                                                 |
+| `GET /platform-api/tenants`, `.../tenants/:id`                | The tenants, as described above.                                                                                                                                  |
+| `POST /platform-api/tenants`                                  | Make one: `{ id, name?, hosts, admins, identity, config? }`.                                                                                                      |
+| `PATCH /platform-api/tenants/:id`                             | Change one: any of `{ name, hosts, identity, admins }`.                                                                                                           |
+| `POST /platform-api/tenants/:id/suspend`, `resume`, `restore` | Suspend, resume, or undo a delete.                                                                                                                                |
+| `DELETE /platform-api/tenants/:id`                            | The first delete: `{ confirm: "<id>" }`.                                                                                                                          |
+| `POST /platform-api/tenants/:id/purge`                        | The permanent one, after a delete: `{ confirm: "<id>" }`.                                                                                                         |
+| `GET /platform-api/health`                                    | Per tenant: whether its runtime is held, its schedule running, the class and time of its last error, and the variables it is passed that are not set. No content. |
+| `GET /platform-api/audit?tenant=&action=&limit=`              | The platform audit log, newest first.                                                                                                                             |
+
+A refusal is `{ error, reason, problems? }` with a fixed `error` code (`invalid`, `invalid_config`, `not_found`, `conflict`, `listed_in_file`, `deleted`, `not_deleted`, `confirm_mismatch`, `audit_failed`) and a `reason` in plain words that names no secret. The route list is recorded in `platform-route-authorization.test.ts`, which fails when a route is added without a decision.
+
+### The audit log
+
+Every act is written to the platform audit log, a file next to the platform store (`platform-audit.jsonl`, one JSON entry a line, appended): who (the platform admin's name and address), which act, which tenant, and a small detail of counts and short words (how many host names, which kind of sign-in). Never a setting value, an address of a tenant's admin, a secret or anything of a tenant's work. It is written after the act is done; if it cannot be written the answer is `500 audit_failed` and says the act was done, so look at the log file and then at the tenant. Signing in is not recorded.
+
+### What was not checked
+
+Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work is not started for tenants served from a platform file (see above), so "schedule running" reads no until it is.
 
 ## What was not checked
 

@@ -1,13 +1,18 @@
+import { dirname, join } from 'node:path';
 import {
   ConfigError,
+  FilePlatformAuditLog,
   InMemoryTenantRegistry,
   type LoadedPlatform,
   loadConfig,
   loadPlatform,
+  makePlatformIdentity,
+  PlatformAdmin,
   PlatformTenantRegistry,
   type TenantRegistry,
   type TenantSummary,
 } from '@rangefinder-dev/compose';
+import { createPlatformApp, type PlatformServing } from '@rangefinder-dev/server';
 import {
   KeyError,
   type KeyRotation,
@@ -26,6 +31,8 @@ export interface OpenedPlatform {
   registry: TenantRegistry;
   /** Null where the file sets no store. */
   stored: PlatformTenantRegistry | null;
+  /** The platform store itself, for the platform admin. Null where the file sets none. */
+  store: PlatformStore | null;
   close(): void;
 }
 
@@ -42,6 +49,7 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
       platform,
       registry: new InMemoryTenantRegistry(platform.tenants),
       stored: null,
+      store: null,
       close: () => undefined,
     };
   }
@@ -67,6 +75,7 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
           platform,
           registry: new InMemoryTenantRegistry(platform.tenants),
           stored: null,
+          store: null,
           close: () => undefined,
         };
       }
@@ -75,12 +84,60 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
     throw error;
   }
   try {
-    const stored = new PlatformTenantRegistry({ store, fixed: platform.tenants, env });
-    return { platform, registry: stored, stored, close: () => store.close() };
+    const adminHost = platform.file.platform?.adminHost;
+    const stored = new PlatformTenantRegistry({
+      store,
+      fixed: platform.tenants,
+      env,
+      ...(adminHost ? { reservedHosts: [adminHost] } : {}),
+    });
+    return { platform, registry: stored, stored, store, close: () => store.close() };
   } catch (error) {
     store.close();
     throw error;
   }
+}
+
+/**
+ * The platform admin page and API for a deployment whose platform file names one: its own sign-in,
+ * its admins, the platform store and an audit log beside it. Undefined where the file names none.
+ */
+export function platformServing(
+  opened: OpenedPlatform,
+  env: Env,
+  staticDir: string | undefined,
+  version: string | undefined,
+  log: (line: string) => void,
+): PlatformServing | undefined {
+  const admin = opened.platform.file.platform;
+  const storeConfig = opened.platform.file.store;
+  if (!admin || !storeConfig || !opened.store || !opened.stored) return undefined;
+  const { identity, signIn } = makePlatformIdentity(admin, env);
+  const base = dirname(storeConfig.path);
+  const platformAdmin = new PlatformAdmin({
+    store: opened.store,
+    registry: opened.stored,
+    audit: new FilePlatformAuditLog(join(base, 'platform-audit.jsonl')),
+    tenantsDir: join(base, 'tenants'),
+    adminHost: admin.adminHost,
+    env,
+    platformKeyEnv: storeConfig.keyEnv,
+  });
+  return {
+    host: admin.adminHost,
+    app: (health) =>
+      createPlatformApp({
+        admin: platformAdmin,
+        identity,
+        signIn,
+        access: admin,
+        adminHost: admin.adminHost,
+        health,
+        ...(staticDir ? { staticDir } : {}),
+        ...(version ? { version } : {}),
+        logError: () => log('The platform admin could not do that.'),
+      }),
+  };
 }
 
 export interface TenantsInput {

@@ -37,6 +37,7 @@ export * from './operate.js';
 export * from './operate-items.js';
 export * from './passed-over.js';
 export * from './plan.js';
+export * from './platform-contract.js';
 export * from './platform-title.js';
 export * from './position-why.js';
 export * from './proof.js';

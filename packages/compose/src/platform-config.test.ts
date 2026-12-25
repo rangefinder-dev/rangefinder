@@ -118,3 +118,88 @@ test('the names of the variables a config reads are found by their names alone, 
   });
   expect(found).toEqual(['CHAT', 'JIRA_EMAIL', 'JIRA_TOKEN', 'KEY']);
 });
+
+const ADMIN_FILE = {
+  store: { path: '/var/rf/platform.db', keyEnv: 'RF_PLATFORM_KEY' },
+  platform: {
+    adminHost: 'platform.rf.example',
+    admins: ['Pat@Platform.example', 'pat@platform.example'],
+    identity: {
+      kind: 'trusted-proxy',
+      header: 'x-platform-assertion',
+      jwksUrl: 'https://platform-proxy.example/keys',
+      issuer: 'https://platform-proxy.example',
+      audience: 'rangefinder-platform',
+    },
+  },
+};
+
+test('a platform file may name the platform admin: its own host, its own sign-in and its admins', () => {
+  const parsed = PlatformConfigSchema.parse(ADMIN_FILE);
+  expect(parsed.platform?.adminHost).toBe('platform.rf.example');
+  expect(parsed.platform?.admins).toEqual(['pat@platform.example']);
+  expect(parsed.platform?.identity.kind).toBe('trusted-proxy');
+});
+
+test('the platform admin needs the platform store, a real sign-in, and for OIDC a callback of its own', () => {
+  const base = {
+    store: { path: '/var/rf/platform.db', keyEnv: 'RF_PLATFORM_KEY' },
+    platform: {
+      adminHost: 'platform.rf.example',
+      admins: ['pat@platform.example'],
+      identity: {
+        kind: 'oidc',
+        issuer: 'https://login.example',
+        clientId: 'x',
+        clientSecretEnv: 'A',
+        sessionSecretEnv: 'B',
+      },
+    },
+  };
+  const issues = (value: unknown) => {
+    const result = PlatformConfigSchema.safeParse(value);
+    return result.success ? [] : result.error.issues.map((issue) => issue.path.join('.'));
+  };
+  expect(issues(base)).toContain('platform.identity.redirectUri');
+  expect(
+    issues({
+      ...base,
+      platform: {
+        ...base.platform,
+        identity: { ...base.platform.identity, redirectUri: 'https://platform.rf.example/auth/callback' },
+      },
+    }),
+  ).toEqual([]);
+  const { store: _store, ...noStore } = base;
+  expect(issues({ ...noStore, tenants: [] })).toContain('platform');
+  const local = {
+    ...base.platform,
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+  };
+  expect(issues({ ...base, platform: local }).length).toBeGreaterThan(0);
+  expect(issues({ ...base, platform: { ...base.platform, admins: [] } })).toContain('platform.admins');
+});
+
+test('no tenant may answer to the platform admin host', () => {
+  write('a.yaml', TENANT_CONFIG);
+  const path = write(
+    'platform.yaml',
+    `
+store: { path: /var/rf/platform.db, keyEnv: RF_PLATFORM_KEY }
+platform:
+  adminHost: acme.rf.example
+  admins: [pat@platform.example]
+  identity:
+    kind: trusted-proxy
+    header: x-platform-assertion
+    jwksUrl: https://platform-proxy.example/keys
+    issuer: https://platform-proxy.example
+    audience: rangefinder-platform
+tenants:
+  - id: acme
+    hosts: [acme.rf.example]
+    config: a.yaml
+`,
+  );
+  expect(() => loadPlatform(path, {})).toThrow(/platform admin host/);
+});
