@@ -290,8 +290,9 @@ describe('with tracker.moves absent', () => {
   test('nothing can be moved, the routes are not there, and /api/me says nothing new', async () => {
     const h = harness({ tracker: jira(null) });
     const me = await h.as(ADA).get('/api/me');
-    // Only `admin` is there, and only because this sign-in is local, where everyone is an admin.
-    expect(Object.keys(me.body).sort()).toEqual(['admin', 'modules', 'user']);
+    // Only `admin` is there, and only because this sign-in is local, where everyone is an admin;
+    // and `onboarding`, because an admin with a store is offered the first-run checklist.
+    expect(Object.keys(me.body).sort()).toEqual(['admin', 'modules', 'onboarding', 'user']);
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
       ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
