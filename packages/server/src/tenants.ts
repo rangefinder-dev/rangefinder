@@ -111,6 +111,39 @@ interface Held {
 /** Longest a runtime that was let go waits for the requests it is still answering, before it is closed anyway. */
 const DRAIN_MS = 30_000;
 
+/** How long a host that answered as a tenant's is taken to still be one, for the limiter's look before the registry. */
+const KNOWN_HOST_MS = 60_000;
+const KNOWN_HOSTS_MAX = 2000;
+
+/**
+ * Host names recently seen to belong to a tenant: bounded, least recently used out first. Only
+ * the unknown-host limiter reads it, to leave real tenants out of it. A name that is wrongly
+ * missing here (a tenant not yet asked for since start-up) is simply counted as unknown for its first request.
+ */
+class KnownHosts {
+  readonly #until = new Map<string, number>();
+  has(host: string, at: number): boolean {
+    const until = this.#until.get(host);
+    if (until === undefined) return false;
+    if (until <= at) {
+      this.#until.delete(host);
+      return false;
+    }
+    return true;
+  }
+  remember(host: string, at: number): void {
+    this.#until.delete(host);
+    this.#until.set(host, at + KNOWN_HOST_MS);
+    if (this.#until.size > KNOWN_HOSTS_MAX) {
+      const oldest = this.#until.keys().next().value;
+      if (oldest !== undefined) this.#until.delete(oldest);
+    }
+  }
+  forget(host: string): void {
+    this.#until.delete(host);
+  }
+}
+
 function tooMany(c: Context, retryAfterMs: number): Response {
   c.header('retry-after', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
   return c.json({ error: 'rate_limited' }, 429);
@@ -125,6 +158,7 @@ function tooMany(c: Context, retryAfterMs: number): Response {
 export function createTenantHost(options: TenantHostOptions): TenantHost {
   const maxHeld = options.maxHeld ?? 50;
   const now = options.now ?? Date.now;
+  const knownHosts = new KnownHosts();
   const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const held = new Map<string, Held>();
   const lastErrors = new Map<string, NonNullable<TenantRuntimeHealth['lastError']>>();
@@ -240,6 +274,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     const registry = options.registry;
     if (!registry) return;
     const tenants = await registry.list();
+    // Their host names are known as tenants', so a flood of other names never holds them back.
+    for (const tenant of tenants) for (const name of tenant.hosts) knownHosts.remember(name, now());
     // A tenant that is gone, suspended or edited is dropped, which stops its work; it is built again below if it has any.
     for (const [id, entry] of [...held]) {
       const current = tenants.find((tenant) => tenant.id === id);
@@ -281,12 +317,22 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     const platform = options.platform;
     // The host the request was addressed to: the one every decision below, and the app's own checks, go by.
     const asked = c.req.header('host') ?? new URL(c.req.url).host;
-    if (platform && hostOf(asked) === platform.host) {
+    const host = hostOf(asked);
+    if (platform && host === platform.host) {
+      // Its own limit, before the admin app sees anything: the one host that can change every tenant.
+      const verdict = options.limits?.admitPlatformAdmin();
+      if (verdict && !verdict.ok) return tooMany(c, verdict.retryAfterMs);
       return platform.app.fetch(c.req.raw, c.env);
     }
     // The platform's API is on its own host and nowhere else: a tenant's host does not answer for it.
     if (platform && (c.req.path === '/platform-api' || c.req.path.startsWith('/platform-api/'))) {
       return c.json({ error: 'not_found' }, 404);
+    }
+    // The Host header alone says whether this is a name seen before as a tenant's. Any other name
+    // is refused here, before the registry is read, once its allowance (or everyone's) is used.
+    if (options.limits && !knownHosts.has(host, now())) {
+      const blocked = options.limits.unknownHostBlocked(host);
+      if (!blocked.ok) return tooMany(c, blocked.retryAfterMs);
     }
     let tenant: Tenant | null;
     try {
@@ -300,10 +346,12 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       return c.json({ error: 'tenant_unavailable' }, 503);
     }
     if (!tenant) {
-      const unknown = options.limits?.admitUnknownHost(hostOf(asked));
+      knownHosts.forget(host);
+      const unknown = options.limits?.admitUnknownHost(host);
       if (unknown && !unknown.ok) return tooMany(c, unknown.retryAfterMs);
       return c.json({ error: 'unknown_tenant' }, 404);
     }
+    knownHosts.remember(host, now());
     if (tenant.status !== 'active') {
       const stale = held.get(tenant.id);
       if (stale) {

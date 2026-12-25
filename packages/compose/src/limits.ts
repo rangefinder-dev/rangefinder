@@ -24,6 +24,8 @@ import {
 /** Decides if one more of something may happen now. */
 export interface RateLimiter {
   take(key: string): RateVerdict;
+  /** What `take` would say now, without spending anything or remembering the key. */
+  peek(key: string): RateVerdict;
 }
 export type RateVerdict = { ok: true } | { ok: false; retryAfterMs: number };
 
@@ -57,6 +59,13 @@ export class TokenBucketLimiter implements RateLimiter {
     this.#burst = options.burst ?? Math.max(5, Math.ceil(options.perMinute / 6));
     this.#maxKeys = options.maxKeys ?? 10_000;
     this.#now = options.now ?? Date.now;
+  }
+
+  peek(key: string): RateVerdict {
+    const found = this.#buckets.get(key);
+    if (!found) return { ok: true };
+    const tokens = Math.min(this.#burst, found.tokens + (this.#now() - found.at) * this.#perMs);
+    return tokens >= 1 ? { ok: true } : { ok: false, retryAfterMs: Math.ceil((1 - tokens) / this.#perMs) };
   }
 
   take(key: string): RateVerdict {
@@ -467,6 +476,11 @@ export interface PlatformLimitsConfig {
   tenantRequests?: Rate;
   /** Requests to every tenant together. */
   platformRequests?: Rate;
+  /**
+   * Requests on the platform admin host, all together (one bucket: the host is one place and its
+   * admins are few). Over it: 429 `rate_limited`, before the admin app sees the request.
+   */
+  platformAdminRequests?: Rate;
   /** Requests on a host that is no tenant's: one bucket for all of them, and one for each name. */
   unknownHosts?: { all: Rate; perHost: Rate };
   /** Outbound requests by one tenant's adapters. */
@@ -492,6 +506,7 @@ export interface PlatformLimitsConfig {
 export const DEFAULT_PLATFORM_LIMITS: PlatformLimitsConfig = {
   tenantRequests: { perMinute: 1200, burst: 200 },
   platformRequests: { perMinute: 12_000, burst: 2000 },
+  platformAdminRequests: { perMinute: 600, burst: 60 },
   unknownHosts: { all: { perMinute: 120, burst: 30 }, perHost: { perMinute: 30, burst: 10 } },
   tenantOutbound: { limit: 20_000, windowMs: 3_600_000 },
   tenantModelCalls: { limit: 2000, windowMs: 86_400_000 },
@@ -503,6 +518,7 @@ export class PlatformLimits {
   readonly #config: PlatformLimitsConfig;
   readonly #tenantRequests: RateLimiter | undefined;
   readonly #platformRequests: RateLimiter | undefined;
+  readonly #platformAdmin: RateLimiter | undefined;
   readonly #unknownAll: RateLimiter | undefined;
   readonly #unknownHost: RateLimiter | undefined;
   readonly #outbound: Budget | undefined;
@@ -520,6 +536,7 @@ export class PlatformLimits {
         : undefined;
     this.#tenantRequests = bucket(config.tenantRequests);
     this.#platformRequests = bucket(config.platformRequests);
+    this.#platformAdmin = bucket(config.platformAdminRequests);
     this.#unknownAll = bucket(config.unknownHosts?.all);
     this.#unknownHost = bucket(config.unknownHosts?.perHost, 2000);
     const window = (limit: WindowLimit | undefined) =>
@@ -546,6 +563,21 @@ export class PlatformLimits {
       if (all && !all.ok) return all;
     }
     return { ok: true };
+  }
+
+  /** A request on the platform admin host. */
+  admitPlatformAdmin(): RateVerdict {
+    return this.#platformAdmin?.take('platform-admin') ?? { ok: true };
+  }
+
+  /**
+   * Whether a host that is no tenant's would be refused now, looked at and not counted. Asked
+   * before the registry is read, so a flood of unknown names costs no lookup once the limit is used.
+   */
+  unknownHostBlocked(host: string): RateVerdict {
+    const all = this.#unknownAll?.peek('unknown');
+    if (all && !all.ok) return all;
+    return this.#unknownHost?.peek(host.toLowerCase()) ?? { ok: true };
   }
 
   /** A request on a host that is no tenant's. */

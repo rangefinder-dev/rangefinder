@@ -10,6 +10,7 @@ import {
   makePlatformIdentity,
   PlatformAdmin,
   PlatformTenantRegistry,
+  platformOwnEnv,
   type TenantRegistry,
   type TenantSummary,
 } from '@rangefinder-dev/compose';
@@ -91,6 +92,9 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
       fixed: platform.tenants,
       env,
       ...(adminHost ? { reservedHosts: [adminHost] } : {}),
+      ownEnv: platformOwnEnv(platform.file),
+      // With a platform admin, an import follows its allow-list too; with none there is no list to follow.
+      ...(platform.file.platform ? { passableEnv: platform.file.platform.passableEnv } : {}),
     });
     return { platform, registry: stored, stored, store, close: () => store.close() };
   } catch (error) {
@@ -149,6 +153,8 @@ export function platformServing(
     adminHost: admin.adminHost,
     env,
     platformKeyEnv: storeConfig.keyEnv,
+    ownEnv: platformOwnEnv(opened.platform.file),
+    passableEnv: admin.passableEnv,
   });
   return {
     host: admin.adminHost,

@@ -19,6 +19,16 @@ import { InMemoryTenantRegistry, TENANT_HOST, TENANT_ID, type Tenant } from './t
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/**
+ * An entry of `platform.passableEnv`: a variable name, or a prefix when it ends in an underscore
+ * ("TENANT_" lets any variable that starts with TENANT_ be passed). A prefix needs 3 characters.
+ */
+const PASSABLE_ENTRY = z
+  .string()
+  .max(100)
+  .regex(ENV_NAME, 'must be the name of an environment variable, or a prefix that ends in "_"')
+  .refine((entry) => !entry.endsWith('_') || entry.length >= 3, 'a prefix needs at least 3 characters');
+
 /** One tenant listed in the platform config file. */
 export const PlatformTenantEntrySchema = z.strictObject({
   /** Lower case letters, digits and hyphens, starting with a letter; at most 40. */
@@ -58,6 +68,13 @@ export const PlatformAdminConfigSchema = z
       .min(1)
       .max(50)
       .transform((emails) => [...new Set(emails.map(asciiLower))]),
+    /**
+     * The platform environment variables a tenant made or changed here may name (the `...Env`
+     * settings of its config): names, or a prefix that ends in "_" such as "TENANT_". Empty (the
+     * default): none, so a platform admin can pass nothing through the API. The platform's own
+     * variables (its key, its sign-in and session secrets) are refused whatever this says.
+     */
+    passableEnv: z.array(PASSABLE_ENTRY).max(100).default([]),
   })
   .superRefine((admin, ctx) => {
     if (admin.identity.kind === 'oidc' && admin.identity.redirectUri === undefined) {
@@ -101,8 +118,78 @@ export const PlatformConfigSchema = z
         message: 'needs "store": the platform admin keeps the tenants it makes in the platform store',
       });
     }
+    // A name in the allow-list that is the platform's own is a mistake of whoever wrote the file: said now.
+    const own = platformOwnEnv(platform).map(asciiLower);
+    platform.platform?.passableEnv.forEach((entry, index) => {
+      if (!isPrefix(entry) && own.includes(asciiLower(entry))) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['platform', 'passableEnv', index],
+          message: `${entry} is the platform's own variable: it can never be passed to a tenant`,
+        });
+      }
+    });
   });
 export type PlatformConfig = z.infer<typeof PlatformConfigSchema>;
+
+const isPrefix = (entry: string): boolean => entry.endsWith('_');
+
+/**
+ * The environment variables the platform itself reads: its store key, its sign-in and session
+ * secrets (every `...Env` setting of `server`, `store` and `platform`). A tenant is never passed
+ * one of these, whatever `platform.passableEnv` lists.
+ */
+export function platformOwnEnv(file: { server?: unknown; store?: unknown; platform?: unknown }): string[] {
+  const { server, store, platform } = file;
+  const names = new Set(envNamesOf({ server, store, platform: withoutAllowList(platform) }));
+  return [...names].sort();
+}
+
+function withoutAllowList(platform: unknown): unknown {
+  if (platform === null || typeof platform !== 'object') return platform;
+  const { passableEnv: _ignored, ...rest } = platform as Record<string, unknown>;
+  return rest;
+}
+
+/** What `platform.passableEnv` lets through, split for showing: whole names, and prefixes. */
+export function describePassable(list: readonly string[]): { names: string[]; prefixes: string[] } {
+  return {
+    names: list.filter((entry) => !isPrefix(entry)).sort(),
+    prefixes: list.filter(isPrefix).sort(),
+  };
+}
+
+export interface EnvRules {
+  /** `platform.passableEnv`. Undefined: no allow-list is applied (a deployment with no platform admin). */
+  passable: readonly string[] | undefined;
+  /** Variables the platform itself reads: refused always. */
+  own: readonly string[];
+  /** A name that is the tenant's own and needs no listing (its data key). */
+  except?: readonly string[];
+}
+
+/**
+ * The first variable a tenant may not be passed, in plain words that name the variable and nothing
+ * else (no value, no other name), or null when all of `names` are fine.
+ */
+export function refuseEnv(names: readonly string[], rules: EnvRules): string | null {
+  const own = rules.own.map(asciiLower);
+  for (const name of names) {
+    if (rules.except?.includes(name)) continue;
+    if (own.includes(asciiLower(name))) {
+      return `The variable ${name} belongs to the platform itself, so a tenant may not be passed it: name another variable.`;
+    }
+    if (rules.passable !== undefined) {
+      const listed = rules.passable.some((entry) =>
+        isPrefix(entry) ? name.startsWith(entry) : name === entry,
+      );
+      if (!listed) {
+        return `The variable ${name} is not one a tenant may be passed: use a name the platform lists as passable, or ask an operator to add it to platform.passableEnv.`;
+      }
+    }
+  }
+  return null;
+}
 
 /** The platform config with its tenants' own config files read. */
 export interface LoadedPlatform {

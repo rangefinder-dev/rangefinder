@@ -3,7 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'vitest';
 import { ConfigError } from './config.js';
-import { envNamesOf, loadPlatform, PlatformConfigSchema, pickEnv } from './platform-config.js';
+import {
+  describePassable,
+  envNamesOf,
+  loadPlatform,
+  PlatformConfigSchema,
+  pickEnv,
+  platformOwnEnv,
+  refuseEnv,
+} from './platform-config.js';
 
 let dir: string;
 beforeEach(() => {
@@ -202,4 +210,64 @@ tenants:
 `,
   );
   expect(() => loadPlatform(path, {})).toThrow(/platform admin host/);
+});
+
+const oidcPlatform = (passableEnv?: string[]) => ({
+  store: { path: '/var/rf/platform.db', keyEnv: 'RF_PLATFORM_KEY' },
+  platform: {
+    adminHost: 'platform.rf.example',
+    admins: ['pat@platform.example'],
+    identity: {
+      kind: 'oidc',
+      issuer: 'https://login.example',
+      clientId: 'x',
+      clientSecretEnv: 'RF_CLIENT_SECRET',
+      sessionSecretEnv: 'RF_SESSION_SECRET',
+      redirectUri: 'https://platform.rf.example/auth/callback',
+    },
+    ...(passableEnv ? { passableEnv } : {}),
+  },
+});
+
+test('platform.passableEnv is empty by default, and holds names or prefixes that end in an underscore', () => {
+  const parsed = PlatformConfigSchema.parse(oidcPlatform());
+  expect(parsed.platform?.passableEnv).toEqual([]);
+  expect(PlatformConfigSchema.parse(oidcPlatform(['TENANT_', 'ACME_TOKEN'])).platform?.passableEnv).toEqual([
+    'TENANT_',
+    'ACME_TOKEN',
+  ]);
+  for (const bad of ['has space', '1abc', 'A_', '']) {
+    expect(PlatformConfigSchema.safeParse(oidcPlatform([bad])).success).toBe(false);
+  }
+});
+
+test("a platform.passableEnv entry that is the platform's own variable is refused at load, naming it", () => {
+  for (const own of ['RF_PLATFORM_KEY', 'RF_SESSION_SECRET', 'rf_client_secret']) {
+    const result = PlatformConfigSchema.safeParse(oidcPlatform(['TENANT_', own]));
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.path.join('.')).toBe('platform.passableEnv.1');
+      expect(result.error.issues[0]?.message).toContain(own);
+    }
+  }
+});
+
+test("the platform's own variables are its store key and its sign-in and session secrets", () => {
+  const file = PlatformConfigSchema.parse(oidcPlatform(['TENANT_']));
+  expect(platformOwnEnv(file)).toEqual(['RF_CLIENT_SECRET', 'RF_PLATFORM_KEY', 'RF_SESSION_SECRET']);
+  expect(describePassable(['TENANT_', 'B', 'A', 'X_'])).toEqual({
+    names: ['A', 'B'],
+    prefixes: ['TENANT_', 'X_'],
+  });
+});
+
+test('refuseEnv puts the platform first, then the allow-list, and names one variable only', () => {
+  const rules = { passable: ['TENANT_', 'EXACT'], own: ['RF_PLATFORM_KEY', 'TENANT_OWN'] };
+  expect(refuseEnv(['TENANT_A', 'EXACT'], rules)).toBeNull();
+  expect(refuseEnv(['TENANT_OWN'], rules)).toMatch(/TENANT_OWN.*belongs to the platform/);
+  expect(refuseEnv(['TENANT_A', 'NOPE', 'OTHER'], rules)).toMatch(/NOPE/);
+  expect(refuseEnv(['TENANT_A', 'NOPE', 'OTHER'], rules)).not.toMatch(/OTHER|TENANT_A/);
+  expect(refuseEnv(['ANYTHING'], { passable: undefined, own: [] })).toBeNull();
+  expect(refuseEnv(['ANYTHING'], { passable: [], own: [] })).toMatch(/ANYTHING/);
+  expect(refuseEnv(['MINE'], { passable: [], own: [], except: ['MINE'] })).toBeNull();
 });

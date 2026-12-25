@@ -9,7 +9,7 @@ import {
 import type { Env } from './compose.js';
 import { ConfigError, RangefinderConfigSchema } from './config.js';
 import { openConfiguredStore } from './live.js';
-import { envNamesOf, pickEnv } from './platform-config.js';
+import { envNamesOf, pickEnv, refuseEnv } from './platform-config.js';
 import {
   InMemoryTenantRegistry,
   notForSharedHosting,
@@ -31,6 +31,17 @@ export interface PlatformRegistryOptions {
   now?: () => number;
   /** Host names no tenant may answer to (the platform admin host). A stored tenant that has one stops start-up. */
   reservedHosts?: readonly string[];
+  /**
+   * Variables the platform itself reads (its key, its sign-in and session secrets). No tenant is
+   * ever passed one: an import that names one is refused, and a stored tenant whose record still
+   * lists one (made before this rule) is simply not given it.
+   */
+  ownEnv?: readonly string[];
+  /**
+   * `platform.passableEnv`: the names (or prefixes ending in "_") an imported tenant may be passed.
+   * Left out: no allow-list (a deployment with no platform admin; the importer is the operator).
+   */
+  passableEnv?: readonly string[] | undefined;
 }
 
 export interface ImportRequest {
@@ -81,6 +92,8 @@ export class PlatformTenantRegistry implements TenantRegistry {
   readonly #logError: (line: string) => void;
   readonly #now: () => number;
   readonly #reserved: readonly string[];
+  readonly #ownEnv: readonly string[];
+  readonly #passable: readonly string[] | undefined;
   readonly #built = new Map<string, { version: number; createdAt: string; tenant: Tenant }>();
 
   constructor(options: PlatformRegistryOptions) {
@@ -91,6 +104,8 @@ export class PlatformTenantRegistry implements TenantRegistry {
     this.#logError = options.logError ?? ((line) => console.error(line));
     this.#now = options.now ?? Date.now;
     this.#reserved = options.reservedHosts ?? [];
+    this.#ownEnv = options.ownEnv ?? [];
+    this.#passable = options.passableEnv;
     // A stored tenant that collides with a listed one is a mistake of whoever made the file: said before serving.
     for (const record of this.#store.list()) this.refuseClash(record.id, record.hosts, record.storePath);
   }
@@ -130,7 +145,13 @@ export class PlatformTenantRegistry implements TenantRegistry {
     } catch {
       throw new ConfigError(`The stored config of the tenant "${record.id}" is not valid.`);
     }
-    const env: Record<string, string | undefined> = { ...pickEnv(this.#env, record.passEnv) };
+    const own = this.#ownEnv.map((name) => name.toLowerCase());
+    const env: Record<string, string | undefined> = {
+      ...pickEnv(
+        this.#env,
+        record.passEnv.filter((name) => !own.includes(name.toLowerCase())),
+      ),
+    };
     if (record.hasDataKey) {
       if (!config.store)
         throw new ConfigError(`The tenant "${record.id}" has a key but its config has no store.`);
@@ -232,6 +253,9 @@ export class PlatformTenantRegistry implements TenantRegistry {
     if (problem) throw new ConfigError(`The tenant "${id}" cannot be served here: ${problem}`);
     const storePath = config.store?.path ?? null;
     this.refuseClash(id, hosts, storePath);
+    const passEnv = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
+    const refused = refuseEnv(passEnv, { passable: this.#passable, own: this.#ownEnv });
+    if (refused) throw new ConfigError(`The tenant "${id}": ${refused}`);
 
     let dataKey: Buffer | null = null;
     let keyFrom: ImportResult['keyFrom'] = 'none';
@@ -258,7 +282,6 @@ export class PlatformTenantRegistry implements TenantRegistry {
         keyFrom = 'new';
       }
     }
-    const passEnv = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
     const carryOverUntil =
       config.identity.kind === 'oidc'
         ? this.#now() + (config.identity.sessionHours ?? DEFAULT_SESSION_HOURS) * 3_600_000

@@ -40,6 +40,7 @@ function build(
   fixed: readonly Tenant[] = [],
   log: PlatformAuditLog = audit,
   env: Record<string, string> = {},
+  rules: { passableEnv?: string[]; ownEnv?: string[] } = {},
 ) {
   registry = new PlatformTenantRegistry({ store, fixed, env, reservedHosts: [ADMIN_HOST] });
   admin = new PlatformAdmin({
@@ -50,6 +51,7 @@ function build(
     adminHost: ADMIN_HOST,
     env,
     platformKeyEnv: PLATFORM_KEY_ENV,
+    ...rules,
   });
 }
 
@@ -107,7 +109,7 @@ test('what the platform admin is shown holds no config, no admin address and no 
 });
 
 test('the names of the variables a tenant is passed are shown, with whether each is set, never a value', async () => {
-  build([], audit, { ACME_TOKEN: 'super-secret-value' });
+  build([], audit, { ACME_TOKEN: 'super-secret-value' }, { passableEnv: ['ACME_TOKEN'] });
   const view = await admin.create(
     ME,
     newTenant('beta', { config: { ...config, notifier: { kind: 'webhook', urlEnv: 'ACME_TOKEN' } } }),
@@ -161,7 +163,7 @@ test('the ids and hosts that belong to the platform, and a store of its own choo
   const passingKey = newTenant('acme', {
     config: { ...config, notifier: { kind: 'webhook', urlEnv: PLATFORM_KEY_ENV } },
   });
-  expect((await refusal(admin.create(ME, passingKey))).message).toContain('platform key');
+  expect((await refusal(admin.create(ME, passingKey))).message).toContain(PLATFORM_KEY_ENV);
 });
 
 test('two tenants may not share an id or a host, and an old settings file in the way is not reused', async () => {
@@ -298,4 +300,82 @@ test('an act whose audit entry cannot be written says so, in words that name no 
   const failed = await refusal(admin.create(ME, newTenant('acme')));
   expect(failed.code).toBe('audit_failed');
   expect(failed.message).not.toContain('/secret');
+});
+
+const webhook = (urlEnv: string) => ({ ...config, notifier: { kind: 'webhook', urlEnv } });
+
+test('by default no variable can be passed to a tenant made here, and the refusal names only the variable', async () => {
+  build([], audit, { ACME_TOKEN: 'super-secret-value' });
+  const refused = await refusal(admin.create(ME, newTenant('acme', { config: webhook('ACME_TOKEN') })));
+  expect(refused.code).toBe('invalid_config');
+  expect(refused.message).toContain('ACME_TOKEN');
+  expect(refused.message).not.toContain('super-secret-value');
+  expect(await registry.get('acme')).toBeNull();
+  expect(await admin.audit()).toEqual([]);
+});
+
+test('a name or a prefix in platform.passableEnv is passable, and anything else is not', async () => {
+  build([], audit, { TENANT_ACME_URL: 'u', OTHER_URL: 'o' }, { passableEnv: ['TENANT_', 'EXACT_NAME'] });
+  expect((await admin.create(ME, newTenant('acme', { config: webhook('TENANT_ACME_URL') }))).env).toEqual([
+    { name: 'TENANT_ACME_URL', set: true },
+  ]);
+  expect((await admin.create(ME, newTenant('beta', { config: webhook('EXACT_NAME') }))).env).toHaveLength(1);
+  const refused = await refusal(admin.create(ME, newTenant('gamma', { config: webhook('OTHER_URL') })));
+  expect(refused.message).toContain('OTHER_URL');
+  // A prefix is a prefix, not a substring, and an exact name is not a prefix.
+  expect((await refusal(admin.create(ME, newTenant('delta', { config: webhook('XTENANT_A') })))).code).toBe(
+    'invalid_config',
+  );
+  expect(
+    (await refusal(admin.create(ME, newTenant('delta', { config: webhook('EXACT_NAME_MORE') })))).code,
+  ).toBe('invalid_config');
+});
+
+test("the platform's own variables are refused even when the allow-list would cover them", async () => {
+  build(
+    [],
+    audit,
+    {},
+    { passableEnv: ['RF_', 'TENANT_'], ownEnv: ['RF_SESSION_SECRET', 'RF_CLIENT_SECRET'] },
+  );
+  for (const own of [PLATFORM_KEY_ENV, 'RF_SESSION_SECRET', 'rf_client_secret']) {
+    const refused = await refusal(admin.create(ME, newTenant('acme', { config: webhook(own) })));
+    expect(refused.code).toBe('invalid_config');
+    expect(refused.message).toContain(own);
+    expect(refused.message).toContain('belongs to the platform');
+  }
+  expect(await registry.get('acme')).toBeNull();
+});
+
+test('an edit is checked the same way, and a tenant left alone by an edit keeps what it had', async () => {
+  build([], audit, { TENANT_A: 'a' }, { passableEnv: ['TENANT_'], ownEnv: ['RF_SESSION_SECRET'] });
+  await admin.create(ME, newTenant('acme', { config: webhook('TENANT_A') }));
+  const oidc = (secretEnv: string) => ({
+    kind: 'oidc',
+    issuer: 'https://idp.example',
+    clientId: 'c',
+    clientSecretEnv: secretEnv,
+    sessionSecretEnv: secretEnv,
+    redirectUri: 'https://acme.rf.example/auth/callback',
+  });
+  const refused = await refusal(admin.edit(ME, 'acme', { identity: oidc('RF_SESSION_SECRET') }));
+  expect(refused.code).toBe('invalid_config');
+  expect(refused.message).toContain('RF_SESSION_SECRET');
+  const notListed = await refusal(admin.edit(ME, 'acme', { identity: oidc('NOT_LISTED') }));
+  expect(notListed.message).toContain('NOT_LISTED');
+  expect((await registry.get('acme'))?.config.identity.kind).toBe('trusted-proxy');
+  const done = await admin.edit(ME, 'acme', { identity: oidc('TENANT_A') });
+  expect(done.identityKind).toBe('oidc');
+  // A rename does not re-read the config at all.
+  expect((await admin.edit(ME, 'acme', { name: 'Renamed' })).name).toBe('Renamed');
+});
+
+test("the tenant's own data key needs no listing, and the form can ask what is passable", async () => {
+  build([], audit, {}, { passableEnv: ['TENANT_', 'ONE_NAME', 'ANOTHER_'] });
+  expect(admin.passable()).toEqual({ names: ['ONE_NAME'], prefixes: ['ANOTHER_', 'TENANT_'] });
+  const made = await admin.create(ME, newTenant('acme'));
+  expect(made.env).toEqual([]);
+  expect(Object.keys((await registry.get('acme'))?.env ?? {})).toEqual([TENANT_STORE_KEY_ENV]);
+  build();
+  expect(admin.passable()).toEqual({ names: [], prefixes: [] });
 });

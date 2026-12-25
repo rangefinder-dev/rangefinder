@@ -37,7 +37,11 @@ const config = (over: Record<string, unknown> = {}) =>
 const withStore = (name: string, over: Record<string, unknown> = {}) =>
   config({ store: { path: join(dir, `${name}.db`), keyEnv: 'OLD_STORE_KEY' }, ...over });
 
-function registry(fixed: readonly Tenant[] = [], now?: () => number) {
+function registry(
+  fixed: readonly Tenant[] = [],
+  now?: () => number,
+  rules: { ownEnv?: string[]; passableEnv?: string[] } = {},
+) {
   const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'PK') });
   stores.push(store);
   const env = { PLATFORM_ONLY: 'secret', JIRA_TOKEN: 'tok' };
@@ -49,6 +53,7 @@ function registry(fixed: readonly Tenant[] = [], now?: () => number) {
       env,
       logError: () => undefined,
       ...(now ? { now } : {}),
+      ...rules,
     }),
   };
 }
@@ -293,4 +298,52 @@ test('a tenant purged and made again under the same id is the new one, never the
   expect(made?.hosts).toEqual(['new.example']);
   // A new data key, not the old tenant's.
   expect(made?.env.OLD_STORE_KEY).not.toBe(old?.env.OLD_STORE_KEY);
+});
+
+const jiraConfig = (tokenEnv: string) =>
+  config({
+    tracker: {
+      kind: 'jira',
+      baseUrl: 'https://example.atlassian.net',
+      projectKey: 'CLAIM',
+      auth: { emailEnv: 'JIRA_EMAIL', tokenEnv },
+      statusMap: { 'To Do': 'ready' },
+    },
+  });
+
+test('an import that names a variable the platform itself reads is refused, naming the variable, and nothing is kept', async () => {
+  const { registry: reg } = registry([], undefined, { ownEnv: ['RF_SESSION_SECRET'] });
+  expect(() =>
+    reg.importTenant({ id: 'acme', hosts: ['a.example'], config: jiraConfig('RF_SESSION_SECRET'), env: {} }),
+  ).toThrow(/RF_SESSION_SECRET.*belongs to the platform/);
+  expect(await reg.get('acme')).toBeNull();
+});
+
+test('with an allow-list an import may name only what it lists; without one the importer is trusted', async () => {
+  const { registry: listed } = registry([], undefined, { passableEnv: ['JIRA_'] });
+  expect(() =>
+    listed.importTenant({ id: 'acme', hosts: ['a.example'], config: jiraConfig('OTHER_TOKEN'), env: {} }),
+  ).toThrow(/OTHER_TOKEN.*not one a tenant may be passed/);
+  expect(
+    listed.importTenant({ id: 'acme', hosts: ['a.example'], config: jiraConfig('JIRA_TOKEN'), env: {} })
+      .passEnv,
+  ).toEqual(['JIRA_EMAIL', 'JIRA_TOKEN']);
+  const { registry: open } = registry([], undefined, {});
+  expect(
+    open.importTenant({ id: 'beta', hosts: ['b.example'], config: jiraConfig('OTHER_TOKEN'), env: {} })
+      .passEnv,
+  ).toContain('OTHER_TOKEN');
+});
+
+test('a stored tenant whose record still lists a variable the platform reads is not given it', async () => {
+  const { registry: before, store } = registry();
+  before.importTenant({ id: 'acme', hosts: ['a.example'], config: jiraConfig('JIRA_TOKEN'), env: {} });
+  const guarded = new PlatformTenantRegistry({
+    store,
+    env: { JIRA_TOKEN: 'tok', JIRA_EMAIL: 'e' },
+    ownEnv: ['jira_token'],
+    logError: () => undefined,
+  });
+  const tenant = await guarded.get('acme');
+  expect(tenant?.env).toEqual({ JIRA_EMAIL: 'e' });
 });
