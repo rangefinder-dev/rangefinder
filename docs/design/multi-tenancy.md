@@ -6,7 +6,7 @@ The direction: tenants are created and managed in the app, in a store. The confi
 
 Rangefinder stays a lens. Multi-tenancy changes who is served, not what is kept: work state is still in each tenant's own tracker, and the tool still writes only as a signed-in person with their own credential. The platform holds tenant records, settings, secrets (sealed) and an audit log, and nothing of any tenant's work.
 
-Status: phase 1, phase 4 (background work, log lines, audit), phase 7 (budgets and network controls) and phase 9 (operations notes, load check) are built (see "Phases"). The rest is the plan.
+Status: phases 1, 2, 3, 4, 7 and 9 are built (see "Phases"; how to use the registry is in [../multi-tenancy.md](../multi-tenancy.md)). The rest is the plan.
 
 ## What was found: state that would leak across tenants
 
@@ -46,7 +46,7 @@ Tenant resolution happens first, before sign-in. The default tenant (a config fi
 
 ### The registry and where it lives
 
-`TenantRegistry` is an interface (`get`, `byHost`, `list`). Phase 1 has the in-memory one, holding the default tenant built from the config file. The persistent one keeps tenant records in a platform store: a SQLite file separate from any tenant's store, holding id, name, status, host names, and the tenant's config as data. A tenant's config is the same schema as the config file, so everything that works from a file works from a record. The tenant-management API writes it; nothing a tenant admin can do reaches it.
+`TenantRegistry` is an interface (`get`, `byHost`, `list`). Phase 1 has the in-memory one, holding the default tenant built from the config file; phases 2 and 3 add tenants listed in a platform file and the persistent one. The persistent one keeps tenant records in a platform store: a SQLite file separate from any tenant's store, holding id, name, status, host names, and the tenant's config as data. A tenant's config is the same schema as the config file, so everything that works from a file works from a record. The tenant-management API writes it; nothing a tenant admin can do reaches it.
 
 Tenant ids are lower case letters, digits and hyphens, at most 40, starting with a letter: safe in a cookie name, a file name and a log line.
 
@@ -114,7 +114,7 @@ Every later phase adds its own case here; a phase is not done until it does.
 
 ### Migration from one config file
 
-Nothing to migrate. The config file is read as the tenant `default`: no host names, answering every request, its secrets from `process.env`, its cookie names, key and queue names exactly as before. `startServer` already serves through the tenant host with that one tenant. A deployment that wants tenants later turns on the platform store, and may move its existing config in as one tenant (`rangefinder tenants import <file>`, phase 3) keeping its store file; the old cookie name is kept for that tenant for one session length so nobody is signed out.
+Nothing to migrate. The config file is read as the tenant `default`: no host names, answering every request, its secrets from `process.env`, its cookie names, key and queue names exactly as before. `startServer` already serves through the tenant host with that one tenant. A deployment that wants tenants later turns on the platform store, and may move its existing config in as one tenant (`rangefinder tenants import <file>`, phase 3, built) keeping its store file; the old cookie name is kept for that tenant for one session length so nobody is signed out.
 
 ### Operational limits
 
@@ -137,9 +137,9 @@ Nothing to migrate. The config file is read as the tenant `default`: no host nam
 ## Phases
 
 1. **Done in this change.** `TenantResolver`, `TenantRegistry` (in memory), the `default` tenant built from the config, request-scoped tenant host with a capped cache, per-tenant secrets source, tenant in the sign-in cookie, tenant in the writer queue, the isolation tests, and the refusal of server-local features for non-default tenants.
-2. **Tenant-aware start-up from a list.** A `tenants` section in a platform config file (ids, hosts, the path of each tenant's config file) so a multi-tenant deployment can be run with no tenant API yet; `startServer` takes the registry; one session.
-3. **Persistent registry and per-tenant keys.** The platform store, envelope encryption, `rangefinder tenants import|list|suspend`, the cookie-name carry-over for an imported tenant.
-4. **Done in this change set (phase 4).** Background work and logs. Per-tenant schedules, pinned runtimes, tenant id in every log line and audit entry, the platform audit log.
+2. **Done.** **Tenant-aware start-up from a list.** A `tenants` section in a platform config file (ids, hosts, the path of each tenant's config file) so a multi-tenant deployment can be run with no tenant API yet; `startServer` takes the registry; one session.
+3. **Done.** **Persistent registry and per-tenant keys.** The platform store, envelope encryption, `rangefinder tenants import|list|suspend|resume`, the cookie-name carry-over for an imported tenant. As built: the platform store is `packages/store/src/platform-store.ts` (its own file, application id apart from a tenant store's); `PlatformTenantRegistry` (`compose/src/tenant-registry.ts`) serves tenants listed in the platform file together with those in the store, reads the store on every request so a suspend is seen at once, and hands back the same `Tenant` object until its record's version changes. A stored tenant's environment is its own data key under the name its config gives `store.keyEnv`, plus the platform variables named in its `passEnv` (recorded at import, by name). A suspended tenant answers a plain 503 `tenant_suspended`. The carry-over is `carryOverUntil` on the tenant: the sign-in also accepts the old cookie name under the old key until then, for that tenant only. Not done here: the platform admin API and UI, rotation of the platform key, deleting a tenant, editing a tenant's hosts or config after import.
+4. **Done.** **Background work and logs.** Per-tenant schedules, pinned runtimes, tenant id in every log line and audit entry, the platform audit log.
 5. **Platform admin API.** Sign-in for platform admins, create, edit, suspend, resume, delete a tenant, health view; no tenant data readable.
 6. **Platform admin UI.** The pages over that API, in the web app, on the platform host only.
 7. **Budgets and network controls.** Per-tenant and platform request, outbound and model budgets; deny list for private ranges at connect time; limiter on unknown hosts. Built: `compose/src/limits.ts`, wired in `createTenantHost({ limits })` and `buildTenantRuntime`; applied to the notifier and the model adapter, with the tracker, source control and documents adapters still to wrap. A name that rebinds between the check and the connect is not defended against by the global `fetch` (see [operations-multi-tenant.md](../operations-multi-tenant.md)).

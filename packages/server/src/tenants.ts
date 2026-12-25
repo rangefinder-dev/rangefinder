@@ -212,10 +212,17 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const app = new Hono();
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
   app.all('*', async (c) => {
-    const tenant = await options.resolver.resolve({
-      host: c.req.header('host') ?? new URL(c.req.url).host,
-      path: c.req.path,
-    });
+    let tenant: Tenant | null;
+    try {
+      tenant = await options.resolver.resolve({
+        host: c.req.header('host') ?? new URL(c.req.url).host,
+        path: c.req.path,
+      });
+    } catch (error) {
+      // A record that cannot be read answers for that tenant alone, in fixed words.
+      logError(error);
+      return c.json({ error: 'tenant_unavailable' }, 503);
+    }
     if (!tenant) {
       const unknown = options.limits?.admitUnknownHost(hostOf(c.req.header('host') ?? c.req.url));
       if (unknown && !unknown.ok) return tooMany(c, unknown.retryAfterMs);
@@ -227,7 +234,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
         held.delete(tenant.id);
         void dispose(stale);
       }
-      return c.json({ error: 'tenant_suspended' }, 403);
+      // Plain on purpose: no page, no name of the tenant, nothing but the fact that it is not answering.
+      return c.json({ error: 'tenant_suspended' }, 503);
     }
     const admitted = options.limits?.admit(tenant.id);
     if (admitted && !admitted.ok) return tooMany(c, admitted.retryAfterMs);
@@ -302,6 +310,7 @@ export function buildTenantRuntime(
     tenant: tenant.id,
     ...(outbound ? { outbound } : {}),
     logError: line,
+    ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
   });
   const app = createApp(live.deps(), {
     ...appOptions,

@@ -55,6 +55,7 @@ import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 import { symptomsCommand } from './symptoms-command.js';
+import { openPlatform, tenantsCommand, UsageError } from './tenants-command.js';
 
 export interface Io {
   out(line: string): void;
@@ -117,6 +118,12 @@ Commands:
                                Reads only. On with the boards unless modules.roadmap is false
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
+  tenants import <config>      Take an existing config in as a tenant of a multi-tenant deployment, keeping its
+                               store file: needs --platform, --id and --host (repeatable), and the old store
+                               key in its environment variable, which is sealed under the platform key
+  tenants list                 Print the tenants: id, status, hosts, where each is kept
+  tenants suspend <id>         Make a tenant answer 503 until it is resumed. Keeps all its data
+  tenants resume <id>          Let a suspended tenant answer again
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
   serve                        Start the web app and API
@@ -125,6 +132,11 @@ Options:
   --config <path>    Config file (default: $RANGEFINDER_CONFIG, or the config itself as
                      YAML in $RANGEFINDER_CONFIG_YAML, which wins). "serve" requires one;
                      the others fall back to the demo in config/demo.yaml
+  --platform <path>  The platform config file of a deployment serving several tenants (default:
+                     $RANGEFINDER_PLATFORM). "serve" uses it in place of --config; "tenants" needs it
+  --id <id>          With "tenants import": the new tenant's id (lower case letters, digits, hyphens)
+  --host <name>      With "tenants import": a host name for the tenant. Repeatable
+  --name <text>      With "tenants import": a display name for the tenant (default: the id)
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start
@@ -232,6 +244,25 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (rest.length !== 1 || rest[0] !== 'new-key') return usage('store has one sub-command: new-key.');
       io.out(newKey());
       return EXIT.ok;
+    }
+    if (command === 'tenants') {
+      const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
+      try {
+        return emit(
+          tenantsCommand({
+            sub: rest[0],
+            rest: rest.slice(1),
+            platformPath,
+            id: values.id,
+            hosts: values.host ?? [],
+            name: values.name,
+            env: io.env,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof UsageError) return usage(error.message);
+        throw error;
+      }
     }
     if (command === 'settings') {
       if (rest.length !== 1 || rest[0] !== 'export') return usage('settings has one sub-command: export.');
@@ -504,6 +535,34 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
 
     if (command === 'serve') {
+      const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
+      if (platformPath !== undefined) {
+        if (given) {
+          throw new ConfigError(
+            "Both a platform config (--platform, RANGEFINDER_PLATFORM) and a config were given. Serve one or the other: a platform config lists its tenants' own config files.",
+          );
+        }
+        const opened = openPlatform(platformPath, io.env, 'needed');
+        let server: Awaited<ReturnType<typeof startWithStatic>>;
+        try {
+          server = await startWithStatic(
+            {
+              registry: opened.registry,
+              server: opened.platform.file.server,
+              maxHeld: opened.platform.file.maxHeld,
+              onClose: opened.close,
+            },
+            io.env.RANGEFINDER_STATIC_DIR,
+            io.env,
+            (line) => io.err(line),
+          );
+        } catch (error) {
+          opened.close();
+          throw error;
+        }
+        io.out(`Rangefinder is listening on ${server.url}`);
+        return EXIT.ok;
+      }
       // Never start a server on a guessed config: the demo config switches safety checks off.
       if (!given) {
         throw new ConfigError(`No config given: use --config, RANGEFINDER_CONFIG or ${CONFIG_TEXT_ENV}.`);
@@ -555,7 +614,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
 }
 
 async function startWithStatic(
-  config: ReturnType<typeof loadConfigFile>,
+  config: Parameters<typeof startServer>[0],
   staticDir: string | undefined,
   env: Io['env'],
   log: (line: string) => void,
@@ -609,6 +668,10 @@ function parse(argv: string[]) {
     allowPositionals: true,
     options: {
       config: { type: 'string' },
+      platform: { type: 'string' },
+      id: { type: 'string' },
+      host: { type: 'string', multiple: true },
+      name: { type: 'string' },
       json: { type: 'boolean', default: false },
       file: { type: 'string' },
       guidance: { type: 'string', multiple: true },

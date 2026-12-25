@@ -241,7 +241,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env),
     notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env),
-    ...makeIdentity(config, env, options.tenant),
+    ...makeIdentity(config, env, options.tenant, options.carryOverUntil),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -254,6 +254,8 @@ export interface ComposeOptions {
   today?: Clock;
   /** The tenant this composition is for (see tenant.ts). Left out: the default tenant, as before. */
   tenant?: string;
+  /** Until when (ms since the epoch) the sign-in cookie of before this was a tenant is still accepted. See OidcSignInOptions. */
+  carryOverUntil?: number;
   /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
   outbound?: OutboundControls;
 }
@@ -950,6 +952,7 @@ function makeIdentity(
   config: RangefinderConfig,
   env: Env,
   tenant?: string,
+  carryOverUntil?: number,
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   const keepGroups = groupsOfInterest(config);
@@ -985,6 +988,7 @@ function makeIdentity(
             logger: { warn: (message) => tenantConsole.warn(message) },
             keepGroups,
             ...(tenant ? { tenant } : {}),
+            ...(carryOverUntil !== undefined ? { carryOverUntil } : {}),
           },
         );
         return { identity: flow, signIn: flow };

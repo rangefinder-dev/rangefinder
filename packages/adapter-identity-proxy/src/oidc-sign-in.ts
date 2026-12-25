@@ -35,6 +35,13 @@ export interface OidcSignInOptions {
    * names and the key are exactly what they were before tenants.
    */
   tenant?: string;
+  /**
+   * For a deployment that was one config and became a tenant: until this time (milliseconds since
+   * the epoch) a session cookie made before it was a tenant, under the old name and the old key,
+   * is still accepted, so nobody is signed out by the move. New sessions are made under the
+   * tenant's own name and key. Ignored for the default tenant, whose names never changed.
+   */
+  carryOverUntil?: number;
 }
 
 const DiscoverySchema = z.object({
@@ -85,6 +92,7 @@ export class OidcSignIn implements Identity, SignIn {
   readonly #secure: boolean;
   readonly #sessionName: string;
   readonly #loginName: string;
+  readonly #carryOver: { key: Buffer; sessionName: string; until: number } | null;
   readonly #domains: ReadonlySet<string> | null;
   readonly #keepGroups: ReadonlySet<string> | undefined;
   #discovery: { found: Discovery; at: number } | null = null;
@@ -114,6 +122,14 @@ export class OidcSignIn implements Identity, SignIn {
       )
       .digest();
     this.#secure = secrets.redirectUri.startsWith('https://');
+    this.#carryOver =
+      tenant !== null && options.carryOverUntil !== undefined
+        ? {
+            key: createHmac('sha256', secrets.sessionSecret).update('rangefinder oidc cookies v1').digest(),
+            sessionName: `${this.#secure ? '__Host-' : ''}rangefinder_session`,
+            until: options.carryOverUntil,
+          }
+        : null;
     const suffix = tenant === null ? '' : `_${tenant.replaceAll('-', '_')}`;
     // "__Host-" tells the browser to refuse the cookie unless it is Secure, on this host only, for every path.
     this.#sessionName = `${this.#secure ? '__Host-' : ''}rangefinder_session${suffix}`;
@@ -126,8 +142,13 @@ export class OidcSignIn implements Identity, SignIn {
   async identify(request: IdentityRequest): Promise<User | null> {
     try {
       const cookie = this.#cookie(request.headers.cookie, this.#sessionName);
-      if (cookie === null) return null;
-      const held = this.#unseal('session', cookie, SessionSchema);
+      let held = cookie === null ? null : this.#unseal('session', cookie, SessionSchema);
+      const old = this.#carryOver;
+      if (held === null && cookie === null && old !== null && this.#now() < old.until) {
+        // Only when the tenant's own cookie is absent: one that is present and bad is not second-guessed.
+        const before = this.#cookie(request.headers.cookie, old.sessionName);
+        if (before !== null) held = this.#unseal('session', before, SessionSchema, old.key);
+      }
       if (held === null) return null;
       const user = UserSchema.safeParse({
         id: held.id,
@@ -239,7 +260,11 @@ export class OidcSignIn implements Identity, SignIn {
   }
 
   end(): string[] {
-    return [this.#clear(this.#sessionName), this.#clear(this.#loginName)];
+    return [
+      this.#clear(this.#sessionName),
+      this.#clear(this.#loginName),
+      ...(this.#carryOver ? [this.#clear(this.#carryOver.sessionName)] : []),
+    ];
   }
 
   // The provider --------------------------------------------------------------------------
@@ -367,12 +392,17 @@ export class OidcSignIn implements Identity, SignIn {
     return `${body}.${this.#mac(purpose, body)}`;
   }
 
-  #unseal<T>(purpose: string, text: string, schema: z.ZodType<T & { exp: number }>): T | null {
+  #unseal<T>(
+    purpose: string,
+    text: string,
+    schema: z.ZodType<T & { exp: number }>,
+    key: Buffer = this.#key,
+  ): T | null {
     const parts = text.split('.');
     if (parts.length !== 2 || text.length > MAX_COOKIE_VALUE + 400) return null;
     const [body, mac] = parts as [string, string];
     // The purpose is part of what is signed: a login cookie cannot be passed off as a session.
-    if (!same(mac, this.#mac(purpose, body))) return null;
+    if (!same(mac, this.#mac(purpose, body, key))) return null;
     let json: unknown;
     try {
       json = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -384,8 +414,8 @@ export class OidcSignIn implements Identity, SignIn {
     return parsed.data;
   }
 
-  #mac(purpose: string, body: string): string {
-    return createHmac('sha256', this.#key).update(`${purpose}.${body}`).digest('base64url');
+  #mac(purpose: string, body: string, key: Buffer = this.#key): string {
+    return createHmac('sha256', key).update(`${purpose}.${body}`).digest('base64url');
   }
 
   #set(name: string, value: string, maxAgeSeconds: number): string {

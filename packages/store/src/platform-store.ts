@@ -1,0 +1,406 @@
+import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { open, seal } from './seal.js';
+import { StoreError } from './store.js';
+
+/**
+ * The platform store: one SQLite file, apart from every tenant's own store, holding the list of
+ * tenants a deployment serves (id, name, status, host names, the tenant's config as text) and each
+ * tenant's data key, sealed under the platform key. It holds nothing of any tenant's work, and no
+ * secret in the clear: a tenant's secrets are in that tenant's own store, which only its data key opens.
+ */
+
+/** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
+const APPLICATION_ID = 0x5246504c;
+export const PLATFORM_SCHEMA_VERSION = 1;
+const BUSY_TIMEOUT_MS = 3000;
+const KEY_CHECK_NAME = 'platform:key-check';
+const KEY_CHECK_VALUE = 'rangefinder-platform';
+const DATA_KEY_BYTES = 32;
+/** More than any deployment has; a file that says otherwise is not read without end. */
+const MAX_TENANTS = 10_000;
+
+const MIGRATIONS: readonly { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE meta (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+      CREATE TABLE tenants (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'suspended')),
+        config TEXT NOT NULL,
+        pass_env TEXT NOT NULL,
+        store_path TEXT UNIQUE,
+        legacy_until INTEGER,
+        sealed_key BLOB,
+        version INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE hosts (host TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id));
+    `,
+  },
+];
+
+/** A tenant as the platform store keeps it. `config` is the tenant's config as JSON text: the store does not read it. */
+export interface TenantRecord {
+  id: string;
+  name: string;
+  status: 'active' | 'suspended';
+  hosts: string[];
+  config: string;
+  /** Names (never values) of platform environment variables this tenant may read. */
+  passEnv: string[];
+  /** The tenant's own store file, kept here so that two tenants can be refused one file. */
+  storePath: string | null;
+  /** Until when the old, pre-tenant session cookie is still accepted (milliseconds since the epoch), or null. */
+  legacySessionsUntil: number | null;
+  /** Whether a sealed data key is held. */
+  hasDataKey: boolean;
+  /** Counts up with every change, so that a runtime built from an older one is known to be stale. */
+  version: number;
+}
+
+export interface NewTenantRecord {
+  id: string;
+  name: string;
+  hosts: readonly string[];
+  config: string;
+  passEnv: readonly string[];
+  storePath: string | null;
+  legacySessionsUntil: number | null;
+}
+
+/** A tenant may not share an id, a host name or a store file with another. Says which, in plain words. */
+export class PlatformConflictError extends Error {
+  readonly what: 'id' | 'host' | 'store-path';
+  constructor(what: 'id' | 'host' | 'store-path', message: string) {
+    super(message);
+    this.name = 'PlatformConflictError';
+    this.what = what;
+  }
+}
+
+export interface PlatformStoreOptions {
+  path: string;
+  /** The platform key (32 bytes). Left out, the store can be read and tenants suspended or resumed, but nothing sealed is touched. */
+  key: Buffer | null;
+  now?: () => Date;
+}
+
+export interface PlatformStore {
+  list(): TenantRecord[];
+  get(id: string): TenantRecord | null;
+  byHost(host: string): TenantRecord | null;
+  /** Adds a tenant. With a data key, it is sealed under the platform key and kept beside the record. */
+  insert(record: NewTenantRecord, dataKey: Buffer | null): TenantRecord;
+  setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null;
+  /** The tenant's data key, opened with the platform key. Null when the tenant has none. */
+  dataKeyOf(id: string): Buffer | null;
+  close(): void;
+}
+
+function sqlite(): typeof import('node:sqlite') {
+  const loaded = process.getBuiltinModule('node:sqlite');
+  if (!loaded)
+    throw new StoreError('unreadable', 'This version of Node has no node:sqlite, which the store needs.');
+  return loaded;
+}
+
+const sealedAs = (id: string): string => `tenant:${id}:data-key`;
+
+/** Opens the platform store, making it when it is not there and a key is given. */
+export function openPlatformStore(options: PlatformStoreOptions): PlatformStore {
+  const { path } = options;
+  if (!isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
+    throw new StoreError('unreadable', 'The platform store path must be an absolute path to a file.');
+  }
+  let exists = false;
+  try {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      throw new StoreError(
+        'unreadable',
+        `The platform store path ${path} is a symbolic link. It holds sealed keys and is opened only at a path that is the file itself.`,
+      );
+    }
+    if (!stat.isFile()) throw new StoreError('unreadable', `The platform store path ${path} is not a file.`);
+    exists = true;
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    const code = (error as { code?: string } | null)?.code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+      throw new StoreError('unreadable', `The platform store file ${path} cannot be looked at.`);
+    }
+  }
+  if (!exists) {
+    if (options.key === null) {
+      throw new StoreError('absent', 'The platform store has not been made yet: "tenants import" makes it.');
+    }
+    try {
+      closeSync(openSync(path, 'wx', 0o600));
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code !== 'EEXIST') {
+        throw new StoreError(
+          'unreadable',
+          `The platform store file ${path} cannot be made: its directory must exist and be writable.`,
+        );
+      }
+    }
+  }
+  let db: DatabaseSync | null = null;
+  try {
+    db = new (sqlite().DatabaseSync)(path);
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Not ours to change (a mounted volume); the open succeeded, which is what matters.
+    }
+    prepare(db, options.key);
+    return new SqlitePlatformStore(db, options.key, options.now ?? (() => new Date()));
+  } catch (error) {
+    try {
+      db?.close();
+    } catch {
+      // Nothing was open.
+    }
+    if (error instanceof StoreError) throw error;
+    const code = (error as { errcode?: unknown } | null)?.errcode;
+    const primary = typeof code === 'number' ? code & 0xff : -1;
+    if (primary === 5 || primary === 6)
+      throw new StoreError('busy', 'The platform store was busy for too long. Try again.');
+    if (primary === 11 || primary === 26) {
+      throw new StoreError(
+        'damaged',
+        'The platform store file is not a database, or is damaged: restore it from a backup.',
+      );
+    }
+    throw new StoreError('unreadable', 'The platform store could not be used.');
+  }
+}
+
+function prepare(db: DatabaseSync, key: Buffer | null): void {
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+  db.exec('PRAGMA secure_delete = ON');
+  db.exec('PRAGMA trusted_schema = OFF');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const applicationId = Number(db.prepare('PRAGMA application_id').get()?.application_id ?? 0);
+    const tables = Number(
+      db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get()?.n ?? 0,
+    );
+    const fresh = applicationId === 0 && tables === 0;
+    if (!fresh && applicationId !== APPLICATION_ID) {
+      throw new StoreError(
+        'not-a-store',
+        'The platform store file is a database that this part of Rangefinder did not make (a tenant store is not a platform store). It has not been changed.',
+      );
+    }
+    if (fresh) {
+      db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
+      db.exec('CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    }
+    const high = fresh ? 0 : Number(db.prepare('SELECT MAX(version) AS v FROM migrations').get()?.v ?? 0);
+    if (high > PLATFORM_SCHEMA_VERSION) {
+      throw new StoreError(
+        'newer',
+        `The platform store was written by a newer version of Rangefinder (its schema is version ${high}; this one knows up to ${PLATFORM_SCHEMA_VERSION}). It has not been changed.`,
+      );
+    }
+    for (const migration of MIGRATIONS) {
+      if (migration.version <= high) continue;
+      db.exec(migration.sql);
+      db.prepare('INSERT INTO migrations (version, applied_at) VALUES (?, ?)').run(
+        migration.version,
+        new Date().toISOString(),
+      );
+    }
+    if (key !== null) {
+      const row = db.prepare("SELECT value FROM meta WHERE name = 'key_check'").get();
+      if (!row) {
+        db.prepare("INSERT INTO meta (name, value) VALUES ('key_check', ?)").run(
+          seal(key, KEY_CHECK_NAME, KEY_CHECK_VALUE),
+        );
+      } else if (open(key, KEY_CHECK_NAME, row.value as Uint8Array) !== KEY_CHECK_VALUE) {
+        throw new StoreError(
+          'wrong-key',
+          'The platform key is not the one this platform store was made with.',
+        );
+      }
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // Already ended.
+    }
+    throw error;
+  }
+}
+
+type Row = Record<string, unknown>;
+
+class SqlitePlatformStore implements PlatformStore {
+  #db: DatabaseSync | null;
+  readonly #key: Buffer | null;
+  readonly #now: () => Date;
+
+  constructor(db: DatabaseSync, key: Buffer | null, now: () => Date) {
+    this.#db = db;
+    this.#key = key;
+    this.#now = now;
+  }
+
+  #open(): DatabaseSync {
+    if (!this.#db) throw new StoreError('unreadable', 'The platform store has been closed.');
+    return this.#db;
+  }
+
+  #record(row: Row, db: DatabaseSync): TenantRecord {
+    const id = String(row.id);
+    const hosts = db
+      .prepare('SELECT host FROM hosts WHERE tenant_id = ? ORDER BY host')
+      .all(id)
+      .map((one) => String(one.host));
+    return {
+      id,
+      name: String(row.name),
+      status: row.status === 'suspended' ? 'suspended' : 'active',
+      hosts,
+      config: String(row.config),
+      passEnv: JSON.parse(String(row.pass_env)) as string[],
+      storePath: row.store_path === null ? null : String(row.store_path),
+      legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),
+      hasDataKey: row.sealed_key !== null,
+      version: Number(row.version),
+    };
+  }
+
+  list(): TenantRecord[] {
+    const db = this.#open();
+    return db
+      .prepare('SELECT * FROM tenants ORDER BY id LIMIT ?')
+      .all(MAX_TENANTS)
+      .map((row) => this.#record(row, db));
+  }
+
+  get(id: string): TenantRecord | null {
+    const db = this.#open();
+    const row = db.prepare('SELECT * FROM tenants WHERE id = ?').get(id);
+    return row ? this.#record(row, db) : null;
+  }
+
+  byHost(host: string): TenantRecord | null {
+    const db = this.#open();
+    const row = db
+      .prepare('SELECT t.* FROM tenants t JOIN hosts h ON h.tenant_id = t.id WHERE h.host = ?')
+      .get(host.toLowerCase());
+    return row ? this.#record(row, db) : null;
+  }
+
+  insert(record: NewTenantRecord, dataKey: Buffer | null): TenantRecord {
+    const db = this.#open();
+    if (dataKey !== null) {
+      if (this.#key === null)
+        throw new StoreError('unreadable', 'The platform key is needed to seal a tenant key.');
+      if (dataKey.length !== DATA_KEY_BYTES)
+        throw new StoreError('unreadable', 'A tenant key must be 32 bytes.');
+    }
+    const hosts = record.hosts.map((host) => host.toLowerCase());
+    const at = this.#now().toISOString();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (db.prepare('SELECT 1 AS one FROM tenants WHERE id = ?').get(record.id)) {
+        throw new PlatformConflictError('id', `There is already a tenant "${record.id}".`);
+      }
+      for (const host of hosts) {
+        const owner = db.prepare('SELECT tenant_id FROM hosts WHERE host = ?').get(host);
+        if (owner) {
+          throw new PlatformConflictError(
+            'host',
+            `The host ${host} already belongs to the tenant "${String(owner.tenant_id)}".`,
+          );
+        }
+      }
+      if (record.storePath !== null) {
+        const owner = db.prepare('SELECT id FROM tenants WHERE store_path = ?').get(record.storePath);
+        if (owner) {
+          throw new PlatformConflictError(
+            'store-path',
+            `The tenant "${String(owner.id)}" already uses that store file; two tenants must not share one.`,
+          );
+        }
+      }
+      const sealed =
+        dataKey !== null && this.#key !== null
+          ? seal(this.#key, sealedAs(record.id), dataKey.toString('base64'))
+          : null;
+      db.prepare(
+        'INSERT INTO tenants (id, name, status, config, pass_env, store_path, legacy_until, sealed_key, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)',
+      ).run(
+        record.id,
+        record.name,
+        'active',
+        record.config,
+        JSON.stringify(record.passEnv),
+        record.storePath,
+        record.legacySessionsUntil,
+        sealed,
+        at,
+        at,
+      );
+      for (const host of hosts)
+        db.prepare('INSERT INTO hosts (host, tenant_id) VALUES (?, ?)').run(host, record.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+    const made = this.get(record.id);
+    if (!made) throw new StoreError('unreadable', 'The tenant was not kept.');
+    return made;
+  }
+
+  setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null {
+    const db = this.#open();
+    db.prepare(
+      'UPDATE tenants SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND status <> ?',
+    ).run(status, this.#now().toISOString(), id, status);
+    return this.get(id);
+  }
+
+  dataKeyOf(id: string): Buffer | null {
+    const db = this.#open();
+    const row = db.prepare('SELECT sealed_key FROM tenants WHERE id = ?').get(id);
+    if (!row || row.sealed_key === null) return null;
+    if (this.#key === null)
+      throw new StoreError('unreadable', 'The platform key is needed to open a tenant key.');
+    const text = open(this.#key, sealedAs(id), row.sealed_key as Uint8Array);
+    const key = text === null ? null : Buffer.from(text, 'base64');
+    if (key === null || key.length !== DATA_KEY_BYTES) {
+      throw new StoreError(
+        'wrong-key',
+        `The key of the tenant "${id}" could not be opened with the platform key.`,
+      );
+    }
+    return key;
+  }
+
+  close(): void {
+    const db = this.#db;
+    this.#db = null;
+    try {
+      db?.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}

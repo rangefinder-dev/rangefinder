@@ -2,9 +2,11 @@ import { serve } from '@hono/node-server';
 import {
   assertSafeToServe,
   defaultTenant,
+  HostTenantResolver,
   InMemoryTenantRegistry,
   type RangefinderConfig,
   SingleTenantResolver,
+  type TenantRegistry,
 } from '@rangefinder-dev/compose';
 import type { AppOptions } from './app.js';
 import { scheduleBackground } from './tenant-background.js';
@@ -47,10 +49,67 @@ export interface StartOptions extends AppOptions {
   log?: (line: string) => void;
 }
 
+/** Many tenants, one deployment: who is served is whatever the registry says, found by host name. */
+export interface TenantServing {
+  registry: TenantRegistry;
+  server: { host: string; port: number };
+  /** How many tenants' runtimes are held at once. Default 50. */
+  maxHeld?: number;
+  /** Called when the server closes, after every runtime has been let go (to close the registry's store). */
+  onClose?: () => void;
+}
+
+/**
+ * Serves one config file as the one tenant "default" (every request is its), or, given a registry,
+ * serves each tenant its own app by the host name of the request.
+ */
 export async function startServer(
-  config: RangefinderConfig,
+  config: RangefinderConfig | TenantServing,
   options: StartOptions = {},
 ): Promise<RunningServer> {
+  if ('registry' in config) return startTenants(config, options);
+  return startSingle(config, options);
+}
+
+async function startTenants(serving: TenantServing, options: StartOptions): Promise<RunningServer> {
+  // Every tenant is checked as the single-tenant server checks its config, before anything listens.
+  for (const tenant of await serving.registry.list()) assertSafeToServe(tenant.config);
+  const tenants = createTenantHost({
+    resolver: new HostTenantResolver(serving.registry),
+    build: (tenant) => {
+      assertSafeToServe(tenant.config);
+      return buildTenantRuntime(tenant, options, options.log);
+    },
+    ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
+    ...(options.version ? { version: options.version } : {}),
+    ...(options.log ? { logError: () => options.log?.('A tenant could not be built or answered.') } : {}),
+  });
+  const { host, port } = serving.server;
+  return new Promise((resolve, reject) => {
+    const server = serve({ fetch: tenants.app.fetch, hostname: host, port }, (info) => {
+      const shown = host.includes(':') ? `[${host}]` : host;
+      resolve({
+        url: `http://${shown}:${info.port}`,
+        close: () =>
+          new Promise<void>((done, fail) =>
+            server.close(async (error) => {
+              await tenants.close();
+              serving.onClose?.();
+              if (error) fail(error);
+              else done();
+            }),
+          ),
+      });
+    });
+    server.on('error', async (error) => {
+      await tenants.close();
+      serving.onClose?.();
+      reject(describeListenError(error, host, port));
+    });
+  });
+}
+
+async function startSingle(config: RangefinderConfig, options: StartOptions): Promise<RunningServer> {
   assertSafeToServe(config);
   // The store is opened here, before anything listens: one that is configured and cannot be used
   // (no key, the wrong key, a damaged or foreign file) stops start-up with a ConfigError that says so.

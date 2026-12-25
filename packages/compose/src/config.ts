@@ -997,31 +997,36 @@ function parseYaml(text: string, from: string): unknown {
   }
 }
 
-/** Reads a config file: YAML (`.yaml`, `.yml`) or JSON (`.json`), chosen by its extension. */
-export function loadConfig(path: string): RangefinderConfig {
+/**
+ * Reads a file of YAML (`.yaml`, `.yml`) or JSON (`.json`), chosen by its extension, as plain
+ * data. `label` is how a message names it ("Config file", "Platform config file").
+ */
+export function readConfigData(path: string, label = 'Config file'): unknown {
   const extension = extname(path).toLowerCase();
   if (!['.yaml', '.yml', '.json'].includes(extension)) {
-    throw new ConfigError(`Config file ${path} must end in .yaml, .yml or .json`);
+    throw new ConfigError(`${label} ${path} must end in .yaml, .yml or .json`);
   }
   let text: string;
   try {
-    if (statSync(path).size > MAX_CONFIG_BYTES) throw new ConfigError(`Config file ${path} is too large`);
+    if (statSync(path).size > MAX_CONFIG_BYTES) throw new ConfigError(`${label} ${path} is too large`);
     text = readFileSync(path, 'utf8');
   } catch (error) {
     if (error instanceof ConfigError) throw error;
-    throw new ConfigError(`Cannot read config file ${path}`);
+    throw new ConfigError(`Cannot read ${label.toLowerCase()} ${path}`);
   }
-  let raw: unknown;
   if (extension === '.json') {
     try {
-      raw = JSON.parse(text);
+      return JSON.parse(text);
     } catch {
-      throw new ConfigError(`Config file ${path} is not valid JSON`);
+      throw new ConfigError(`${label} ${path} is not valid JSON`);
     }
-  } else {
-    raw = parseYaml(text, `Config file ${path}`);
   }
-  return checked(raw, `Config file ${path}`);
+  return parseYaml(text, `${label} ${path}`);
+}
+
+/** Reads a config file: YAML (`.yaml`, `.yml`) or JSON (`.json`), chosen by its extension. */
+export function loadConfig(path: string): RangefinderConfig {
+  return checked(readConfigData(path), `Config file ${path}`);
 }
 
 /** The name of the environment variable that may hold the config itself, as YAML. */
