@@ -120,9 +120,11 @@ test('the names of the variables a tenant is passed are shown, with whether each
 test('a bad request is refused with where it is wrong, and nothing is made or audited', async () => {
   const bad = await refusal(admin.create(ME, newTenant('Bad Id')));
   expect(bad.code).toBe('invalid');
-  const noTracker = await refusal(admin.create(ME, newTenant('acme', { config: {} })));
+  const noTracker = await refusal(
+    admin.create(ME, newTenant('acme', { config: { tracker: { kind: 'jira' } } })),
+  );
   expect(noTracker).toMatchObject({ code: 'invalid_config' });
-  expect(noTracker.problems.map((one) => one.path)).toContain('tracker');
+  expect(noTracker.problems.some((one) => one.path.startsWith('tracker'))).toBe(true);
   const local = await refusal(
     admin.create(
       ME,
@@ -136,6 +138,18 @@ test('a bad request is refused with where it is wrong, and nothing is made or au
   expect(noAdmin.code).toBe('invalid');
   expect(await registry.get('acme')).toBeNull();
   expect(await admin.audit()).toEqual([]);
+});
+
+test('a tenant made with no settings of its own has no tracker and every module off, and is a real tenant', async () => {
+  for (const given of [{ config: {} }, { config: undefined }]) {
+    const id = given.config ? 'empty' : 'absent';
+    const made = await admin.create(ME, { ...newTenant(id), ...given, config: given.config });
+    expect(made).toMatchObject({ id, status: 'active', identityKind: 'trusted-proxy' });
+    const held = await registry.get(id);
+    expect(held?.config.tracker).toEqual({ kind: 'none' });
+    expect(held?.config.modules).toMatchObject({ plan: false, review: false, boardSummary: false });
+    expect(held?.config.store).toBeDefined();
+  }
 });
 
 test('the ids and hosts that belong to the platform, and a store of its own choosing, are refused', async () => {

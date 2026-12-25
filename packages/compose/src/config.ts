@@ -693,6 +693,11 @@ export const RangefinderConfigSchema = z
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
     /**
+     * The first-run checklist an admin is shown until it is put away (docs/setup-walkthrough.md).
+     * Left out, it is not put away. An admin sets it from the app: it is a tier 2 setting.
+     */
+    onboarding: z.strictObject({ dismissed: z.boolean().default(false) }).optional(),
+    /**
      * Systems the team does not control (docs/systems.md): the environment map. Only in the
      * file: it is config with a named owner, shown read-only and never written by the app.
      */

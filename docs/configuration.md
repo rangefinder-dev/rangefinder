@@ -437,6 +437,14 @@ What changed recently: see [operate.md](operate.md). Only read when `modules.ope
 | :----------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operate.mainLine` | The branches that are the main line: a merge into one of these is listed under "what changed recently". One to ten names, compared exactly. Default `[main, master]`. |
 
+## `onboarding`
+
+The first-run checklist: see [setup-walkthrough.md](setup-walkthrough.md). Left out, it has not been put away.
+
+| Setting                | Meaning                                                                                                                                                                                             |
+| :--------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `onboarding.dismissed` | `true` once the checklist has been put away: the menu and the home page then stop offering it. Default `false`. An admin sets it from the checklist page, and the file's value is only the default. |
+
 ## `handoff`
 
 Hand to agent: see [handoff.md](handoff.md). Only in the file, off unless `enabled` is true, and refused unless identity is `local`, `server.host` is a loopback address and demo is off. Needs `tracker.writes.enabled` and `plan.draft.checkouts`.

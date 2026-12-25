@@ -17,6 +17,7 @@ import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
 import { ModulesContext } from './modules';
 import { GithubSignInContext, MovesEnabledContext } from './moves';
+import { OnboardingPage } from './OnboardingPage';
 import { ReleasePage } from './ReleasePage';
 import { ReleaseRecordsPage } from './ReleaseRecordsPage';
 import { ReleasesPage } from './ReleasesPage';
@@ -127,6 +128,8 @@ export function App() {
   const [authoringOn, setAuthoringOn] = useState(false);
   /** True for an admin: only they are shown the Setup check. The server checks each request as well. */
   const [admin, setAdmin] = useState(false);
+  /** True for an admin while the first-run checklist is offered: in the menu, and on the home page. */
+  const [onboarding, setOnboarding] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -163,6 +166,7 @@ export function App() {
         setCloudHandoffOn(me.cloudHandoff === true);
         setAuthoringOn(me.authoring === true);
         setAdmin(me.admin === true);
+        setOnboarding(me.onboarding === true);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -275,6 +279,12 @@ export function App() {
                           Settings
                         </Link>
                         {/* For an admin only: it tries each integration, which others have no use for. */}
+                        {/* Until an admin puts the list away: the steps to set up a new deployment. */}
+                        {onboarding && (
+                          <Link to="/first-run" aria-current={pathname === '/first-run' ? 'page' : undefined}>
+                            First-run checklist
+                          </Link>
+                        )}
                         {admin && (
                           <Link to="/check" aria-current={pathname === '/check' ? 'page' : undefined}>
                             Setup check
@@ -298,6 +308,12 @@ export function App() {
                     <p role="status" className="notice content">
                       You can look at everything here, but not change anything: your role is viewer. Ask an
                       admin if you need to make changes.
+                    </p>
+                  )}
+                  {onboarding && pathname === '/' && (
+                    <p role="status" className="notice content">
+                      This Rangefinder is new. The <Link to="/first-run">first-run checklist</Link> walks you
+                      through connecting Jira, GitHub and Confluence and checking the setup.
                     </p>
                   )}
                   {meFailed && (
@@ -347,6 +363,11 @@ export function App() {
                       <Route path="/settings" element={<SettingsPage />} />
                       {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
                       <Route path="/check" element={<CheckPage />} />
+                      {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
+                      <Route
+                        path="/first-run"
+                        element={<OnboardingPage onDismissedChange={(away) => setOnboarding(!away)} />}
+                      />
                       <Route path="*" element={<NotFoundPage />} />
                     </Routes>
                   </main>

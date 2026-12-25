@@ -156,11 +156,11 @@ test('/platform-api answers on the platform host only', async () => {
 test('no tenant may take the platform host, and a refusal says where the settings are wrong', async () => {
   const taken = await send('POST', '/platform-api/tenants', acme({ hosts: [ADMIN_HOST] }));
   expect(taken.status).toBe(409);
-  const bad = await send('POST', '/platform-api/tenants', acme({ config: {} }));
+  const bad = await send('POST', '/platform-api/tenants', acme({ config: { tracker: { kind: 'jira' } } }));
   expect(bad.status).toBe(422);
   const said = (await bad.json()) as { error: string; reason: string; problems: { path: string }[] };
   expect(said.error).toBe('invalid_config');
-  expect(said.problems.map((one) => one.path)).toContain('tracker');
+  expect(said.problems.some((one) => one.path.startsWith('tracker'))).toBe(true);
   expect((await send('POST', '/platform-api/tenants', acme({ id: 'platform' }))).status).toBe(400);
   expect((await send('GET', '/platform-api/tenants')).status).toBe(200);
 });
