@@ -146,6 +146,20 @@ export const AdminSuggestionSchema = z.object({
   notes: z.array(z.string()),
 });
 
+/** What a provider says to put in the file for sign-in by a proxy, or why it could not be asked. */
+export const IdentityDiscoverySchema = z.union([
+  z.object({
+    found: z.object({
+      issuer: z.string(),
+      jwksUrl: z.string(),
+      header: z.string().nullable(),
+      algorithms: z.array(z.string()),
+      notes: z.array(z.string()),
+    }),
+  }),
+  z.object({ refused: z.string() }),
+]);
+
 /** What a Jira board's column maximums suggest for the limits. */
 export const BoardLimitSuggestionSchema = z.object({
   board: z.object({ id: z.number(), name: z.string() }).nullable(),

@@ -608,6 +608,28 @@ describe('the settings page, for an admin', () => {
     expect(screen.queryByRole('button', { name: /turn on|enable/i })).toBeNull();
   });
 
+  it('looks up sign-in details for a team name and shows them to copy', async () => {
+    const user = userEvent.setup();
+    start(
+      adminReads({
+        '/api/settings/suggest/identity?team=acme': {
+          found: {
+            issuer: 'https://acme.cloudflareaccess.com',
+            jwksUrl: 'https://acme.cloudflareaccess.com/cdn-cgi/access/certs',
+            header: 'cf-access-jwt-assertion',
+            algorithms: ['RS256'],
+            notes: ['Enter the audience yourself.'],
+          },
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Find sign-in details' });
+    await user.type(screen.getByLabelText(/Team name or issuer address/), 'acme');
+    await user.click(screen.getByRole('button', { name: 'Look up' }));
+    expect(await screen.findByText(/jwksUrl: https:\/\/acme.cloudflareaccess.com/)).toBeVisible();
+    expect(screen.getByText(/Enter the audience yourself/)).toBeVisible();
+  });
+
   it('says in plain words what is wrong with a number before sending anything', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

@@ -15,6 +15,7 @@ import {
   suggestAdminsFrom,
   suggestBoardLimitsFrom,
   suggestFieldsFrom,
+  suggestIdentityFrom,
   suggestMainLineFrom,
   suggestPlatformStoriesFrom,
   suggestReposFrom,
@@ -130,6 +131,8 @@ export interface Live {
   suggestMainLine(): ReturnType<typeof suggestMainLineFrom>;
   /** Who Jira and GitHub say are its admins, for a person to copy into the file. Changes nothing, and nothing here ever makes an admin. */
   suggestAdmins(): ReturnType<typeof suggestAdminsFrom>;
+  /** What a provider says to put in the file for sign-in by a proxy. Changes nothing. */
+  suggestIdentity(input: { team?: string; issuer?: string }): ReturnType<typeof suggestIdentityFrom>;
   /** Which title prefixes repeat across stories, so that they could be grouped by platform. Changes nothing. */
   suggestPlatformStories(): ReturnType<typeof suggestPlatformStoriesFrom>;
   /** The Team board's limits a Jira board's column maximums suggest, or null where the tracker is not Jira. Changes nothing. */
@@ -254,6 +257,7 @@ export function composeLive(
     suggestMainLine: () => suggestMainLineFrom(current().deps.sourceControl),
     suggestAdmins: () => suggestAdminsFrom(current().deps.tracker, current().deps.sourceControl),
     suggestPlatformStories: () => suggestPlatformStoriesFrom(current().deps.tracker),
+    suggestIdentity: (input) => suggestIdentityFrom(input),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(current().deps.tracker, boardId),
     secretOf: secretResolver(store, env),
     close: () => store?.close(),
@@ -276,6 +280,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestMainLine: () => suggestMainLineFrom(deps.sourceControl),
     suggestAdmins: () => suggestAdminsFrom(deps.tracker, deps.sourceControl),
     suggestPlatformStories: () => suggestPlatformStoriesFrom(deps.tracker),
+    suggestIdentity: (input) => suggestIdentityFrom(input),
     suggestBoardLimits: (boardId) => suggestBoardLimitsFrom(deps.tracker, boardId),
     secretOf: secretResolver(null, env),
     close: () => undefined,

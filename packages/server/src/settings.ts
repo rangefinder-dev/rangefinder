@@ -3,6 +3,7 @@ import {
   type AdminSuggestion,
   type BoardLimitSuggestion,
   type EffectiveSetting,
+  type IdentityDiscovery,
   isAdmin,
   type Live,
   type MainLineSuggestion,
@@ -264,6 +265,20 @@ export async function suggestBoardLimitsFor(
   const got = await live.suggestBoardLimits(id);
   if (got === null) throw new SettingsRequestError(409, 'setting_not_applicable');
   return got;
+}
+
+/** What a provider says to put in the file for sign-in by a proxy. Admin only; reads and changes nothing. */
+export async function suggestIdentityFor(
+  live: Live,
+  user: User,
+  team: string | undefined,
+  issuer: string | undefined,
+): Promise<IdentityDiscovery> {
+  mustBeAdmin(live, user);
+  return live.suggestIdentity({
+    ...(team ? { team: team.slice(0, 300) } : {}),
+    ...(issuer ? { issuer: issuer.slice(0, 500) } : {}),
+  });
 }
 
 /** Who Jira and GitHub say are admins. Admin only; reads and changes nothing, and never adds an admin. */

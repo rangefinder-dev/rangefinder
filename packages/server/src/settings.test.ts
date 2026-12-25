@@ -926,3 +926,19 @@ test('platform story prefixes are read for an admin only, and a tracker that is 
     409,
   );
 });
+
+test('sign-in details are looked up for an admin only, and a refused address comes back as a reason', async () => {
+  const h = harness();
+  expect(
+    (await h.as('someone.else@example.com').get('/api/settings/suggest/identity?team=acme')).status,
+  ).toBe(403);
+  const cf = await h.as('ada.admin@example.com').get('/api/settings/suggest/identity?team=acme');
+  expect(cf.body.found.jwksUrl).toBe('https://acme.cloudflareaccess.com/cdn-cgi/access/certs');
+  const bad = await h
+    .as('ada.admin@example.com')
+    .get('/api/settings/suggest/identity?issuer=https://127.0.0.1');
+  expect(bad.body.refused).toContain('public name');
+  expect((await h.as('ada.admin@example.com').get('/api/settings/suggest/identity')).body.refused).toContain(
+    'Give a',
+  );
+});

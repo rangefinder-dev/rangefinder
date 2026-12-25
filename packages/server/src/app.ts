@@ -171,6 +171,7 @@ import {
   suggestAdminsRoute,
   suggestBoardLimitsFor,
   suggestFieldsFor,
+  suggestIdentityFor,
   suggestMainLineFor,
   suggestPlatformStoriesFor,
   suggestReposFor,
@@ -1402,6 +1403,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     c.json(await unlinkedSlicesFor(live, c.get('deps'), c.get('user'))),
   );
   app.get('/api/settings/suggest/admins', async (c) => c.json(await suggestAdminsRoute(live, c.get('user'))));
+  app.get('/api/settings/suggest/identity', async (c) =>
+    c.json(await suggestIdentityFor(live, c.get('user'), c.req.query('team'), c.req.query('issuer'))),
+  );
   app.get('/api/settings/suggest/board-limits', async (c) =>
     c.json(await suggestBoardLimitsFor(live, c.get('user'), c.req.query('board'))),
   );

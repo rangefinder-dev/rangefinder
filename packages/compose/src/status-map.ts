@@ -1,5 +1,12 @@
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import {
+  cloudflareAccess,
+  type DiscoveryDeps,
+  DiscoveryRefused,
+  discoverIssuer,
+  type ProxyDiscovery,
+} from '@rangefinder-dev/adapter-identity-proxy';
+import {
   type FieldSuggestion,
   JiraTracker,
   suggestFields,
@@ -223,4 +230,22 @@ export async function suggestPlatformStoriesFrom(
 ): Promise<PlatformStoriesSuggestion | null> {
   if (!(tracker instanceof JiraTracker)) return null;
   return platformStoriesFromTitles(await tracker.sliceTitles());
+}
+
+/** What the provider says to put in the file for sign-in by a proxy, or why it could not be asked. */
+export type IdentityDiscovery = { found: ProxyDiscovery } | { refused: string };
+
+/** Reads only (one request to the provider's public description, or none for Cloudflare); changes nothing. */
+export async function suggestIdentityFrom(
+  input: { team?: string; issuer?: string },
+  deps?: DiscoveryDeps,
+): Promise<IdentityDiscovery> {
+  try {
+    if (input.team) return { found: cloudflareAccess(input.team) };
+    if (input.issuer) return { found: await discoverIssuer(input.issuer, deps) };
+    return { refused: 'Give a Cloudflare team name or an issuer address.' };
+  } catch (error) {
+    if (error instanceof DiscoveryRefused) return { refused: error.message };
+    throw error;
+  }
 }
