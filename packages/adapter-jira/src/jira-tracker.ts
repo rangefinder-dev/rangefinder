@@ -232,6 +232,8 @@ export class JiraTracker implements Tracker {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #authorization: string;
+  /** Every way the credential could be written, so that nothing quoted from an answer can repeat it. */
+  readonly #credentialTexts: readonly string[];
   readonly #stages: Map<string, Stage>;
   /** In lower case: Jira compares status names without regard to letter case. */
   readonly #ignored: Set<string>;
@@ -253,6 +255,11 @@ export class JiraTracker implements Tracker {
     this.#fetch = options.fetch ?? fetch;
     this.#now = options.now ?? Date.now;
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
+    this.#credentialTexts = [
+      credentials.token,
+      `${credentials.email}:${credentials.token}`,
+      this.#authorization.slice('Basic '.length),
+    ].filter((one) => one.length >= 4);
     this.#stages = new Map(
       Object.entries(config.statusMap).map(([name, stage]) => [name.toLowerCase(), stage]),
     );
@@ -1506,7 +1513,9 @@ export class JiraTracker implements Tracker {
         const raw = issue.fields[field];
         const first = Array.isArray(raw) ? raw[0] : raw;
         const name = this.#team(issue);
-        if (name === null || name.length > 200) return true;
+        // A name that means something to JavaScript could not be saved as a key of the map (the
+        // settings refuse it), so it is not offered.
+        if (name === null || name.length > 200 || RESERVED_NAMES.has(name)) return true;
         const id = first && typeof first === 'object' ? text((first as { id?: unknown }).id) : '';
         // An id seen on one ticket is kept over none seen on another.
         found.set(name, id !== '' && id.length <= 200 ? id : (found.get(name) ?? null));
@@ -1591,7 +1600,8 @@ export class JiraTracker implements Tracker {
       id = first.id;
       name = typeof first.name === 'string' ? first.name.slice(0, 100) : '';
     }
-    if (!Number.isInteger(id) || id < 1) return { board: null, columns: [] };
+    // Only a plain board number is put in an address, whoever it came from.
+    if (!Number.isInteger(id) || id < 1 || id > MAX_BOARD_ID) return { board: null, columns: [] };
     const body = await this.#request('GET', `/rest/agile/1.0/board/${id}/configuration`, undefined);
     const names = await this.names();
     const named =
@@ -1619,12 +1629,11 @@ export class JiraTracker implements Tracker {
     )) as { values?: unknown } | null;
     const values = Array.isArray(body?.values) ? body.values : [];
     return values.slice(0, 100).flatMap((one) => {
-      const person = one as {
-        displayName?: unknown;
-        emailAddress?: unknown;
-        accountType?: unknown;
-        active?: unknown;
-      };
+      // Whatever Jira sends in the list, only an object can be a person.
+      const person = record(one) as
+        | { displayName?: unknown; emailAddress?: unknown; accountType?: unknown; active?: unknown }
+        | undefined;
+      if (!person) return [];
       if (person.accountType !== undefined && person.accountType !== 'atlassian') return [];
       if (person.active === false) return [];
       const email =
@@ -2979,6 +2988,10 @@ export class JiraTracker implements Tracker {
     throw new PortUnavailableError('tracker', new Error('Jira kept returning more pages than could be real'));
   }
 
+  #withoutCredential(said: string): string {
+    return this.#credentialTexts.reduce((text, secret) => text.split(secret).join('[removed]'), said);
+  }
+
   async #request(
     method: 'GET' | 'POST',
     path: string,
@@ -3011,7 +3024,7 @@ export class JiraTracker implements Tracker {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError(
         'tracker',
-        new JiraAnswer(response.status, `Jira answered ${response.status}${why}`),
+        new JiraAnswer(response.status, this.#withoutCredential(`Jira answered ${response.status}${why}`)),
       );
     }
     return await readJson(response);
@@ -3207,6 +3220,10 @@ async function explain(response: Response): Promise<string> {
     return '';
   }
 }
+
+/** Names a setting's map cannot hold, because they mean something to JavaScript itself. */
+const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_BOARD_ID = 999_999_999;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 const record = (value: unknown): Record<string, unknown> | undefined =>
