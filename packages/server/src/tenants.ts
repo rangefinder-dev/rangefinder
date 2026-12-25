@@ -83,6 +83,12 @@ export interface TenantHost {
   sync(): Promise<void>;
   /** Tenants whose background work is running now, by id. */
   running(): string[];
+  /**
+   * Whether the server may be sent traffic: where there is background work, once the registry has
+   * been read and every tenant that has some was tried (a tenant that could not be built is logged and
+   * shown by its health, and does not hold the others back). False again once `close` was called.
+   */
+  ready(): boolean;
   /** Lets go of one tenant's runtime (it was edited, suspended or removed). Closes its store. */
   release(id: string): Promise<void>;
   close(): Promise<void>;
@@ -208,6 +214,11 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   };
 
   const sync = async (): Promise<void> => {
+    await look();
+    looked = true;
+  };
+
+  const look = async (): Promise<void> => {
     const registry = options.registry;
     if (!registry) return;
     const tenants = await registry.list();
@@ -235,9 +246,19 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
 
   let syncTimer: ReturnType<typeof setInterval> | undefined;
   let syncing = false;
+  // A host with no background work has nothing to wait for. One with some is ready after a look through the registry completed.
+  let looked = !(options.registry && options.background);
+  let closing = false;
+  const isReady = (): boolean => looked && !closing;
 
   const app = new Hono();
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
+  // Readiness, for a proxy or orchestrator: no tenant is needed, and nothing of any tenant is said.
+  app.get('/readyz', (c) =>
+    isReady()
+      ? c.json({ status: 'ready', version: options.version ?? DEV_VERSION })
+      : c.json({ status: closing ? 'closing' : 'starting' }, 503),
+  );
   app.all('*', async (c) => {
     const platform = options.platform;
     if (platform && hostOf(c.req.header('host') ?? new URL(c.req.url).host) === platform.host) {
@@ -308,21 +329,14 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     held: () => [...held.keys()],
     running: () => [...held].filter(([, entry]) => entry.stopBackground).map(([id]) => id),
     sync,
+    ready: isReady,
     start: async () => {
-      await sync();
       const every = options.syncEveryMs ?? 60_000;
-      if (every > 0 && options.registry && options.background && !syncTimer) {
-        syncTimer = setInterval(() => {
-          // A look still going on is not started again over itself.
-          if (syncing) return;
-          syncing = true;
-          sync()
-            .catch((error: unknown) => logError(error))
-            .finally(() => {
-              syncing = false;
-            });
-        }, every);
-        syncTimer.unref();
+      try {
+        await sync();
+      } finally {
+        // A first look that failed is tried again at the next one, so the host becomes ready by itself.
+        scheduleLooks(every);
       }
     },
     release: async (id) => {
@@ -332,6 +346,7 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       await dispose(entry);
     },
     close: async () => {
+      closing = true;
       if (syncTimer) clearInterval(syncTimer);
       syncTimer = undefined;
       const all = [...held.values()];
@@ -339,6 +354,21 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       await Promise.all(all.map(dispose));
     },
   };
+
+  function scheduleLooks(every: number): void {
+    if (every <= 0 || !options.registry || !options.background || syncTimer) return;
+    syncTimer = setInterval(() => {
+      // A look still going on is not started again over itself.
+      if (syncing) return;
+      syncing = true;
+      sync()
+        .catch((error: unknown) => logError(error))
+        .finally(() => {
+          syncing = false;
+        });
+    }, every);
+    syncTimer.unref();
+  }
 }
 
 /**

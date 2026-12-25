@@ -256,7 +256,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
       try {
         return emit(
-          tenantsCommand({
+          await tenantsCommand({
             sub: rest[0],
             rest: rest.slice(1),
             platformPath,
