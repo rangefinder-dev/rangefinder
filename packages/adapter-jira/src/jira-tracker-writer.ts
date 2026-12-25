@@ -131,6 +131,8 @@ export class JiraTrackerWriter implements TrackerWriter {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
   readonly #authorization: string;
+  /** Every form the credential can take, so none of them reaches an error: the token, email:token, and the base64 of that. */
+  readonly #credentialTexts: string[];
   /** The prefixes that make a title one platform's story, as the tracker groups by them. Null with the setting off. */
   readonly #platforms: PlatformPrefixes[] | null;
   readonly #groupings: NonNullable<JiraTrackerWriterOptions['stories']>['groupings'] | null;
@@ -172,6 +174,15 @@ export class JiraTrackerWriter implements TrackerWriter {
     this.#wrote = options.stories?.wrote ?? (() => undefined);
     this.#locks = options.stories?.locks ?? new StoryLocks();
     this.#authorization = `Basic ${Buffer.from(`${credentials.email}:${credentials.token}`).toString('base64')}`;
+    this.#credentialTexts = [
+      credentials.token,
+      `${credentials.email}:${credentials.token}`,
+      this.#authorization.slice('Basic '.length),
+    ].filter((one) => one.length >= 4);
+  }
+
+  #withoutCredential(said: string): string {
+    return this.#credentialTexts.reduce((text, secret) => text.split(secret).join('[removed]'), said);
   }
 
   #accountId: string | undefined;
@@ -767,7 +778,10 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (!response.ok) {
       // Only a rejected request explains itself: that text is about what we sent and is needed to fix the config.
       const why = response.status === 400 ? await explain(response) : '';
-      throw new PortUnavailableError('tracker', new Error(`Jira answered ${response.status}${why}`));
+      throw new PortUnavailableError(
+        'tracker',
+        new Error(this.#withoutCredential(`Jira answered ${response.status}${why}`)),
+      );
     }
     return await readJson(response);
   }

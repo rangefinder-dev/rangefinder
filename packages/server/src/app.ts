@@ -580,6 +580,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       user: c.get('user'),
       // Only where the file has roles: without them every answer is as it always was.
       ...(live.file.roles ? { role: roleOf(live.file, c.get('user')) } : {}),
+      // Only for an admin: the navigation then links the Setup check. The server still checks each request.
+      ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.

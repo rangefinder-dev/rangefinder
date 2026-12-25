@@ -68,7 +68,7 @@ const stored = (over: Record<string, unknown> = {}) => ({
 });
 const BASE = '/api/slices/CLAIM-2/plan';
 
-function start(handler: (url: string, init?: RequestInit) => Response, planOn = true) {
+function start(handler: (url: string, init?: RequestInit) => Response | Promise<Response>, planOn = true) {
   const fetchMock = mockFetch();
   fetchMock.mockImplementation(async (input, init) => handler(String(input), init));
   render(
@@ -471,6 +471,32 @@ describe('the plan on a slice', () => {
       await screen.findByText(/Sam Okoro approved an earlier version. This plan has changed since/),
     ).toBeVisible();
     expect(screen.getByRole('button', { name: 'Approve this plan' })).toBeVisible();
+  });
+
+  it('a button that is busy says so with aria-disabled and does nothing when pressed again', async () => {
+    let release: (value: Response) => void = () => undefined;
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+        : jsonResponse(200, { canWrite: true, plan: null }),
+    );
+    expect(await screen.findByText('No plan has been kept on this slice yet.')).toBeVisible();
+    await userEvent.type(
+      screen.getByRole('textbox', { name: "Your agent's reply, or the plan itself" }),
+      'a plan',
+    );
+    const keep = screen.getByRole('button', { name: 'Keep this plan on the slice' });
+    expect(keep).toHaveAttribute('aria-disabled', 'false');
+    await userEvent.click(keep);
+    await waitFor(() => expect(keep).toHaveAttribute('aria-disabled', 'true'));
+    // Still a live button, not a disabled one: the focus is not lost. A second press sends nothing.
+    expect(keep).not.toBeDisabled();
+    await userEvent.click(keep);
+    expect(posts()).toHaveLength(1);
+    release(jsonResponse(200, stored()));
+    expect(await screen.findByText('One endpoint and one screen.')).toBeVisible();
   });
 
   it('takes a plan pasted from an agent, and shows why one is refused', async () => {

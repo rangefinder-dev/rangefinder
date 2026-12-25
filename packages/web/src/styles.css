@@ -215,6 +215,11 @@ pre {
   font-variant-numeric: tabular-nums;
 }
 
+.button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
 .refresh-control .button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: progress;
@@ -460,7 +465,8 @@ input[type="number"] {
   border-color: var(--accent);
 }
 
-.button[type="submit"]:disabled {
+.button[type="submit"]:disabled,
+.button[type="submit"][aria-disabled="true"] {
   color: var(--muted);
   background: var(--chip);
   border-color: var(--border);

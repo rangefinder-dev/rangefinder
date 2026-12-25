@@ -85,3 +85,12 @@ test('an admin by group may change settings; a plain member may not', async () =
   const member = await appFor(roles, { email: 'm@example.com' }).request('/api/me');
   expect(((await member.json()) as { role?: string }).role).toBe('member');
 });
+
+test('/api/me says admin: true for an admin and says nothing of it for anyone else', async () => {
+  const roles = { adminGroups: ['owners'], viewerGroups: ['readers'] };
+  const ask = async (groups: string[]) =>
+    (await appFor(roles, { email: 'p@example.com', groups }).request('/api/me')).json();
+  expect(await ask(['owners'])).toHaveProperty('admin', true);
+  expect(await ask([])).not.toHaveProperty('admin');
+  expect(await ask(['readers'])).not.toHaveProperty('admin');
+});

@@ -42,6 +42,8 @@ export const MeResponseSchema = z.object({
   user: UserSchema,
   /** Present only where the config file has `roles`. A viewer's pages say they are read-only. */
   role: z.enum(['admin', 'member', 'viewer']).optional(),
+  /** Present, and true, only for an admin (`admins` or an admin role): the navigation then links the Setup check. */
+  admin: z.literal(true).optional(),
   modules: ModulesSchema,
   /**
    * Present only where the config file lets people move work from the boards. It says nothing of
