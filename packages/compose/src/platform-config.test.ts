@@ -1,0 +1,120 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeEach, expect, test } from 'vitest';
+import { ConfigError } from './config.js';
+import { envNamesOf, loadPlatform, PlatformConfigSchema, pickEnv } from './platform-config.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'rf-platform-config-'));
+});
+
+const TENANT_CONFIG = `
+modules: { plan: false, review: false, boardSummary: true }
+tracker: { kind: memory }
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://proxy.example/keys
+  issuer: https://proxy.example
+  audience: rangefinder
+`;
+const write = (name: string, text: string): string => {
+  const path = join(dir, name);
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+};
+
+test('a platform file lists tenants by id, hosts and the path of their own config, relative to the file', () => {
+  write('tenants/acme.yaml', TENANT_CONFIG);
+  write('globex.yaml', TENANT_CONFIG);
+  const path = write(
+    'platform.yaml',
+    `
+server: { host: 127.0.0.1, port: 4500 }
+maxHeld: 7
+tenants:
+  - id: acme
+    name: Acme
+    hosts: [acme.rf.example]
+    config: tenants/acme.yaml
+  - id: globex
+    hosts: [globex.rf.example, rf.globex.example]
+    config: ${join(dir, 'globex.yaml')}
+`,
+  );
+  const loaded = loadPlatform(path, { SECRET: 'x' });
+  expect(loaded.file.server.port).toBe(4500);
+  expect(loaded.file.maxHeld).toBe(7);
+  expect(loaded.tenants.map((one) => [one.id, one.name, one.status, one.hosts])).toEqual([
+    ['acme', 'Acme', 'active', ['acme.rf.example']],
+    ['globex', 'globex', 'active', ['globex.rf.example', 'rf.globex.example']],
+  ]);
+  expect(loaded.tenants[0]?.config.tracker.kind).toBe('memory');
+});
+
+test('a tenant reads only the variables its entry names, and never the rest of the platform environment', () => {
+  write('a.yaml', TENANT_CONFIG);
+  const path = write(
+    'platform.yaml',
+    'tenants:\n  - { id: acme, hosts: [acme.example], config: a.yaml, passEnv: [JIRA_TOKEN, ABSENT] }',
+  );
+  const { tenants } = loadPlatform(path, { JIRA_TOKEN: 'tok', PLATFORM_SECRET: 'nope' });
+  expect(tenants[0]?.env).toEqual({ JIRA_TOKEN: 'tok' });
+  expect(pickEnv({ A: '1', B: '2' }, ['A'])).toEqual({ A: '1' });
+});
+
+test('a tenant whose store key is not passed to it is refused, in words that name the setting', () => {
+  write('a.yaml', `${TENANT_CONFIG}store: { path: /data/acme.db, keyEnv: ACME_KEY }\n`);
+  const path = write('platform.yaml', 'tenants:\n  - { id: acme, hosts: [acme.example], config: a.yaml }');
+  expect(() => loadPlatform(path, {})).toThrow(
+    /ACME_KEY \(store\.keyEnv\), which must be listed in its passEnv/,
+  );
+});
+
+test('two tenants may not share an id, a host, or a store file, and what reaches the machine is refused', () => {
+  write('a.yaml', `${TENANT_CONFIG}store: { path: /data/one.db, keyEnv: K }\n`);
+  write('b.yaml', `${TENANT_CONFIG}store: { path: /data/one.db, keyEnv: K }\n`);
+  write('demo.yaml', `${TENANT_CONFIG}demo: true\n`);
+  const entry = (id: string, host: string, file: string) =>
+    `  - { id: ${id}, hosts: [${host}], config: ${file}, passEnv: [K] }`;
+  const platform = (...entries: string[]) => write('p.yaml', `tenants:\n${entries.join('\n')}`);
+  expect(() => loadPlatform(platform(entry('a', 'a.x', 'a.yaml'), entry('a', 'b.x', 'b.yaml')), {})).toThrow(
+    /already a tenant "a"/,
+  );
+  expect(() => loadPlatform(platform(entry('a', 'a.x', 'a.yaml'), entry('b', 'a.x', 'b.yaml')), {})).toThrow(
+    /host a.x already belongs/,
+  );
+  expect(() => loadPlatform(platform(entry('a', 'a.x', 'a.yaml'), entry('b', 'b.x', 'b.yaml')), {})).toThrow(
+    /share a store file/,
+  );
+  expect(() => loadPlatform(platform(entry('d', 'd.x', 'demo.yaml')), {})).toThrow(/demo/);
+});
+
+test('a bad file says where, and a tenant config that is bad says which tenant', () => {
+  expect(() => PlatformConfigSchema.parse({})).toThrow(/lists no tenant/);
+  write('bad.yaml', 'tracker: { kind: nonsense }');
+  const path = write('p.yaml', 'tenants:\n  - { id: acme, hosts: [a.example], config: bad.yaml }');
+  expect(() => loadPlatform(path, {})).toThrow(/^Tenant "acme": Config file .*bad\.yaml is invalid/);
+  expect(() => loadPlatform(write('q.yaml', 'tenants: []\nsurprise: 1'), {})).toThrow(
+    /surprise: unknown setting/,
+  );
+  expect(() =>
+    loadPlatform(write('r.yaml', 'tenants:\n  - { id: Acme, hosts: [A.example:8443], config: x }'), {}),
+  ).toThrow(ConfigError);
+  expect(() => loadPlatform(join(dir, 'missing.yaml'), {})).toThrow(/Cannot read platform config file/);
+  expect(() => loadPlatform(join(dir, 'p.txt'), {})).toThrow(/must end in/);
+});
+
+test('the names of the variables a config reads are found by their names alone, and never their values', () => {
+  const found = envNamesOf({
+    tracker: { auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' } },
+    store: { path: '/x', keyEnv: 'KEY' },
+    list: [{ urlEnv: 'CHAT' }],
+    plain: 'NOT_A_NAME_FIELD',
+    badEnv: 'has spaces',
+  });
+  expect(found).toEqual(['CHAT', 'JIRA_EMAIL', 'JIRA_TOKEN', 'KEY']);
+});

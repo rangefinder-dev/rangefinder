@@ -7,6 +7,9 @@ export { DEFAULT_TENANT_ID };
 /** A tenant's id: short, lower case, safe in a cookie name, a file name and a log line. */
 export const TENANT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 
+/** A host name a tenant answers to: lower case, no port, no wildcard. */
+export const TENANT_HOST = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+
 /**
  * One organisation served by this deployment. Everything a deployment is (its connections, its
  * settings store, its secrets, its sign-in, its admins) hangs from one of these, and nothing is
@@ -26,6 +29,11 @@ export interface Tenant {
    * the default never falls back to the process environment, which belongs to the platform.
    */
   readonly env: Env;
+  /**
+   * For a deployment that became a tenant: until when (ms since the epoch) its sign-in cookie of
+   * before is still accepted, so that nobody is signed out by the move. Left out: not carried over.
+   */
+  readonly carryOverUntil?: number;
 }
 
 export interface TenantRegistry {

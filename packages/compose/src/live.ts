@@ -107,6 +107,8 @@ export interface LiveOptions extends OpenStoreChoice {
   now?: () => number;
   /** The tenant this composition is for. Left out: the default tenant. */
   tenant?: string;
+  /** Until when (ms since the epoch) the sign-in cookie of before this was a tenant is still accepted. */
+  carryOverUntil?: number;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -180,6 +182,7 @@ export function composeLive(
   const base = compose(config, env, {
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
+    ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => console.error(line));

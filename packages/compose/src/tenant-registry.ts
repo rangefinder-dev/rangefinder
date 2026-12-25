@@ -1,0 +1,283 @@
+import { existsSync } from 'node:fs';
+import {
+  newKey,
+  PlatformConflictError,
+  type PlatformStore,
+  readKey,
+  type TenantRecord,
+} from '@rangefinder-dev/store';
+import type { Env } from './compose.js';
+import { ConfigError, RangefinderConfigSchema } from './config.js';
+import { openConfiguredStore } from './live.js';
+import { envNamesOf, pickEnv } from './platform-config.js';
+import {
+  InMemoryTenantRegistry,
+  notForSharedHosting,
+  TENANT_HOST,
+  TENANT_ID,
+  type Tenant,
+  type TenantRegistry,
+} from './tenant.js';
+
+export interface PlatformRegistryOptions {
+  store: PlatformStore;
+  /** Tenants listed in the platform config file: served as written, and checked against any imported. */
+  fixed?: readonly Tenant[];
+  /** The platform's own environment, of which a tenant sees only the names it was passed. */
+  env?: Env;
+  /** What is held back when a stored tenant cannot be built (its config is no longer valid). Fixed words, no detail. */
+  logError?: (line: string) => void;
+  now?: () => number;
+}
+
+export interface ImportRequest {
+  id: string;
+  name?: string;
+  hosts: readonly string[];
+  /** The existing deployment's config, read and checked. */
+  config: ReturnType<typeof RangefinderConfigSchema.parse>;
+  /** Where the existing deployment's secrets are: its store key is read from here, to be sealed. */
+  env: Env;
+}
+
+export interface ImportResult {
+  tenant: Tenant;
+  /** Variables of the platform environment the tenant keeps reading (names only). Move them into its vault when it suits. */
+  passEnv: string[];
+  /** Whether the store key was read from the environment (an existing store) or made new. */
+  keyFrom: 'environment' | 'new' | 'none';
+  /** Until when the old sign-in cookie is still accepted, or null. */
+  carryOverUntil: number | null;
+}
+
+/** What a person is shown of a tenant: nothing of its config but the facts that name it. */
+export interface TenantSummary {
+  id: string;
+  name: string;
+  status: 'active' | 'suspended';
+  hosts: readonly string[];
+  source: 'config file' | 'platform store';
+  storePath: string | null;
+  carryOverUntil: number | null;
+}
+
+const DEFAULT_SESSION_HOURS = 8;
+
+/**
+ * Tenants listed in the platform config file together with those kept in the platform store. The
+ * store is asked on every call (one small query, in the same process), so a tenant suspended or
+ * imported from the command line is seen by a running server at once. A tenant built from a record
+ * is built once per version of that record, so that the host knows when one has changed.
+ */
+export class PlatformTenantRegistry implements TenantRegistry {
+  readonly #store: PlatformStore;
+  readonly #fixed: InMemoryTenantRegistry;
+  readonly #fixedList: readonly Tenant[];
+  readonly #env: Env;
+  readonly #logError: (line: string) => void;
+  readonly #now: () => number;
+  readonly #built = new Map<string, { version: number; tenant: Tenant }>();
+
+  constructor(options: PlatformRegistryOptions) {
+    this.#store = options.store;
+    this.#fixedList = options.fixed ?? [];
+    this.#fixed = new InMemoryTenantRegistry(this.#fixedList);
+    this.#env = options.env ?? process.env;
+    this.#logError = options.logError ?? ((line) => console.error(line));
+    this.#now = options.now ?? Date.now;
+    // A stored tenant that collides with a listed one is a mistake of whoever made the file: said before serving.
+    for (const record of this.#store.list()) this.#refuseClash(record.id, record.hosts, record.storePath);
+  }
+
+  #refuseClash(id: string, hosts: readonly string[], storePath: string | null): void {
+    if (this.#fixedList.some((one) => one.id === id)) {
+      throw new ConfigError(
+        `The tenant "${id}" is in the platform store and also listed in the platform config file.`,
+      );
+    }
+    for (const one of this.#fixedList) {
+      const host = hosts.find((name) => one.hosts.includes(name));
+      if (host !== undefined) {
+        throw new ConfigError(
+          `The host ${host} of the tenant "${id}" already belongs to the tenant "${one.id}", listed in the platform config file.`,
+        );
+      }
+      if (storePath !== null && one.config.store?.path === storePath) {
+        throw new ConfigError(`The tenants "${one.id}" and "${id}" must not share a store file.`);
+      }
+    }
+  }
+
+  #fromRecord(record: TenantRecord): Tenant {
+    const held = this.#built.get(record.id);
+    if (held && held.version === record.version) return held.tenant;
+    let config: ReturnType<typeof RangefinderConfigSchema.parse>;
+    try {
+      config = RangefinderConfigSchema.parse(JSON.parse(record.config));
+    } catch {
+      throw new ConfigError(`The stored config of the tenant "${record.id}" is not valid.`);
+    }
+    const env: Record<string, string | undefined> = { ...pickEnv(this.#env, record.passEnv) };
+    if (record.hasDataKey) {
+      if (!config.store)
+        throw new ConfigError(`The tenant "${record.id}" has a key but its config has no store.`);
+      // Opened with the platform key; the tenant sees its own data key, under the name its config gives, and nothing else of the platform's.
+      const key = this.#store.dataKeyOf(record.id);
+      if (key) env[config.store.keyEnv] = key.toString('base64');
+    }
+    const tenant: Tenant = {
+      id: record.id,
+      name: record.name,
+      status: record.status,
+      hosts: record.hosts,
+      config,
+      env,
+      ...(record.legacySessionsUntil !== null ? { carryOverUntil: record.legacySessionsUntil } : {}),
+    };
+    this.#built.set(record.id, { version: record.version, tenant });
+    return tenant;
+  }
+
+  async get(id: string): Promise<Tenant | null> {
+    const fixed = await this.#fixed.get(id);
+    if (fixed) return fixed;
+    const record = this.#store.get(id);
+    return record ? this.#fromRecord(record) : null;
+  }
+
+  async byHost(host: string): Promise<Tenant | null> {
+    const fixed = await this.#fixed.byHost(host);
+    if (fixed) return fixed;
+    const record = this.#store.byHost(host);
+    return record ? this.#fromRecord(record) : null;
+  }
+
+  async list(): Promise<readonly Tenant[]> {
+    const stored: Tenant[] = [];
+    for (const record of this.#store.list()) {
+      try {
+        stored.push(this.#fromRecord(record));
+      } catch {
+        this.#logError(`The tenant "${record.id}" cannot be built from the platform store.`);
+      }
+    }
+    return [...this.#fixedList, ...stored];
+  }
+
+  /** Every tenant as a person is shown it. Reads no config, so it works when one cannot be built. */
+  summaries(): TenantSummary[] {
+    const fixed = this.#fixedList.map(
+      (one): TenantSummary => ({
+        id: one.id,
+        name: one.name,
+        status: one.status,
+        hosts: one.hosts,
+        source: 'config file',
+        storePath: one.config.store?.path ?? null,
+        carryOverUntil: null,
+      }),
+    );
+    const stored = this.#store.list().map(
+      (record): TenantSummary => ({
+        id: record.id,
+        name: record.name,
+        status: record.status,
+        hosts: record.hosts,
+        source: 'platform store',
+        storePath: record.storePath,
+        carryOverUntil: record.legacySessionsUntil,
+      }),
+    );
+    return [...fixed, ...stored];
+  }
+
+  /**
+   * Takes an existing deployment's config in as a tenant, keeping its store file: the store's key is
+   * read from the environment the old deployment used, checked against the file, and sealed under the
+   * platform key. Refuses an id, a host or a store file another tenant has.
+   */
+  importTenant(request: ImportRequest): ImportResult {
+    const { id, config } = request;
+    if (!TENANT_ID.test(id)) {
+      throw new ConfigError(
+        'A tenant id must be lower case letters, digits and hyphens, starting with a letter.',
+      );
+    }
+    if (id === 'default')
+      throw new ConfigError('The id "default" is the single-tenant deployment: choose another.');
+    const hosts = request.hosts.map((host) => host.toLowerCase());
+    if (hosts.length === 0) throw new ConfigError('A tenant needs at least one host name.');
+    for (const host of hosts) {
+      if (!TENANT_HOST.test(host)) {
+        throw new ConfigError(
+          `${host} is not a host name a tenant can answer to (lower case, no port, no wildcard).`,
+        );
+      }
+    }
+    const problem = notForSharedHosting(config);
+    if (problem) throw new ConfigError(`The tenant "${id}" cannot be served here: ${problem}`);
+    const storePath = config.store?.path ?? null;
+    this.#refuseClash(id, hosts, storePath);
+
+    let dataKey: Buffer | null = null;
+    let keyFrom: ImportResult['keyFrom'] = 'none';
+    if (config.store) {
+      const given = request.env[config.store.keyEnv];
+      const present = existsSync(config.store.path);
+      if (given !== undefined && given.trim() !== '') {
+        try {
+          dataKey = readKey(given, config.store.keyEnv);
+        } catch (error) {
+          throw new ConfigError(
+            `${error instanceof Error ? error.message : 'The key is not valid.'} (store.keyEnv)`,
+          );
+        }
+        // Sealed only once it is shown to open the file: a wrong key sealed here would lock the tenant out.
+        if (present) openConfiguredStore(config, request.env)?.close();
+        keyFrom = 'environment';
+      } else if (present) {
+        throw new ConfigError(
+          `The store ${config.store.path} exists, so its key is needed: set ${config.store.keyEnv} (store.keyEnv) for this command to the key it uses now.`,
+        );
+      } else {
+        dataKey = readKey(newKey(), 'tenant key');
+        keyFrom = 'new';
+      }
+    }
+    const passEnv = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
+    const carryOverUntil =
+      config.identity.kind === 'oidc'
+        ? this.#now() + (config.identity.sessionHours ?? DEFAULT_SESSION_HOURS) * 3_600_000
+        : null;
+    let record: TenantRecord;
+    try {
+      record = this.#store.insert(
+        {
+          id,
+          name: request.name ?? id,
+          hosts,
+          config: JSON.stringify(config),
+          passEnv,
+          storePath,
+          legacySessionsUntil: carryOverUntil,
+        },
+        dataKey,
+      );
+    } catch (error) {
+      if (error instanceof PlatformConflictError) throw new ConfigError(error.message);
+      throw error;
+    }
+    return { tenant: this.#fromRecord(record), passEnv, keyFrom, carryOverUntil };
+  }
+
+  /** Suspends or resumes a stored tenant. One listed in the platform config file is changed in that file. */
+  setStatus(id: string, status: 'active' | 'suspended'): TenantSummary {
+    if (this.#fixedList.some((one) => one.id === id)) {
+      throw new ConfigError(`The tenant "${id}" is listed in the platform config file: change it there.`);
+    }
+    if (!this.#store.setStatus(id, status)) throw new ConfigError(`There is no tenant "${id}".`);
+    const found = this.summaries().find((one) => one.id === id);
+    if (!found) throw new ConfigError(`There is no tenant "${id}".`);
+    return found;
+  }
+}

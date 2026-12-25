@@ -1,0 +1,132 @@
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { openPlatformStore, PlatformConflictError, type PlatformStore } from './platform-store.js';
+import { newKey, readKey } from './seal.js';
+import { openStore } from './sqlite-store.js';
+import { StoreError } from './store.js';
+
+let dir: string;
+let opened: PlatformStore[] = [];
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'rf-platform-'));
+});
+afterEach(() => {
+  for (const store of opened) store.close();
+  opened = [];
+});
+
+const keyOf = () => readKey(newKey(), 'PLATFORM_KEY');
+const open = (key: Buffer | null, path = join(dir, 'platform.db')) => {
+  const store = openPlatformStore({ path, key });
+  opened.push(store);
+  return store;
+};
+const record = (id: string, over: Partial<Parameters<PlatformStore['insert']>[0]> = {}) => ({
+  id,
+  name: id.toUpperCase(),
+  hosts: [`${id}.rf.example`],
+  config: '{"a":1}',
+  passEnv: [],
+  storePath: `/data/${id}.db`,
+  legacySessionsUntil: null,
+  ...over,
+});
+
+test('a tenant is kept and found again by id and by host, in a new session of the same file', () => {
+  const key = keyOf();
+  const store = open(key);
+  store.insert(record('acme', { hosts: ['Acme.RF.example', 'acme.other.example'] }), null);
+  store.close();
+  const again = open(key);
+  expect(again.get('acme')).toMatchObject({ id: 'acme', status: 'active', hasDataKey: false, version: 1 });
+  expect(again.byHost('ACME.other.example')?.id).toBe('acme');
+  expect(again.byHost('nobody.example')).toBeNull();
+  expect(again.list().map((one) => one.id)).toEqual(['acme']);
+  expect(again.get('acme')?.hosts).toEqual(['acme.other.example', 'acme.rf.example']);
+});
+
+test('the file is its owner alone, and holds no data key in the clear', () => {
+  const store = open(keyOf());
+  const dataKey = readKey(newKey(), 'DATA');
+  store.insert(record('acme'), dataKey);
+  expect(statSync(join(dir, 'platform.db')).mode & 0o077).toBe(0);
+  const bytes = readFileSync(join(dir, 'platform.db'));
+  expect(bytes.includes(Buffer.from(dataKey.toString('base64')))).toBe(false);
+  expect(bytes.includes(dataKey)).toBe(false);
+});
+
+test('a data key is sealed under the platform key and opens only with it', () => {
+  const key = keyOf();
+  const dataKey = readKey(newKey(), 'DATA');
+  const store = open(key);
+  store.insert(record('acme'), dataKey);
+  expect(store.dataKeyOf('acme')?.equals(dataKey)).toBe(true);
+  expect(store.dataKeyOf('nobody')).toBeNull();
+  store.insert(record('plain'), null);
+  expect(store.dataKeyOf('plain')).toBeNull();
+  store.close();
+  // Without the key, the tenants can be read but no key can be opened.
+  const keyless = open(null);
+  expect(keyless.get('acme')?.hasDataKey).toBe(true);
+  expect(() => keyless.dataKeyOf('acme')).toThrow(StoreError);
+  // With another key the store is not opened at all.
+  expect(() => open(keyOf())).toThrow(/not the one/);
+});
+
+test("a data key sealed for one tenant does not open as another tenant's", () => {
+  const key = keyOf();
+  const store = open(key);
+  store.insert(record('one'), readKey(newKey(), 'A'));
+  store.insert(record('two'), readKey(newKey(), 'B'));
+  store.close();
+  // Swap the sealed bytes between rows by hand: the name sealed in no longer matches.
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
+  const db = new DatabaseSync(join(dir, 'platform.db'));
+  const one = db.prepare("SELECT sealed_key FROM tenants WHERE id = 'one'").get();
+  db.prepare("UPDATE tenants SET sealed_key = ? WHERE id = 'two'").run(one?.sealed_key as Uint8Array);
+  db.close();
+  const again = open(key);
+  expect(() => again.dataKeyOf('two')).toThrow(/could not be opened/);
+});
+
+test('two tenants may not share an id, a host or a store file, and nothing is half kept', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), null);
+  expect(() => store.insert(record('acme', { hosts: ['x.example'], storePath: '/data/x.db' }), null)).toThrow(
+    PlatformConflictError,
+  );
+  expect(() => store.insert(record('two', { hosts: ['a.example', 'ACME.rf.example'] }), null)).toThrow(
+    /host acme.rf.example already belongs to the tenant "acme"/,
+  );
+  expect(() => store.insert(record('three', { storePath: '/data/acme.db' }), null)).toThrow(/share one/);
+  expect(store.list().map((one) => one.id)).toEqual(['acme']);
+  expect(store.byHost('a.example')).toBeNull();
+});
+
+test('suspending and resuming change the status and the version, and need no key', () => {
+  const key = keyOf();
+  open(key).insert(record('acme'), null);
+  const keyless = open(null);
+  expect(keyless.setStatus('acme', 'suspended')).toMatchObject({ status: 'suspended', version: 2 });
+  // Saying it again changes nothing.
+  expect(keyless.setStatus('acme', 'suspended')?.version).toBe(2);
+  expect(keyless.setStatus('acme', 'active')).toMatchObject({ status: 'active', version: 3 });
+  expect(keyless.setStatus('nobody', 'suspended')).toBeNull();
+});
+
+test('a store that is not here is absent without a key, and made with one', () => {
+  expect(() => open(null, join(dir, 'none.db'))).toThrow(/has not been made/);
+  open(keyOf(), join(dir, 'made.db'));
+  expect(statSync(join(dir, 'made.db')).isFile()).toBe(true);
+});
+
+test('a tenant store, or any other file, is not taken for a platform store', () => {
+  const tenantStore = openStore({ path: join(dir, 'tenant.db'), key: keyOf(), schemas: {} as never });
+  tenantStore.close();
+  expect(() => open(keyOf(), join(dir, 'tenant.db'))).toThrow(/did not make/);
+  writeFileSync(join(dir, 'junk.db'), 'not a database at all, just text');
+  expect(() => open(keyOf(), join(dir, 'junk.db'))).toThrow(StoreError);
+  expect(() => openPlatformStore({ path: 'relative.db', key: null })).toThrow(/absolute/);
+});

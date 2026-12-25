@@ -1,0 +1,235 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { settingSchemas } from '@rangefinder-dev/compose';
+import { newKey, openStore, readKey } from '@rangefinder-dev/store';
+import { beforeEach, expect, test } from 'vitest';
+import { type Io, run } from './main.js';
+
+const PLATFORM_KEY = newKey();
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'rf-tenants-cli-'));
+});
+
+function io(env: Record<string, string | undefined> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const value: Io = { out: (l) => out.push(l), err: (l) => err.push(l), env };
+  return { out, err, value };
+}
+
+const tenantConfig = (extra = '') => `
+modules: { plan: false, review: false, boardSummary: true }
+tracker: { kind: memory }
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://proxy.example/keys
+  issuer: https://proxy.example
+  audience: rangefinder
+${extra}`;
+
+function platformFile(extra = ''): string {
+  const path = join(dir, 'platform.yaml');
+  writeFileSync(path, `store: { path: ${join(dir, 'platform.db')}, keyEnv: PLATFORM_KEY }\n${extra}`);
+  return path;
+}
+function configFile(name: string, extra = ''): string {
+  const path = join(dir, name);
+  writeFileSync(path, tenantConfig(extra));
+  return path;
+}
+
+const env = (more: Record<string, string> = {}) => ({ PLATFORM_KEY, ...more });
+
+test('import keeps the store and its key, list shows it, suspend and resume change its status', async () => {
+  const oldKey = newKey();
+  const storePath = join(dir, 'acme.db');
+  openStore({ path: storePath, key: readKey(oldKey, 'K'), schemas: settingSchemas() }).close();
+  const platform = platformFile();
+  const cfg = configFile('acme.yaml', `store: { path: ${storePath}, keyEnv: OLD_KEY }`);
+
+  const imported = io(env({ OLD_KEY: oldKey }));
+  expect(
+    await run(
+      [
+        'tenants',
+        'import',
+        cfg,
+        '--platform',
+        platform,
+        '--id',
+        'acme',
+        '--host',
+        'acme.rf.example',
+        '--host',
+        'rf.acme.example',
+      ],
+      imported.value,
+    ),
+  ).toBe(0);
+  const said = imported.out.join('\n');
+  expect(said).toMatch(/Imported the tenant "acme" for acme.rf.example, rf.acme.example/);
+  expect(said).toMatch(/OLD_KEY is no longer needed/);
+  // Names only, never a key.
+  expect(said).not.toContain(oldKey);
+  expect(said).not.toContain(PLATFORM_KEY);
+
+  // Listing needs no key at all.
+  const listed = io({});
+  expect(await run(['tenants', 'list', '--platform', platform], listed.value)).toBe(0);
+  expect(listed.out).toEqual(['acme  active     acme.rf.example,rf.acme.example  (platform store)']);
+
+  const suspended = io({});
+  expect(await run(['tenants', 'suspend', 'acme', '--platform', platform], suspended.value)).toBe(0);
+  expect(suspended.out.join('\n')).toMatch(/suspended: it answers 503/);
+  const after = io({});
+  await run(['tenants', 'list', '--platform', platform], after.value);
+  expect(after.out[0]).toMatch(/^acme\s+suspended/);
+  const resumed = io({});
+  expect(await run(['tenants', 'resume', 'acme', '--platform', platform], resumed.value)).toBe(0);
+  const last = io({});
+  await run(['tenants', 'list', '--platform', platform], last.value);
+  expect(last.out[0]).toMatch(/^acme\s+active/);
+});
+
+test('the platform file is found by RANGEFINDER_PLATFORM too', async () => {
+  const platform = platformFile();
+  const t = io({ RANGEFINDER_PLATFORM: platform });
+  expect(await run(['tenants', 'list'], t.value)).toBe(0);
+  expect(t.out).toEqual(['No tenants.']);
+});
+
+test('import says what it still reads from the platform environment, and when the earlier sign-in stops being accepted', async () => {
+  const platform = platformFile();
+  const cfg = join(dir, 'oidc.yaml');
+  writeFileSync(
+    cfg,
+    `modules: { plan: false, review: false, boardSummary: true }
+tracker: { kind: memory }
+identity:
+  kind: oidc
+  issuer: https://idp.example
+  clientId: c
+  clientSecretEnv: CS
+  sessionSecretEnv: SS
+  redirectUri: https://acme.rf.example/auth/callback
+`,
+  );
+  const t = io(env());
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', platform, '--id', 'acme', '--host', 'acme.rf.example'],
+      t.value,
+    ),
+  ).toBe(0);
+  const said = t.out.join('\n');
+  expect(said).toMatch(/still reads these variables from the platform environment \(names only\): CS, SS/);
+  expect(said).toMatch(/stay signed in until \d{4}-\d\d-\d\dT/);
+});
+
+test('import refuses a duplicate id, host or store file, with exit 1 and one plain line each', async () => {
+  const platform = platformFile();
+  const a = configFile('a.yaml', `store: { path: ${join(dir, 'a.db')}, keyEnv: A_KEY }`);
+  const b = configFile('b.yaml', `store: { path: ${join(dir, 'a.db')}, keyEnv: A_KEY }`);
+  const c = configFile('c.yaml');
+  const key = newKey();
+  const e = env({ A_KEY: key });
+  const imp = async (file: string, id: string, host: string) => {
+    const t = io(e);
+    const code = await run(
+      ['tenants', 'import', file, '--platform', platform, '--id', id, '--host', host],
+      t.value,
+    );
+    return { code, err: t.err.join('\n') };
+  };
+  expect((await imp(a, 'one', 'one.example')).code).toBe(0);
+  expect(await imp(c, 'one', 'two.example')).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/already a tenant "one"/),
+  });
+  expect(await imp(c, 'two', 'one.example')).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/host one.example already belongs/),
+  });
+  expect(await imp(b, 'two', 'two.example')).toMatchObject({
+    code: 1,
+    err: expect.stringMatching(/share one/),
+  });
+});
+
+test('import needs the platform key, the id and a host, and says so; an unknown tenant is not suspended', async () => {
+  const platform = platformFile();
+  const cfg = configFile('a.yaml');
+  const noKey = io({});
+  expect(
+    await run(
+      ['tenants', 'import', cfg, '--platform', platform, '--id', 'a', '--host', 'a.example'],
+      noKey.value,
+    ),
+  ).toBe(1);
+  expect(noKey.err.join('\n')).toMatch(/PLATFORM_KEY is not set/);
+  const noId = io(env());
+  expect(
+    await run(['tenants', 'import', cfg, '--platform', platform, '--host', 'a.example'], noId.value),
+  ).toBe(2);
+  expect(noId.err.join('\n')).toMatch(/needs --id/);
+  const noHost = io(env());
+  expect(await run(['tenants', 'import', cfg, '--platform', platform, '--id', 'a'], noHost.value)).toBe(2);
+  const none = io(env());
+  expect(await run(['tenants', 'list'], none.value)).toBe(1);
+  expect(none.err.join('\n')).toMatch(/No platform config given/);
+  const unknown = io({});
+  await run(['tenants', 'list', '--platform', platform], unknown.value);
+  const missing = io(env());
+  expect(await run(['tenants', 'suspend', 'nobody', '--platform', platform], missing.value)).toBe(1);
+  expect(missing.err.join('\n')).toMatch(/no tenant "nobody"/);
+  expect(await run(['tenants', 'frobnicate', '--platform', platform], io().value)).toBe(2);
+});
+
+test('tenants listed in the platform file are shown, and are changed in the file, not from here', async () => {
+  configFile('listed.yaml');
+  const platform = platformFile(
+    `tenants:\n  - { id: listed, hosts: [listed.example], config: listed.yaml }\n`,
+  );
+  const t = io({});
+  expect(await run(['tenants', 'list', '--platform', platform], t.value)).toBe(0);
+  expect(t.out).toEqual(['listed  active     listed.example  (config file)']);
+  const s = io(env());
+  expect(await run(['tenants', 'suspend', 'listed', '--platform', platform], s.value)).toBe(1);
+  expect(s.err.join('\n')).toMatch(/change it there/);
+});
+
+test('serve with a platform file and a config file is ambiguous and refused; with neither tenants nor store it is refused', async () => {
+  const platform = platformFile();
+  const cfg = configFile('c.yaml');
+  const both = io(env());
+  expect(await run(['serve', '--platform', platform, '--config', cfg], both.value)).toBe(1);
+  expect(both.err.join('\n')).toMatch(/Serve one or the other/);
+  const empty = join(dir, 'empty.yaml');
+  writeFileSync(empty, 'server: { port: 4500 }\n');
+  const none = io({});
+  expect(await run(['serve', '--platform', empty], none.value)).toBe(1);
+  expect(none.err.join('\n')).toMatch(/lists no tenant/);
+});
+
+test('serve with a platform file listens, and a single-tenant serve is as it was', async () => {
+  const { createServer } = await import('node:net');
+  const probe = createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => probe.once('listening', r));
+  const port = (probe.address() as { port: number }).port;
+  probe.close();
+  await new Promise((r) => probe.once('close', r));
+  configFile('s.yaml');
+  const platform = join(dir, 'serve.yaml');
+  writeFileSync(
+    platform,
+    `server: { host: 127.0.0.1, port: ${port} }\ntenants:\n  - { id: s, hosts: [s.example], config: s.yaml }\n`,
+  );
+  const t = io({});
+  expect(await run(['serve', '--platform', platform], t.value)).toBe(0);
+  expect(t.out).toEqual([`Rangefinder is listening on http://127.0.0.1:${port}`]);
+  const health = await fetch(`http://127.0.0.1:${port}/healthz`);
+  expect(health.status).toBe(200);
+});

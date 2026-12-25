@@ -449,6 +449,29 @@ describe('tenants', () => {
     expect((await identify(plain, cookie))?.email).toBe('ann@example.com');
   });
 
+  test('a deployment that became a tenant keeps its sessions for as long as it was told to, and not for another tenant', async () => {
+    const before = await signedIn();
+    expect(before).toMatch(/^__Host-rangefinder_session=/);
+    const carried = (now: number, until: number | undefined, tenant = 'acme') =>
+      new OidcSignIn(config(), secrets, {
+        now: () => now,
+        tenant,
+        ...(until === undefined ? {} : { carryOverUntil: until }),
+      });
+    // Signed in before the move, still signed in after it.
+    expect((await identify(carried(NOW, NOW + 1000), before))?.email).toBe('ann@example.com');
+    // Not once the time is up, and not at all where no time was given.
+    expect(await identify(carried(NOW + 1000, NOW + 1000), before)).toBeNull();
+    expect(await identify(carried(NOW, undefined), before)).toBeNull();
+    // A session made after the move is under the tenant's own name, and the earlier cookie is not it.
+    const flow = carried(NOW, NOW + 1000);
+    expect(flow.end().filter((line) => line.startsWith('__Host-rangefinder_session='))).toHaveLength(1);
+    expect(flow.end().filter((line) => line.startsWith('__Host-rangefinder_session_acme='))).toHaveLength(1);
+    // The default tenant has nothing to carry over: its names never changed.
+    const plain = new OidcSignIn(config(), secrets, { now: () => NOW, carryOverUntil: NOW + 1000 });
+    expect(plain.end()).toHaveLength(2);
+  });
+
   test('a tenant name that could not be one is refused', () => {
     expect(() => new OidcSignIn(config(), secrets, { tenant: 'Not Ok' })).toThrow(OidcConfigError);
   });

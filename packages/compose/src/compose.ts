@@ -232,7 +232,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env),
     notifier: makeNotifier(config, env),
     documents: makeDocuments(config, env),
-    ...makeIdentity(config, env, options.tenant),
+    ...makeIdentity(config, env, options.tenant, options.carryOverUntil),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -245,6 +245,8 @@ export interface ComposeOptions {
   today?: Clock;
   /** The tenant this composition is for (see tenant.ts). Left out: the default tenant, as before. */
   tenant?: string;
+  /** Until when (ms since the epoch) the sign-in cookie of before this was a tenant is still accepted. See OidcSignInOptions. */
+  carryOverUntil?: number;
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
@@ -923,6 +925,7 @@ function makeIdentity(
   config: RangefinderConfig,
   env: Env,
   tenant?: string,
+  carryOverUntil?: number,
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   const keepGroups = groupsOfInterest(config);
@@ -954,7 +957,12 @@ function makeIdentity(
             sessionSecret: secret(env, identity.sessionSecretEnv, 'identity.sessionSecretEnv'),
             redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
           },
-          { logger: { warn: (message) => console.warn(message) }, keepGroups, ...(tenant ? { tenant } : {}) },
+          {
+            logger: { warn: (message) => console.warn(message) },
+            keepGroups,
+            ...(tenant ? { tenant } : {}),
+            ...(carryOverUntil !== undefined ? { carryOverUntil } : {}),
+          },
         );
         return { identity: flow, signIn: flow };
       } catch (error) {

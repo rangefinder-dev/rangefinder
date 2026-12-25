@@ -223,7 +223,7 @@ test('a host no tenant has is refused, and a suspended tenant answers nothing, b
   const res = await suspended.app.request(`https://${acme().host}/api/me`, {
     headers: { host: acme().host },
   });
-  expect(res.status).toBe(403);
+  expect(res.status).toBe(503);
   expect(await res.json()).toEqual({ error: 'tenant_suspended' });
   expect(suspended.held()).toEqual([]);
 });

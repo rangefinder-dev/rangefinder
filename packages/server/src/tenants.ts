@@ -74,10 +74,17 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const app = new Hono();
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
   app.all('*', async (c) => {
-    const tenant = await options.resolver.resolve({
-      host: c.req.header('host') ?? new URL(c.req.url).host,
-      path: c.req.path,
-    });
+    let tenant: Tenant | null;
+    try {
+      tenant = await options.resolver.resolve({
+        host: c.req.header('host') ?? new URL(c.req.url).host,
+        path: c.req.path,
+      });
+    } catch (error) {
+      // A record that cannot be read answers for that tenant alone, in fixed words.
+      logError(error);
+      return c.json({ error: 'tenant_unavailable' }, 503);
+    }
     if (!tenant) return c.json({ error: 'unknown_tenant' }, 404);
     if (tenant.status !== 'active') {
       const stale = held.get(tenant.id);
@@ -85,7 +92,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
         held.delete(tenant.id);
         void dispose(stale);
       }
-      return c.json({ error: 'tenant_suspended' }, 403);
+      // Plain on purpose: no page, no name of the tenant, nothing but the fact that it is not answering.
+      return c.json({ error: 'tenant_suspended' }, 503);
     }
     let entry = held.get(tenant.id);
     // A tenant edited since it was built is built again from what it is now.
@@ -150,6 +158,7 @@ export function buildTenantRuntime(
 ): TenantRuntime {
   const live = composeLive(tenant.config, tenant.env, {
     tenant: tenant.id,
+    ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
     ...(log ? { logError: log } : {}),
   });
   const app = createApp(live.deps(), {

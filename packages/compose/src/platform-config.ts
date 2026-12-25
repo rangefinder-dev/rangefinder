@@ -1,0 +1,141 @@
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { z } from 'zod';
+import type { Env } from './compose.js';
+import {
+  ConfigError,
+  loadConfig,
+  type RangefinderConfig,
+  RangefinderConfigSchema,
+  readConfigData,
+  StoreConfigSchema,
+} from './config.js';
+import { InMemoryTenantRegistry, TENANT_HOST, TENANT_ID, type Tenant } from './tenant.js';
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** One tenant listed in the platform config file. */
+export const PlatformTenantEntrySchema = z.strictObject({
+  /** Lower case letters, digits and hyphens, starting with a letter; at most 40. */
+  id: z.string().regex(TENANT_ID, 'must be lower case letters, digits and hyphens, starting with a letter'),
+  name: z.string().min(1).max(100).optional(),
+  /** The host names that mean this tenant: lower case, no port. */
+  hosts: z.array(z.string().regex(TENANT_HOST, 'must be a lower case host name with no port')).min(1).max(20),
+  /** The tenant's own config file (the same format as a single-tenant config). Relative to this file. */
+  config: z.string().min(1).max(1000),
+  /**
+   * The NAMES of platform environment variables this tenant's config may read (its Jira token, its
+   * sign-in secret, the key of its store). A tenant reads no other variable. Names only, never values.
+   */
+  passEnv: z
+    .array(z.string().max(100).regex(ENV_NAME, 'must be the name of an environment variable'))
+    .max(50)
+    .default([]),
+});
+
+/**
+ * The platform config file: what a deployment serving several tenants is, in place of one
+ * config file. A deployment with one config file never needs this.
+ */
+export const PlatformConfigSchema = z
+  .strictObject({
+    server: RangefinderConfigSchema.shape.server,
+    /** The platform store (see docs/multi-tenancy.md): where tenants are kept. `keyEnv` names the PLATFORM key. */
+    store: StoreConfigSchema.optional(),
+    /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. */
+    maxHeld: z.number().int().min(1).max(500).default(50),
+    /** Tenants listed here are served as they are written; they cannot be changed from the command line. */
+    tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
+  })
+  .superRefine((platform, ctx) => {
+    if (platform.tenants.length === 0 && !platform.store) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tenants'],
+        message: 'lists no tenant, and no store is set to keep any: set "tenants" or "store"',
+      });
+    }
+  });
+export type PlatformConfig = z.infer<typeof PlatformConfigSchema>;
+
+/** The platform config with its tenants' own config files read. */
+export interface LoadedPlatform {
+  readonly file: PlatformConfig;
+  /** The tenants listed in the file, each with its config read and the environment it may see. */
+  readonly tenants: readonly Tenant[];
+}
+
+/** The names of the environment variables a config reads: every `...Env` setting, by name only. */
+export function envNamesOf(config: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (value: unknown, depth: number): void => {
+    if (depth > 12 || value === null || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const one of value) walk(one, depth + 1);
+      return;
+    }
+    for (const [key, one] of Object.entries(value)) {
+      if (key.endsWith('Env') && typeof one === 'string' && ENV_NAME.test(one)) found.add(one);
+      else walk(one, depth + 1);
+    }
+  };
+  walk(config, 0);
+  return [...found].sort();
+}
+
+/** The part of an environment a tenant may see: the named variables, and nothing else. */
+export function pickEnv(env: Env, names: readonly string[]): Env {
+  const picked: Record<string, string | undefined> = {};
+  for (const name of names) if (Object.hasOwn(env, name)) picked[name] = env[name];
+  return picked;
+}
+
+/**
+ * Reads the platform config file and each tenant's config file it lists. Tenants are checked
+ * against each other as the registry would (id, host, store file, and what a shared host may not
+ * do), so a deployment that cannot be served is refused here, before anything listens.
+ */
+export function loadPlatform(path: string, env: Env = process.env): LoadedPlatform {
+  const raw = readConfigData(path, 'Platform config file');
+  const parsed = PlatformConfigSchema.safeParse(raw);
+  if (!parsed.success) {
+    const problems = parsed.error.issues
+      .map((issue) => {
+        const where = issue.path.join('.');
+        if (issue.code === 'unrecognized_keys') {
+          return issue.keys.map((key) => `${where ? `${where}.` : ''}${key}: unknown setting`).join('; ');
+        }
+        return `${where || '(root)'}: ${issue.message}`;
+      })
+      .join('; ');
+    throw new ConfigError(`Platform config file ${path} is invalid: ${problems}`);
+  }
+  const file = parsed.data;
+  const base = dirname(resolve(path));
+  const tenants: Tenant[] = [];
+  for (const entry of file.tenants) {
+    const configPath = isAbsolute(entry.config) ? entry.config : resolve(base, entry.config);
+    let config: RangefinderConfig;
+    try {
+      config = loadConfig(configPath);
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`Tenant "${entry.id}": ${error.message}`);
+      throw error;
+    }
+    if (config.store && !entry.passEnv.includes(config.store.keyEnv)) {
+      throw new ConfigError(
+        `Tenant "${entry.id}": its store key is read from ${config.store.keyEnv} (store.keyEnv), which must be listed in its passEnv.`,
+      );
+    }
+    tenants.push({
+      id: entry.id,
+      name: entry.name ?? entry.id,
+      status: 'active',
+      hosts: entry.hosts,
+      config,
+      env: pickEnv(env, entry.passEnv),
+    });
+  }
+  // The registry's own refusals, said now and not at the first request.
+  new InMemoryTenantRegistry(tenants);
+  return { file, tenants };
+}
