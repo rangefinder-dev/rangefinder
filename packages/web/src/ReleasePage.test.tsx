@@ -131,7 +131,7 @@ describe('the release board', () => {
     expect(within(first).getByText('Claim receipt')).toBeVisible();
     expect(within(first).getByText('Make a claim')).toBeVisible();
     expect(
-      within(first).getByRole('link', { name: 'Open CLAIM-4 in the tracker (opens in a new tab)' }),
+      within(first).getByRole('link', { name: 'open in tracker for CLAIM-4 (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-4');
     expect(within(item('QUOTE-5')).getByText('No feature')).toBeVisible();
   });

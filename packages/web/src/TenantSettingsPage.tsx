@@ -381,7 +381,7 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
       settings={settings}
       build={build}
       onSaved={onSaved}
-      known={['tracker']}
+      known={['tracker.kind', 'tracker.baseUrl', 'tracker.projectKey', 'tracker.auth']}
       intro={
         <p>
           Where your work is. Rangefinder reads Jira and never keeps the work. Statuses are matched to stages
@@ -1011,7 +1011,7 @@ function Versions({
                       type="button"
                       className="button"
                       aria-disabled={busy}
-                      aria-label={`Put back the settings from before the change at ${when(entry.at)}`}
+                      aria-label={`Put these back: the settings from before the change at ${when(entry.at)}`}
                       onClick={() => void back(entry.seq)}
                     >
                       Put these back

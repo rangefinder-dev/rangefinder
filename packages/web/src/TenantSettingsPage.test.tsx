@@ -190,6 +190,25 @@ describe('Settings, Connections', () => {
     expect(within(jira).getByText('Keep another browser signed in.')).toBeInTheDocument();
   });
 
+  it('lists a problem that no box on the Jira panel is for, so "what to fix is shown below" is true', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(
+        200,
+        check({
+          ok: false,
+          problems: [{ path: 'tracker.statusMap', message: 'must map at least one Jira status to a stage' }],
+        }),
+      ),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    expect(
+      await within(jira).findByText('tracker.statusMap: must map at least one Jira status to a stage'),
+    ).toBeInTheDocument();
+  });
+
   it('will not save a change to sign-in until it has been checked, and again if it is changed after', async () => {
     const user = userEvent.setup();
     const sent = start(reads(), (one) =>
@@ -285,7 +304,7 @@ describe('Settings, Connections', () => {
     });
     await user.click(
       within(earlier).getByRole('button', {
-        name: 'Put back the settings from before the change at 2026-11-30 09:00 UTC',
+        name: 'Put these back: the settings from before the change at 2026-11-30 09:00 UTC',
       }),
     );
     await waitFor(() => expect(sent).toHaveLength(2));

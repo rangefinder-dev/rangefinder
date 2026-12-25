@@ -42,12 +42,23 @@ Where a browser is already installed and cannot be downloaded, point at it: `E2E
 3. Find things the way a person would: `getByRole`, `getByLabel`, `getByText`. A cell or a card that has no name is the one place a CSS class is used, in a helper in `support/pages.ts`.
 4. Never sleep. Wait for what you expect (`expect(...).toBeVisible()`, `page.waitForResponse`, `expect.poll`). To hold a request, use `page.route` and release it from the test.
 5. A test that changes data changes only its own server: no clean-up is needed.
-6. Check accessibility of a new page in `tests/a11y.spec.ts`. A violation is fixed, or listed in `ALLOWED` there with the rule, the part of the page and the reason.
+6. Check accessibility of a new page in `tests/a11y.spec.ts` (multi-tenant pages: `tests/a11y-platform.spec.ts`). A violation is fixed, or listed in `ALLOWED` there (shared helper `support/axe.ts`) with the rule, the part of the page and the reason. `ALLOWED` is empty now.
 
 ### The boards and the browser's size
 
 The browser window is 1700 by 2400, so that the whole Team board is on screen. A drag that makes the page scroll part-way picks up whatever card has come under the pointer.
 
-### Not covered yet: the multi-tenant UI
+### The multi-tenant UI
 
-The platform admin page, sign-up and per-tenant settings are for a later session. They would need: a platform file with a registry in a temporary directory (`openPlatform` in `packages/cli/src/tenants-command.ts`), a server started with `startServer({ registry, ... })`, one name per tenant that the browser can reach (`*.localhost` resolves to the loopback in Chromium, so `acme.localhost:<port>` and `platform.localhost:<port>` need no hosts file), the fake proxy (`packages/adapter-identity-proxy/src/test-support/fake-proxy.ts`) signing a person in for each host through a header set with `context.setExtraHTTPHeaders`, and a fake Jira, GitHub and chat for each tenant, as `packages/cli/src/platform-e2e.test.ts` builds them.
+The platform admin page, sign-up, tenant first-run, Settings > Connections, the suspended and pending pages and the isolation between tenants are in `tests/platform-admin.spec.ts`, `signup.spec.ts`, `tenant-settings.spec.ts`, `tenant-members.spec.ts`, `tenant-isolation.spec.ts`, `tenant-states.spec.ts` and `a11y-platform.spec.ts`. Import `test` and `expect` from `../support/platform-fixtures.ts`. Each test gets a `platform` fixture (`support/platform.ts`): a platform file and registry in a temporary directory, started with `startServer({ registry, platform, signup, ... })`, one tenant at a time through `platform.makeTenant({ id, admins, connected })`.
+
+How it works:
+
+- Names. The browser is started with `--host-resolver-rules=MAP *.localhost 127.0.0.1:<port>`, so `platform.localhost`, `join.localhost`, `acme.localhost` and `acme.app.localhost` all reach the test's server, and every URL has no port. The host the server sees and the address it writes into links agree.
+- Identity. Every host uses the trusted-proxy identity, with the fake proxy (`packages/adapter-identity-proxy/src/test-support/fake-proxy.ts`). A route on the browser context adds the assertion header for the host. `platform.signInAs(context, email)` chooses who. Tenants made by sign-up use the platform's own sign-in, so their hosts use the platform's provider. The OpenID Connect provider is not used here: it only allows an `http` redirect address on the host `localhost`.
+- Tenants that are connected get a fake Jira at `https://<id>.atlassian.net` and a fake GitHub, with their secrets in `TENANT_<ID>_...` variables. The sign-in check on Settings goes to a fake provider at `https://sso.fake-idp.example` and a fake name lookup.
+- `platform.rawCall(host, method, path, { as, cookie, body })` makes a call as a given person, for isolation checks. In the page itself use `answerAt` (`support/platform-pages.ts`): the test's `request` does not use the browser's names or cookies.
+- Sign-up has a limit of three tries a minute for each person. A test that signs up more than once uses another person, or `platform.newPerson`.
+- The page's own loop guard stops a second sign-in attempt in the same tab: open a new tab with `context.newPage()`.
+
+Not covered: the pinned fetch and the deny-list of addresses (the stacks run without `limits`, so tenants use the replaced `fetch`), and anything that needs a real identity provider.

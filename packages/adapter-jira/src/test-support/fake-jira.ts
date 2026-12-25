@@ -13,6 +13,7 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   'being-sliced': 'Being Sliced',
   sliced: 'Sliced',
   committed: 'Committed',
+  shaping: 'Shaping',
   specifying: 'Specifying',
   planning: 'Planning',
   ready: 'Ready for Dev',
@@ -183,6 +184,8 @@ export interface FakeJiraOptions {
    * answered 400 with the field named, as Jira answers a project that requires more than a title.
    */
   requiredOnCreate?: Record<string, string[]>;
+  /** Jira's category for a status, by its name: new, indeterminate or done. A status not named has none given. */
+  statusCategories?: Record<string, string>;
 }
 
 export interface FakeAccount {
@@ -200,8 +203,6 @@ export interface FakeAccount {
    * sent other words for the same things, with the same ids.
    */
   speaks?: Record<string, string>;
-  /** Jira's category for a status, by its name: new, indeterminate or done. A status not named has none given. */
-  statusCategories?: Record<string, string>;
 }
 
 /** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
@@ -351,7 +352,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         status: { name: STAGE_TO_STATUS[s.stage] },
         parent: s.featureKey ? { key: s.featureKey, fields: { issuetype: { name: 'Epic' } } } : undefined,
         description: lines.length ? { type: 'doc', version: 1, content: lines } : null,
-        updated: jiraTime(s.updatedAt),
+        updated: jiraTime(s.updatedAt ?? '2026-11-20T00:00:00.000Z'),
         labels: [],
         [TEAM_FIELD]: s.owningTeam ? { id: 'team-id', name: s.owningTeam } : null,
         [RANK_FIELD]: s.rank,

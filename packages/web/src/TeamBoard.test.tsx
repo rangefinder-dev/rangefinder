@@ -202,7 +202,7 @@ describe('the Team board with a card for each task', () => {
     expect(claim.getByText('1 of 4 tasks done')).toBeVisible();
     expect(claim.getByText('CLAIM-14 blocked by PLAT-88 Android signing certificate, +2 more')).toBeVisible();
     expect(
-      claim.getByRole('link', { name: 'Open CLAIM-1 in the tracker (opens in a new tab)' }),
+      claim.getByRole('link', { name: 'open in tracker for CLAIM-1 (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-1');
     expect(claim.queryByText(/not updated in/)).not.toBeInTheDocument();
     expect(within(lane('CLAIM-5 Save a claim for later')).getByText('not updated in 5 days')).toBeVisible();

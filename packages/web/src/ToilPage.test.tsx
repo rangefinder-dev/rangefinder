@@ -70,7 +70,7 @@ describe('the Toil page', () => {
     );
     const sales = screen.getByRole('region', { name: 'sales' });
     expect(
-      within(sales).getByRole('link', { name: 'Open TOIL-2 in the tracker (opens in a new tab)' }),
+      within(sales).getByRole('link', { name: '(ticket) for TOIL-2 (opens in a new tab)' }),
     ).toHaveAttribute('href', 'https://example.atlassian.net/browse/TOIL-2');
     const none = screen.getByRole('region', { name: 'No team' });
     expect(none).toHaveTextContent(
