@@ -21,6 +21,7 @@ import {
   AuditResponseSchema,
   BoardLimitSuggestionSchema,
   FieldSuggestionSchema,
+  IdentityDiscoverySchema,
   MainLineSuggestionSchema,
   ModelTestResponseSchema,
   PlatformStoriesSuggestionSchema,
@@ -1351,6 +1352,77 @@ function PlatformStoriesSection() {
   );
 }
 
+/** What an identity provider says to put in the file for sign-in by a proxy. Only shown, to copy. */
+function IdentitySection() {
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [found, setFound] = useState<z.infer<typeof IdentityDiscoverySchema> | null>(null);
+  const run = async () => {
+    const asked = value.trim();
+    if (busy || asked === '') return;
+    setBusy(true);
+    setProblem('');
+    // An address (it has a dot or a slash) is an issuer; a bare word is a Cloudflare team name.
+    const query = /[./:]/.test(asked) && !/\.cloudflareaccess\.com\/?$/i.test(asked) ? 'issuer' : 'team';
+    try {
+      setFound(
+        await call(
+          'GET',
+          `/api/settings/suggest/identity?${query}=${encodeURIComponent(asked)}`,
+          IdentityDiscoverySchema,
+        ),
+      );
+    } catch (error) {
+      setProblem(`The provider could not be asked. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel setting" aria-labelledby="identity-heading">
+      <h2 id="identity-heading" className="setting-heading">
+        Find sign-in details
+      </h2>
+      <p className="muted">
+        For sign-in by a proxy: enter a Cloudflare Access team name (such as acme) or the provider's issuer
+        address, and the issuer, keys address and algorithms are found for the config file. Nothing is
+        changed.
+      </p>
+      <p>
+        <label>
+          Team name or issuer address{' '}
+          <input value={value} maxLength={300} onChange={(event) => setValue(event.target.value)} />
+        </label>{' '}
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          Look up
+        </button>
+        {problem && <span className="field-error"> {problem}</span>}
+      </p>
+      {found && 'refused' in found && <p className="field-error">{found.refused}</p>}
+      {found && 'found' in found && (
+        <>
+          <pre>
+            {[
+              `issuer: ${found.found.issuer}`,
+              `jwksUrl: ${found.found.jwksUrl}`,
+              ...(found.found.header ? [`header: ${found.found.header}`] : []),
+              ...(found.found.algorithms.length > 0
+                ? [`algorithms: [${found.found.algorithms.join(', ')}]`]
+                : []),
+            ].join('\n')}
+          </pre>
+          {found.found.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Who Jira and GitHub say run the place. Only shown, to copy into the config file: the app never adds an admin. */
 function AdminsSection() {
   const [busy, setBusy] = useState(false);
@@ -2208,6 +2280,7 @@ export function SettingsPage() {
         />
       ))}
       {canEdit && <AdminsSection />}
+      {canEdit && <IdentitySection />}
       {canEdit && <PlatformStoriesSection />}
       {canEdit && <UnlinkedSlicesSection />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
