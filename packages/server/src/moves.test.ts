@@ -290,7 +290,8 @@ describe('with tracker.moves absent', () => {
   test('nothing can be moved, the routes are not there, and /api/me says nothing new', async () => {
     const h = harness({ tracker: jira(null) });
     const me = await h.as(ADA).get('/api/me');
-    expect(Object.keys(me.body).sort()).toEqual(['modules', 'user']);
+    // Only `admin` is there, and only because this sign-in is local, where everyone is an admin.
+    expect(Object.keys(me.body).sort()).toEqual(['admin', 'modules', 'user']);
     for (const [method, path, body] of [
       ['POST', '/api/issues/CLAIM-2/move', { toStage: 'in-build' }],
       ['POST', '/api/slices/CLAIM-2/claim', { team: 'claims' }],
