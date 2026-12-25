@@ -1,4 +1,4 @@
-import { tenantConsole } from '@rangefinder-dev/ports';
+import { DEFAULT_TENANT_ID, tenantConsole } from '@rangefinder-dev/ports';
 import {
   isSecretName,
   KeyError,
@@ -100,6 +100,45 @@ export function secretResolver(store: Store | null, env: Env): (name: string) =>
   };
 }
 
+/**
+ * The environment a tenant's adapters read the secrets their config names from (`tokenEnv: JIRA_TOKEN`),
+ * on a shared server where a tenant has no environment of its own to set: the tenant's own vault
+ * first, then the variables the platform passed it. Only a secret saved for no particular purpose
+ * ("other") answers: one kept for a model's key or a git token is not handed to a connection.
+ * Nothing is copied: each read asks the vault, so a secret that was replaced is used at once, and
+ * a value is never held anywhere but in the adapter that is about to use it.
+ */
+export function tenantEnv(store: Store | null, env: Env): Env {
+  const read = (name: string | symbol): string | undefined => {
+    if (typeof name !== 'string') return undefined;
+    if (store?.hasKey && isSecretName(name)) {
+      let held: string | null = null;
+      try {
+        held = store.vault.reveal(name, 'other');
+      } catch (error) {
+        // A secret kept for another purpose is not this one's: the platform's variable of that name is used, if it passed one.
+        if (!(error instanceof VaultError) || error.code !== 'wrong_purpose') {
+          if (error instanceof VaultError) throw new ConfigError(error.message);
+          throw new ConfigError(`The secret ${name} could not be read from the vault.`);
+        }
+      }
+      if (held !== null) return held;
+    }
+    return Object.hasOwn(env, name) ? env[name] || undefined : undefined;
+  };
+  return new Proxy({} as Env, {
+    get: (_target, name) => read(name),
+    has: (_target, name) => read(name) !== undefined,
+    ownKeys: () => Reflect.ownKeys(env),
+    getOwnPropertyDescriptor: (_target, name) => {
+      const value = read(name);
+      return value === undefined
+        ? undefined
+        : { value, enumerable: true, configurable: true, writable: false };
+    },
+  });
+}
+
 export interface LiveOptions extends OpenStoreChoice {
   /** A store already open, in place of the one the config names. For tests. */
   store?: Store | null;
@@ -183,7 +222,11 @@ export function composeLive(
   const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
   // The sample data is dated from the clock given here, where one is.
   const given = options.now;
-  const base = compose(config, env, {
+  // A tenant of a shared server reads the secrets its config names from its own vault first. One
+  // config file (the default tenant) reads them from its environment, exactly as before.
+  const adapterEnv =
+    options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID ? tenantEnv(store, env) : env;
+  const base = compose(config, adapterEnv, {
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
     ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
@@ -246,14 +289,14 @@ export function composeLive(
     if (trackerConfig !== trackerBuiltFrom) {
       // Only Jira has settings here. The sample tracker holds what was written to it: never rebuilt.
       if (effective.config.tracker.kind === 'jira')
-        tracker = makeTracker(effective.config, env, undefined, options.outbound);
+        tracker = makeTracker(effective.config, adapterEnv, undefined, options.outbound);
       trackerBuiltFrom = trackerConfig;
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
       // Only GitHub has settings here; the sample is never rebuilt.
       if (effective.config.sourceControl.kind === 'github') {
-        sourceControl = makeSourceControl(effective.config, env, options.outbound);
+        sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
       }
       sourceBuiltFrom = sourceConfig;
     }

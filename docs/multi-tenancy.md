@@ -2,7 +2,7 @@
 
 One deployment can serve many organisations ("tenants"), each with its own Jira, GitHub and Confluence connections, settings, secrets, admins and sign-in, and strict walls between them. The reasoning is in [design/multi-tenancy.md](design/multi-tenancy.md). **A deployment with one config file is unchanged, and never needs anything here.**
 
-What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, and the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below).
+What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below), and **tenant settings**: a tenant's own admins change their connections, admins, sign-in and modules from the app, with no config file and no environment variables ([below](#a-tenants-own-settings)).
 
 ## Choose one mode
 
@@ -128,12 +128,59 @@ platform:
 The Platform page (the same web app, marked by the server as the platform surface on that host) has three parts: **Tenants** (each tenant with its status, host names, sign-in, admin count and how it is running, and Suspend or Resume), **a tenant's page** (its facts, a form to change it, and the acts that delete or bring back), and the **Audit log**.
 
 - **New tenant** takes an id, a name, host names, the first admins (by address), the sign-in as JSON (the same as `identity` in a config file) and the other settings as JSON (the same as the rest of a config file). Left out or empty, a tenant has no tracker (`tracker.kind: none`) and every module off, so it starts with nothing connected. All of it is checked as a config file is, and a refusal says where a setting is wrong. The platform gives the tenant its own settings file (`tenants/<id>.db` beside the platform store) and its own data key, sealed under the platform key. **You cannot set `store` yourself, and the key is never shown to anyone.**
-- **A new tenant's first admin is guided.** On first sign-in the first admin is offered the **first-run checklist** ([setup-walkthrough.md](setup-walkthrough.md)): connections, status map, admins, sign-in and the checks, each done or not done as read from the tenant's own settings, each linking to the Settings page on the tenant's host. It is put away per tenant, with a flag in the tenant's own settings store. Connections are in the tenant's config, which the platform admin sets and a tenant admin cannot change, so for those steps the list says to ask whoever runs the deployment.
-- **Secrets are never typed.** A setting names the environment variable that holds its secret, such as `tokenEnv: ACME_JIRA_TOKEN`, and the variable is set on the server. The tenant is passed exactly the variables its config names, and the page shows each name and whether it is set. A tenant is passed only the variables `platform.passableEnv` lists, and never one of the platform's own. (Writing a tenant's vault secrets at creation, which the design allows, is not built: a tenant admin puts them in the vault from the Settings page on the tenant's host.)
+- **A new tenant's first admin is guided.** On first sign-in the first admin is offered the **first-run checklist** ([setup-walkthrough.md](setup-walkthrough.md)): connections, status map, admins, sign-in and the checks, each done or not done as read from the tenant's own settings, each linking to the Settings page on the tenant's host. It is put away per tenant, with a flag in the tenant's own settings store. For a tenant kept in the platform store, the steps that were the config file's (connections, admins, sign-in) are done in the app, under Settings, Connections ([below](#a-tenants-own-settings)); for a tenant listed in the platform file they still say to ask whoever runs the deployment.
+- **Secrets are not typed here, and a tenant's own are never in a variable.** A setting names its secret, such as `tokenEnv: JIRA_TOKEN`. For a tenant on a shared server the secret is read from **the tenant's own vault first** (set by the tenant's admin under Secrets, write-only, sealed with the tenant's data key), and then, only if the platform lists the name in `platform.passableEnv`, from the platform's environment. A tenant is passed only the variables `platform.passableEnv` lists, and never one of the platform's own. So a platform admin has no need to put a tenant's secrets in the server's environment: list nothing in `passableEnv` and tenants use their vaults alone.
 - **Changing** a tenant: its name, host names, sign-in and tenant admins. Leaving the sign-in or admins empty keeps what is set. The tenant is built again from what it is now on its next request.
 - **Suspend and resume** act at once, as from the command line.
 - **Delete is two steps.** The first (type the tenant's id to confirm) stops the tenant and marks it deleted, keeping everything (its record, host names, key and settings file). A deleted tenant can be **restored** (it comes back suspended). **Purge** (type the id again) then removes the record, the host names and the sealed key, so the settings file can never be opened again. The file itself is left on the server for an operator to remove: the platform admin does not delete files. A purged id can be used again only once that file is gone.
 - Tenants listed in the platform file are shown, and are changed in the file, not here.
+- A tenant's own admins change its connections, admins, sign-in and modules themselves ([above](#a-tenants-own-settings)); this page shows a count of its admins and the act in the audit log, never a setting or an address.
+
+### A tenant's own settings
+
+On a shared server a tenant's admins have no config file and no environment to set. For a tenant **kept in the platform store** (made on the platform page or imported), its admins change what the file would hold for their own tenant, in the app, under **Settings, Connections** (`/settings/connections`, reached from the user menu, the Settings page and the first-run checklist):
+
+| Part              | What the admin sets                                                                                                  |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------- |
+| Jira              | The site address, the project key, and the names of the secrets that hold the Jira email and token.                  |
+| GitHub            | The API address, the repositories, and the name of the secret that holds the token.                                  |
+| Confluence        | The site address, the spaces pages may be read from, and the names of the secrets for the account.                   |
+| Admins            | Who may change these settings, by email. At least one.                                                               |
+| Sign-in           | OpenID Connect: the issuer, client id, the names of the client and session secrets, callback, allowed email domains. |
+| Parts that are on | Plan, Review, Board summary, Release, Specify, Reporting, Operate, Roadmap.                                          |
+| Secrets           | The values the settings above name. Write-only: shown as a name and a date, replaced or deleted, never read back.    |
+| Earlier settings  | The last five replaced settings, each one click from being put back.                                                 |
+
+What a tenant's admins cannot change from here, by any route: the tenant's id, name, host names, status, limits, store, key, `server`, `plan` (server-side drafting), agents and hand-off. Those stay the platform admin's (or the platform file's). The editable parts are exactly `modules`, `tracker`, `sourceControl`, `documents`, `notifier`, `admins` and `identity` (`EDITABLE_SECTIONS` in `compose/src/tenant-settings.ts`); any other key in a request is refused. A tenant listed in the platform file, and a deployment with no `platform` section (no platform admin to save through), have no such page: `/api/tenant-settings` answers 404 `not_available` and the page says the settings are kept in a file.
+
+**How it is saved.** The tenant's admin never writes the platform store. The route (`server/src/tenant-settings.ts`) hands the change to `PlatformAdmin.settingsFor(tenantId)`, an editor bound to that one tenant, and the platform's one writer replaces only the editable sections of that tenant's stored config. The tenant is built again from the new record on its next request, through the registry's existing cache key (the record's `version`), with no restart.
+
+**Secrets, in order.** A config names a secret; the value lives in the tenant's own vault (the existing Secrets section, now also on the Connections page). For a tenant other than the default, the adapters read each name from the vault first (only secrets saved with the purpose "Something else"), then from the variables the platform passed it (`passableEnv`), and never from anything else. A single config file is unchanged. Consequences, on purpose:
+
+- A change that names a secret that is not set yet is refused, saying which one: otherwise the tenant could not be built and nobody could open the page to fix it. Set the secret first, then name it. (A name the platform itself reads, such as the platform key, is refused always, even if the tenant has a vault secret of that name.)
+- A secret that a saved setting names cannot be deleted (409 `secret_in_use`); it can be replaced.
+- A secret's value is never returned, logged, audited or put in an error. The vault already limits the count and size of secrets (`MAX_SECRETS`, `MAX_SECRET_VALUE_BYTES`).
+
+**Checked before it is kept.** `POST /api/tenant-settings/check` is a dry run of everything a save checks, and keeps nothing:
+
+- the same config schema as a file, and the same rule for shared servers (`notForSharedHosting`: no local sign-in, no commands run on the server);
+- at least one admin (a warning if you remove yourself);
+- the variable rules above;
+- every address in a changed part against the platform's deny list (private, link-local and internal names are refused);
+- for sign-in: the provider is asked for its details (`<issuer>/.well-known/openid-configuration`, through the tenant's guarded fetch: https, public name, no redirect, 64 KB), the client and session secrets must already be set, and a callback address must be on one of the tenant's own host names. A sign-in change **cannot be saved until a check of exactly that sign-in has passed** (kept in memory for 15 minutes). Sign-in by a proxy or load balancer cannot be tried from here; the check says so.
+
+**Taking a change back.** Every save keeps the settings it replaced (the last five). `POST /api/tenant-settings/revert` puts one back (the newest unless a `seq` is given); the settings it replaces are kept too, so a revert can itself be undone. A save over settings that changed after they were read is refused (409 `stale`). A tenant whose sign-in was broken in a way no check could see is recovered by the platform admin, who can still change a tenant's sign-in and admins from the platform page.
+
+**Who did it.** The list of earlier settings (which only that tenant's admins read) names who replaced each, and which parts changed. The platform audit log records `tenant.settings-saved` or `tenant.settings-reverted` for the tenant with the parts changed, and, so that the platform admin learns no tenant person's address, names no person (`A tenant admin`, `tenant:<id>`). Neither holds a setting's value or a secret.
+
+| Route (on the tenant's own host, admins only) | What it does                                                                                                                                                              |
+| :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/tenant-settings`                    | The editable parts, the tenant's host names, earlier versions, the secrets the settings name and where each is read from (never a value), and the `version` to send back. |
+| `POST /api/tenant-settings/check`             | `{ sections }`: a dry run. Returns `{ ok, problems, warnings, changed, secrets, signIn }`.                                                                                |
+| `PUT /api/tenant-settings`                    | `{ sections, version }`: save. A part sent as `null` is removed where it may be (`documents`).                                                                            |
+| `POST /api/tenant-settings/revert`            | `{ seq?, version }`: put an earlier version back.                                                                                                                         |
+
+The routes are in `route-authorization.test.ts` (admin-only, 401 when not signed in) and `tenant-settings.test.ts` (tenant A's admin is a stranger to tenant B on every route; nothing of a secret in any answer, log or audit entry).
 
 ### The API
 
@@ -159,7 +206,7 @@ Every act is written to the platform audit log, a file next to the platform stor
 
 ### What was not checked
 
-Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post.
+Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post. Tenant settings were checked with fakes too: the sign-in provider is a stand-in, no real Jira, GitHub or Confluence is asked, and the Connections page was run only by component tests, not in a browser. Whether a real provider's discovery document passes the check, and whether a saved Jira or GitHub connection works, is shown by the Setup check after saving, not by the check on the page.
 
 ## What was not checked
 

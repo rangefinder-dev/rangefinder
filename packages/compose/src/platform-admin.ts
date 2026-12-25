@@ -14,6 +14,7 @@ import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from '.
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
+import { type TenantSettingsEditor, TenantSettingsService } from './tenant-settings.js';
 
 /**
  * What the platform admin may do to tenants. It writes only through the platform store and the
@@ -139,7 +140,20 @@ export interface PlatformAdminOptions {
    * file's `platform.passableEnv`. Empty or left out: none.
    */
   passableEnv?: readonly string[];
+  /** For the editor a tenant's own admins use (see `settingsFor`): how it checks addresses and the sign-in provider. */
+  tenantSettings?: {
+    /** Refuses (throws) a host a tenant may not reach, as the platform's deny list does. */
+    checkHost?: (host: string) => Promise<void>;
+    /** The tenant's guarded fetch, for trying a sign-in provider. */
+    fetchFor?: (tenantId: string) => typeof fetch | undefined;
+    /** Every address a host resolves to, for the sign-in provider check. For tests. */
+    resolve?: (host: string) => Promise<string[]>;
+  };
 }
+
+/** The members of an options object that are set, so that an unset one is left out (not given as undefined). */
+const pickDefined = <T extends object>(options: T): Partial<T> =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<T>;
 
 const problemsOf = (error: z.ZodError): { path: string; message: string }[] =>
   error.issues.slice(0, 20).map((issue) => ({
@@ -151,7 +165,29 @@ const MISSING = (id: string): PlatformAdminError =>
   new PlatformAdminError('not_found', `There is no tenant "${id}".`);
 
 export class PlatformAdmin {
-  constructor(private readonly options: PlatformAdminOptions) {}
+  readonly #settings: TenantSettingsService;
+
+  constructor(private readonly options: PlatformAdminOptions) {
+    this.#settings = new TenantSettingsService({
+      store: options.store,
+      registry: options.registry,
+      audit: options.audit,
+      passableEnv: options.passableEnv ?? [],
+      ownEnv: [options.platformKeyEnv, ...(options.ownEnv ?? [])],
+      envSet: (name) => (options.env?.[name] ?? '') !== '',
+      ...pickDefined(options.tenantSettings ?? {}),
+    });
+  }
+
+  /**
+   * The narrow door a tenant's own admins use: it can replace the editable sections of that one
+   * tenant's config (connections, admins, sign-in, modules) and read its earlier versions, and
+   * nothing else. It cannot change the tenant's id, name, hosts, status, limits, store or key, and
+   * it is bound to one tenant, so it cannot reach another. The platform's writer does the saving.
+   */
+  settingsFor(id: string): TenantSettingsEditor {
+    return this.#settings.forTenant(id);
+  }
 
   // Reading ---------------------------------------------------------------------------------
 

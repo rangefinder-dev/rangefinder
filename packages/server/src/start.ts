@@ -9,6 +9,7 @@ import {
   SingleTenantResolver,
   type Tenant,
   type TenantRegistry,
+  type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
 import type { AppOptions } from './app.js';
 import type { PlatformHealthSource } from './platform-app.js';
@@ -57,6 +58,11 @@ export interface PlatformServing {
   host: string;
   /** Made once the tenant host exists, since it reports on the tenant host's runtimes. */
   app(health: PlatformHealthSource): { fetch(request: Request, env?: unknown): Response | Promise<Response> };
+  /**
+   * The editor that lets one tenant's own admins change that tenant's connections, admins, sign-in
+   * and modules from the app. Undefined for a tenant that cannot (one listed in the platform file).
+   */
+  tenantSettings?(tenantId: string): TenantSettingsEditor | undefined;
 }
 
 /** Many tenants, one deployment: who is served is whatever the registry says, found by host name. */
@@ -122,7 +128,13 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
       : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
-      return buildTenantRuntime(tenant, options, options.log, serving.limits);
+      const editor = platform?.tenantSettings?.(tenant.id);
+      return buildTenantRuntime(
+        tenant,
+        editor ? { ...options, tenantSettings: editor } : options,
+        options.log,
+        serving.limits,
+      );
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
     ...(serving.limits ? { limits: serving.limits } : {}),

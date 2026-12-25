@@ -5,7 +5,7 @@ import { JiraTracker } from '@rangefinder-dev/adapter-jira';
 import { newKey, openMemoryStore, readKey, type Store } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
-import { composeLive, openConfiguredStore, secretResolver } from './live.js';
+import { composeLive, openConfiguredStore, secretResolver, tenantEnv } from './live.js';
 import { settingSchemas } from './settings.js';
 
 const MARKER = 'MARKER-s3cret-7f3a9c';
@@ -388,4 +388,44 @@ test('the GitHub repo list rebuilds source control with it, and a tracker settin
   // An owner the file does not list is left out, and the file's list stands.
   store.settings.set('sourceControl.repos', ['elsewhere/x'], ada);
   expect(live.deps().sourceControl?.listRepos?.()).toEqual(['acme/web']);
+});
+
+test('a tenant of a shared server reads the secrets its config names from its own vault first, and only those saved for no purpose', () => {
+  const store = memoryStore();
+  store.vault.set('JIRA_TOKEN', 'vault-token', ada);
+  store.vault.set('MODEL_KEY', 'for-a-model', ada, 'model-key');
+  const env = tenantEnv(store, {
+    JIRA_TOKEN: 'platform-token',
+    MODEL_KEY: 'platform-model',
+    SHARED: 'passed',
+    EMPTY: '',
+  });
+  expect(env.JIRA_TOKEN).toBe('vault-token');
+  // A secret kept for another purpose is not handed to a connection: the platform's variable of that name is.
+  expect(env.MODEL_KEY).toBe('platform-model');
+  expect(env.SHARED).toBe('passed');
+  expect(env.EMPTY).toBeUndefined();
+  expect(env.NOWHERE).toBeUndefined();
+  expect('JIRA_TOKEN' in env).toBe(true);
+  expect('NOWHERE' in env).toBe(false);
+  // Replaced and removed secrets are followed at once; nothing is copied.
+  store.vault.set('JIRA_TOKEN', 'newer', ada);
+  expect(env.JIRA_TOKEN).toBe('newer');
+  store.vault.delete('JIRA_TOKEN', ada);
+  expect(env.JIRA_TOKEN).toBe('platform-token');
+});
+
+test("one tenant's vault is never read for another, and the default tenant keeps reading its environment alone", () => {
+  const a = memoryStore();
+  const b = memoryStore();
+  a.vault.set('JIRA_TOKEN', 'a-token', ada);
+  expect(tenantEnv(b, {}).JIRA_TOKEN).toBeUndefined();
+  expect(tenantEnv(a, {}).JIRA_TOKEN).toBe('a-token');
+  const store = memoryStore();
+  store.vault.set('JIRA_TOKEN', 'in-the-vault', ada);
+  // No tenant given, as one config file: the vault is not consulted for what the config names.
+  expect(() => composeLive(jira(), {}, { store, logError: () => {} })).toThrow(/JIRA_EMAIL/);
+  // As a tenant of a shared server it is, so both names resolve from the vault.
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  expect(() => composeLive(jira(), {}, { store, tenant: 'acme', logError: () => {} })).not.toThrow();
 });

@@ -404,6 +404,44 @@ describe('a multi-tenant deployment, end to end', () => {
     await assertNoLeaks('slices');
   });
 
+  test("a tenant made on the platform changes its own admins from the app, which the platform's views report as a count and no other tenant feels", async () => {
+    const me = await asAdmin(initech, 'GET', '/api/me');
+    expect(me.json.tenantSettings).toBe(true);
+    const before = await asAdmin(initech, 'GET', '/api/tenant-settings');
+    expect(before.status).toBe(200);
+    const globexBefore = await onPlatform('GET', '/platform-api/tenants/globex');
+    const saved = await asAdmin(initech, 'PUT', '/api/tenant-settings', {
+      sections: { admins: [initech.admin, 'second@initech.example'] },
+      version: before.json.version,
+    });
+    expect(saved.status, saved.text).toBe(200);
+    // The new admin is let in by the rebuilt tenant, with no restart.
+    const second = await at(
+      initech,
+      'GET',
+      '/api/tenant-settings',
+      await signIn('initech', 'second@initech.example'),
+    );
+    expect(second.status).toBe(200);
+    expect(second.json.version).toBe((before.json.version as number) + 1);
+    // The platform admin is told a tenant has two admins, and that a tenant admin saved: no address.
+    const view = await onPlatform('GET', '/platform-api/tenants/initech');
+    expect(JSON.stringify(view.json)).toContain('"adminCount":2');
+    const audit = await onPlatform('GET', '/platform-api/audit?tenant=initech');
+    expect(audit.text).toContain('tenant.settings-saved');
+    expect(audit.text).not.toContain('second@initech.example');
+    expect((await onPlatform('GET', '/platform-api/tenants/globex')).text).toBe(globexBefore.text);
+    // A tenant listed in the platform file is changed there: the page is not offered, and the route says so.
+    expect((await asAdmin(acme, 'GET', '/api/me')).json.tenantSettings).toBeUndefined();
+    const listed = await asAdmin(acme, 'GET', '/api/tenant-settings');
+    expect([listed.status, listed.json.error]).toEqual([404, 'not_available']);
+    // Another tenant's admin, on this tenant's host, is a stranger.
+    expect(
+      (await at(initech, 'GET', '/api/tenant-settings', await signIn('globex', globex.admin))).status,
+    ).toBe(401);
+    await assertNoLeaks('tenant settings');
+  });
+
   test("the board is each tenant's own, and each fake Jira and GitHub was asked with its own account and for its own repos", async () => {
     for (const w of [acme, globex]) {
       expect((await asAdmin(w, 'GET', '/api/board/columns')).status).toBe(200);
@@ -522,7 +560,14 @@ describe('a multi-tenant deployment, end to end', () => {
         'tenant.resumed:globex',
       ]),
     );
-    expect(entries.every((e) => e.by.email === 'pat@platform.example')).toBe(true);
+    expect(acts).toContain('tenant.settings-saved:initech');
+    // Each act is by the platform admin who did it, but for a change a tenant's own admin made, which names no person.
+    expect(
+      entries.every(
+        (e) =>
+          e.by.email === (e.action === 'tenant.settings-saved' ? 'tenant:initech' : 'pat@platform.example'),
+      ),
+    ).toBe(true);
     const file = readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8');
     for (const w of worlds) for (const mark of w.marks) expect(file).not.toContain(mark);
     expect(file.trim().split('\n').length).toBeGreaterThanOrEqual(acts.length);

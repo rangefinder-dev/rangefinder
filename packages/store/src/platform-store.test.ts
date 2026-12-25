@@ -283,3 +283,90 @@ test('a rotation never reads or writes a tenant store file, and never prints a k
   expect(JSON.stringify(result)).not.toContain(next.toString('base64'));
   expect(readFileSync(tenantPath).equals(tenantBytes)).toBe(true);
 });
+
+const WHO = { name: 'Bo Boss', email: 'bo@acme.example' };
+
+test('a tenant-made save keeps the config it replaced, bumps the version and touches nothing else', () => {
+  const store = open(keyOf());
+  store.insert(record('acme', { config: '{"v":1}' }), null);
+  const before = store.get('acme');
+  const saved = store.replaceConfig('acme', {
+    config: '{"v":2}',
+    passEnv: ['A_TOKEN'],
+    expectedVersion: 1,
+    by: WHO,
+    sections: ['tracker'],
+  });
+  expect(saved).toMatchObject({ config: '{"v":2}', passEnv: ['A_TOKEN'], version: 2 });
+  if (saved === null || saved === 'stale' || before === null) throw new Error('not saved');
+  // The tenant's own admins cannot reach these through a config save.
+  expect({ ...saved, config: 0, passEnv: 0, version: 0 }).toEqual({
+    ...before,
+    config: 0,
+    passEnv: 0,
+    version: 0,
+  });
+  const versions = store.configVersions('acme');
+  expect(versions).toHaveLength(1);
+  expect(versions[0]).toMatchObject({ seq: 1, by: WHO, sections: ['tracker'] });
+  expect(store.configVersion('acme', 1)).toEqual({ config: '{"v":1}', passEnv: [] });
+});
+
+test('a save over a record that changed since it was read is refused, and changes nothing', () => {
+  const store = open(keyOf());
+  store.insert(record('acme', { config: '{"v":1}' }), null);
+  store.update('acme', { name: 'Acme Ltd' });
+  const result = store.replaceConfig('acme', {
+    config: '{"v":9}',
+    passEnv: [],
+    expectedVersion: 1,
+    by: WHO,
+    sections: [],
+  });
+  expect(result).toBe('stale');
+  expect(store.get('acme')?.config).toBe('{"v":1}');
+  expect(store.configVersions('acme')).toEqual([]);
+});
+
+test('only the last five replaced configs are kept, newest first', () => {
+  const store = open(keyOf());
+  store.insert(record('acme', { config: '{"v":0}' }), null);
+  for (let n = 1; n <= 8; n++) {
+    store.replaceConfig('acme', {
+      config: `{"v":${n}}`,
+      passEnv: [],
+      expectedVersion: n,
+      by: WHO,
+      sections: ['admins'],
+    });
+  }
+  expect(store.configVersions('acme').map((one) => one.seq)).toEqual([8, 7, 6, 5, 4]);
+  expect(store.configVersion('acme', 3)).toBeNull();
+  expect(store.configVersion('acme', 8)?.config).toBe('{"v":7}');
+});
+
+test('history belongs to its tenant, and a missing or deleted tenant is not saved to', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), null);
+  store.insert(record('beta'), null);
+  store.replaceConfig('acme', { config: '{"x":1}', passEnv: [], expectedVersion: 1, by: WHO, sections: [] });
+  expect(store.configVersions('beta')).toEqual([]);
+  expect(store.configVersion('beta', 1)).toBeNull();
+  expect(
+    store.replaceConfig('nobody', { config: '{}', passEnv: [], expectedVersion: 1, by: WHO, sections: [] }),
+  ).toBeNull();
+  store.setDeleted('beta', true);
+  const deleted = store.get('beta');
+  expect(
+    store.replaceConfig('beta', {
+      config: '{}',
+      passEnv: [],
+      expectedVersion: deleted?.version ?? 0,
+      by: WHO,
+      sections: [],
+    }),
+  ).toBeNull();
+  store.setDeleted('acme', true);
+  expect(store.purge('acme')).toBe(true);
+  expect(store.configVersions('acme')).toEqual([]);
+});

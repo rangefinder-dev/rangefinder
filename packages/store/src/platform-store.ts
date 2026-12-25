@@ -13,7 +13,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 2;
+export const PLATFORM_SCHEMA_VERSION = 3;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -47,7 +47,28 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     version: 2,
     sql: 'ALTER TABLE tenants ADD COLUMN deleted_at TEXT;',
   },
+  {
+    // The configs a tenant's own admins replaced from the app, so that a save can be taken back.
+    // A config holds names of secrets and never a secret. Only the last few are kept.
+    version: 3,
+    sql: `
+      CREATE TABLE config_versions (
+        tenant_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        config TEXT NOT NULL,
+        pass_env TEXT NOT NULL,
+        by_name TEXT NOT NULL,
+        by_email TEXT NOT NULL,
+        at TEXT NOT NULL,
+        sections TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, seq)
+      );
+    `,
+  },
 ];
+
+/** How many replaced configs are kept for a tenant, newest first out. */
+export const CONFIG_VERSIONS_KEPT = 5;
 
 /** A tenant as the platform store keeps it. `config` is the tenant's config as JSON text: the store does not read it. */
 export interface TenantRecord {
@@ -100,6 +121,26 @@ export interface TenantPatch {
   passEnv?: readonly string[];
 }
 
+/** A config that a save replaced: when, by whom, and which sections of it changed. The text is read apart. */
+export interface ConfigVersionSummary {
+  /** Counts up for the tenant; the newest is the highest. */
+  seq: number;
+  /** When the config was replaced (ISO 8601). */
+  at: string;
+  by: { name: string; email: string };
+  /** The names of the sections the replacing save changed. */
+  sections: string[];
+}
+
+export interface ReplaceConfigRequest {
+  config: string;
+  passEnv: readonly string[];
+  /** The record's `version` the caller read: a save over a newer one is refused, so that two admins do not overwrite each other. */
+  expectedVersion: number;
+  by: { name: string; email: string };
+  sections: readonly string[];
+}
+
 export interface PlatformStoreOptions {
   path: string;
   /** The platform key (32 bytes). Left out, the store can be read and tenants suspended or resumed, but nothing sealed is touched. */
@@ -116,6 +157,17 @@ export interface PlatformStore {
   setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null;
   /** Changes a tenant's name, hosts, config or passEnv in one step. Null when there is no such tenant; refuses a host another tenant has. */
   update(id: string, patch: TenantPatch): TenantRecord | null;
+  /**
+   * Replaces a tenant's config (and the names it may be passed) for a save made by the tenant's own
+   * admin, keeping the config it replaces among the last `CONFIG_VERSIONS_KEPT`, in one step. Null
+   * when there is no such tenant, or it is deleted; "stale" when the record has changed since
+   * `expectedVersion`. Touches nothing else of the record: not its name, hosts, status or key.
+   */
+  replaceConfig(id: string, request: ReplaceConfigRequest): TenantRecord | null | 'stale';
+  /** The configs a tenant's saves replaced, newest first. No config text. */
+  configVersions(id: string): ConfigVersionSummary[];
+  /** One replaced config, by its `seq`, with the names it was passed. Null when it is gone. */
+  configVersion(id: string, seq: number): { config: string; passEnv: string[] } | null;
   /** Deletes a tenant in the first, kept way: it is suspended and marked, with its hosts and key. Restoring clears the mark and leaves it suspended. */
   setDeleted(id: string, deleted: boolean): TenantRecord | null;
   /** Removes a tenant that was deleted: its record, its hosts and its sealed key (so its store file can no longer be opened). False when it was not deleted first. */
@@ -464,6 +516,76 @@ class SqlitePlatformStore implements PlatformStore {
     return this.get(id);
   }
 
+  replaceConfig(id: string, request: ReplaceConfigRequest): TenantRecord | null | 'stale' {
+    const db = this.#open();
+    const at = this.#now().toISOString();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT * FROM tenants WHERE id = ?').get(id);
+      if (!row || (row.deleted_at !== null && row.deleted_at !== undefined)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
+      if (Number(row.version) !== request.expectedVersion) {
+        db.exec('ROLLBACK');
+        return 'stale';
+      }
+      const last = db.prepare('SELECT MAX(seq) AS s FROM config_versions WHERE tenant_id = ?').get(id);
+      const seq = Number(last?.s ?? 0) + 1;
+      db.prepare(
+        'INSERT INTO config_versions (tenant_id, seq, config, pass_env, by_name, by_email, at, sections) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(
+        id,
+        seq,
+        String(row.config),
+        String(row.pass_env),
+        request.by.name,
+        request.by.email,
+        at,
+        JSON.stringify(request.sections),
+      );
+      db.prepare('DELETE FROM config_versions WHERE tenant_id = ? AND seq <= ?').run(
+        id,
+        seq - CONFIG_VERSIONS_KEPT,
+      );
+      db.prepare(
+        'UPDATE tenants SET config = ?, pass_env = ?, version = version + 1, updated_at = ? WHERE id = ?',
+      ).run(request.config, JSON.stringify(request.passEnv), at, id);
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+    return this.get(id);
+  }
+
+  configVersions(id: string): ConfigVersionSummary[] {
+    const db = this.#open();
+    return db
+      .prepare(
+        'SELECT seq, at, by_name, by_email, sections FROM config_versions WHERE tenant_id = ? ORDER BY seq DESC LIMIT ?',
+      )
+      .all(id, CONFIG_VERSIONS_KEPT)
+      .map((row) => ({
+        seq: Number(row.seq),
+        at: String(row.at),
+        by: { name: String(row.by_name), email: String(row.by_email) },
+        sections: JSON.parse(String(row.sections)) as string[],
+      }));
+  }
+
+  configVersion(id: string, seq: number): { config: string; passEnv: string[] } | null {
+    const db = this.#open();
+    const row = db
+      .prepare('SELECT config, pass_env FROM config_versions WHERE tenant_id = ? AND seq = ?')
+      .get(id, seq);
+    return row ? { config: String(row.config), passEnv: JSON.parse(String(row.pass_env)) as string[] } : null;
+  }
+
   setDeleted(id: string, deleted: boolean): TenantRecord | null {
     const db = this.#open();
     const at = this.#now().toISOString();
@@ -489,6 +611,7 @@ class SqlitePlatformStore implements PlatformStore {
         return false;
       }
       db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
+      db.prepare('DELETE FROM config_versions WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
       db.exec('COMMIT');
       return true;

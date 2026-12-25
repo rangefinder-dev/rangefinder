@@ -32,6 +32,8 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'tenant.admins-changed',
   'tenant.imported',
   'tenant.key-rotated',
+  'tenant.settings-saved',
+  'tenant.settings-reverted',
   'platform.signed-in',
   'platform.key-rotated',
 ] as const;

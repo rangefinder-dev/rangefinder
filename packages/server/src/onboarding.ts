@@ -47,13 +47,18 @@ const FILE_WHO =
   'It is set in the config file, so ask whoever runs this deployment (on a shared server, the platform admin).';
 
 /** The steps, from the settings in use. */
-export function onboardingFor(live: Live, user: User): OnboardingResponse {
+export function onboardingFor(
+  live: Live,
+  user: User,
+  options: { tenantSettings?: boolean } = {},
+): OnboardingResponse {
   if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');
   const config = live.deps().config;
   const jira = config.tracker.kind === 'jira' ? config.tracker : null;
   const github = config.sourceControl.kind === 'github';
   const connected = jira !== null || github;
 
+  const shared = options.tenantSettings === true;
   const steps: OnboardingStep[] = [
     {
       id: 'jira',
@@ -166,6 +171,16 @@ export function onboardingFor(live: Live, user: User): OnboardingResponse {
       link: { to: '/check', label: 'Open the Setup check' },
     },
   ];
+
+  // On a shared server a tenant's admins have no file: the steps that are the file's are done in the app.
+  if (shared) {
+    for (const step of steps) {
+      if (step.where !== 'file') continue;
+      step.where = 'app';
+      step.note = step.note.replace(` ${FILE_WHO}`, ' Change it under Settings, Connections.');
+      step.link = { to: '/settings/connections', label: 'Open Connections' };
+    }
+  }
 
   const counted = steps.filter((step) => !step.optional && step.state !== 'run');
   return {

@@ -9,6 +9,7 @@ import {
   type Tenant,
   type TenantRegistry,
   type TenantResolver,
+  tenantEnv,
 } from '@rangefinder-dev/compose';
 import { runInTenant, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
@@ -467,7 +468,11 @@ export function buildTenantRuntime(
   const app = createApp(live.deps(), {
     ...appOptions,
     live,
-    check: { env: tenant.env, ...appOptions.check },
+    // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.
+    check: {
+      env: tenant.id === DEFAULT_TENANT_ID ? tenant.env : tenantEnv(live.store, tenant.env),
+      ...appOptions.check,
+    },
   });
   return { app, live };
 }
