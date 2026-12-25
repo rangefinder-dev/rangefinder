@@ -248,6 +248,17 @@ const signIns = (): { by: { email: string }; tenant: string | null }[] => {
     .filter((entry) => entry.action === 'platform.signed-in');
 };
 
+test('the audit API says an act on the platform itself has a null tenant, and a tenant act names it', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  const body = (await (await send('GET', '/platform-api/audit')).json()) as {
+    entries: Array<{ action: string; tenant: string | null }>;
+  };
+  const signIn = body.entries.find((entry) => entry.action === 'platform.signed-in');
+  expect(signIn).toBeDefined();
+  expect(signIn?.tenant).toBeNull();
+  expect(body.entries.find((entry) => entry.action === 'tenant.created')?.tenant).toBe('acme');
+});
+
 test('an admin signing in is recorded once for a spell of use, again after a quiet hour, and not for each request', async () => {
   await send('GET', '/platform-api/me');
   await send('GET', '/platform-api/tenants');
