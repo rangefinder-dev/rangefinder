@@ -187,6 +187,22 @@ export interface DiscoveryDeps {
 }
 
 /**
+ * Whether a host is a name on the public internet: no address in any form, no `localhost`, no name
+ * with no dot in it, none that ends in `.local`, `.internal` or `.localhost`. A name ending in a dot
+ * is the same name to a resolver but slips past a test on its ending, so it is refused too.
+ */
+function isPublicName(host: string): boolean {
+  return !(
+    host.endsWith('.') ||
+    isIP(host) !== 0 ||
+    host.startsWith('[') ||
+    !host.includes('.') ||
+    /\.(local|internal|localhost)$/.test(host) ||
+    host === 'localhost'
+  );
+}
+
+/**
  * An OpenID provider's own description of itself (`<issuer>/.well-known/openid-configuration`). The
  * server fetches an address an admin typed, so it is strict: https on the default port, a real
  * public name (never an address, `localhost` or a name that resolves inside the network), no
@@ -204,15 +220,7 @@ export async function discoverIssuer(asked: string, deps: DiscoveryDeps = {}): P
       'The issuer must be a plain https address, with no port, login, query or fragment.',
     );
   const host = url.hostname.toLowerCase();
-  // A name ending in a dot is the same name to a resolver but slips past a test on its ending.
-  if (
-    host.endsWith('.') ||
-    isIP(host) !== 0 ||
-    host.startsWith('[') ||
-    !host.includes('.') ||
-    /\.(local|internal|localhost)$/.test(host) ||
-    host === 'localhost'
-  )
+  if (!isPublicName(host))
     throw new DiscoveryRefused('The issuer must be a public name, not an address or an internal one.');
   const resolve =
     deps.resolve ?? (async (name) => (await lookup(name, { all: true })).map((one) => one.address));
@@ -257,6 +265,12 @@ export async function discoverIssuer(asked: string, deps: DiscoveryDeps = {}): P
   }
   if (keys.protocol !== 'https:' || keys.username || keys.password)
     throw new DiscoveryRefused('The keys address is not plain https.');
+  // The keys are fetched by the server later, so the address the provider names gets the same test
+  // as the one an admin typed. It is refused in words, not shown, so it cannot be copied into the file.
+  if (!isPublicName(keys.hostname.toLowerCase()))
+    throw new DiscoveryRefused(
+      'The provider names a keys address that is not a public name (an address, localhost or an internal name), so it is not offered. Find the real keys address with the provider and enter it yourself.',
+    );
   const algorithms = (parsed.data.id_token_signing_alg_values_supported ?? []).filter((one) =>
     ['ES256', 'ES384', 'ES512', 'RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'EdDSA'].includes(one),
   );

@@ -125,6 +125,8 @@ export function App() {
   const [cloudHandoffOn, setCloudHandoffOn] = useState(false);
   /** Whether people may make features and slices here: the forms are drawn only then. */
   const [authoringOn, setAuthoringOn] = useState(false);
+  /** True for an admin: only they are shown the Setup check. The server checks each request as well. */
+  const [admin, setAdmin] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
@@ -160,6 +162,7 @@ export function App() {
         setHandoffOn(me.handoff === true);
         setCloudHandoffOn(me.cloudHandoff === true);
         setAuthoringOn(me.authoring === true);
+        setAdmin(me.admin === true);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -230,6 +233,10 @@ export function App() {
                             Toil
                           </Link>
                         )}
+                        {/* For everyone signed in: tickets that may not need to be open, read-only. */}
+                        <Link to="/audit" aria-current={pathname === '/audit' ? 'page' : undefined}>
+                          Audit
+                        </Link>
                         {/* Only where the config file holds an environment map. */}
                         {hasMap && (
                           <Link to="/systems" aria-current={pathname === '/systems' ? 'page' : undefined}>
@@ -267,6 +274,12 @@ export function App() {
                         <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
                           Settings
                         </Link>
+                        {/* For an admin only: it tries each integration, which others have no use for. */}
+                        {admin && (
+                          <Link to="/check" aria-current={pathname === '/check' ? 'page' : undefined}>
+                            Setup check
+                          </Link>
+                        )}
                         {canSignOut && (
                           <button
                             type="button"

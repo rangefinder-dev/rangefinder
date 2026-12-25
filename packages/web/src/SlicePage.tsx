@@ -132,7 +132,7 @@ function NoteChoices({
     <div className="notice">
       {takeUp && !confirming && (
         <p>
-          <button type="button" disabled={busy} onClick={() => setConfirming(true)}>
+          <button type="button" aria-disabled={busy} onClick={() => !busy && setConfirming(true)}>
             {takeUp.label}
           </button>
         </p>
@@ -149,12 +149,12 @@ function NoteChoices({
           <p>
             <button
               type="button"
-              disabled={busy}
+              aria-disabled={busy}
               onClick={() => void send('take-up', { title: takeUp.title })}
             >
               Yes, copy them for this slice
             </button>{' '}
-            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>
+            <button type="button" aria-disabled={busy} onClick={() => !busy && setConfirming(false)}>
               Not now
             </button>
           </p>
@@ -171,7 +171,7 @@ function NoteChoices({
               <button
                 type="button"
                 key={`${choice.kind} ${choice.story} ${choice.id}`}
-                disabled={busy}
+                aria-disabled={busy}
                 onClick={() => void send('keep', { kind: choice.kind, story: choice.story, id: choice.id })}
               >
                 {choice.label}
