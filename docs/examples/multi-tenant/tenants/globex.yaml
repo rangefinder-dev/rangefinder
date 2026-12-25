@@ -1,0 +1,32 @@
+# A second tenant: its own tracker, its own sign-in, its own admins, its own store. Nothing is
+# shared with the other tenant. Generic example.
+
+modules:
+  plan: false
+  review: false
+  boardSummary: true
+
+tracker:
+  kind: jira
+  baseUrl: https://globex.example.net
+  projectKey: GLX
+  auth:
+    emailEnv: GLOBEX_JIRA_EMAIL
+    tokenEnv: GLOBEX_JIRA_TOKEN
+  statusMap:
+    Ready: ready
+    Doing: in-build
+    Done: deployed
+
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://idp.example/globex/keys
+  issuer: https://idp.example/globex
+  audience: rangefinder-globex
+
+admins: [grace@globex.example]
+
+store:
+  path: /data/globex.db
+  keyEnv: GLOBEX_STORE_KEY

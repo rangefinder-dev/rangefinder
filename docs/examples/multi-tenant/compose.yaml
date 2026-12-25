@@ -1,0 +1,43 @@
+# A multi-tenant deployment, generic. Copy this directory, then:
+#   1. put your values in .env (see env.example; never commit it)
+#   2. edit platform.yaml and tenants/*.yaml
+#   3. docker compose up -d
+# Written from the image's documented layout; not run with Docker in the place it was written.
+services:
+  rangefinder:
+    image: ghcr.io/rangefinder-dev/rangefinder:sha-abc1234 # use a version tag or sha-<short>, not main
+    restart: unless-stopped
+    environment:
+      RANGEFINDER_PLATFORM: /config/platform.yaml
+      RANGEFINDER_PLATFORM_KEY: "${RANGEFINDER_PLATFORM_KEY:?Make one with rangefinder store new-key}"
+      ACME_STORE_KEY: ${ACME_STORE_KEY:-}
+      GLOBEX_STORE_KEY: ${GLOBEX_STORE_KEY:-}
+      ACME_JIRA_EMAIL: ${ACME_JIRA_EMAIL:-}
+      ACME_JIRA_TOKEN: ${ACME_JIRA_TOKEN:-}
+      ACME_GITHUB_TOKEN: ${ACME_GITHUB_TOKEN:-}
+      GLOBEX_JIRA_EMAIL: ${GLOBEX_JIRA_EMAIL:-}
+      GLOBEX_JIRA_TOKEN: ${GLOBEX_JIRA_TOKEN:-}
+    command: ["serve"]
+    volumes:
+      - ./platform.yaml:/config/platform.yaml:ro
+      - ./tenants:/config/tenants:ro
+      # platform.db, platform-audit.jsonl, tenants/<id>.db and the listed tenants' stores. Back this up.
+      - rangefinder-data:/data
+    # Reachable by the proxy only: publish no port.
+    expose: ["4400"]
+    # The image's own check is /healthz (process is up). /readyz says it can take traffic.
+
+  proxy:
+    image: caddy:2 # replace with a build that has your DNS module
+    restart: unless-stopped
+    ports: ["443:443"]
+    environment:
+      DNS_API_TOKEN: ${DNS_API_TOKEN:?A token for the one DNS zone}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [rangefinder]
+
+volumes:
+  rangefinder-data:
+  caddy-data:

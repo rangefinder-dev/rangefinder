@@ -1,6 +1,11 @@
 # One image: server, web app and command line. Holds no data and no secrets: the store, when one is
 # configured, lives on a volume mounted at /data, and the server's own clones of repos, when plans
 # are drafted on the server (plan.serverDraft), on another at /clones.
+#
+# Serving several organisations (docs/multi-tenancy.md): set RANGEFINDER_PLATFORM to a platform file
+# mounted into the container (for example at /config/platform.yaml) and put store.path under /data.
+# The platform store (platform.db), the platform audit log (platform-audit.jsonl), the tenants made
+# on the Platform page (tenants/<id>.db) and every tenant's own store then all live on /data.
 ARG NODE_VERSION=26
 
 FROM node:${NODE_VERSION}-slim AS build
@@ -31,8 +36,12 @@ RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
 
 ARG RANGEFINDER_VERSION=0.0.0-dev
 ENV RANGEFINDER_VERSION=${RANGEFINDER_VERSION} \
-    RANGEFINDER_CONFIG=/app/config/demo.docker.yaml \
     RANGEFINDER_STATIC_DIR=/app/packages/web/dist
+# The demo config is the default only when nothing else says what to serve (the entrypoint decides).
+# It is not set as RANGEFINDER_CONFIG here: a platform deployment gives RANGEFINDER_PLATFORM, and
+# giving both a platform file and a config is refused.
+COPY --from=build /app/scripts/docker-entrypoint.sh /usr/local/bin/rangefinder-entrypoint
+RUN chmod 755 /usr/local/bin/rangefinder-entrypoint
 # A named volume takes its owner from the directory it is mounted over: made here, for the user the
 # app runs as, so that the store (docs/settings.md) can be made there.
 # /clones is kept apart from /data on purpose: what a repo holds never sits beside the store.
@@ -41,5 +50,7 @@ EXPOSE 4400
 USER node
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD ["node", "-e", "fetch('http://127.0.0.1:4400/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
-ENTRYPOINT ["node", "/app/packages/cli/dist/bin.js"]
+# /healthz says the process is up: restart the container if it fails. A proxy or orchestrator that
+# sends traffic by readiness should call /readyz (docs/operations-multi-tenant.md).
+ENTRYPOINT ["/usr/local/bin/rangefinder-entrypoint"]
 CMD ["serve"]

@@ -20,13 +20,13 @@ With no settings the image runs the demo: sample data, everyone signed in as one
 
 ## Settings
 
-| Setting                   | Meaning                                                                                                                                             |
-| :------------------------ | :-------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`      | Path to the config file inside the container. Mount your own and point this at it.                                                                  |
-| `RANGEFINDER_CONFIG_YAML` | The config itself, as YAML text, for a host that sets variables more easily than it mounts files. Wins over `RANGEFINDER_CONFIG`.                   |
-| `RANGEFINDER_PLATFORM`    | Path to a platform config file, to serve several organisations in place of one config. Not with a config. See [multi-tenancy.md](multi-tenancy.md). |
-| `RANGEFINDER_STATIC_DIR`  | Where the web app lives. Already set in the image.                                                                                                  |
-| `RANGEFINDER_VERSION`     | Set at build time. Shown by `/healthz` and `--version`.                                                                                             |
+| Setting                   | Meaning                                                                                                                                                                                                  |
+| :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`      | Path to the config file inside the container. Mount your own and point this at it.                                                                                                                       |
+| `RANGEFINDER_CONFIG_YAML` | The config itself, as YAML text, for a host that sets variables more easily than it mounts files. Wins over `RANGEFINDER_CONFIG`.                                                                        |
+| `RANGEFINDER_PLATFORM`    | Path to a platform config file, to serve several organisations in place of one config. Not with a config. See [multi-tenancy.md](multi-tenancy.md) and [deploy-multi-tenant.md](deploy-multi-tenant.md). |
+| `RANGEFINDER_STATIC_DIR`  | Where the web app lives. Already set in the image.                                                                                                                                                       |
+| `RANGEFINDER_VERSION`     | Set at build time. Shown by `/healthz` and `--version`.                                                                                                                                                  |
 
 ```bash
 docker run -d -p 127.0.0.1:4400:4400 \
@@ -34,6 +34,8 @@ docker run -d -p 127.0.0.1:4400:4400 \
   -e RANGEFINDER_CONFIG=/config/rangefinder.yaml \
   ghcr.io/rangefinder-dev/rangefinder:sha-abc1234
 ```
+
+The image sets no `RANGEFINDER_CONFIG` itself: with none of `RANGEFINDER_CONFIG`, `RANGEFINDER_CONFIG_YAML` or `RANGEFINDER_PLATFORM` (and no `--config` or `--platform`), its entrypoint serves the demo. So a platform deployment needs nothing cleared first.
 
 Start-up fails, with the name of the setting, if the config is wrong. Secrets are never put in the config file; they are passed as environment variables that the config names.
 
@@ -43,7 +45,7 @@ Keep your own config out of the Rangefinder repo: make a small private repo that
 
 ## Health
 
-`GET /healthz` answers without signing in. The image has a built-in health check that calls it.
+`GET /healthz` answers without signing in, on any host, once the process listens. The image has a built-in health check that calls it: it means "restart if this fails". `GET /readyz` answers 200 once the server is ready to take traffic (with several tenants: once the scheduled ones are built) and 503 before that and while closing: use it where a proxy or orchestrator routes by readiness.
 
 ## For a team
 
@@ -66,5 +68,7 @@ docker run --rm -v /etc/rangefinder/config.yaml:/config/rangefinder.yaml:ro \
 The image does not contain an agent. For the model part of the plan check and the review, build an image from this one that adds your agent's command line.
 
 **Drafting a plan on a shared server** is its own setting, `plan.serverDraft` ([plan-check.md](plan-check.md)). The server keeps its own clones of the repos and asks a model over its API, offering it three read-only tools of Rangefinder's own; no agent is started. It needs a `store`, `git` in the image (the published one has it) and a directory for clones apart from the store's. It means the server holds copies of the repos, the file contents the model asks for go to the model's provider, and the token used to clone acts for every signed-in person, so use a read-only deploy token. The other setting, `plan.draft`, starts an agent on the machine Rangefinder runs on, as the user it runs as: that is for a person's own machine, and `rangefinder serve` refuses to start with it unless identity is local, the host is a loopback address and demo is off. With neither set, the page says drafting is not set up and offers the context pack to copy.
+
+**Several organisations from one container:** [deploy-multi-tenant.md](deploy-multi-tenant.md) (volumes, variables, a compose file, a proxy and a wildcard certificate), and [multi-tenant-quickstart.md](multi-tenant-quickstart.md) to try it on your own machine first.
 
 Do not expose a demo deployment beyond people you would show the sample data to.
