@@ -52,6 +52,8 @@ One feature reads secrets from the vault: drafting plans on the server ([plan-ch
 
 **Three of the tier 2 settings point outward, and the file bounds them.** `plan.serverDraft.model` says which model API is asked; `plan.serverDraft.repos` lists repos to clone; `plan.serverDraft.gitSecret` names the secret holding the token. An admin's session must not be enough to send the deployment's secrets or its repos somewhere new, so what these may point at is tier 1: `plan.serverDraft.allowedModelHosts`, `allowedGitHosts` and `allowedRepos` in the file. A value is checked against those when it is saved, whenever it is read from the store, and each time it is used; one that points outside is left out and reported, exactly as a value of the wrong shape is. The three apply only where the file sets `plan.serverDraft`; elsewhere each says it does not apply and cannot be set. Each has a form of its own on the page, and a secret is only ever chosen there by name.
 
+The Settings page is long, so it starts with a row of links to each section ("Settings sections"); choosing one scrolls to it and puts the keyboard on its heading. When a lookup (who could be an admin, sign-in details, slices with no repo link) finds something, the keyboard moves to the result.
+
 ## Turning it on
 
 ```yaml

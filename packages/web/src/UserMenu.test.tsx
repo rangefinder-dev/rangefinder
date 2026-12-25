@@ -59,4 +59,15 @@ describe('the menu under the person’s name', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('gives the keyboard back to the button when Escape puts the menu away from inside it', async () => {
+    const button = await open();
+    await userEvent.click(button);
+    const panel = button.nextElementSibling as HTMLElement;
+    expect(button).toHaveAttribute('aria-controls', panel.id);
+    within(panel).getByRole('button', { name: 'Refresh' }).focus();
+    await userEvent.keyboard('{Escape}');
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(button).toHaveFocus();
+  });
 });

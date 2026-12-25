@@ -395,5 +395,5 @@
 .upstream-unowned-note {
   font-size: 0.85em;
   font-weight: 600;
-  color: var(--warning, #8a5a00);
+  color: var(--warn);
 }
