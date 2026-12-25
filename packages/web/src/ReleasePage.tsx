@@ -532,41 +532,44 @@ function Lanes({
     ...(height === null ? {} : { '--heads-height': `${height}px` }),
   } as CSSProperties;
   return (
-    <div className="release-lanes" style={style}>
-      <div className="release-lane-heads" ref={heads}>
-        {columns.map((column) => (
-          <div key={column.stage} className="release-column-head">
-            <h2>{column.name}</h2>
-            <span className="board-count">{column.count}</span>
-          </div>
-        ))}
-      </div>
-      {defects && (
-        <ReleaseDefectLane
-          data={defects.data}
-          isShown={defects.isShown}
-          filtered={filtered}
-          columns={columns}
-          folded={isLaneFolded(folds, DEFECTS_LANE)}
-          onFold={(folded) => onFold(DEFECTS_LANE, folded)}
-        />
-      )}
-      {groups.length === 0
-        ? !defects && (
-            <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
-          )
-        : groups.map((group) => (
-            <Lane
-              key={laneKey(group.repo)}
-              group={group}
-              columns={columns}
-              isShown={isShown}
-              filtered={filtered}
-              folded={isLaneFolded(folds, laneKey(group.repo))}
-              onFold={(folded) => onFold(laneKey(group.repo), folded)}
-            />
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be focusable to be scrolled by keyboard
+    <section className="release-scroll" aria-label="Release board" tabIndex={0}>
+      <div className="release-lanes" style={style}>
+        <div className="release-lane-heads" ref={heads}>
+          {columns.map((column) => (
+            <div key={column.stage} className="release-column-head">
+              <h2>{column.name}</h2>
+              <span className="board-count">{column.count}</span>
+            </div>
           ))}
-    </div>
+        </div>
+        {defects && (
+          <ReleaseDefectLane
+            data={defects.data}
+            isShown={defects.isShown}
+            filtered={filtered}
+            columns={columns}
+            folded={isLaneFolded(folds, DEFECTS_LANE)}
+            onFold={(folded) => onFold(DEFECTS_LANE, folded)}
+          />
+        )}
+        {groups.length === 0
+          ? !defects && (
+              <p className="board-empty">{filtered ? 'Nothing matches the filter' : 'Nothing here'}</p>
+            )
+          : groups.map((group) => (
+              <Lane
+                key={laneKey(group.repo)}
+                group={group}
+                columns={columns}
+                isShown={isShown}
+                filtered={filtered}
+                folded={isLaneFolded(folds, laneKey(group.repo))}
+                onFold={(folded) => onFold(laneKey(group.repo), folded)}
+              />
+            ))}
+      </div>
+    </section>
   );
 }
 
