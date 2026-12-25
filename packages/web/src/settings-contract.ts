@@ -33,6 +33,8 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('repo-list'), maxItems: z.number(), maxLength: z.number() }),
   z.object({ kind: z.literal('field-id'), role: z.enum(['owningTeam', 'flagged', 'sliceOwner']) }),
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
+  // The first-run checklist's put-away flag: shown on that page, not in the list of settings.
+  z.object({ kind: z.literal('flag') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;

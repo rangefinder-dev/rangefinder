@@ -60,6 +60,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.selectedLimit',
     'board.shapedLimit',
     'board.upstreamLimit',
+    'onboarding.dismissed',
     'operate.mainLine',
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
@@ -109,6 +110,7 @@ test('every entry reads from a config what it writes to it', () => {
     },
     'plan.serverDraft.repos': { legacy: { url: 'https://git.example.com/acme/legacy' } },
     'plan.serverDraft.gitSecret': 'GIT_TOKEN',
+    'onboarding.dismissed': true,
   };
   const config = {
     ...jira({ defects: {} }),
@@ -355,6 +357,16 @@ test('the effective values can be written out in the shape of the config file', 
     board: expect.any(Object),
     operate: { mainLine: ['main', 'master'] },
   });
+});
+
+test('the first-run flag is written out only once it has been set from the app', () => {
+  const unset = effectiveConfig(jira({ defects: {} }), none).settings;
+  expect(settingsAsConfig(unset)).not.toHaveProperty('onboarding');
+  const set = effectiveConfig(jira({ defects: {} }), {
+    overrides: [override('onboarding.dismissed', true)],
+    problems: [],
+  }).settings;
+  expect(settingsAsConfig(set)).toMatchObject({ onboarding: { dismissed: true } });
 });
 
 test("a limit nobody set is said to be the book's suggestion, not the file's; exported and read back it is still a suggestion", () => {

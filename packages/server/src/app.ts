@@ -130,6 +130,7 @@ import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
+import { type OnboardingResponse, offerOnboarding, onboardingFor } from './onboarding.js';
 import { DraftGate, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
@@ -582,6 +583,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(live.file.roles ? { role: roleOf(live.file, c.get('user')) } : {}),
       // Only for an admin: the navigation then links the Setup check. The server still checks each request.
       ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
+      // Only for an admin, where the list can be put away and has not been: the menu and the home page then offer it.
+      ...(offerOnboarding(live, c.get('user')) ? { onboarding: true as const } : {}),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.
@@ -1469,6 +1472,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/check', async (c) =>
     c.json<CheckResponse>(await checkAllFor(live, c.get('user'), options.check ?? {})),
   );
+
+  // --- the first-run checklist: what is in place, worked out from the settings. Admin only; reads only. ---
+
+  app.get('/api/onboarding', (c) => c.json<OnboardingResponse>(onboardingFor(live, c.get('user'))));
 
   // --- settings, the vault and their history: see ./settings.ts ---
 

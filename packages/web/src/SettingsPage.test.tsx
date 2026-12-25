@@ -132,6 +132,30 @@ describe('the settings page, for everyone', () => {
     expect(await screen.findByRole('link', { name: 'Setup check' })).toHaveAttribute('href', '/check');
   });
 
+  it('points an admin to the first-run checklist, and keeps its put-away flag out of the list of settings', async () => {
+    const flag = setting({
+      key: 'onboarding.dismissed',
+      label: 'First-run checklist put away',
+      hint: { kind: 'flag' },
+      value: false,
+      fileValue: false,
+    });
+    const base = settings();
+    start(adminReads({ '/api/settings': { ...base, settings: [...base.settings, flag] } }));
+    expect(await screen.findByRole('link', { name: 'first-run checklist' })).toHaveAttribute(
+      'href',
+      '/first-run',
+    );
+    await sectionOf('Work-in-progress limits');
+    expect(screen.queryByRole('region', { name: 'First-run checklist put away' })).toBeNull();
+  });
+
+  it('shows no first-run checklist link to someone who is not an admin', async () => {
+    start({ '/api/settings': settings({ admin: false }) });
+    await sectionOf('Work-in-progress limits');
+    expect(screen.queryByRole('link', { name: 'first-run checklist' })).toBeNull();
+  });
+
   it('shows no setup check link to someone who is not an admin', async () => {
     start({ '/api/settings': settings({ admin: false }) });
     await sectionOf('Work-in-progress limits');

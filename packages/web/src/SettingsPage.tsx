@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { z } from 'zod';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
@@ -1385,7 +1385,7 @@ function DriftSection() {
     }
   };
   return (
-    <section className="panel setting" aria-labelledby="drift-heading">
+    <section id="section-drift" className="panel setting" aria-labelledby="drift-heading">
       <h2 id="drift-heading" className="setting-heading">
         Check against Jira and GitHub
       </h2>
@@ -1506,6 +1506,7 @@ function IdentitySection() {
 }
 
 /** The key of a setting's section, which the index at the top of the page links to. */
+const PUT_AWAY_KEY = 'onboarding.dismissed';
 const settingSectionId = (key: string): string => `setting-${key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
 /**
@@ -2332,6 +2333,15 @@ export function SettingsPage() {
   const [clearFailed, setClearFailed] = useState<string | null>(null);
 
   const loaded = last.current;
+  const { hash } = useLocation();
+  // A link from another page names a section: once the forms are there, bring that one into view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the arrival of the forms and the address matter
+  useEffect(() => {
+    if (!loaded || hash.length < 2) return;
+    const target = document.getElementById(decodeURIComponent(hash.slice(1)));
+    target?.scrollIntoView?.();
+    target?.querySelector<HTMLElement>('h2')?.focus();
+  }, [loaded !== null, hash]);
   if (!loaded) {
     return (
       <section className="page">
@@ -2344,7 +2354,9 @@ export function SettingsPage() {
       </section>
     );
   }
-  const data = fresh && fresh.over === loaded ? fresh.now : loaded;
+  const shown = fresh && fresh.over === loaded ? fresh.now : loaded;
+  // The first-run checklist's put-away flag is a setting, but it has a page of its own.
+  const data = { ...shown, settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY) };
   const canEdit = data.admin && data.store.configured;
   const sections = [
     ...data.settings.map((setting) => ({ id: settingSectionId(setting.key), label: setting.label })),
@@ -2393,6 +2405,12 @@ export function SettingsPage() {
       {moves && (
         <p className="muted">
           Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
+        </p>
+      )}
+      {data.admin && (
+        <p className="muted">
+          New here? The <Link to="/first-run">first-run checklist</Link> walks through these settings in
+          order.
         </p>
       )}
       {data.admin && (

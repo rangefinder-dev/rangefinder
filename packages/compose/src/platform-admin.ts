@@ -91,6 +91,12 @@ const Admins = z
   .max(50)
   .transform((emails) => [...new Set(emails.map(asciiLower))]);
 
+/** What a tenant has when it is made with no settings of its own: nothing connected, nothing switched on. */
+const MINIMAL_CONFIG = {
+  modules: { plan: false, review: false, boardSummary: false },
+  tracker: { kind: 'none' },
+} as const;
+
 export const CreateTenantSchema = z.strictObject({
   id: z.string().regex(TENANT_ID, 'must be lower case letters, digits and hyphens, starting with a letter'),
   name: z.string().trim().min(1).max(100).optional(),
@@ -99,7 +105,7 @@ export const CreateTenantSchema = z.strictObject({
   admins: Admins,
   /** The tenant's sign-in: the same as `identity` in a config file. Secrets are named by environment variable. */
   identity: z.record(z.string(), z.unknown()),
-  /** The rest of the tenant's config (modules, tracker, source control and so on), as in a config file. */
+  /** The rest of the tenant's config (modules, tracker, source control and so on), as in a config file. Left out, no module is on and there is no tracker. */
   config: z.record(z.string(), z.unknown()).default({}),
 });
 
@@ -194,6 +200,9 @@ export class PlatformAdmin {
     this.#refuseAdminHost(hosts);
     const storePath = join(this.options.tenantsDir, `${id}.db`);
     const config = this.#checked({
+      // A tenant made with little or nothing starts with no tracker and every module off, and its
+      // first admin is shown the first-run checklist (docs/setup-walkthrough.md) in place of an error.
+      ...MINIMAL_CONFIG,
       ...parsed.data.config,
       identity,
       admins,

@@ -8,6 +8,28 @@ This is the one place that walks through every helper on the Settings page, in t
 - You signed in as an admin. Everyone signed in can read the page; only admins see the forms and the helpers below.
 - A working tracker connection (and, for the GitHub helpers, a source control connection) in the config file. The helpers read through those credentials. Nothing is read from anywhere else.
 
+## The first-run checklist
+
+The first admin of a new deployment does not need this page to know where to start. Until an admin puts it away, the home page says "This Rangefinder is new" with a link, and the menu under the person's name has **First-run checklist** (`/first-run`). It is a list of nine steps, in the order below, each saying what it is for, whether it is done, whether it is set in the config file or here, and a link to the place that does it:
+
+1. Connect Jira.
+2. Connect GitHub.
+3. Connect Confluence (optional).
+4. Say which Jira status is which stage.
+5. Stories that are really tasks (optional).
+6. Have a second admin.
+7. Sign-in.
+8. Check the settings against Jira and GitHub (a check to run).
+9. Run the Setup check (a check to run).
+
+- **Done and not done are read from the settings now in use**, every time the page opens: Jira is done when the tracker is Jira, GitHub when source control is GitHub, Confluence when `documents` is set, the status map when it maps at least one status (a map saved from the app counts), the second admin when `admins` lists two or more (or sign-in is local), and sign-in when it is not local. Nothing is stored about the steps, so a change made in the file shows the next time the page is opened. The two checks have no setting to read, so they are marked "To run", not done. A step that needs Jira says "Not yet possible: Connect Jira first" until it is there.
+- **Connections, admins and sign-in are in the config file**, so the checklist can only point at them and say who to ask: whoever runs the deployment, or on a shared server, the platform admin. The status map, the suggestions and the checks are on the Settings page and the Setup check page, and the links go there.
+- **It writes one thing:** the button **Put this list away** saves the setting `onboarding.dismissed` in the deployment's own store, as any Settings change is saved and recorded in its history. **Offer the list again** removes it. The list is still on the Settings page ("New here?") when it is put away. Where there is no store, the list can be read but not put away, and nothing nags: it is offered unprompted only where it can be put away, and never in a demo.
+- **It works the same in single-tenant mode.** A deployment run from one config file has the same page, and its own store holds the flag. With several tenants each has its own, so one tenant putting the list away does not hide it from another.
+- Only an admin sees it: `GET /api/onboarding` is admin-only and read-only.
+
+A tenant made by the platform admin with no settings of its own (see [multi-tenancy.md](multi-tenancy.md)) has no tracker and every module off. It starts, and its first admin sees this checklist with every connection step "Not done", not an error.
+
 ## Two kinds of setting, and what that means here
 
 | Where it lives               | Examples                                                                                                                                                                   | How you change it                                                  |

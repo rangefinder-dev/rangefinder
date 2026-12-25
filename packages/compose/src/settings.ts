@@ -405,6 +405,16 @@ export const SETTINGS: readonly SettingDefinition[] = [
         ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, gitSecret } } }
         : config,
   }),
+  define({
+    key: 'onboarding.dismissed',
+    label: 'First-run checklist put away',
+    description:
+      'True once an admin has put the first-run checklist away: it is then no longer offered in the menu and on the home page. It changes nothing else.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) => ({ value: config.onboarding?.dismissed ?? false }),
+    write: (config, dismissed) => ({ ...config, onboarding: { dismissed } }),
+  }),
 ];
 
 const BY_KEY: ReadonlyMap<string, SettingDefinition> = new Map(
@@ -443,6 +453,8 @@ export type SettingHint =
   | { kind: 'field-id'; role: 'owningTeam' | 'flagged' | 'sliceOwner' }
   /** The name of one secret in the vault, or none: only a secret set for that purpose. */
   | { kind: 'secret-name'; purpose: SecretPurpose }
+  /** A yes or no that has a page of its own: the first-run checklist's put-away flag. */
+  | { kind: 'flag' }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;
@@ -599,6 +611,8 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
   const root: Record<string, unknown> = {};
   for (const setting of settings) {
     if (!setting.applies) continue;
+    // A flag nobody set from the app says nothing worth writing into a file.
+    if (setting.hint.kind === 'flag' && setting.source === 'file') continue;
     const path = setting.key.split('.');
     let at = root;
     for (const part of path.slice(0, -1)) {
