@@ -4,8 +4,8 @@ Notes for whoever runs a deployment that serves several organisations ("tenants"
 
 ## Status of what this page describes
 
-- Built: request limits, outbound and model budgets, the deny list for private addresses, the limiter on unknown hosts, and the load check of the runtime cap (all below).
-- Not built yet: the platform store and the platform key (phase 3 of the design). The key rotation runbook is written for how the design says it will work, and says where it cannot be followed yet.
+- Built: request limits, outbound and model budgets, the deny list for private addresses (on every outbound connection of a tenant, with the connection pinned to the address that was checked), the limiter on unknown hosts, the load check of the runtime cap, and platform key rotation (`rangefinder tenants rotate-key`, tested against fakes). All below.
+- Not checked: any of it against a live proxy, certificate authority or site.
 
 ## Host names, a wildcard certificate and the proxy
 
@@ -44,9 +44,27 @@ Limits of this design, stated plainly:
 
 A tenant supplies addresses the server will call: the webhook address of its notifier, the base address of its model API, its Jira, GitHub and Confluence addresses and its sign-in keys address. For a tenant other than the default, `PlatformLimits.outboundFor` hands the composition a `fetch` that refuses a host that is, or resolves to, a loopback, private, link-local, unspecified, unique-local, documentation, multicast, shared or benchmarking address. It reuses `isInternalAddress` from `adapter-identity-proxy` (the same ranges, and the same handling of IPv6 forms that carry an IPv4 address) and the same rule as the sign-in discovery lookup. Refusals say which host and never print a secret.
 
-Where it is applied today: the notifier (webhook and Teams) and the model adapter (API kind), by passing the guarded `fetch` through `compose`. Where it is not yet: the tracker, source control and documents adapters build their own connections inside `compose`, and the sign-in key fetches use the adapter's own. They take a `fetch` option, so wrapping them is the same change at each place; until then a tenant's Jira, GitHub or Confluence address is checked only by whatever the proxy or network allows. Run the container where the cloud metadata address and the internal network are not routable from it. Do not treat this list as the only wall.
+Where it is applied: every outbound connection a tenant's composition makes, through the one guarded `fetch` that `PlatformLimits.outboundFor` hands it. That is the notifier (webhook and Teams), the model adapter (API kind), the tracker (reads, releases, release records, the writer, moves, authoring and the Atlassian grant), source control (GitHub, including the App token request and the GitHub sign-in grant), documents (Confluence), the sign-in key fetches (a trusted proxy's key set, the AWS load balancer's public keys, an OpenID provider's description, keys and token calls) and identity discovery for the Settings page. Each is the same small change at the place that builds the adapter: pass `outbound.fetch`. The tracker and source control are also rebuilt with it when an admin changes their settings in the app. The default tenant has none of this unless `includeDefaultTenant` is set, so a single-config deployment builds every adapter exactly as before.
 
-**DNS rebinding.** `assertPublicHost` resolves the name, checks every answer, then lets the call go ahead, and the call resolves the name again. A name that answers with a public address to the check and a private one to the connection (rebinding) is not stopped by this check alone: that window is small but real. `denyingLookup` closes it where the caller can supply a `lookup` function to the connection: it resolves once, checks the answer, and hands that same answer to the connection (Node's `https.Agent({ lookup })`, or undici's `connect: { lookup }`). The global `fetch` cannot take one without the `undici` package, which is not a dependency, so the guarded `fetch` has the window. Treat the egress firewall as the real control and this list as a second, clearer failure.
+Not covered: the model adapter of kind `command` and a handoff to a local agent or cloud agents (both are refused for every tenant but the default, see the design), and anything a tenant could make the server do through a program on the machine. Run the container where the cloud metadata address and the internal network are not routable from it. Do not treat this list as the only wall.
+
+**DNS rebinding.** A check that resolves a name, looks at the answers and then lets a connection resolve the name again has a window: a name that answers with a public address to the check and a private one to the connection gets through. `assertPublicHost` alone has that window. The guarded `fetch` closes it where it can, with no new dependency (`pinnedFetch` in `packages/compose/src/limits.ts`):
+
+1. It resolves the name **once** with `node:dns` and has the deny list judge **every** answer (an answer list with any internal address is refused whole).
+2. It makes the request with `node:http` or `node:https`, giving the connection a `lookup` that can only answer with the address that was judged. The URL's name stays the `Host` header and the TLS server name, so a certificate is still checked against the name, not the address.
+3. Every redirect is followed by hand and goes through steps 1 and 2 again, so a redirect to an internal name is refused. `Authorization` and cookies are dropped when a redirect leaves the origin, and a 303 (or a 301 or 302 after a POST) becomes a GET.
+4. Each connection counts against the tenant's outbound budget, so a redirect counts as another request. A refused host costs nothing.
+
+It is on by default for any tenant that has the deny list. `pinConnections: false` in the limits turns it off (then the guarded `fetch` is check, then connect with the global `fetch`, as before).
+
+What remains, plainly:
+
+- **Pinned fetch does not use `HTTP_PROXY` or `HTTPS_PROXY`.** Node's `http` and `https` do not read them. A deployment whose tenants' sites are reachable only through an outbound proxy must either set `pinConnections: false` and rely on the proxy and the firewall, or pass its own transport. In that case the window above is back.
+- It speaks HTTP/1.1 only, keeps no connection alive between requests (each request does its own TLS handshake), and holds a request body in memory. That is fine for the small JSON calls the adapters make. Nothing here streams an upload.
+- **Libraries that fetch by themselves.** The sign-in code that verifies an OpenID token uses a library that fetches keys; it is handed the same guarded `fetch`, so it is pinned too, but this was checked only with fakes.
+- **A name that is allowed (`allowHosts`) is resolved once and pinned, but not judged.** If the operator allows a name that later rebinds to an internal address, the request goes there. Allow only names that belong to the tenant.
+- **IPv6 and unusual address forms** are judged by `isInternalAddress` (the same ranges as the sign-in discovery lookup). A range it does not know is not refused.
+- The egress firewall is still the real control. Treat the deny list and the pinning as a second, clearer failure, and as the thing that stops a tenant admin typing an address.
 
 **On-premises trackers.** A tenant whose Jira really is on a private address is refused by the list. The operator can allow a host name by `allowHosts`, which is an exact-name allowance for the whole deployment, so use it only for names you have verified belong to that tenant.
 
@@ -62,17 +80,32 @@ At most `maxHeld` (default 50) tenant runtimes are held; the one idle longest is
 
 ## Rotating the platform key
 
-Status: the platform key and the platform store are phase 3 and are not built. This runbook follows the design (each tenant has its own data key; the platform key seals the data keys; rotating re-seals the data keys and touches no tenant data). Until phase 3 exists, a single-tenant store has one key, `store.keyEnv`, and there is no rotation command for it: to change that key today, see "Losing or changing the key" in [settings.md](settings.md).
+The platform key seals every tenant's data key in the platform store (envelope encryption, see [multi-tenancy.md](multi-tenancy.md)). Rotation seals each data key again under a new platform key. It changes only the platform store: **no tenant's own store file is read or written, no tenant secret is decrypted, and no tenant's data key changes**. The command is `rangefinder tenants rotate-key`.
 
-When it exists, the procedure is:
+```bash
+rangefinder tenants rotate-key --platform platform.yaml --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--old-key-env NAME] [--dry-run]
+```
 
-1. **Plan for a short pause, not downtime.** Rotation is done with the server stopped or with the platform admin command, never by editing files by hand.
-2. **Back up first.** Copy the platform store file and every tenant store file together, and keep the current platform key. A backup of a file without its key is worthless, and so is the reverse.
-3. **Make the new key** at the command line on a machine you control (`rangefinder store new-key` makes one today; the platform command will say its own). Put it in a second environment variable, for example `RANGEFINDER_PLATFORM_KEY_NEXT`, beside the current one. Never paste a key into a chat, a ticket or a command line that is logged.
-4. **Re-seal.** Run the rotate command with both keys present. It opens each tenant's sealed data key with the old key, seals it again with the new one, and writes all of them in one transaction in the platform store: all rotate or none. No tenant store file is read or changed, so tenant secrets are not decrypted.
-5. **Switch.** Change the variable that holds the current key to the new value, remove the "next" variable, and restart. Check `/healthz`, then sign in as an admin on one tenant and confirm a secret still opens (a read that needs the vault).
-6. **Keep the old key** (offline, in the password manager) for as long as a backup made before the rotation exists. Then destroy it with those backups.
-7. **If it fails half way.** Nothing is lost while the old key and the pre-rotation backup exist: restore the platform store from the backup, set the old key, start, and find the cause before trying again.
-8. **If the key is lost, or may have leaked.** A lost key loses every tenant's secrets (each tenant must save its secrets again). A leaked key is rotated at once as above, and the secrets sealed under the leaked data keys should be treated as exposed to whoever also holds the store files: rotating the platform key does not change the tenants' data keys, so also rotate each tenant's secrets at their source (the tracker tokens and the rest).
+- The current key is read from the variable named by `--old-key-env`, which defaults to the platform file's `store.keyEnv`. The new key is read from `--new-key-env`. Both are **names of variables**: a key is never given on the command line, and never printed, logged or put in an error.
+- It refuses a new key that is not a key, is missing, is the same key as the current one, or is named by the same variable. It refuses a current key that is not the store's (the store holds a check value sealed under its key), and refuses when any tenant's data key does not open with the current key. In every refusal nothing was changed.
+- All the data keys and the store's check value are rewritten in **one transaction**: all rotate or none. Before that transaction may commit, each re-sealed key is read back from the file, opened with the new key, and compared with the key it was before. If any differ, the transaction rolls back.
+- After the commit the command opens the store again with the new key, opens every tenant's data key once more, and checks that the old key no longer opens the store. It exits non-zero, with the words "restore the platform store from the backup", if any of that fails.
+- `--dry-run` does all of it except the commit: the keys are re-sealed and checked inside the transaction, which is then rolled back. Use it first. It needs the same two variables, so it also shows a mistyped new key.
+- A tenant with no data key (a tenant that has no store of its own) is named and left alone.
 
-Record each rotation (date, who, which key id) in the platform audit log once phase 4 gives it one. Do not write the key, or any part of it, anywhere.
+### Procedure
+
+1. **Pick a quiet time and plan a short pause.** The server holds the current key in memory, so it needs a restart with the new key afterwards. Tenants that are already built keep working until then, but a tenant built after the rotation cannot open its data key under the old key and answers 503 `tenant_unavailable`. So stop the server before rotating, or restart it straight after.
+2. **Back up first.** With the server stopped, copy the platform store file, and every tenant store file with it. Keep the current key. A backup of a file without its key is worthless, and so is the reverse.
+3. **Make the new key** on a machine you control: `rangefinder store new-key`. Put it in a second environment variable, for example `RANGEFINDER_PLATFORM_KEY_NEXT`, beside the current one, in the shell that will run the command only. Do not paste a key into a chat, a ticket or a command line that is logged.
+4. **Dry run.** `rangefinder tenants rotate-key --platform platform.yaml --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT --dry-run`. Expect "Every one did, and nothing was changed". Fix anything it says before going on.
+5. **Rotate.** The same command without `--dry-run`. Expect "Sealed N tenant data keys again ... and opened each of them again with it".
+6. **Switch.** Put the new key in the variable the platform file names (`store.keyEnv`), remove the "next" variable, and start the server. Check `/healthz`, then sign in as an admin on one tenant and confirm a secret still opens (a read that needs the vault). `rangefinder tenants list` with the new key set is another quick check.
+7. **Keep the old key** (offline, in the password manager) for as long as a backup made before the rotation exists. Then destroy it with those backups.
+8. **If the command reports a failure.** If it says "Nothing was changed", nothing was: fix what it names and run it again. If it says the checks after the commit failed, restore the platform store from the backup of step 2, set the old key, start, and find the cause before trying again. Nothing is lost while the old key and that backup exist.
+9. **If the key is lost.** Every tenant's data key is lost with it, and each tenant must save its secrets again. There is no recovery from the platform store alone.
+10. **If the key may have leaked.** Rotate at once as above. This protects the platform store from now on, but a copy of the platform store taken before the rotation can still be opened by whoever has the leaked key, and it yields the tenants' data keys, which rotation does not change. Treat the secrets sealed under those data keys as exposed to anyone who also holds those tenant store files, and replace them at their source (the tracker tokens and the rest). Changing a tenant's data key itself is not built.
+
+What was tested: the command and the store method against fakes and real temporary files: a dry run that changes nothing, a rotation that moves every data key and keeps each tenant's own store openable with its data key, a rotation that stops whole on a damaged row, the same key, a wrong current key and a missing one, and that no output holds a key. What was not: a rotation of a store of real size, a server running during one (the stop in step 1 is advice, not enforced: the transaction takes the store's write lock, so a second writer waits, but a running server is not told), and a power cut in the middle (SQLite's own journal is what protects that).
+
+The platform audit log (phase 4) has an action list in `compose/platform-audit.ts` that does not yet have "key rotated", and nothing calls the log from the command line. Write the date, who ran it and why in your own change record. Do not write the key, or any part of it, anywhere.

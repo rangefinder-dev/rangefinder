@@ -211,7 +211,7 @@ export function compose(
     flags,
     releaseFlags,
     deployments,
-  } = makeTracker(config, env, today);
+  } = makeTracker(config, env, today, outbound);
   return {
     config,
     tracker,
@@ -237,11 +237,11 @@ export function compose(
           ),
         }
       : {}),
-    sourceControl: makeSourceControl(config, env),
-    githubUserAuth: makeGithubUserAuth(config, env),
+    sourceControl: makeSourceControl(config, env, outbound),
+    githubUserAuth: makeGithubUserAuth(config, env, outbound),
     notifier: makeNotifier(config, env, outbound),
-    documents: makeDocuments(config, env),
-    ...makeIdentity(config, env, options.tenant, options.carryOverUntil),
+    documents: makeDocuments(config, env, outbound),
+    ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -266,6 +266,8 @@ export function makeTracker(
   env: Env,
   /** What "today" is for the sample data. Left out: the real clock. */
   today?: Clock,
+  /** Budgets and the deny list for this tenant's calls to the tracker (see limits.ts). Left out: none. */
+  outbound?: OutboundControls,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -279,7 +281,7 @@ export function makeTracker(
   /** The released fix versions as deployments, for the DORA measures: only where a fix version means a deployment. */
   deployments: Deployments | null;
 } {
-  const made = makeTrackerAlone(config, env, today);
+  const made = makeTrackerAlone(config, env, today, outbound);
   if (config.modules.release !== true) {
     return {
       ...made,
@@ -307,6 +309,7 @@ function makeTrackerAlone(
   config: RangefinderConfig,
   env: Env,
   today?: Clock,
+  outbound?: OutboundControls,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -316,7 +319,7 @@ function makeTrackerAlone(
   releases: Releases | null;
   releaseRecords: ReleaseRecords | null;
 } {
-  const made = makeBareTracker(config, env, today);
+  const made = makeBareTracker(config, env, today, outbound);
   // With the Specify module on, a slice is read with the examples of its specification where it
   // has one. With it off the tracker is handed on untouched, exactly as it always was.
   return config.modules.specify === true && config.tracker.kind !== 'none'
@@ -691,6 +694,7 @@ function makeBareTracker(
   config: RangefinderConfig,
   env: Env,
   clock?: Clock,
+  outbound?: OutboundControls,
 ): {
   tracker: Tracker;
   trackerWriter: TrackerWriter | null;
@@ -764,18 +768,23 @@ function makeBareTracker(
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
-      const reader = new JiraTracker(tracker, credentials);
+      // With controls, every call to the site goes through the tenant's guarded fetch; without, the global one, as before.
+      const through = outbound ? { fetch: outbound.fetch } : {};
+      const reader = new JiraTracker(tracker, credentials, through);
       // One act on a slice at a time: a move and the writing of a note hold the same stories.
       const locks = new StoryLocks();
       return {
         tracker: reader,
         // The same site and the same account as the reader, and it only reads.
-        releases: release ? new JiraReleases(tracker, credentials, { darkLabel: release.darkLabel }) : null,
-        releaseRecords: release ? new JiraReleaseRecords(tracker, credentials) : null,
+        releases: release
+          ? new JiraReleases(tracker, credentials, { darkLabel: release.darkLabel, ...through })
+          : null,
+        releaseRecords: release ? new JiraReleaseRecords(tracker, credentials, through) : null,
         // With stories shown together, the writer learns which story a slice is kept on from the
         // reader's grouping, as moves do, and from nowhere else.
         trackerWriter: tracker.writes.enabled
           ? new JiraTrackerWriter(tracker, credentials, {
+              ...through,
               ...(tracker.platformStories
                 ? {
                     stories: {
@@ -793,6 +802,7 @@ function makeBareTracker(
         // passed to it.
         trackerMoves: moves
           ? new JiraMoves(tracker, {
+              ...through,
               rank: () => reader.rankSource(),
               names: () => reader.names(),
               groupings: (keys, options) => reader.storyGroupings(keys, options),
@@ -800,6 +810,7 @@ function makeBareTracker(
               ...(moves.oauth
                 ? {
                     oauth: new AtlassianOAuthClient({
+                      ...through,
                       clientId: moves.oauth.clientId,
                       ...(moves.oauth.cloudId ? { cloudId: moves.oauth.cloudId } : {}),
                       siteUrl: tracker.baseUrl,
@@ -817,14 +828,20 @@ function makeBareTracker(
             })
           : null,
         // Given only the site's own names, as the reader reads them: no credential is passed to it.
-        trackerAuthoring: moves ? jiraAuthoringOf(tracker, { names: () => reader.names() }) : null,
+        trackerAuthoring: moves
+          ? jiraAuthoringOf(tracker, { ...through, names: () => reader.names() })
+          : null,
         configuredAccount: moves && own ? apiTokenCredential(credentials.email, credentials.token) : null,
       };
     }
   }
 }
 
-export function makeSourceControl(config: RangefinderConfig, env: Env): SourceControl | null {
+export function makeSourceControl(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): SourceControl | null {
   const sourceControl = config.sourceControl;
   switch (sourceControl.kind) {
     case 'none':
@@ -835,12 +852,18 @@ export function makeSourceControl(config: RangefinderConfig, env: Env): SourceCo
     case 'github':
       // A ready-made token keeps the wording every other secret has.
       if (sourceControl.tokenEnv !== undefined) {
-        return new GitHubSourceControl(sourceControl, {
-          token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
-        });
+        return new GitHubSourceControl(
+          sourceControl,
+          { token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv') },
+          outbound ? { fetch: outbound.fetch } : {},
+        );
       }
       try {
-        return new GitHubSourceControl(sourceControl, readGitHubCredentials(sourceControl, env));
+        return new GitHubSourceControl(
+          sourceControl,
+          readGitHubCredentials(sourceControl, env),
+          outbound ? { fetch: outbound.fetch } : {},
+        );
       } catch (error) {
         // The adapter's message names the variable and never the key.
         if (error instanceof GitHubConfigError) {
@@ -851,13 +874,17 @@ export function makeSourceControl(config: RangefinderConfig, env: Env): SourceCo
   }
 }
 
-function makeDocuments(config: RangefinderConfig, env: Env): Documents | null {
+function makeDocuments(config: RangefinderConfig, env: Env, outbound?: OutboundControls): Documents | null {
   const documents = config.documents;
   if (!documents) return null;
-  return new ConfluenceDocuments(documents, {
-    email: secret(env, documents.emailEnv, 'documents.emailEnv'),
-    token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
-  });
+  return new ConfluenceDocuments(
+    documents,
+    {
+      email: secret(env, documents.emailEnv, 'documents.emailEnv'),
+      token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
+    },
+    outbound ? { fetch: outbound.fetch } : {},
+  );
 }
 
 function makeAgent(
@@ -915,13 +942,18 @@ function makeCloudDispatch(config: RangefinderConfig, env: Env): AgentDispatch |
   }
 }
 
-function makeGithubUserAuth(config: RangefinderConfig, env: Env): GithubUserAuth | null {
+function makeGithubUserAuth(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): GithubUserAuth | null {
   const source = config.sourceControl;
   if (source.kind !== 'github' || source.userAuth === undefined) return null;
   return new GithubUserAuthClient({
     clientId: source.userAuth.clientId,
     clientSecret: secret(env, source.userAuth.clientSecretEnv, 'sourceControl.userAuth.clientSecretEnv'),
     redirectUri: source.userAuth.redirectUri ?? `${config.server.publicUrl}/api/connection/github/callback`,
+    ...(outbound ? { fetch: outbound.fetch } : {}),
   });
 }
 
@@ -953,8 +985,11 @@ function makeIdentity(
   env: Env,
   tenant?: string,
   carryOverUntil?: number,
+  outbound?: OutboundControls,
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
+  // The sign-in key fetches (and the provider's token and user-info calls) use the tenant's guarded fetch.
+  const through = outbound ? { fetch: outbound.fetch } : {};
   const keepGroups = groupsOfInterest(config);
   switch (identity.kind) {
     case 'local':
@@ -963,6 +998,7 @@ function makeIdentity(
       // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
       return {
         identity: new TrustedProxyIdentity(identity, {
+          ...through,
           logger: { warn: (message) => tenantConsole.warn(message) },
         }),
         signIn: null,
@@ -970,6 +1006,7 @@ function makeIdentity(
     case 'aws-alb':
       return {
         identity: new AwsAlbIdentity(identity, {
+          ...through,
           logger: { warn: (message) => tenantConsole.warn(message) },
           keepGroups,
         }),
@@ -985,6 +1022,7 @@ function makeIdentity(
             redirectUri: identity.redirectUri ?? `${config.server.publicUrl}/auth/callback`,
           },
           {
+            ...through,
             logger: { warn: (message) => tenantConsole.warn(message) },
             keepGroups,
             ...(tenant ? { tenant } : {}),
