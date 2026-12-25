@@ -120,7 +120,25 @@ export interface PlatformStore {
   purge(id: string): boolean;
   /** The tenant's data key, opened with the platform key. Null when the tenant has none. */
   dataKeyOf(id: string): Buffer | null;
+  /**
+   * Seals every tenant's data key again under `newKey`, in one transaction: all of them change or
+   * none do. The key the store was opened with must be the current one. Each re-sealed key is read
+   * back from the file and opened with the new key, and must be the same key as before, before the
+   * transaction is allowed to commit. With `dryRun` all of that is done and then rolled back, so
+   * nothing is changed. No tenant's own store is read or written. After a real rotation this
+   * store object uses the new key.
+   */
+  rotateKey(newKey: Buffer, options?: { dryRun?: boolean }): KeyRotation;
   close(): void;
+}
+
+/** What a rotation did (or, for a dry run, would do). Ids only: never a key. */
+export interface KeyRotation {
+  dryRun: boolean;
+  /** Tenants whose data key was sealed again, in id order. */
+  rotated: string[];
+  /** Tenants that hold no data key, so there was nothing to seal. */
+  withoutKey: string[];
 }
 
 function sqlite(): typeof import('node:sqlite') {
@@ -267,7 +285,7 @@ type Row = Record<string, unknown>;
 
 class SqlitePlatformStore implements PlatformStore {
   #db: DatabaseSync | null;
-  readonly #key: Buffer | null;
+  #key: Buffer | null;
   readonly #now: () => Date;
 
   constructor(db: DatabaseSync, key: Buffer | null, now: () => Date) {
@@ -496,6 +514,86 @@ class SqlitePlatformStore implements PlatformStore {
       );
     }
     return key;
+  }
+
+  rotateKey(newKey: Buffer, options: { dryRun?: boolean } = {}): KeyRotation {
+    const db = this.#open();
+    const oldKey = this.#key;
+    if (oldKey === null)
+      throw new StoreError('unreadable', 'The current platform key is needed to rotate it.');
+    if (newKey.length !== DATA_KEY_BYTES)
+      throw new StoreError('unreadable', 'The new platform key must be 32 bytes.');
+    if (newKey.equals(oldKey))
+      throw new StoreError('unreadable', 'The new platform key is the same as the current one.');
+    const dryRun = options.dryRun === true;
+    const rotated: string[] = [];
+    const withoutKey: string[] = [];
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      // The store is opened with a key that was checked, but the file may have been changed since.
+      const check = db.prepare("SELECT value FROM meta WHERE name = 'key_check'").get();
+      if (!check || open(oldKey, KEY_CHECK_NAME, check.value as Uint8Array) !== KEY_CHECK_VALUE) {
+        throw new StoreError(
+          'wrong-key',
+          'The platform key is not the one this platform store was made with.',
+        );
+      }
+      const rows = db.prepare('SELECT id, sealed_key FROM tenants ORDER BY id LIMIT ?').all(MAX_TENANTS);
+      const keys = new Map<string, string>();
+      for (const row of rows) {
+        const id = String(row.id);
+        if (row.sealed_key === null) {
+          withoutKey.push(id);
+          continue;
+        }
+        const text = open(oldKey, sealedAs(id), row.sealed_key as Uint8Array);
+        if (text === null || Buffer.from(text, 'base64').length !== DATA_KEY_BYTES) {
+          throw new StoreError(
+            'wrong-key',
+            `The key of the tenant "${id}" could not be opened with the current platform key. Nothing was changed.`,
+          );
+        }
+        keys.set(id, text);
+      }
+      for (const [id, text] of keys) {
+        db.prepare('UPDATE tenants SET sealed_key = ? WHERE id = ?').run(
+          seal(newKey, sealedAs(id), text),
+          id,
+        );
+        rotated.push(id);
+      }
+      db.prepare("UPDATE meta SET value = ? WHERE name = 'key_check'").run(
+        seal(newKey, KEY_CHECK_NAME, KEY_CHECK_VALUE),
+      );
+      // Read back from the file, and opened with the new key: the same key as before, or no commit.
+      const after = db.prepare("SELECT value FROM meta WHERE name = 'key_check'").get();
+      if (!after || open(newKey, KEY_CHECK_NAME, after.value as Uint8Array) !== KEY_CHECK_VALUE) {
+        throw new StoreError(
+          'wrong-key',
+          'The new platform key did not open the check value. Nothing was changed.',
+        );
+      }
+      for (const [id, text] of keys) {
+        const row = db.prepare('SELECT sealed_key FROM tenants WHERE id = ?').get(id);
+        const back = row?.sealed_key ? open(newKey, sealedAs(id), row.sealed_key as Uint8Array) : null;
+        if (back !== text) {
+          throw new StoreError(
+            'wrong-key',
+            `The key of the tenant "${id}" did not open with the new platform key after it was sealed. Nothing was changed.`,
+          );
+        }
+      }
+      db.exec(dryRun ? 'ROLLBACK' : 'COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+    if (!dryRun) this.#key = newKey;
+    return { dryRun, rotated, withoutKey };
   }
 
   close(): void {

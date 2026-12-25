@@ -125,6 +125,9 @@ Commands:
   tenants list                 Print the tenants: id, status, hosts, where each is kept
   tenants suspend <id>         Make a tenant answer 503 until it is resumed. Keeps all its data
   tenants resume <id>          Let a suspended tenant answer again
+  tenants rotate-key           Seal every tenant's data key again under a new platform key, in one transaction,
+                               then check each opens: needs --platform and --new-key-env (--old-key-env
+                               defaults to the platform file's store.keyEnv). --dry-run changes nothing
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
   serve                        Start the web app and API
@@ -138,6 +141,9 @@ Options:
   --id <id>          With "tenants import": the new tenant's id (lower case letters, digits, hyphens)
   --host <name>      With "tenants import": a host name for the tenant. Repeatable
   --name <text>      With "tenants import": a display name for the tenant (default: the id)
+  --old-key-env <NAME>  With "tenants rotate-key": the variable holding the current platform key
+  --new-key-env <NAME>  With "tenants rotate-key": the variable holding the new platform key
+  --dry-run          With "tenants rotate-key": do and check everything, then roll it back
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start
@@ -258,6 +264,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
             hosts: values.host ?? [],
             name: values.name,
             env: io.env,
+            oldKeyEnv: values['old-key-env'],
+            newKeyEnv: values['new-key-env'],
+            dryRun: values['dry-run'],
           }),
         );
       } catch (error) {
@@ -686,6 +695,9 @@ function parse(argv: string[]) {
       id: { type: 'string' },
       host: { type: 'string', multiple: true },
       name: { type: 'string' },
+      'old-key-env': { type: 'string' },
+      'new-key-env': { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       file: { type: 'string' },
       guidance: { type: 'string', multiple: true },

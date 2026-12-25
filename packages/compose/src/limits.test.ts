@@ -176,9 +176,11 @@ test('unknown hosts are limited in total and per name', () => {
 
 test('compose gives a tenant its budgets on the notifier and the model runtime', async () => {
   const calls: string[] = [];
+  // Not pinned: this test stands in for the global fetch, which a pinned connection does not use.
   const limits = new PlatformLimits({
     tenantOutbound: { limit: 1, windowMs: 60_000 },
     tenantModelCalls: { limit: 0, windowMs: 60_000 },
+    pinConnections: false,
   });
   const outbound = limits.outboundFor('acme');
   if (!outbound) throw new Error('no controls');

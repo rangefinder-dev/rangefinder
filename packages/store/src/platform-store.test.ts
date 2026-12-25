@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { openPlatformStore, PlatformConflictError, type PlatformStore } from './platform-store.js';
-import { newKey, readKey } from './seal.js';
+import { newKey, readKey, seal } from './seal.js';
 import { openStore } from './sqlite-store.js';
 import { StoreError } from './store.js';
 
@@ -199,4 +199,87 @@ test('a store of the first schema is carried forward and keeps its tenants', () 
   store.insert(record('acme'), null);
   store.close();
   expect(open(key, path).get('acme')?.deletedAt).toBeNull();
+});
+
+test('rotating the platform key seals every data key again, and only the new key opens them afterwards', () => {
+  const oldKey = keyOf();
+  const newKeyValue = keyOf();
+  const store = open(oldKey);
+  const dataKeys = new Map<string, Buffer>();
+  for (const id of ['acme', 'beta', 'gamma']) {
+    const data = readKey(newKey(), 'DATA');
+    dataKeys.set(id, data);
+    store.insert(record(id), data);
+  }
+  store.insert(record('keyless'), null);
+  const before = store.list().map((one) => [one.id, one.version]);
+
+  const result = store.rotateKey(newKeyValue);
+  expect(result).toEqual({ dryRun: false, rotated: ['acme', 'beta', 'gamma'], withoutKey: ['keyless'] });
+  // The store object carries on with the new key.
+  for (const [id, data] of dataKeys) expect(store.dataKeyOf(id)?.equals(data)).toBe(true);
+  expect(store.list().map((one) => [one.id, one.version])).toEqual(before);
+  store.close();
+
+  expect(() => open(oldKey)).toThrow(StoreError);
+  const again = open(newKeyValue);
+  for (const [id, data] of dataKeys) expect(again.dataKeyOf(id)?.equals(data)).toBe(true);
+  expect(again.dataKeyOf('keyless')).toBeNull();
+});
+
+test('a dry run does everything and changes nothing', () => {
+  const oldKey = keyOf();
+  const next = keyOf();
+  const store = open(oldKey);
+  const data = readKey(newKey(), 'DATA');
+  store.insert(record('acme'), data);
+  const result = store.rotateKey(next, { dryRun: true });
+  expect(result).toEqual({ dryRun: true, rotated: ['acme'], withoutKey: [] });
+  expect(store.dataKeyOf('acme')?.equals(data)).toBe(true);
+  store.close();
+  expect(open(oldKey).dataKeyOf('acme')?.equals(data)).toBe(true);
+  expect(() => open(next)).toThrow(StoreError);
+});
+
+test('a rotation that cannot be completed changes nothing: one unopenable key, the same key, a wrong or missing current key', () => {
+  const oldKey = keyOf();
+  const store = open(oldKey);
+  const dataA = readKey(newKey(), 'DATA');
+  store.insert(record('acme'), dataA);
+  store.insert(record('beta'), readKey(newKey(), 'DATA'));
+  expect(() => store.rotateKey(oldKey)).toThrow(/same as the current/);
+  expect(() => store.rotateKey(Buffer.alloc(16))).toThrow(/32 bytes/);
+
+  // A data key sealed under another key (a damaged or tampered row) stops the whole rotation.
+  const other = keyOf();
+  const next = keyOf();
+  const db = new (process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')).DatabaseSync(
+    join(dir, 'platform.db'),
+  );
+  db.prepare("UPDATE tenants SET sealed_key = ? WHERE id = 'beta'").run(
+    seal(other, 'tenant:beta:data-key', readKey(newKey(), 'D').toString('base64')),
+  );
+  db.close();
+  expect(() => store.rotateKey(next)).toThrow(/tenant "beta" could not be opened/);
+  // All or none: acme was not re-sealed either.
+  expect(store.dataKeyOf('acme')?.equals(dataA)).toBe(true);
+  store.close();
+  expect(() => open(next)).toThrow(StoreError);
+
+  const keyless = open(null);
+  expect(() => keyless.rotateKey(next)).toThrow(/current platform key is needed/);
+});
+
+test('a rotation never reads or writes a tenant store file, and never prints a key', () => {
+  const oldKey = keyOf();
+  const next = keyOf();
+  const tenantPath = join(dir, 'acme.db');
+  openStore({ path: tenantPath, key: readKey(newKey(), 'T'), schemas: {} as never }).close();
+  const tenantBytes = readFileSync(tenantPath);
+  const store = open(oldKey);
+  store.insert(record('acme', { storePath: tenantPath }), readKey(newKey(), 'DATA'));
+  const result = store.rotateKey(next);
+  expect(JSON.stringify(result)).not.toContain(oldKey.toString('base64'));
+  expect(JSON.stringify(result)).not.toContain(next.toString('base64'));
+  expect(readFileSync(tenantPath).equals(tenantBytes)).toBe(true);
 });

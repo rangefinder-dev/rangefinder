@@ -1,5 +1,10 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
+import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { isInternalAddress } from '@rangefinder-dev/adapter-identity-proxy';
 import {
   AgentFailure,
@@ -134,21 +139,34 @@ const systemResolve = async (host: string): Promise<string[]> =>
  * Honest limit: this checks the name, then the connection is made by whoever calls next, which
  * resolves the name again. A name that answers publicly to this check and privately a moment later
  * (DNS rebinding) is not caught by this function alone. `denyingLookup` closes that gap where the
- * caller can give a connection a `lookup` function (node `net`/`tls`/`https.Agent`, or undici's
- * `connect.lookup`); the global `fetch` cannot be given one without the undici package.
+ * caller can give a connection a `lookup` function, and `pinnedFetch` does exactly that for a
+ * `fetch`, with no new dependency (the global `fetch` cannot be given one without undici).
  */
 export async function assertPublicHost(host: string, options: DenyOptions = {}): Promise<void> {
-  const name = host
+  const name = bareHost(host);
+  if (options.allowHosts?.includes(name)) return;
+  await checkedAddresses(name, options);
+}
+
+const bareHost = (host: string): string =>
+  host
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, '');
-  if (options.allowHosts?.includes(name)) return;
-  if (name === '' || name === 'localhost' || /\.(local|internal|localhost)\.?$/.test(name)) {
+
+/**
+ * The addresses to connect to for `name`, after the deny list has looked at every one of them.
+ * A name the operator allows is resolved but not judged. Throws OutboundRefused.
+ */
+async function checkedAddresses(name: string, options: DenyOptions): Promise<string[]> {
+  const allowed = options.allowHosts?.includes(name) === true;
+  if (!allowed && (name === '' || name === 'localhost' || /\.(local|internal|localhost)\.?$/.test(name))) {
     throw new OutboundRefused(`The host ${name || '(none)'} is not a public one.`);
   }
   if (isIP(name) !== 0) {
-    if (isInternalAddress(name)) throw new OutboundRefused(`The address ${name} is not a public one.`);
-    return;
+    if (!allowed && isInternalAddress(name))
+      throw new OutboundRefused(`The address ${name} is not a public one.`);
+    return [name];
   }
   let addresses: string[];
   try {
@@ -156,9 +174,168 @@ export async function assertPublicHost(host: string, options: DenyOptions = {}):
   } catch {
     throw new OutboundRefused(`The host ${name} could not be found.`);
   }
-  if (addresses.length === 0 || addresses.some(isInternalAddress)) {
+  if (addresses.length === 0 || (!allowed && addresses.some(isInternalAddress))) {
     throw new OutboundRefused(`The host ${name} points inside a network, so it is not reached.`);
   }
+  return addresses;
+}
+
+/** What `pinnedFetch` may be given: for tests and for a deployment with unusual needs. */
+export interface PinOptions {
+  /** Makes the request. Default: node's `http.request` or `https.request` by the address's scheme. */
+  request?: (options: RequestOptions, onResponse: (response: IncomingMessage) => void) => ClientRequest;
+  /** Most redirects followed (each one checked again). Default 5. */
+  maxRedirects?: number;
+}
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const NO_BODY = new Set([204, 205, 304]);
+
+/**
+ * A `fetch` that closes DNS rebinding without a new dependency. For each request (and each
+ * redirect) it resolves the name ONCE with node:dns, has the deny list judge every answer, and then
+ * connects to the address it judged: the connection gets a `lookup` that can only answer with that
+ * address, while the URL's own name stays in the Host header and as the TLS server name, so
+ * certificates are still checked against the name. A second resolution never happens, so a name
+ * that changes its answer a moment later changes nothing.
+ *
+ * What it is not: it does not use HTTP_PROXY or HTTPS_PROXY (node's own `http` does not), it speaks
+ * HTTP/1.1 only, it holds a whole request body in memory, and it does not keep connections alive
+ * between requests. Where a deployment must go through a proxy, give `guardedFetch` an `inner`
+ * fetch instead and the check-then-connect window returns (see docs/operations-multi-tenant.md).
+ */
+export function pinnedFetch(
+  deny: DenyOptions = {},
+  pin: PinOptions = {},
+  beforeConnect?: () => void,
+): typeof fetch {
+  const send = (
+    url: URL,
+    address: string,
+    method: string,
+    headers: Headers,
+    body: Buffer | undefined,
+    signal: AbortSignal,
+  ): Promise<Response> =>
+    new Promise<Response>((resolve, reject) => {
+      const family = isIP(address) === 6 ? 6 : 4;
+      const out: Record<string, string> = {};
+      headers.forEach((value, name) => {
+        out[name] = value;
+      });
+      if (!headers.has('accept-encoding')) out['accept-encoding'] = 'gzip, deflate, br';
+      if (body !== undefined && !headers.has('content-length')) out['content-length'] = String(body.length);
+      const secure = url.protocol === 'https:';
+      const options: RequestOptions = {
+        protocol: url.protocol,
+        // The name, not the address: it is the Host header and the TLS server name.
+        host: bareHost(url.hostname),
+        ...(url.port ? { port: Number(url.port) } : {}),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: out,
+        signal,
+        lookup: ((_host: string, lookupOptions: unknown, callback?: unknown) => {
+          const done = (typeof lookupOptions === 'function' ? lookupOptions : callback) as (
+            error: Error | null,
+            address: string | { address: string; family: number }[],
+            family?: number,
+          ) => void;
+          const all =
+            typeof lookupOptions === 'object' && (lookupOptions as { all?: boolean } | null)?.all === true;
+          if (all) done(null, [{ address, family }]);
+          else done(null, address, family);
+        }) as RequestOptions['lookup'],
+      };
+      const make = pin.request ?? (secure ? httpsRequest : httpRequest);
+      const clientRequest = make(options, (response) => resolve(toResponse(response, method)));
+      clientRequest.on('error', reject);
+      if (body !== undefined) clientRequest.write(body);
+      clientRequest.end();
+    });
+
+  return async (input, init) => {
+    const first = new Request(input, init);
+    const mode = first.redirect;
+    const limit = pin.maxRedirects ?? 5;
+    let url = new URL(first.url);
+    let method = first.method;
+    const headers = new Headers(first.headers);
+    let body: Buffer | undefined = first.body ? Buffer.from(await first.arrayBuffer()) : undefined;
+    for (let hops = 0; ; hops += 1) {
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+        throw new OutboundRefused('Only http and https addresses are called.');
+      }
+      const name = bareHost(url.hostname);
+      const addresses = await checkedAddresses(name, deny);
+      beforeConnect?.();
+      let response: Response | undefined;
+      let failure: unknown;
+      for (const address of addresses) {
+        try {
+          response = await send(url, address, method, headers, body, first.signal);
+          break;
+        } catch (error) {
+          failure = error;
+          // Another address is tried only where no connection was made, never after an abort.
+          if (first.signal.aborted) throw error;
+        }
+      }
+      if (!response) throw failure instanceof Error ? failure : new TypeError('fetch failed');
+      if (!REDIRECTS.has(response.status) || mode === 'manual') return response;
+      const location = response.headers.get('location');
+      if (location === null) return response;
+      await response.body?.cancel().catch(() => undefined);
+      if (mode === 'error') throw new TypeError('The server redirected, which is not followed.');
+      if (hops >= limit) throw new TypeError('Too many redirects.');
+      const next = new URL(location, url);
+      if (next.origin !== url.origin) {
+        headers.delete('authorization');
+        headers.delete('cookie');
+      }
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method === 'POST')
+      ) {
+        method = 'GET';
+        body = undefined;
+        headers.delete('content-type');
+        headers.delete('content-length');
+      }
+      url = next;
+    }
+  };
+}
+
+function toResponse(message: IncomingMessage, method: string): Response {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(message.headers)) {
+    if (Array.isArray(value)) for (const one of value) headers.append(name, one);
+    else if (value !== undefined) headers.append(name, value);
+  }
+  const status = message.statusCode ?? 502;
+  const init = { status, statusText: message.statusMessage ?? '', headers };
+  if (NO_BODY.has(status) || method === 'HEAD') {
+    message.resume();
+    return new Response(null, init);
+  }
+  let stream: Readable = message;
+  const encoding = String(message.headers['content-encoding'] ?? '').toLowerCase();
+  const decoder =
+    encoding === 'gzip' || encoding === 'x-gzip'
+      ? createGunzip()
+      : encoding === 'deflate'
+        ? createInflate()
+        : encoding === 'br'
+          ? createBrotliDecompress()
+          : null;
+  if (decoder) {
+    message.on('error', (error) => decoder.destroy(error));
+    stream = message.pipe(decoder);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
+  }
+  return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, init);
 }
 
 type LookupCallback = (
@@ -219,11 +396,25 @@ export function guardedFetch(options: {
   key: string;
   budget?: Budget | undefined;
   deny?: DenyOptions | false | undefined;
+  /**
+   * With a deny list and no `inner` fetch, the connection is made to the address that was checked
+   * (see `pinnedFetch`). `false` goes back to check-then-connect with the global fetch.
+   */
+  pin?: PinOptions | boolean | undefined;
 }): typeof fetch {
-  return async (input, init) => {
-    if (options.deny) await assertPublicHost(hostOfInput(input), options.deny);
+  const spend = () => {
     const verdict = options.budget?.spend(options.key);
     if (verdict && !verdict.ok) throw new OutboundRefused('The outbound request budget is used up.');
+  };
+  const pinned =
+    options.deny && !options.inner && options.pin !== false
+      ? pinnedFetch(options.deny, typeof options.pin === 'object' ? options.pin : {}, spend)
+      : undefined;
+  // Pinned: the check, the count and the connect happen in one place, once for each redirect too.
+  if (pinned) return pinned;
+  return async (input, init) => {
+    if (options.deny) await assertPublicHost(hostOfInput(input), options.deny);
+    spend();
     return (options.inner ?? fetch)(input, init);
   };
 }
@@ -284,6 +475,11 @@ export interface PlatformLimitsConfig {
   tenantModelCalls?: WindowLimit;
   /** Refuse hosts that are or resolve to non-public addresses. */
   denyPrivate?: DenyOptions | false;
+  /**
+   * Connect to the address the deny list checked, not to a second answer from DNS (default true).
+   * Set false (or give a transport) only for a deployment that must reach its tenants' sites through a proxy.
+   */
+  pinConnections?: PinOptions | boolean;
   /** Apply the tenant limits and the deny list to the default tenant too. Default false. */
   includeDefaultTenant?: boolean;
 }
@@ -366,7 +562,12 @@ export class PlatformLimits {
     if (!this.#outbound && !this.#models && !deny) return undefined;
     const models = this.#models;
     return {
-      fetch: guardedFetch({ key: tenantId, budget: this.#outbound, deny }),
+      fetch: guardedFetch({
+        key: tenantId,
+        budget: this.#outbound,
+        deny,
+        pin: this.#config.pinConnections,
+      }),
       wrapAgent: (agent) => (models ? budgetedAgent(agent, models, tenantId) : agent),
     };
   }

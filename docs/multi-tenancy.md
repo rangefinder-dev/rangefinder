@@ -55,7 +55,7 @@ Tenants kept in the platform store (not listed in the file) are made with `range
 - The platform key is 32 bytes in base64, like a store key: `rangefinder store new-key` prints one. It is read from the variable named by `store.keyEnv` in the platform file. The key is **never written in a file, a log or an error**; only the variable's name is.
 - Lose the platform key and every tenant's data key is lost with it: keep it somewhere safe, apart from the platform store.
 - A tenant is given its own data key under the name its config uses for `store.keyEnv`, in its own environment. It is never given the platform key.
-- Rotating the platform key is not built yet.
+- Rotating the platform key is `rangefinder tenants rotate-key` (below). It seals the tenants' data keys again and touches no tenant data.
 
 ## The `tenants` commands
 
@@ -66,11 +66,13 @@ rangefinder tenants import <config-file> --id acme --host acme.rf.example [--hos
 rangefinder tenants list
 rangefinder tenants suspend acme
 rangefinder tenants resume acme
+rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--old-key-env NAME] [--dry-run]
 ```
 
 - **import** takes an existing config file in as a tenant. It needs the platform key. If the config has a `store` and the store file exists, set the old key's variable (the one `store.keyEnv` names) for this one command: it is read, **checked against the file**, and sealed under the platform key. The store file stays where it is. After this the variable is no longer needed for that tenant. If the store file does not exist yet, a new key is made and sealed. It refuses an id, host or store file another tenant has, and the same things the platform file refuses.
 - The platform environment variables the config names (Jira token, sign-in secrets and so on) are recorded **by name** as the tenant's `passEnv`, and the command lists them, so that the tenant keeps working. Move them into its vault when it suits.
 - **list** prints each tenant: id, status, hosts, and where it is kept. It needs no key and prints nothing of any config.
+- **rotate-key** seals every tenant's data key again under a new platform key, in one transaction, then opens each one again with the new key to prove it. `--new-key-env` names the variable holding the new key; `--old-key-env` names the one holding the current key (default: the platform file's `store.keyEnv`). `--dry-run` does and checks everything and then rolls it back. Only names of variables are ever printed. Stop the server first and restart it with the new key in `store.keyEnv` afterwards. The full, tested procedure, with backups and what to do if it fails, is in [operations-multi-tenant.md](operations-multi-tenant.md).
 - **suspend** and **resume** need no key. A running server sees the change on the next request, with no restart. **A suspended tenant answers `503 {"error":"tenant_suspended"}` to everything but the health check**, and keeps all its data. Its held runtime is let go at once.
 
 ### Moving a single-tenant deployment to a tenant
