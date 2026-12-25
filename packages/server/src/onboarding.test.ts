@@ -275,3 +275,32 @@ test('a tenant the platform admin made with no settings of its own starts, and i
     platformStore.close();
   }
 });
+
+test('on a shared server the steps that are the file elsewhere are done in the app, under Connections, with no word of a file', () => {
+  const h = harness(config());
+  const user = { id: ADA, name: ADA, email: ADA, emailVerified: true };
+  const alone = onboardingFor(h.live, user);
+  const shared = onboardingFor(h.live, user, { tenantSettings: true });
+  expect(alone.steps.filter((one) => one.where === 'file').map((one) => one.id)).toEqual([
+    'jira',
+    'github',
+    'confluence',
+    'platform-stories',
+    'admins',
+    'identity',
+  ]);
+  expect(shared.steps.filter((one) => one.where === 'file')).toEqual([]);
+  for (const id of ['jira', 'github', 'confluence', 'platform-stories', 'admins', 'identity']) {
+    expect(step(shared, id)).toMatchObject({
+      where: 'app',
+      link: { to: '/settings/connections', label: 'Open Connections' },
+    });
+    expect(step(shared, id).note).not.toMatch(/config file/);
+  }
+  expect(step(shared, 'jira').note).toBe('Jira is not connected yet. Change it under Settings, Connections.');
+  // What is already the app's, and the checks, are as they were.
+  expect(step(shared, 'status-map').link.to).toBe('/settings#setting-tracker-statusMap');
+  expect(step(shared, 'setup-check').where).toBe('check');
+  expect(shared.done).toBe(alone.done);
+  expect(shared.total).toBe(alone.total);
+});

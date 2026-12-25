@@ -334,7 +334,40 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
         </p>
       ) : (
         <>
-          {tenant.status !== 'deleted' && (
+          {tenant.status === 'pending' && (
+            <Panel title="Waiting for approval">
+              <p>
+                {tenant.requestedBy
+                  ? `${tenant.requestedBy} asked for this tenant.`
+                  : 'Someone asked for this tenant.'}{' '}
+                Until you approve it, it answers "waiting for approval" to everyone and nobody can sign in.
+                Rejecting removes it, and its address can be used again.
+              </p>
+              <p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void act(`${tenant.name} is approved and active.`, () => platformApi.approve(tenant.id))
+                  }
+                >
+                  Approve
+                </button>
+              </p>
+              <ConfirmByTyping
+                expected={tenant.id}
+                action="Reject the tenant"
+                onConfirm={() =>
+                  void act(
+                    `${tenant.id} is rejected and removed.`,
+                    () => platformApi.reject(tenant.id),
+                    () => navigate('/'),
+                  )
+                }
+              />
+            </Panel>
+          )}
+          {tenant.status !== 'deleted' && tenant.status !== 'pending' && (
             <Panel title="Change the tenant">
               <TenantForm
                 key={`${tenant.name}|${tenant.hosts.join(' ')}`}
@@ -347,90 +380,92 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
               />
             </Panel>
           )}
-          <Panel title="Stop, delete or bring back">
-            {tenant.status === 'active' && (
-              <p>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() =>
-                    void act(
-                      `${tenant.name} is suspended: it answers "unavailable" until it is resumed.`,
-                      () => platformApi.act(tenant.id, 'suspend'),
-                    )
-                  }
-                >
-                  Suspend
-                </button>{' '}
-                <span className="muted">Everyone gets "unavailable". All its data is kept.</span>
-              </p>
-            )}
-            {tenant.status === 'suspended' && (
-              <p>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() =>
-                    void act(`${tenant.name} is active again.`, () => platformApi.act(tenant.id, 'resume'))
-                  }
-                >
-                  Resume
-                </button>
-              </p>
-            )}
-            {tenant.status === 'deleted' && (
-              <>
+          {tenant.status !== 'pending' && (
+            <Panel title="Stop, delete or bring back">
+              {tenant.status === 'active' && (
                 <p>
                   <button
                     type="button"
                     className="button"
                     onClick={() =>
                       void act(
-                        `${tenant.name} is restored, and still suspended. Resume it when you are ready.`,
-                        () => platformApi.act(tenant.id, 'restore'),
+                        `${tenant.name} is suspended: it answers "unavailable" until it is resumed.`,
+                        () => platformApi.act(tenant.id, 'suspend'),
                       )
                     }
                   >
-                    Restore
+                    Suspend
                   </button>{' '}
-                  <span className="muted">Brings it back, suspended.</span>
+                  <span className="muted">Everyone gets "unavailable". All its data is kept.</span>
                 </p>
+              )}
+              {tenant.status === 'suspended' && (
                 <p>
-                  Purging is permanent. It removes the tenant and its key, so its settings file can never be
-                  opened again. The file itself is left on the server for an operator to remove.
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() =>
+                      void act(`${tenant.name} is active again.`, () => platformApi.act(tenant.id, 'resume'))
+                    }
+                  >
+                    Resume
+                  </button>
                 </p>
-                <ConfirmByTyping
-                  expected={tenant.id}
-                  action="Purge the tenant for good"
-                  onConfirm={() =>
-                    void act(
-                      `${tenant.id} is purged.`,
-                      () => platformApi.purge(tenant.id, tenant.id),
-                      () => navigate('/'),
-                    )
-                  }
-                />
-              </>
-            )}
-            {tenant.status !== 'deleted' && (
-              <>
-                <h3>Delete</h3>
-                <p>
-                  Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you restore
-                  it or purge it.
-                </p>
-                <ConfirmByTyping
-                  expected={tenant.id}
-                  action="Delete the tenant"
-                  onConfirm={() =>
-                    void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
-                      platformApi.remove(tenant.id, tenant.id),
-                    )
-                  }
-                />
-              </>
-            )}
-          </Panel>
+              )}
+              {tenant.status === 'deleted' && (
+                <>
+                  <p>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() =>
+                        void act(
+                          `${tenant.name} is restored, and still suspended. Resume it when you are ready.`,
+                          () => platformApi.act(tenant.id, 'restore'),
+                        )
+                      }
+                    >
+                      Restore
+                    </button>{' '}
+                    <span className="muted">Brings it back, suspended.</span>
+                  </p>
+                  <p>
+                    Purging is permanent. It removes the tenant and its key, so its settings file can never be
+                    opened again. The file itself is left on the server for an operator to remove.
+                  </p>
+                  <ConfirmByTyping
+                    expected={tenant.id}
+                    action="Purge the tenant for good"
+                    onConfirm={() =>
+                      void act(
+                        `${tenant.id} is purged.`,
+                        () => platformApi.purge(tenant.id, tenant.id),
+                        () => navigate('/'),
+                      )
+                    }
+                  />
+                </>
+              )}
+              {tenant.status !== 'deleted' && (
+                <>
+                  <h3>Delete</h3>
+                  <p>
+                    Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you
+                    restore it or purge it.
+                  </p>
+                  <ConfirmByTyping
+                    expected={tenant.id}
+                    action="Delete the tenant"
+                    onConfirm={() =>
+                      void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
+                        platformApi.remove(tenant.id, tenant.id),
+                      )
+                    }
+                  />
+                </>
+              )}
+            </Panel>
+          )}
         </>
       )}
     </section>

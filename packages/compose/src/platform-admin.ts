@@ -14,6 +14,7 @@ import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from '.
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
+import { type TenantSettingsEditor, TenantSettingsService } from './tenant-settings.js';
 
 /**
  * What the platform admin may do to tenants. It writes only through the platform store and the
@@ -23,7 +24,7 @@ import type { PlatformTenantRegistry } from './tenant-registry.js';
  */
 
 /** The id the platform's own sign-in cookies carry: no tenant may have it. */
-const RESERVED_IDS: readonly string[] = [DEFAULT_TENANT_ID, 'platform'];
+const RESERVED_IDS: readonly string[] = [DEFAULT_TENANT_ID, 'platform', 'signup'];
 /** The variable a new tenant's data key is handed over in. The key itself never leaves the store. */
 export const TENANT_STORE_KEY_ENV = 'RANGEFINDER_TENANT_STORE_KEY';
 
@@ -41,6 +42,8 @@ export type PlatformAdminErrorCode =
   | 'deleted'
   | 'not_deleted'
   | 'confirm_mismatch'
+  | 'not_pending'
+  | 'pending'
   | 'audit_failed';
 
 /** A refusal in plain words that is safe to show: it names no secret and no tenant data. */
@@ -64,9 +67,11 @@ export class PlatformAdminError extends Error {
 export interface PlatformTenantView {
   id: string;
   name: string;
-  status: 'active' | 'suspended' | 'deleted';
+  status: 'active' | 'suspended' | 'pending' | 'deleted';
   hosts: string[];
   source: 'config file' | 'platform store';
+  /** For a tenant waiting for approval: the address of the person who asked, so that it can be decided. Null otherwise. */
+  requestedBy: string | null;
   /** The kind of sign-in the tenant uses ("oidc", "trusted-proxy", "aws-alb"), or null when its config cannot be read. */
   identityKind: string | null;
   /** How many tenant admins are named. Their addresses are not shown. */
@@ -128,6 +133,8 @@ export interface PlatformAdminOptions {
   tenantsDir: string;
   /** The platform admin host: no tenant may answer to it. */
   adminHost: string;
+  /** The public sign-up host, where there is one: no tenant may answer to it either. Its presence means sign-up is on. */
+  signupHost?: string;
   /** The platform's environment, only to say which named variables are set. Values are never read out. */
   env?: Env;
   /** The name of the platform key's variable: no tenant may be passed it. */
@@ -139,7 +146,20 @@ export interface PlatformAdminOptions {
    * file's `platform.passableEnv`. Empty or left out: none.
    */
   passableEnv?: readonly string[];
+  /** For the editor a tenant's own admins use (see `settingsFor`): how it checks addresses and the sign-in provider. */
+  tenantSettings?: {
+    /** Refuses (throws) a host a tenant may not reach, as the platform's deny list does. */
+    checkHost?: (host: string) => Promise<void>;
+    /** The tenant's guarded fetch, for trying a sign-in provider. */
+    fetchFor?: (tenantId: string) => typeof fetch | undefined;
+    /** Every address a host resolves to, for the sign-in provider check. For tests. */
+    resolve?: (host: string) => Promise<string[]>;
+  };
 }
+
+/** The members of an options object that are set, so that an unset one is left out (not given as undefined). */
+const pickDefined = <T extends object>(options: T): Partial<T> =>
+  Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<T>;
 
 const problemsOf = (error: z.ZodError): { path: string; message: string }[] =>
   error.issues.slice(0, 20).map((issue) => ({
@@ -151,7 +171,30 @@ const MISSING = (id: string): PlatformAdminError =>
   new PlatformAdminError('not_found', `There is no tenant "${id}".`);
 
 export class PlatformAdmin {
-  constructor(private readonly options: PlatformAdminOptions) {}
+  readonly #settings: TenantSettingsService;
+
+  constructor(private readonly options: PlatformAdminOptions) {
+    this.#settings = new TenantSettingsService({
+      store: options.store,
+      registry: options.registry,
+      audit: options.audit,
+      passableEnv: options.passableEnv ?? [],
+      ownEnv: [options.platformKeyEnv, ...(options.ownEnv ?? [])],
+      envSet: (name) => (options.env?.[name] ?? '') !== '',
+      platformSignIn: options.signupHost !== undefined,
+      ...pickDefined(options.tenantSettings ?? {}),
+    });
+  }
+
+  /**
+   * The narrow door a tenant's own admins use: it can replace the editable sections of that one
+   * tenant's config (connections, admins, sign-in, modules) and read its earlier versions, and
+   * nothing else. It cannot change the tenant's id, name, hosts, status, limits, store or key, and
+   * it is bound to one tenant, so it cannot reach another. The platform's writer does the saving.
+   */
+  settingsFor(id: string): TenantSettingsEditor {
+    return this.#settings.forTenant(id);
+  }
 
   // Reading ---------------------------------------------------------------------------------
 
@@ -199,23 +242,93 @@ export class PlatformAdmin {
     const parsed = CreateTenantSchema.safeParse(input);
     if (!parsed.success)
       throw new PlatformAdminError('invalid', 'That is not a tenant.', problemsOf(parsed.error));
-    const { id, hosts, admins, identity } = parsed.data;
+    const { id, hosts, admins } = parsed.data;
+    const config = this.#insert(parsed.data, {});
+    await this.#record(actor, 'tenant.created', id, {
+      hosts: hosts.length,
+      admins: admins.length,
+      identity: config.identity.kind,
+    });
+    return this.#view(id);
+  }
+
+  /**
+   * Makes a tenant that a person asked for through self-service sign-up: their address is its first
+   * admin, its sign-in is the platform's, and `pending` holds it until a platform admin approves it.
+   * Writes no audit entry: the sign-up service records its own. Everything else is checked as for `create`.
+   */
+  async createForSignup(input: {
+    id: string;
+    name: string;
+    host: string;
+    admin: string;
+    config: Record<string, unknown>;
+    pending: boolean;
+    inviteHash?: string;
+  }): Promise<PlatformTenantView> {
+    this.#insert(
+      {
+        id: input.id,
+        name: input.name,
+        hosts: [input.host],
+        admins: [input.admin],
+        identity: { kind: 'platform' },
+        config: input.config,
+      },
+      {
+        pending: input.pending,
+        createdBy: asciiLower(input.admin),
+        ...(input.inviteHash !== undefined ? { inviteHash: input.inviteHash } : {}),
+      },
+    );
+    return this.#view(input.id);
+  }
+
+  /** Approves a tenant that sign-up made and held. It starts answering at once. */
+  async approve(actor: PlatformActor, id: string): Promise<PlatformTenantView> {
+    const record = this.#stored(id);
+    if (record.status !== 'pending' || record.deletedAt !== null) {
+      throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
+    }
+    if (!this.options.store.approve(id)) {
+      throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
+    }
+    await this.#record(actor, 'signup.approved', id, {});
+    return this.#view(id);
+  }
+
+  /** Turns down a tenant that sign-up made and held: it is removed, and its address is free again. */
+  async reject(actor: PlatformActor, id: string): Promise<{ id: string; rejected: true }> {
+    const record = this.#stored(id);
+    if (record.status !== 'pending' || record.deletedAt !== null || !this.options.store.discardPending(id)) {
+      throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
+    }
+    await this.#record(actor, 'signup.rejected', id, {});
+    return { id, rejected: true };
+  }
+
+  /** Checks and stores a new tenant. No await: the checks and the insert are one step, so two requests cannot both pass. */
+  #insert(
+    data: z.output<typeof CreateTenantSchema>,
+    extra: { pending?: boolean; createdBy?: string; inviteHash?: string },
+  ): RangefinderConfig {
+    const { id, hosts, admins, identity } = data;
     if (RESERVED_IDS.includes(id)) {
       throw new PlatformAdminError('invalid', `The id "${id}" is kept for the platform: choose another.`);
     }
-    if ('store' in parsed.data.config) {
+    if ('store' in data.config) {
       throw new PlatformAdminError(
         'invalid',
         'The platform decides where a tenant keeps its settings: leave "store" out.',
       );
     }
-    this.#refuseAdminHost(hosts);
+    this.#refuseReservedHost(hosts);
     const storePath = join(this.options.tenantsDir, `${id}.db`);
     const config = this.#checked({
       // A tenant made with little or nothing starts with no tracker and every module off, and its
       // first admin is shown the first-run checklist (docs/setup-walkthrough.md) in place of an error.
       ...MINIMAL_CONFIG,
-      ...parsed.data.config,
+      ...data.config,
       identity,
       admins,
       store: { path: storePath, keyEnv: TENANT_STORE_KEY_ENV },
@@ -233,24 +346,22 @@ export class PlatformAdmin {
       this.options.store.insert(
         {
           id,
-          name: parsed.data.name ?? id,
+          name: data.name ?? id,
           hosts,
           config: JSON.stringify(config),
           passEnv,
           storePath,
           legacySessionsUntil: null,
+          ...(extra.pending ? { pending: true } : {}),
+          ...(extra.createdBy !== undefined ? { createdBy: extra.createdBy } : {}),
+          ...(extra.inviteHash !== undefined ? { inviteHash: extra.inviteHash } : {}),
         },
         readKey(newKey(), 'tenant key'),
       );
     } catch (error) {
       throw this.#asConflict(error);
     }
-    await this.#record(actor, 'tenant.created', id, {
-      hosts: hosts.length,
-      admins: admins.length,
-      identity: config.identity.kind,
-    });
-    return this.#view(id);
+    return config;
   }
 
   /** Renames, moves to other hosts, or changes the sign-in or first admins. Each change is its own audit entry. */
@@ -304,7 +415,7 @@ export class PlatformAdmin {
   }
 
   async suspend(actor: PlatformActor, id: string): Promise<PlatformTenantView> {
-    this.#stored(id);
+    this.#refusePending(this.#stored(id));
     this.options.registry.setStatus(id, 'suspended');
     await this.#record(actor, 'tenant.suspended', id, {});
     return this.#view(id);
@@ -315,6 +426,7 @@ export class PlatformAdmin {
     if (record.deletedAt !== null) {
       throw new PlatformAdminError('deleted', `The tenant "${id}" is deleted: restore it first.`);
     }
+    this.#refusePending(record);
     this.options.registry.setStatus(id, 'active');
     await this.#record(actor, 'tenant.resumed', id, {});
     return this.#view(id);
@@ -376,6 +488,15 @@ export class PlatformAdmin {
     throw MISSING(id);
   }
 
+  #refusePending(record: TenantRecord): void {
+    if (record.status === 'pending') {
+      throw new PlatformAdminError(
+        'pending',
+        `The tenant "${record.id}" waits for approval: approve or reject it instead.`,
+      );
+    }
+  }
+
   #confirmed(id: string, input: unknown): void {
     const parsed = ConfirmSchema.safeParse(input);
     if (!parsed.success || parsed.data.confirm !== id) {
@@ -384,11 +505,19 @@ export class PlatformAdmin {
   }
 
   #refuseAdminHost(hosts: readonly string[]): void {
+    this.#refuseReservedHost(hosts);
+  }
+
+  #refuseReservedHost(hosts: readonly string[]): void {
     if (hosts.includes(this.options.adminHost)) {
       throw new PlatformAdminError(
         'conflict',
         `The host ${this.options.adminHost} is the platform admin host.`,
       );
+    }
+    const signup = this.options.signupHost;
+    if (signup !== undefined && hosts.includes(signup)) {
+      throw new PlatformAdminError('conflict', `The host ${signup} is the sign-up host.`);
     }
   }
 
@@ -400,6 +529,12 @@ export class PlatformAdmin {
     }
     const problem = notForSharedHosting(parsed.data);
     if (problem) throw new PlatformAdminError('invalid_config', `Not for a shared server: ${problem}`);
+    if (parsed.data.identity.kind === 'platform' && this.options.signupHost === undefined) {
+      throw new PlatformAdminError(
+        'invalid_config',
+        'The sign-in "platform" needs sign-up to be switched on in the platform file (signup.enabled): it is how the tenant is signed in.',
+      );
+    }
     return parsed.data;
   }
 
@@ -473,6 +608,7 @@ export class PlatformAdmin {
       source: summary.source,
       identityKind: config?.identity.kind ?? null,
       adminCount: config ? config.admins.length : null,
+      requestedBy: summary.status === 'pending' ? summary.requestedBy : null,
       env: passEnv.map((name) => ({ name, set: (env[name] ?? '') !== '' })),
       deletedAt: record?.deletedAt ?? null,
     };

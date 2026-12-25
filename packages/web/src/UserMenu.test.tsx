@@ -90,3 +90,21 @@ describe('the Audit and Setup check pages can be found', () => {
     expect(within(panel).getByRole('link', { name: 'Settings' })).toBeInTheDocument();
   });
 });
+
+describe('Connections, for an admin of an organisation on a shared server', () => {
+  it('is in the menu only when the server offers it', async () => {
+    const without = await open({ admin: true });
+    await userEvent.click(without);
+    expect(screen.queryByRole('link', { name: 'Connections and sign-in' })).not.toBeInTheDocument();
+  });
+
+  it('is in the menu, and goes to the page', async () => {
+    const button = await open({ admin: true, tenantSettings: true });
+    await userEvent.click(button);
+    const panel = button.nextElementSibling as HTMLElement;
+    expect(within(panel).getByRole('link', { name: 'Connections and sign-in' })).toHaveAttribute(
+      'href',
+      '/settings/connections',
+    );
+  });
+});

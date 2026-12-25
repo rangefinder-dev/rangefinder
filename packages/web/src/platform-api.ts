@@ -24,6 +24,7 @@ export class PlatformError extends Error {
 
 const TenantAnswerSchema = z.object({ tenant: PlatformTenantSchema });
 const PurgedSchema = z.object({ id: z.string(), purged: z.literal(true) });
+const RejectedSchema = z.object({ id: z.string(), rejected: z.literal(true) });
 
 async function call<S extends z.ZodType>(
   path: string,
@@ -91,6 +92,8 @@ export const platformApi = {
     (await call(`${tenantPath(id)}/${verb}`, TenantAnswerSchema, 'POST')).tenant,
   remove: async (id: string, confirm: string) =>
     (await call(tenantPath(id), TenantAnswerSchema, 'DELETE', { confirm })).tenant,
+  approve: async (id: string) => (await call(`${tenantPath(id)}/approve`, TenantAnswerSchema, 'POST')).tenant,
+  reject: (id: string) => call(`${tenantPath(id)}/reject`, RejectedSchema, 'POST'),
   purge: (id: string, confirm: string) => call(`${tenantPath(id)}/purge`, PurgedSchema, 'POST', { confirm }),
   signOut: async (): Promise<void> => {
     await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });

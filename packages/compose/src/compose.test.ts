@@ -591,3 +591,16 @@ test('the setting for the second check takes only an agent that can be run, and 
   raw.review.disprove.highTierAgnet = { kind: 'api' };
   expect(() => RangefinderConfigSchema.parse(raw)).toThrow();
 });
+
+test('a config file alone cannot use the platform sign-in: it is made by the deployment that serves sign-up', () => {
+  const config = RangefinderConfigSchema.parse({
+    modules: { plan: false, review: false, boardSummary: false },
+    tracker: { kind: 'none' },
+    identity: { kind: 'platform' },
+    admins: ['ada@acme.example'],
+  });
+  expect(() => compose(config)).toThrow(ConfigError);
+  expect(() => compose(config)).toThrow(/identity\.kind platform is for a tenant of a platform deployment/);
+  const given = { identity: { identify: async () => null }, signIn: null };
+  expect(compose(config, {}, { platformSignIn: given }).identity).toBe(given.identity);
+});

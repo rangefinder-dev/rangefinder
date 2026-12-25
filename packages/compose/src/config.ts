@@ -545,6 +545,44 @@ export type OperateConfig = z.infer<typeof OperateConfigSchema>;
 export const operateSettings = (config: { operate?: OperateConfig | undefined }): OperateConfig =>
   config.operate ?? OperateConfigSchema.parse({});
 
+/**
+ * A tenant whose people are signed in through the platform's own identity (see docs/multi-tenancy.md,
+ * "Self-service sign-up"): the sign-in is the platform's, with nothing more to set here. Only a
+ * multi-tenant deployment that offers sign-up can serve it; the single-tenant server refuses it.
+ */
+export const PlatformIdentityConfigSchema = z.strictObject({
+  kind: z.literal('platform'),
+  /** How long a person stays signed in. */
+  sessionHours: z.number().int().min(1).max(720).default(8),
+  /** As for the other kinds: an admin must have a verified address. Signing in always does. */
+  adminsNeedVerifiedEmail: z.boolean().default(true),
+});
+
+const EMAIL_DOMAIN = z
+  .string()
+  .max(253)
+  .transform((value) => value.trim().toLowerCase())
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/,
+        'must be a domain such as example.com, with no @',
+      ),
+  );
+export const MemberEmailsSchema = z
+  .array(z.email().max(254))
+  .max(500)
+  .transform((emails) => [...new Set(emails.map(asciiLower))]);
+export const MemberDomainsSchema = z
+  .array(EMAIL_DOMAIN)
+  .max(50)
+  .transform((domains) => [...new Set(domains)]);
+export const MembersConfigSchema = z.strictObject({
+  emails: MemberEmailsSchema.default([]),
+  domains: MemberDomainsSchema.default([]),
+});
+
 export const RangefinderConfigSchema = z
   .strictObject({
     server: z
@@ -597,7 +635,14 @@ export const RangefinderConfigSchema = z
       TrustedProxyIdentityConfigSchema,
       AwsAlbIdentityConfigSchema,
       OidcIdentityConfigSchema,
+      PlatformIdentityConfigSchema,
     ]),
+    /**
+     * Who besides the admins may sign in, for a tenant whose sign-in is the platform's
+     * (`identity.kind: platform`). An admin of the tenant edits it from the app: it is a tier 2
+     * setting. Ignored by every other kind of sign-in, which has its own rules.
+     */
+    members: MembersConfigSchema.optional(),
     /** The team board's limits and when a slice counts as stuck. Defaults are the book's. */
     board: BoardSummaryConfigSchema.prefault({}),
     /** When `rangefinder audit` points a ticket out. Defaults are in core's audit.ts. */
@@ -907,6 +952,19 @@ export const RangefinderConfigSchema = z
           message:
             'needs a sign-in that says who people are: with identity.kind local everyone is the one local person, and a role would mean nothing',
         });
+      } else if (config.identity.kind === 'platform') {
+        if (
+          config.roles.memberGroups.length > 0 ||
+          config.roles.viewerGroups.length > 0 ||
+          config.roles.adminGroups.length > 0
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['roles'],
+            message:
+              'cannot name groups with identity.kind platform: that sign-in does not pass groups on. Use the addresses lists',
+          });
+        }
       } else if (
         (config.roles.memberGroups.length > 0 ||
           config.roles.viewerGroups.length > 0 ||

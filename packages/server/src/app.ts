@@ -11,6 +11,7 @@ import {
   movesOf,
   releaseSettings,
   roleOf,
+  type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
 import type {
   AuthoredResponse,
@@ -226,6 +227,13 @@ import { requestOverlap, requestSummary, sliceCandidates } from './slicing-offer
 import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
+import {
+  checkTenantSettings,
+  readTenantSettings,
+  refuseSecretInUse,
+  revertTenantSettings,
+  saveTenantSettings,
+} from './tenant-settings.js';
 import { recordOccurrence, toilPage } from './toil.js';
 import { buildUpstream } from './upstream.js';
 
@@ -244,6 +252,12 @@ const RunRequestSchema = z.strictObject({ model: z.boolean() });
 const DraftRequestSchema = z.strictObject({});
 
 export interface AppOptions {
+  /**
+   * On a shared (multi-tenant) server: the editor that lets this tenant's own admins change its
+   * connections, admins, sign-in and modules from the app. Bound to this tenant by whoever builds
+   * the app. Left out (one config file, or no platform admin), those routes answer 404.
+   */
+  tenantSettings?: TenantSettingsEditor;
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
@@ -585,6 +599,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
       // Only for an admin, where the list can be put away and has not been: the menu and the home page then offer it.
       ...(offerOnboarding(live, c.get('user')) ? { onboarding: true as const } : {}),
+      ...(options.tenantSettings && roleOf(live.file, c.get('user')) === 'admin'
+        ? { tenantSettings: true as const }
+        : {}),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.
@@ -1475,7 +1492,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // --- the first-run checklist: what is in place, worked out from the settings. Admin only; reads only. ---
 
-  app.get('/api/onboarding', (c) => c.json<OnboardingResponse>(onboardingFor(live, c.get('user'))));
+  app.get('/api/onboarding', (c) =>
+    c.json<OnboardingResponse>(
+      onboardingFor(live, c.get('user'), { tenantSettings: options.tenantSettings !== undefined }),
+    ),
+  );
 
   // --- settings, the vault and their history: see ./settings.ts ---
 
@@ -1546,6 +1567,27 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<SettingsResponse>(deleteSetting(live, c.get('user'), c.req.param('key')));
   });
 
+  // A tenant's own admins change their tenant's config from here, where there is no file to edit.
+  // See ./tenant-settings.ts. Admin only; 404 where the deployment has no such thing.
+  app.get('/api/tenant-settings', async (c) =>
+    c.json(await readTenantSettings(live, c.get('user'), options.tenantSettings)),
+  );
+  app.post('/api/tenant-settings/check', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await checkTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  app.put('/api/tenant-settings', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await saveTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  app.post('/api/tenant-settings/revert', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await revertTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+
   // Names, who and when. There is no route that gives a value, and none is to be added.
   app.get('/api/secrets', (c) => c.json<SecretsResponse>(listSecrets(live, c.get('user'))));
   app.put('/api/secrets/:name', async (c) => {
@@ -1556,6 +1598,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.delete('/api/secrets/:name', async (c) => {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    refuseSecretInUse(live, c.get('user'), options.tenantSettings, c.req.param('name'));
     return c.json<SecretsResponse>(deleteSecret(live, c.get('user'), c.req.param('name')));
   });
 

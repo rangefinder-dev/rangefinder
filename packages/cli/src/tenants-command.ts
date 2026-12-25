@@ -2,19 +2,30 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   ConfigError,
+  enabledSignup,
   FilePlatformAuditLog,
   InMemoryTenantRegistry,
   type LoadedPlatform,
   loadConfig,
   loadPlatform,
   makePlatformIdentity,
+  makeSignupHandoff,
+  makeSignupIdentity,
   PlatformAdmin,
+  PlatformAdminError,
+  type PlatformLimits,
   PlatformTenantRegistry,
   platformOwnEnv,
   type TenantRegistry,
+  TenantSignup,
   type TenantSummary,
 } from '@rangefinder-dev/compose';
-import { createPlatformApp, type PlatformServing } from '@rangefinder-dev/server';
+import {
+  createPlatformApp,
+  createSignupApp,
+  type PlatformServing,
+  type SignupServing,
+} from '@rangefinder-dev/server';
 import {
   KeyError,
   type KeyRotation,
@@ -91,7 +102,16 @@ export function openPlatform(path: string, env: Env, key: 'needed' | 'if-set'): 
       store,
       fixed: platform.tenants,
       env,
-      ...(adminHost ? { reservedHosts: [adminHost] } : {}),
+      ...(adminHost
+        ? {
+            reservedHosts: [
+              adminHost,
+              ...(enabledSignup(platform.file.signup)?.host
+                ? [enabledSignup(platform.file.signup)?.host as string]
+                : []),
+            ],
+          }
+        : {}),
       ownEnv: platformOwnEnv(platform.file),
       // With a platform admin, an import follows its allow-list too; with none there is no list to follow.
       ...(platform.file.platform ? { passableEnv: platform.file.platform.passableEnv } : {}),
@@ -129,6 +149,42 @@ async function recordRotation(storePath: string, env: Env, tenantKeys: number): 
   }
 }
 
+/** The platform admin's acts over an opened platform, with the one audit log beside its store. */
+function adminOf(
+  opened: OpenedPlatform,
+  env: Env,
+  limits?: PlatformLimits,
+): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
+  const admin = opened.platform.file.platform;
+  const storeConfig = opened.platform.file.store;
+  if (!admin || !storeConfig || !opened.store || !opened.stored) {
+    throw new ConfigError(
+      'The platform config file sets no platform admin and store (platform and store), so tenants cannot be approved or rejected from here.',
+    );
+  }
+  const signupConfig = enabledSignup(opened.platform.file.signup);
+  const audit = new FilePlatformAuditLog(platformAuditPath(storeConfig.path));
+  const platformAdmin = new PlatformAdmin({
+    store: opened.store,
+    registry: opened.stored,
+    audit,
+    tenantsDir: join(dirname(storeConfig.path), 'tenants'),
+    adminHost: admin.adminHost,
+    ...(signupConfig ? { signupHost: signupConfig.host } : {}),
+    env,
+    platformKeyEnv: storeConfig.keyEnv,
+    ownEnv: platformOwnEnv(opened.platform.file),
+    passableEnv: admin.passableEnv,
+    // What a tenant's own admins type (addresses, a sign-in provider) is checked as the platform
+    // checks every outbound call: the same deny list, and the tenant's own guarded fetch.
+    tenantSettings: {
+      ...(limits ? { checkHost: (host: string) => limits.assertReachable(host) } : {}),
+      fetchFor: (tenantId) => limits?.outboundFor(tenantId)?.fetch,
+    },
+  });
+  return { platformAdmin, audit };
+}
+
 /**
  * The platform admin page and API for a deployment whose platform file names one: its own sign-in,
  * its admins, the platform store and an audit log beside it. Undefined where the file names none.
@@ -139,25 +195,38 @@ export function platformServing(
   staticDir: string | undefined,
   version: string | undefined,
   log: (line: string) => void,
+  limits?: PlatformLimits,
 ): PlatformServing | undefined {
+  return platformDeployment(opened, env, staticDir, version, log, limits).platform;
+}
+
+/**
+ * Everything the platform file asks to be served on its own hosts: the platform admin page and, when
+ * `signup.enabled`, the public sign-up page. Both share one `PlatformAdmin` and one audit log, so
+ * that every act is written once, with the next number.
+ */
+export function platformDeployment(
+  opened: OpenedPlatform,
+  env: Env,
+  staticDir: string | undefined,
+  version: string | undefined,
+  log: (line: string) => void,
+  limits?: PlatformLimits,
+): { platform?: PlatformServing; signup?: SignupServing } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
-  if (!admin || !storeConfig || !opened.store || !opened.stored) return undefined;
+  if (!admin || !storeConfig || !opened.store || !opened.stored) return {};
+  const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
-  const base = dirname(storeConfig.path);
-  const platformAdmin = new PlatformAdmin({
-    store: opened.store,
-    registry: opened.stored,
-    audit: new FilePlatformAuditLog(platformAuditPath(storeConfig.path)),
-    tenantsDir: join(base, 'tenants'),
-    adminHost: admin.adminHost,
-    env,
-    platformKeyEnv: storeConfig.keyEnv,
-    ownEnv: platformOwnEnv(opened.platform.file),
-    passableEnv: admin.passableEnv,
-  });
-  return {
+  const { platformAdmin, audit } = adminOf(opened, env, limits);
+  const stored = opened.stored;
+  const platform: PlatformServing = {
     host: admin.adminHost,
+    // Only a tenant kept in the platform store can change its own settings from the app: one listed in the file is changed there.
+    tenantSettings: (tenantId) =>
+      stored.summaries().some((one) => one.id === tenantId && one.source === 'platform store')
+        ? platformAdmin.settingsFor(tenantId)
+        : undefined,
     app: (health) =>
       createPlatformApp({
         admin: platformAdmin,
@@ -171,6 +240,34 @@ export function platformServing(
         logError: () => log('The platform admin could not do that.'),
       }),
   };
+  if (!signupConfig) return { platform };
+  const signedIn = makeSignupIdentity(admin, signupConfig, env);
+  const hand = makeSignupHandoff(signupConfig, env);
+  const service = new TenantSignup({
+    config: signupConfig,
+    store: opened.store,
+    registry: opened.stored,
+    admin: platformAdmin,
+    audit,
+    env,
+    platformHosts: [admin.adminHost, signupConfig.host],
+    logError: log,
+  });
+  const app = createSignupApp({
+    signup: service,
+    registry: opened.stored,
+    identity: signedIn.identity,
+    signIn: signedIn.signIn,
+    handoff: hand.handoff,
+    secret: hand.secret,
+    host: signupConfig.host,
+    scheme: signupConfig.scheme,
+    trustedProxyHops: signupConfig.trustedProxyHops,
+    ...(staticDir ? { staticDir } : {}),
+    ...(version ? { version } : {}),
+    logError: () => log('Sign-up could not do that.'),
+  });
+  return { platform, signup: { host: signupConfig.host, app, tenantSignIn: hand.tenantSignIn } };
 }
 
 export interface TenantsInput {
@@ -331,11 +428,19 @@ async function rotatePlatformKey(
 /** `rangefinder tenants import|list|suspend|resume|rotate-key`. Returns lines for stdout and stderr; throws ConfigError. */
 export async function tenantsCommand(input: TenantsInput): Promise<{ out: string[]; err: string[] }> {
   const { sub, rest } = input;
-  if (sub !== 'import' && sub !== 'list' && sub !== 'suspend' && sub !== 'resume' && sub !== 'rotate-key') {
+  if (
+    sub !== 'import' &&
+    sub !== 'list' &&
+    sub !== 'suspend' &&
+    sub !== 'resume' &&
+    sub !== 'approve' &&
+    sub !== 'reject' &&
+    sub !== 'rotate-key'
+  ) {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend, resume or rotate-key.',
+        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject or rotate-key.',
     );
   }
   if (!input.platformPath) {
@@ -350,6 +455,33 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     const opened = openPlatform(input.platformPath, input.env, 'if-set');
     try {
       return { out: formatTenants(opened.stored?.summaries() ?? summariesOf(opened.platform)), err: [] };
+    } finally {
+      opened.close();
+    }
+  }
+  if (sub === 'approve' || sub === 'reject') {
+    const [id, ...extra] = rest;
+    if (!id || extra.length > 0) throw new UsageError(`tenants ${sub} needs exactly one tenant id.`);
+    const opened = openPlatform(input.platformPath, input.env, 'needed');
+    try {
+      const { platformAdmin } = adminOf(opened, input.env);
+      const actor = { name: 'Command line', email: 'command-line' };
+      try {
+        if (sub === 'approve') {
+          await platformAdmin.approve(actor, id);
+          return {
+            out: [
+              `The tenant "${id}" is approved: it answers from now on. A running server sees this on the next request.`,
+            ],
+            err: [],
+          };
+        }
+        await platformAdmin.reject(actor, id);
+        return { out: [`The tenant "${id}" is rejected and removed. Its address is free again.`], err: [] };
+      } catch (error) {
+        if (error instanceof PlatformAdminError) throw new ConfigError(error.message);
+        throw error;
+      }
     } finally {
       opened.close();
     }
@@ -430,6 +562,7 @@ function summariesOf(platform: LoadedPlatform): TenantSummary[] {
     source: 'config file',
     storePath: one.config.store?.path ?? null,
     carryOverUntil: null,
+    requestedBy: null,
   }));
 }
 
