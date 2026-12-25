@@ -10,6 +10,7 @@ import {
 } from '@rangefinder-dev/store';
 import { compose, type Deps, type Env, makeSourceControl, makeTracker } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
+import type { OutboundControls } from './limits.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   checkDriftFrom,
@@ -108,6 +109,8 @@ export interface LiveOptions extends OpenStoreChoice {
   now?: () => number;
   /** The tenant this composition is for. Left out: the default tenant. */
   tenant?: string;
+  /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
+  outbound?: OutboundControls;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -181,6 +184,7 @@ export function composeLive(
   const base = compose(config, env, {
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
+    ...(options.outbound ? { outbound: options.outbound } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));

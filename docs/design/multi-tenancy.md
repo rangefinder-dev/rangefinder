@@ -6,7 +6,7 @@ The direction: tenants are created and managed in the app, in a store. The confi
 
 Rangefinder stays a lens. Multi-tenancy changes who is served, not what is kept: work state is still in each tenant's own tracker, and the tool still writes only as a signed-in person with their own credential. The platform holds tenant records, settings, secrets (sealed) and an audit log, and nothing of any tenant's work.
 
-Status: phases 1 and 4 are built (see "Phases"). The rest is the plan.
+Status: phase 1, phase 4 (background work, log lines, audit), phase 7 (budgets and network controls) and phase 9 (operations notes, load check) are built (see "Phases"). The rest is the plan.
 
 ## What was found: state that would leak across tenants
 
@@ -142,8 +142,8 @@ Nothing to migrate. The config file is read as the tenant `default`: no host nam
 4. **Done in this change set (phase 4).** Background work and logs. Per-tenant schedules, pinned runtimes, tenant id in every log line and audit entry, the platform audit log.
 5. **Platform admin API.** Sign-in for platform admins, create, edit, suspend, resume, delete a tenant, health view; no tenant data readable.
 6. **Platform admin UI.** The pages over that API, in the web app, on the platform host only.
-7. **Budgets and network controls.** Per-tenant and platform request, outbound and model budgets; deny list for private ranges at connect time; limiter on unknown hosts.
+7. **Budgets and network controls.** Per-tenant and platform request, outbound and model budgets; deny list for private ranges at connect time; limiter on unknown hosts. Built: `compose/src/limits.ts`, wired in `createTenantHost({ limits })` and `buildTenantRuntime`; applied to the notifier and the model adapter, with the tracker, source control and documents adapters still to wrap. A name that rebinds between the check and the connect is not defended against by the global `fetch` (see [operations-multi-tenant.md](../operations-multi-tenant.md)).
 8. **Tenant onboarding.** A guided first-run for a new tenant's admin (connections, status map suggestions, repos), using the existing Settings page and suggestions on the tenant's host.
-9. **Operations.** Deployment notes for many hosts (wildcard certificate, proxy), a load check of the runtime cap, a runbook for rotating the platform key.
+9. **Operations.** Deployment notes for many hosts (wildcard certificate, proxy), a load check of the runtime cap, a runbook for rotating the platform key: [operations-multi-tenant.md](../operations-multi-tenant.md). The rotation runbook follows the design, since the platform key (phase 3) is not built.
 
 Every API shape and Jira, GitHub and Confluence behaviour above is the same as the existing adapters assume; nothing here was checked against a live site.
