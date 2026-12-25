@@ -110,17 +110,17 @@ The Platform page (the same web app, marked by the server as the platform surfac
 
 All under `/platform-api`, on the admin host, as JSON. Writes must be sent as JSON, and a write from another site is refused.
 
-| Route                                            | What it does                                                                 |
-| :----------------------------------------------- | :--------------------------------------------------------------------------- |
-| `GET /platform-api/me`                           | Who is signed in.                                                            |
-| `GET /platform-api/tenants`, `.../tenants/:id`   | The tenants, as described above.                                             |
-| `POST /platform-api/tenants`                     | Make one: `{ id, name?, hosts, admins, identity, config? }`.                 |
-| `PATCH /platform-api/tenants/:id`                | Change one: any of `{ name, hosts, identity, admins }`.                      |
-| `POST /platform-api/tenants/:id/suspend`, `resume`, `restore` | Suspend, resume, or undo a delete.                              |
-| `DELETE /platform-api/tenants/:id`               | The first delete: `{ confirm: "<id>" }`.                                     |
-| `POST /platform-api/tenants/:id/purge`           | The permanent one, after a delete: `{ confirm: "<id>" }`.                    |
-| `GET /platform-api/health`                       | Per tenant: whether its runtime is held, its schedule running, the class and time of its last error, and the variables it is passed that are not set. No content. |
-| `GET /platform-api/audit?tenant=&action=&limit=` | The platform audit log, newest first.                                        |
+| Route                                                         | What it does                                                                                                                                                      |
+| :------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /platform-api/me`                                        | Who is signed in.                                                                                                                                                 |
+| `GET /platform-api/tenants`, `.../tenants/:id`                | The tenants, as described above.                                                                                                                                  |
+| `POST /platform-api/tenants`                                  | Make one: `{ id, name?, hosts, admins, identity, config? }`.                                                                                                      |
+| `PATCH /platform-api/tenants/:id`                             | Change one: any of `{ name, hosts, identity, admins }`.                                                                                                           |
+| `POST /platform-api/tenants/:id/suspend`, `resume`, `restore` | Suspend, resume, or undo a delete.                                                                                                                                |
+| `DELETE /platform-api/tenants/:id`                            | The first delete: `{ confirm: "<id>" }`.                                                                                                                          |
+| `POST /platform-api/tenants/:id/purge`                        | The permanent one, after a delete: `{ confirm: "<id>" }`.                                                                                                         |
+| `GET /platform-api/health`                                    | Per tenant: whether its runtime is held, its schedule running, the class and time of its last error, and the variables it is passed that are not set. No content. |
+| `GET /platform-api/audit?tenant=&action=&limit=`              | The platform audit log, newest first.                                                                                                                             |
 
 A refusal is `{ error, reason, problems? }` with a fixed `error` code (`invalid`, `invalid_config`, `not_found`, `conflict`, `listed_in_file`, `deleted`, `not_deleted`, `confirm_mismatch`, `audit_failed`) and a `reason` in plain words that names no secret. The route list is recorded in `platform-route-authorization.test.ts`, which fails when a route is added without a decision.
 
