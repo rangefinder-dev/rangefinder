@@ -315,7 +315,8 @@ function SubmitPlan({
       className="decision"
       onSubmit={async (event) => {
         event.preventDefault();
-        if (text.trim() === '') return;
+        // aria-disabled keeps the submit button pressable, so a press while busy is turned away here.
+        if (busy || text.trim() === '') return;
         setBusy(true);
         setFailure(null);
         try {
@@ -475,12 +476,12 @@ function SubmitPlan({
         }}
       />
       {canWrite ? (
-        <button type="submit" className="button" disabled={busy}>
+        <button type="submit" className="button" aria-disabled={busy}>
           {replacing ? 'Replace the plan on the slice' : 'Keep this plan on the slice'}
         </button>
       ) : (
         <>
-          <button type="submit" className="button" disabled={busy}>
+          <button type="submit" className="button" aria-disabled={busy}>
             Check this plan
           </button>
           {/* Where Keep would be. */}
@@ -557,7 +558,12 @@ function DraftUnavailable({
         your own agent and paste its reply in the box below.
       </p>
       <p>
-        <button type="button" className="button" disabled={state.step === 'working'} onClick={copy}>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={state.step === 'working'}
+          onClick={() => state.step !== 'working' && void copy()}
+        >
           Copy the context pack
         </button>{' '}
         <span role="status">
@@ -903,10 +909,15 @@ function NameReviewersAgain({
           <p>
             Approving again records who reviews each task. No task is created twice, and a ticket that already
             exists is not changed.{' '}
-            <button type="button" className="button" disabled={busy} onClick={act}>
+            <button type="button" className="button" aria-disabled={busy} onClick={() => !busy && void act()}>
               Yes, approve again and record the reviewers
             </button>{' '}
-            <button type="button" className="button" disabled={busy} onClick={() => setOpen(false)}>
+            <button
+              type="button"
+              className="button"
+              aria-disabled={busy}
+              onClick={() => !busy && setOpen(false)}
+            >
               Cancel
             </button>
           </p>
@@ -1039,7 +1050,12 @@ function Approval({
       />
     ) : null;
   const cancel = (
-    <button type="button" className="button" disabled={busy} onClick={() => setConfirming(false)}>
+    <button
+      type="button"
+      className="button"
+      aria-disabled={busy}
+      onClick={() => !busy && setConfirming(false)}
+    >
       Cancel
     </button>
   );
@@ -1077,9 +1093,10 @@ function Approval({
                       <label>
                         <input
                           type="checkbox"
-                          disabled={busy}
+                          aria-disabled={busy}
                           checked={wanted}
                           onChange={(event) =>
+                            !busy &&
                             setAsked((was) =>
                               event.target.checked
                                 ? [...was.filter((ref) => ref !== task.ref), task.ref]
@@ -1098,9 +1115,10 @@ function Approval({
                         {' '}
                         <select
                           aria-label={`Where to create ${task.ref}`}
-                          disabled={busy}
+                          aria-disabled={busy}
                           value={picked[task.ref] ?? ''}
                           onChange={(event) => {
+                            if (busy) return;
                             const story = event.target.value;
                             setPicked(({ [task.ref]: _was, ...rest }) =>
                               story === '' ? rest : { ...rest, [task.ref]: story },
@@ -1138,8 +1156,8 @@ function Approval({
               <button
                 type="button"
                 className="button"
-                disabled={busy || (isApproved && creating === 0)}
-                onClick={act}
+                aria-disabled={busy || (isApproved && creating === 0)}
+                onClick={() => !(busy || (isApproved && creating === 0)) && void act()}
               >
                 {isApproved
                   ? `Yes, create ${count}`
@@ -1157,7 +1175,12 @@ function Approval({
               Approving creates its {plan.tasks.length} {plan.tasks.length === 1 ? 'task' : 'tasks'} in the
               tracker and records that you approved this version. A task already there for the same task id is
               left as it is.{' '}
-              <button type="button" className="button" disabled={busy} onClick={act}>
+              <button
+                type="button"
+                className="button"
+                aria-disabled={busy}
+                onClick={() => !busy && void act()}
+              >
                 Yes, approve and create the tasks
               </button>{' '}
               {cancel}
