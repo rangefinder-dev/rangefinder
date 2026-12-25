@@ -72,6 +72,8 @@ const STATUS: Record<PlatformAdminErrorCode, 400 | 404 | 409 | 422 | 500> = {
   deleted: 409,
   not_deleted: 409,
   confirm_mismatch: 400,
+  not_pending: 409,
+  pending: 409,
   audit_failed: 500,
 };
 
@@ -297,6 +299,18 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     const id = idOf(c);
     if (!id) return notFound(c);
     return withBody(c, async (body) => c.json({ tenant: await admin.remove(actorOf(c), id, body) }));
+  });
+
+  app.post('/platform-api/tenants/:id/approve', async (c) => {
+    const id = idOf(c);
+    if (!id) return notFound(c);
+    return act(c, async () => c.json({ tenant: await admin.approve(actorOf(c), id) }));
+  });
+
+  app.post('/platform-api/tenants/:id/reject', async (c) => {
+    const id = idOf(c);
+    if (!id) return notFound(c);
+    return act(c, async () => c.json(await admin.reject(actorOf(c), id)));
   });
 
   app.post('/platform-api/tenants/:id/purge', async (c) => {

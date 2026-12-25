@@ -21,6 +21,7 @@ export * from './plan-page.js';
 export * from './plan-reviewers.js';
 export * from './plan-server-draft.js';
 export * from './platform-app.js';
+export * from './signup-app.js';
 export * from './proof.js';
 export * from './release-pack.js';
 export * from './reporting.js';

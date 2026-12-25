@@ -60,6 +60,8 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.selectedLimit',
     'board.shapedLimit',
     'board.upstreamLimit',
+    'members.domains',
+    'members.emails',
     'onboarding.dismissed',
     'operate.mainLine',
     'plan.serverDraft.gitSecret',
@@ -111,8 +113,10 @@ test('every entry reads from a config what it writes to it', () => {
     'plan.serverDraft.repos': { legacy: { url: 'https://git.example.com/acme/legacy' } },
     'plan.serverDraft.gitSecret': 'GIT_TOKEN',
     'onboarding.dismissed': true,
+    'members.emails': ['ada@acme.example', 'bob@acme.example'],
+    'members.domains': ['acme.example'],
   };
-  const config = {
+  const config0 = {
     ...jira({ defects: {} }),
     sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
     store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
@@ -126,6 +130,8 @@ test('every entry reads from a config what it writes to it', () => {
     },
   };
   for (const setting of SETTINGS) {
+    // The members lists are only there for a tenant that signs in through the platform.
+    const config = setting.key.startsWith('members.') ? { ...config0, identity: { kind: 'platform' } } : config0;
     expect(Object.keys(samples)).toContain(setting.key);
     const value = setting.schema.parse(samples[setting.key]);
     const written = setting.write(config, value);
@@ -555,4 +561,22 @@ test('sourceControl.repos may use only owners the file already lists, and applie
     { path: '1', message: 'is not of an owner the config file lists in sourceControl.repos' },
   ]);
   expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('not GitHub') });
+});
+
+test('the members lists apply only to a tenant that signs in through the platform, and say so otherwise', () => {
+  const emails = SETTINGS.find((setting) => setting.key === 'members.emails');
+  const domains = SETTINGS.find((setting) => setting.key === 'members.domains');
+  if (!emails || !domains) throw new Error('missing');
+  expect(emails.read(jira())).toMatchObject({ whyNot: expect.stringMatching(/signs people in another way/) });
+  expect(domains.read(jira())).toMatchObject({ whyNot: expect.stringMatching(/another way/) });
+  const platform = { ...jira(), identity: { kind: 'platform' } } as unknown as RangefinderConfig;
+  expect(emails.read(platform)).toEqual({ value: [] });
+  // Setting one list leaves the other as it was, and the addresses are tidied as the config tidies them.
+  const one = emails.write(platform, emails.schema.parse(['Ada@Acme.Example', 'ada@acme.example']));
+  expect(emails.read(one)).toEqual({ value: ['ada@acme.example'] });
+  const both = domains.write(one, domains.schema.parse(['acme.example']));
+  expect(emails.read(both)).toEqual({ value: ['ada@acme.example'] });
+  expect(domains.read(both)).toEqual({ value: ['acme.example'] });
+  expect(emails.schema.safeParse(['no at sign']).success).toBe(false);
+  expect(domains.schema.safeParse(['@acme.example']).success).toBe(false);
 });

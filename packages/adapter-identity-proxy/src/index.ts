@@ -7,3 +7,4 @@ export * from './key-set.js';
 export * from './oidc-config.js';
 export * from './oidc-sign-in.js';
 export * from './proxy-identity.js';
+export * from './platform-sign-in.js';

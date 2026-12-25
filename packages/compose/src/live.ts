@@ -8,7 +8,7 @@ import {
   StoreError,
   VaultError,
 } from '@rangefinder-dev/store';
-import { compose, type Deps, type Env, makeSourceControl, makeTracker } from './compose.js';
+import { compose, type ComposeOptions, type Deps, type Env, makeSourceControl, makeTracker } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import type { OutboundControls } from './limits.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
@@ -113,6 +113,8 @@ export interface LiveOptions extends OpenStoreChoice {
   carryOverUntil?: number;
   /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
   outbound?: OutboundControls;
+  /** The sign-in of a tenant whose `identity.kind` is platform (see ComposeOptions). */
+  platformSignIn?: ComposeOptions['platformSignIn'];
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -188,6 +190,7 @@ export function composeLive(
     ...(options.tenant ? { tenant: options.tenant } : {}),
     ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
     ...(options.outbound ? { outbound: options.outbound } : {}),
+    ...(options.platformSignIn ? { platformSignIn: options.platformSignIn } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));

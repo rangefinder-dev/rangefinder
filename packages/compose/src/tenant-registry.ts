@@ -69,11 +69,13 @@ export interface TenantSummary {
   id: string;
   name: string;
   /** "deleted" is a tenant taken out from the platform page and kept (suspended) until it is purged. */
-  status: 'active' | 'suspended' | 'deleted';
+  status: 'active' | 'suspended' | 'pending' | 'deleted';
   hosts: readonly string[];
   source: 'config file' | 'platform store';
   storePath: string | null;
   carryOverUntil: number | null;
+  /** For a tenant made by sign-up: who asked for it (lower case address). Null for any other. */
+  requestedBy: string | null;
 }
 
 const DEFAULT_SESSION_HOURS = 8;
@@ -209,6 +211,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         source: 'config file',
         storePath: one.config.store?.path ?? null,
         carryOverUntil: null,
+        requestedBy: null,
       }),
     );
     const stored = this.#store.list().map(
@@ -220,6 +223,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         source: 'platform store',
         storePath: record.storePath,
         carryOverUntil: record.legacySessionsUntil,
+        requestedBy: record.createdBy,
       }),
     );
     return [...fixed, ...stored];
@@ -314,6 +318,9 @@ export class PlatformTenantRegistry implements TenantRegistry {
     }
     if (this.#store.get(id)?.deletedAt) {
       throw new ConfigError(`The tenant "${id}" is deleted: restore it from the platform page first.`);
+    }
+    if (this.#store.get(id)?.status === 'pending') {
+      throw new ConfigError(`The tenant "${id}" waits for approval: approve or reject it from the platform page.`);
     }
     if (!this.#store.setStatus(id, status)) throw new ConfigError(`There is no tenant "${id}".`);
     const found = this.summaries().find((one) => one.id === id);

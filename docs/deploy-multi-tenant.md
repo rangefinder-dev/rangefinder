@@ -49,6 +49,7 @@ The tenants made on the Platform page keep their stores under the directory of `
 | One store key per listed tenant with a `store`  | If it has one    | Named by that tenant's `store.keyEnv`, and listed in its `passEnv`.                                                                                     |
 | The tokens a tenant's config names              | If it names them | For example `ACME_JIRA_EMAIL`, `ACME_JIRA_TOKEN`, `ACME_GITHUB_TOKEN`. Listed in that tenant's `passEnv`. A tenant reads only what its `passEnv` lists. |
 | The sign-in secrets the platform file names     | If OIDC          | For example `clientSecretEnv` and `sessionSecretEnv` of the platform admin's identity.                                                                  |
+| `SIGNUP_SECRET`, `SIGNUP_INVITES` (any names)  | With sign-up     | The secret `signup.secretEnv` names (32 characters or more), and the invitation codes `signup.inviteCodesEnv` names. Not in any tenant's `passEnv`. |
 | `RANGEFINDER_STATIC_DIR`, `RANGEFINDER_VERSION` | No               | Set by the image.                                                                                                                                       |
 
 A tenant whose named variable is not set answers `503 {"error":"tenant_unavailable"}` and is shown with the variable's name under "missing" in the platform health view. The other tenants are not held back.
@@ -66,7 +67,8 @@ A tenant whose named variable is not set answers `503 {"error":"tenant_unavailab
 4. Point a wildcard DNS name (`*.rf.example`) at the proxy, and get a wildcard certificate ([operations-multi-tenant.md](operations-multi-tenant.md), "Host names, a wildcard certificate and the proxy", and the notes in the `Caddyfile`).
 5. `docker compose up -d`. Check `curl -H "Host: acme.rf.example" https://acme.rf.example/readyz` and, from the machine, `docker compose exec rangefinder ls /data`.
 6. Sign in on the platform host as a platform admin, and make the next tenant on the Platform page.
+7. Optional, to let people make their own tenants: add a `signup` section to `platform.yaml` (a commented one is in the example), set its secret in `.env`, and make the sign-up host (`join.rf.example` in the example) and `*.<baseDomain>` resolve to the proxy and be covered by the certificate. For an OIDC platform sign-in, register `https://<sign-up host>/auth/callback` with the provider. Approve waiting tenants on the Platform page or with `rangefinder tenants approve <id>`. See [multi-tenancy.md](multi-tenancy.md), "Self-service sign-up". Wildcard DNS and the certificate are yours to set up.
 
 ## What was not checked
 
-No Docker, no real proxy, certificate authority or DNS zone, no real Jira, GitHub or sign-in provider. The compose file was not run. The `Caddyfile` directives are from memory.
+No Docker, no real proxy, certificate authority or DNS zone, no real Jira, GitHub or sign-in provider. The compose file was not run. The `Caddyfile` directives are from memory. Self-service sign-up was not run through the image, a real provider or a wildcard certificate.

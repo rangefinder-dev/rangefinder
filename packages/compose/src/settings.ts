@@ -20,6 +20,8 @@ import {
   operateSettings,
   type RangefinderConfig,
   RangefinderConfigSchema,
+  MemberDomainsSchema,
+  MemberEmailsSchema,
   ServerDraftModelSchema,
   ServerDraftReposSchema,
   type SettingProblem,
@@ -130,6 +132,9 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
 }
 
 const NOT_GITHUB = 'It is a setting of the GitHub connection, and source control here is not GitHub.';
+const NOT_PLATFORM_SIGN_IN =
+  'It lists who may sign in through the platform, and this deployment signs people in another way.';
+
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -414,6 +419,26 @@ export const SETTINGS: readonly SettingDefinition[] = [
     hint: { kind: 'flag' },
     read: (config) => ({ value: config.onboarding?.dismissed ?? false }),
     write: (config, dismissed) => ({ ...config, onboarding: { dismissed } }),
+  }),
+  define({
+    key: 'members.emails',
+    label: 'People let in by address',
+    description:
+      'Email addresses, besides the admins, that may sign in to this tenant. Letter case is ignored. The sign-in must say the address is verified. Only for a tenant whose sign-in is the platform\u2019s.',
+    schema: MemberEmailsSchema,
+    read: (config) =>
+      config.identity.kind === 'platform' ? { value: config.members?.emails ?? [] } : { whyNot: NOT_PLATFORM_SIGN_IN },
+    write: (config, emails) => ({ ...config, members: { emails, domains: config.members?.domains ?? [] } }),
+  }),
+  define({
+    key: 'members.domains',
+    label: 'People let in by email domain',
+    description:
+      'Email domains (such as example.com), besides the admins, whose people may sign in to this tenant. Subdomains are not included. Only for a tenant whose sign-in is the platform\u2019s.',
+    schema: MemberDomainsSchema,
+    read: (config) =>
+      config.identity.kind === 'platform' ? { value: config.members?.domains ?? [] } : { whyNot: NOT_PLATFORM_SIGN_IN },
+    write: (config, domains) => ({ ...config, members: { emails: config.members?.emails ?? [], domains } }),
   }),
 ];
 

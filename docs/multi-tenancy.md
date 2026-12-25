@@ -2,7 +2,7 @@
 
 One deployment can serve many organisations ("tenants"), each with its own Jira, GitHub and Confluence connections, settings, secrets, admins and sign-in, and strict walls between them. The reasoning is in [design/multi-tenancy.md](design/multi-tenancy.md). **A deployment with one config file is unchanged, and never needs anything here.**
 
-What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, and the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below).
+What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below), and optional **self-service sign-up**, so a person can make a tenant of their own and become its first admin ([below](#self-service-sign-up)).
 
 ## Choose one mode
 
@@ -44,6 +44,12 @@ tenants: # tenants served exactly as written here
     hosts: [acme.rf.example] # lower case, no port, no wildcard
     config: tenants/acme.yaml # this tenant's own config file (relative to this file)
     passEnv: [ACME_JIRA_TOKEN] # the NAMES of platform variables this tenant may read
+signup: # optional, and OFF unless enabled: true (see "Self-service sign-up" below)
+  enabled: true
+  mode: approval # open, approval or invite
+  baseDomain: rf.example # a tenant made by sign-up is served at <address>.rf.example
+  host: join.rf.example # the public host of the sign-up page
+  secretEnv: SIGNUP_SECRET # the NAME of a variable holding a random secret of 32 characters or more
 ```
 
 - Each tenant's config file is the ordinary config file: its connections, identity, `admins`, modules. Its `server` section is not used. A request finds its tenant by host name before anything else, and a host no tenant has gets `404 {"error":"unknown_tenant"}`. There is no fallback tenant.
@@ -51,6 +57,58 @@ tenants: # tenants served exactly as written here
 - The file is checked when the server starts: two tenants may not share an id, a host or a store file, and a tenant may not ask for what reaches the machine itself (`demo`, `identity.kind: local`, `plan.draft`, `plan.serverDraft`, `handoff`). The server does not start otherwise.
 - Tenants listed here are changed by editing the file and restarting. They are not touched by the `tenants` commands.
 - **Scheduled posts** (the morning board summary) run for each tenant that sets `schedule.boardSummary`, from that tenant's own notifier and settings, in a timer of its own. The server builds such tenants when it starts and looks through the registry every minute, so a tenant added, edited, suspended or removed from the store is brought up to date without a restart. A tenant with running work is kept in memory (never let go to make room), so **`maxHeld` must be above the number of tenants that have a schedule**; the server refuses to start otherwise and says so. `/readyz` and `/healthz` are described in [operations-multi-tenant.md](operations-multi-tenant.md).
+
+## Self-service sign-up
+
+Off unless the platform file has a `signup` section with `enabled: true`. When it is on, a person visits the **sign-up host**, signs in, gives the name of their organisation and an address (a subdomain), and gets a new tenant with themselves as its first admin, landing on the first-run checklist. Without it only platform admins make tenants, as before. It needs `store` and `platform` in the platform file.
+
+```yaml
+signup:
+  enabled: true
+  mode: approval # open | approval | invite (default approval)
+  baseDomain: rf.example # tenants are served at <address>.<baseDomain>
+  host: join.rf.example # the public host of the sign-up page; not the platform admin host, and no tenant's
+  secretEnv: SIGNUP_SECRET # NAME of a variable holding a random secret, 32 characters or more
+  scheme: https # "http" only to try it on one machine
+  reservedSlugs: [careers] # addresses nobody may take, besides the built-in ones
+  maxTenants: 100 # the most tenants sign-up may have made, waiting ones included
+  maxTenantsPerPerson: 1 # by verified address
+  allowedEmailDomains: [example.com] # optional: only these domains may sign up
+  inviteCodesEnv: SIGNUP_INVITES # NAME of a variable of codes (commas or spaces); needed with mode invite
+  inviteSingleUse: false # true: each code works once
+  trustedProxyHops: 0 # proxies you run in front; 0 never reads X-Forwarded-For
+  redirectUri: https://join.rf.example/auth/callback # with an OIDC platform sign-in; this is the default
+  template: # the starting config of a new tenant; default: no tracker, every module off
+    modules: {}
+```
+
+**Who can sign up.** Anyone the platform's own sign-in (`platform.identity`) lets in, with an email address the provider says is verified. Rangefinder sends no email. The person who signs up is the new tenant's first admin (its `admins`, which stays in the tenant's config, tier 1).
+
+**The three modes.**
+
+| Mode       | What happens                                                                                                                                                               |
+| :--------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`     | The tenant is made at once and is active.                                                                                                                                  |
+| `approval` | The tenant is made and **waits**: it answers "waiting for approval" to everyone (`503 {"error":"tenant_pending"}`, a plain page for a browser). A platform admin approves or rejects it, from the Platform page (a Waiting section with Approve and Reject) or with `rangefinder tenants approve <id>` / `reject <id>`. Approving makes it active. Rejecting removes it, and its address can be used again. |
+| `invite`   | The person must give a valid invitation code. Codes are in the variable named by `inviteCodesEnv`, never in the file. They are compared in constant time. With `inviteSingleUse: true` a code works once (a code is spent only when its tenant is made). |
+
+**How the tenant's people sign in.** A tenant made by sign-up has `identity: { kind: platform }`: its people sign in through the platform's sign-in, by way of the sign-up host. The identity provider is only ever visited on the sign-up host, so you register one callback with it (`https://<signup host>/auth/callback`, for OIDC) and not one per tenant. A tenant's `/auth/login` sends the person to the sign-up host, which (after the platform sign-in) hands back a short-lived (60 seconds) token bound to that tenant and that sign-in attempt, signed with `signup.secretEnv`. The tenant checks it, and sets its own session cookie. A person is let in when they are one of the tenant's `admins`, or on the tenant's **member list**: the tier 2 settings `members.emails` and `members.domains`, which a tenant admin edits on the Settings page ([settings.md](settings.md)). The list is read on every request, so removing someone ends their session at once. A tenant admin does not need the list, and an address must be verified. Whichever host is given to the tenant, the hand-off goes to its first host name, which is `<address>.<baseDomain>` for a tenant made by sign-up.
+
+**What stops abuse.**
+
+- Every sign-up route needs a signed-in person. The address check (`GET /signup-api/slug`) answers only "available or not": it does not say whether an address is taken, reserved or waiting.
+- The form is protected against forged requests: the page's token (from `GET /signup-api/me`, signed with the secret, good for two hours, tied to the person) must come back in `x-csrf-token`, the request must be JSON, and one from another site is refused.
+- Limits per minute (a token bucket, per process): address checks 60 per client address (burst 20) and 30 per person (burst 15); sign-ups 6 per client address (burst 3), 3 per person (burst 3) and 60 in all (burst 20); sign-in 30 per client address (burst 15). A refusal is `429 {"error":"rate_limited"}`. The client address is the connection's, unless `trustedProxyHops` is set.
+- An address is 3 to 40 characters: lower case letters, digits and hyphens, starting with a letter, ending with a letter or digit, no two hyphens in a row. Built-in reserved words (`www`, `admin`, `api`, `platform`, `signup`, `login`, `support` and others), your `reservedSlugs` and the platform's own host names under `baseDomain` are refused.
+- Quotas: `maxTenants` in all and `maxTenantsPerPerson`. Checking the address, the quotas and making the tenant are one step, so two requests at once cannot both pass.
+- A tenant made by sign-up gets the platform's default limits, and the same refusals as any tenant for what reaches the machine itself (`notForSharedHosting`). The `template` may not set `identity`, `admins`, `store` or `members`, and may not name `...Env` variables.
+- Audit: `signup.requested`, `signup.created`, `signup.approved` and `signup.rejected` in the platform audit log. A sign-up is recorded under the name "Sign-up" with a short tag made from a hash of the address, not the address. Approve and reject are recorded with the platform admin (or "Command line"). If the request cannot be written, nothing is made (`503 audit_failed`). The Platform page shows the address of whoever asked for a waiting tenant, which the platform admin may already see, and no more.
+
+**The page.** The sign-up host serves the same web app with the sign-up page marked: sign in, name, address (checked as you type, after a short pause), an invitation code in invite mode, then the tenant's address or a "waiting for approval" note. A person sees their own tenants and where each stands. The sign-up host has no tenant API and no platform API: `/api`, `/platform-api` and unknown `/signup-api` routes answer `404`.
+
+**What you must provide.** Wildcard DNS (`*.<baseDomain>` and the sign-up host pointing at the server), a certificate that covers them (a wildcard certificate, or one per tenant), and a proxy that sends every host to the server: see [operations-multi-tenant.md](operations-multi-tenant.md). Rangefinder does not make DNS records or certificates. Register the sign-up callback with an OIDC provider. Set `secretEnv` (and `inviteCodesEnv`) in the server's environment and keep them out of any tenant's `passEnv`: they are the platform's own variables and are refused for a tenant.
+
+A tenant made by sign-up has no connections yet: its first admin gets the first-run checklist. Connections are in the tenant's config, which a tenant admin cannot edit from the app, so until that is built the platform admin sets them, and the checklist says so.
 
 ## The platform store and the platform key
 
@@ -71,6 +129,8 @@ rangefinder tenants import <config-file> --id acme --host acme.rf.example [--hos
 rangefinder tenants list
 rangefinder tenants suspend acme
 rangefinder tenants resume acme
+rangefinder tenants approve <id> # a sign-up waiting for approval becomes active
+rangefinder tenants reject <id> # a sign-up waiting for approval is removed, and its address is free again
 rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--old-key-env NAME] [--dry-run]
 ```
 
@@ -80,6 +140,7 @@ rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--ol
 - **list** prints each tenant: id, status, hosts, then in brackets its name (where it differs from the id), where it is kept (`config file` or `platform store`) and whether it has its own store (`own store` or `no store`). It reads only the tenant's record: no health, no config and no tenant data, and it needs no key.
 - There is no command to change a tenant's host names from here. That change needs the same checks as the platform admin makes (host syntax, the admin host, clashes, an audit entry), so it is done on the Platform page or with `PATCH /platform-api/tenants/:id`, where it is recorded in the audit log.
 - **rotate-key** seals every tenant's data key again under a new platform key, in one transaction, then opens each one again with the new key to prove it. `--new-key-env` names the variable holding the new key; `--old-key-env` names the one holding the current key (default: the platform file's `store.keyEnv`). `--dry-run` does and checks everything and then rolls it back. Only names of variables are ever printed. Stop the server first and restart it with the new key in `store.keyEnv` afterwards. The full, tested procedure, with backups and what to do if it fails, is in [operations-multi-tenant.md](operations-multi-tenant.md).
+- **approve** and **reject** act on a tenant made by sign-up that is waiting (see "Self-service sign-up"). They need the platform key and write to the audit log as "Command line". A waiting tenant cannot be suspended or resumed; it is approved or rejected.
 - **suspend** and **resume** need no key. A running server sees the change on the next request, with no restart. **A suspended tenant answers `503 {"error":"tenant_suspended"}` to everything but the health check**, and keeps all its data. Its held runtime is let go at once.
 
 ### Moving a single-tenant deployment to a tenant
@@ -158,6 +219,8 @@ A refusal is `{ error, reason, problems? }` with a fixed `error` code (`invalid`
 Every act is written to the platform audit log, a file next to the platform store (`platform-audit.jsonl`, one JSON entry a line, appended): who (the platform admin's name and address), which act, which tenant, and a small detail of counts and short words (how many host names, which kind of sign-in). Never a setting value, an address of a tenant's admin, a secret or anything of a tenant's work. It is written after the act is done; if it cannot be written the answer is `500 audit_failed` and says the act was done, so look at the log file and then at the tenant. A platform admin's sign-in is recorded as `platform.signed-in` (no tenant): once at the start of a spell of use, which is the first request after an hour without one, not on every request. If that entry cannot be written the error is logged and the admin is not locked out (every write they make is audited on its own). A key rotation from the command line is recorded as `platform.key-rotated` when the log file already exists (see [operations-multi-tenant.md](operations-multi-tenant.md)).
 
 ### What was not checked
+
+Self-service sign-up, like the rest, is checked against fakes: the end-to-end test is `packages/cli/src/platform-signup-e2e.test.ts` (a real listening server, a fake proxy as the platform sign-in, requests with the Host header chosen). No real identity provider (so the OIDC hand-off from the sign-up host was not run against one), no wildcard DNS or certificate, and no browser beyond the component tests.
 
 Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post.
 

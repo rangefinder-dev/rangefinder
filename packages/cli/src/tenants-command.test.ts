@@ -522,3 +522,136 @@ test("import refuses the platform's own variables even where the list covers the
   ).toBe(1);
   expect(bare.err.join(' ')).toMatch(/PLATFORM_KEY.*belongs to the platform/);
 });
+
+// Sign-up -------------------------------------------------------------------------------------------------------------
+
+const SIGNUP_SECTION = `signup:
+  enabled: true
+  mode: approval
+  baseDomain: rf.example
+  host: join.rf.example
+  secretEnv: SIGNUP_SECRET
+`;
+const SIGNUP_SECRET = 'a-long-random-secret-that-is-at-least-32-chars';
+
+/** A tenant held for approval, made as the sign-up page makes one. */
+async function waitingTenant(id: string, email: string) {
+  const { FilePlatformAuditLog, PlatformAdmin, PlatformTenantRegistry } = await import('@rangefinder-dev/compose');
+  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'K') });
+  try {
+    const admin = new PlatformAdmin({
+      store,
+      registry: new PlatformTenantRegistry({ store, env: {} }),
+      audit: new FilePlatformAuditLog(join(dir, 'platform-audit.jsonl')),
+      tenantsDir: join(dir, 'tenants'),
+      adminHost: 'platform.rf.example',
+      signupHost: 'join.rf.example',
+      platformKeyEnv: 'PLATFORM_KEY',
+    });
+    await admin.createForSignup({ id, name: id, host: `${id}.rf.example`, admin: email, config: {}, pending: true });
+  } finally {
+    store.close();
+  }
+}
+
+test('tenants approve and reject act on a tenant that waits, are audited, and say so in plain words', async () => {
+  const platform = platformFile(`${PLATFORM_SECTION}${SIGNUP_SECTION}`);
+  await waitingTenant('acme', 'ada@acme.example');
+  await waitingTenant('globex', 'bob@globex.example');
+
+  const listed = io(env());
+  expect(await run(['tenants', 'list', '--platform', platform], listed.value)).toBe(0);
+  expect(listed.out.join('\n')).toMatch(/acme\s+pending\s+acme\.rf\.example/);
+
+  const suspended = io(env());
+  expect(await run(['tenants', 'suspend', 'acme', '--platform', platform], suspended.value)).toBe(1);
+  expect(suspended.err.join(' ')).toMatch(/waits for approval/);
+
+  const approved = io(env());
+  expect(await run(['tenants', 'approve', 'acme', '--platform', platform], approved.value)).toBe(0);
+  expect(approved.out.join(' ')).toMatch(/"acme" is approved/);
+  const rejected = io(env());
+  expect(await run(['tenants', 'reject', 'globex', '--platform', platform], rejected.value)).toBe(0);
+  expect(rejected.out.join(' ')).toMatch(/"globex" is rejected and removed/);
+
+  const after = io(env());
+  await run(['tenants', 'list', '--platform', platform], after.value);
+  expect(after.out.join('\n')).toMatch(/acme\s+active/);
+  expect(after.out.join('\n')).not.toContain('globex');
+
+  // Written to the platform audit log under the command line's name, with no key and no address of a tenant's admin.
+  const log = readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8');
+  expect(log).toContain('signup.approved');
+  expect(log).toContain('signup.rejected');
+  expect(log).not.toContain(PLATFORM_KEY);
+  expect(log).not.toContain('ada@acme.example');
+});
+
+test('approve and reject need an id, a platform file and a tenant that waits, and change nothing otherwise', async () => {
+  const platform = platformFile(`${PLATFORM_SECTION}${SIGNUP_SECTION}`);
+  await waitingTenant('acme', 'ada@acme.example');
+  for (const sub of ['approve', 'reject']) {
+    const noId = io(env());
+    expect(await run(['tenants', sub, '--platform', platform], noId.value)).toBe(2);
+    expect(noId.err.join(' ')).toMatch(new RegExp(`tenants ${sub} needs exactly one tenant id`));
+    const noPlatform = io(env());
+    expect(await run(['tenants', sub, 'acme'], noPlatform.value)).toBe(1);
+    expect(noPlatform.err.join(' ')).toMatch(/No platform config given/);
+    const missing = io(env());
+    expect(await run(['tenants', sub, 'nobody', '--platform', platform], missing.value)).toBe(1);
+    expect(missing.err.join(' ')).toMatch(/There is no tenant "nobody"/);
+  }
+  const noAdmin = join(dir, 'bare.yaml');
+  writeFileSync(noAdmin, `store: { path: ${join(dir, 'platform.db')}, keyEnv: PLATFORM_KEY }\n`);
+  const bare = io(env());
+  expect(await run(['tenants', 'approve', 'acme', '--platform', noAdmin], bare.value)).toBe(1);
+  expect(bare.err.join(' ')).toMatch(/no platform admin and store/);
+  const once = io(env());
+  expect(await run(['tenants', 'approve', 'acme', '--platform', platform], once.value)).toBe(0);
+  const twice = io(env());
+  expect(await run(['tenants', 'approve', 'acme', '--platform', platform], twice.value)).toBe(1);
+  expect(twice.err.join(' ')).toMatch(/not waiting for approval/);
+  const late = io(env());
+  expect(await run(['tenants', 'reject', 'acme', '--platform', platform], late.value)).toBe(1);
+});
+
+test('serve with sign-up on needs its secret and answers the sign-up host; with it off there is no such host', async () => {
+  const { createServer } = await import('node:net');
+  const { request } = await import('node:http');
+  const probe = createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => probe.once('listening', r));
+  const port = (probe.address() as { port: number }).port;
+  probe.close();
+  await new Promise((r) => probe.once('close', r));
+  const asked = (host: string, path: string) =>
+    new Promise<number>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path, headers: { host } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  const on = platformFile(`server: { host: 127.0.0.1, port: ${port} }\n${PLATFORM_SECTION}${SIGNUP_SECTION}`);
+  const missing = io(env());
+  expect(await run(['serve', '--platform', on], missing.value)).not.toBe(0);
+  expect(missing.err.join(' ')).toContain('SIGNUP_SECRET');
+  expect(missing.err.join(' ')).not.toContain(PLATFORM_KEY);
+  const short = io(env({ SIGNUP_SECRET: 'too short' }));
+  expect(await run(['serve', '--platform', on], short.value)).not.toBe(0);
+  expect(short.err.join(' ')).toMatch(/at least 32 characters/);
+  expect(short.err.join(' ')).not.toContain('too short');
+
+  const t = io(env({ SIGNUP_SECRET }));
+  expect(await run(['serve', '--platform', on], t.value)).toBe(0);
+  expect(await asked('join.rf.example', '/signup-api/info')).toBe(200);
+  expect(await asked('join.rf.example', '/signup-api/me')).toBe(401);
+  expect(await asked('other.rf.example', '/signup-api/info')).toBe(404);
+  // A tenant may not be imported onto the sign-up host, nor given its secret.
+  const cfg = configFile('c.yaml');
+  const refused = io(env());
+  expect(
+    await run(['tenants', 'import', cfg, '--platform', on, '--id', 'acme', '--host', 'join.rf.example'], refused.value),
+  ).toBe(1);
+  expect(refused.err.join(' ')).toContain('platform admin host');
+});

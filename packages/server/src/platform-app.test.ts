@@ -418,3 +418,71 @@ test('the page is told which variable names a tenant may name, and a tenant nami
   }
   expect((await send('POST', '/platform-api/tenants', webhook('TENANT_ACME_URL'))).status).toBe(201);
 });
+
+// Tenants asked for through sign-up ------------------------------------------------------------------------------------
+
+/** A tenant held for approval, made as sign-up makes one. */
+async function waiting(id: string, email: string) {
+  const admin = new PlatformAdmin({
+    store,
+    registry: new PlatformTenantRegistry({ store, env: {}, reservedHosts: [ADMIN_HOST] }),
+    audit: new FilePlatformAuditLog(join(dir, 'platform-audit.jsonl')),
+    tenantsDir: join(dir, 'tenants'),
+    adminHost: ADMIN_HOST,
+    signupHost: 'join.rf.example',
+    platformKeyEnv: 'K',
+  });
+  await admin.createForSignup({ id, name: id, host: `${id}.rf.example`, admin: email, config: {}, pending: true });
+}
+
+test('a tenant that waits is listed with who asked, and is approved from the platform page, which starts it', async () => {
+  await waiting('acme', 'ada@acme.example');
+  const list = (await (await send('GET', '/platform-api/tenants')).json()) as { tenants: Record<string, unknown>[] };
+  expect(list.tenants).toEqual([
+    expect.objectContaining({ id: 'acme', status: 'pending', requestedBy: 'ada@acme.example', adminCount: 1 }),
+  ]);
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'tenant_pending' });
+  const approved = await send('POST', '/platform-api/tenants/acme/approve');
+  expect(approved.status).toBe(200);
+  expect(((await approved.json()) as { tenant: Record<string, unknown> }).tenant).toMatchObject({ status: 'active', requestedBy: null });
+  // It is no longer held: this host does not serve sign-up, so building it says so in fixed words, which is not "pending".
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'tenant_unavailable' });
+  const entries = (await (await send('GET', '/platform-api/audit?action=signup.approved')).json()) as { entries: { by: { email: string }; tenant: string }[] };
+  expect(entries.entries).toEqual([expect.objectContaining({ by: { name: 'Pat Platform', email: PAT }, tenant: 'acme' })]);
+});
+
+test('a tenant that waits is rejected from the platform page, and its address is free', async () => {
+  await waiting('acme', 'ada@acme.example');
+  const rejected = await send('POST', '/platform-api/tenants/acme/reject');
+  expect(rejected.status).toBe(200);
+  expect(await rejected.json()).toEqual({ id: 'acme', rejected: true });
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'unknown_tenant' });
+  expect((await send('GET', '/platform-api/tenants/acme')).status).toBe(404);
+  expect((await send('POST', '/platform-api/tenants', acme())).status).toBe(201);
+});
+
+test('approve and reject refuse a tenant that is not waiting, one that is not there, and a write from another site', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  for (const verb of ['approve', 'reject']) {
+    const notWaiting = await send('POST', `/platform-api/tenants/acme/${verb}`);
+    expect([notWaiting.status, ((await notWaiting.json()) as { error: string }).error]).toEqual([409, 'not_pending']);
+    expect((await send('POST', `/platform-api/tenants/nobody/${verb}`)).status).toBe(404);
+    expect((await send('POST', `/platform-api/tenants/BAD_ID/${verb}`)).status).toBe(404);
+  }
+  await waiting('globex', 'bob@globex.example');
+  const crossed = await platform('/platform-api/tenants/globex/approve', {
+    method: 'POST',
+    headers: { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' },
+    body: '{}',
+  });
+  expect(crossed.status).toBe(403);
+  expect(((await (await send('GET', '/platform-api/tenants/globex')).json()) as { tenant: { status: string } }).tenant.status).toBe('pending');
+});
+
+test('a waiting tenant cannot be resumed or suspended from the platform page, and is told to approve or reject', async () => {
+  await waiting('acme', 'ada@acme.example');
+  for (const verb of ['resume', 'suspend']) {
+    const res = await send('POST', `/platform-api/tenants/acme/${verb}`);
+    expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'pending']);
+  }
+});
