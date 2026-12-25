@@ -23,10 +23,6 @@ export const test = base.extend<Fixtures>({
   baseURL: async ({ stack }, use) => {
     await use(stack.url);
   },
-  context: async ({ context, stack }, use) => {
-    await stack.idp?.attach(context);
-    await use(context);
-  },
 });
 
 export { expect, type Page };

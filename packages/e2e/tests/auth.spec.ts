@@ -1,7 +1,8 @@
 import { expect, test } from '../support/fixtures.ts';
 import { openUserMenu } from '../support/pages.ts';
 
-// Sign-in at a stand-in OpenID Connect provider: the server talks to it through the replaced
+// Sign-in at a stand-in OpenID Connect provider: a small server on localhost that sends the browser
+// straight back signed in as whoever the test says.
 // fetch, the browser through a route that sends it straight back signed in as whoever the test says.
 test.use({ stackOptions: { identity: 'oidc', admins: ['admin@example.test'] } });
 

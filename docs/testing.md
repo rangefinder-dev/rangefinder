@@ -16,8 +16,8 @@ These check what the other two cannot: the built web app, served by the real ser
 
 - `global-setup.ts` builds the packages (`tsc -b`) and the web app. Set `E2E_SKIP_BUILD=1` to reuse an earlier build.
 - Each test starts its own server, in the test process, on a free port, with its own SQLite store in a temporary directory (`support/stack.ts`). One test never sees another's data, so tests may run in parallel and in any order.
-- The server's calls to the outside go to the same fakes the unit tests use, through a replaced `fetch` (`support/outside.ts`): the fake Jira and fake GitHub (`packages/adapter-*/src/test-support`), the sample data in memory, and a fake OpenID Connect provider (`support/idp.ts`). A call nothing answers throws, so a test cannot reach the real network by accident.
-- The browser reaches the provider through a route on the browser context that sends it straight back, signed in as whoever the test names (`stack.idp.signInAs(email)`).
+- The server's calls to the outside go to the same fakes the unit tests use, through a replaced `fetch` (`support/outside.ts`): the fake Jira and fake GitHub (`packages/adapter-*/src/test-support`), the sample data in memory (the fake OpenID Connect provider is described next). A call nothing answers throws, so a test cannot reach the real network by accident.
+- The provider is a small server on localhost (`support/idp.ts`). The server and the browser both reach it as they would a real one; its "authorize" page sends the browser straight back, signed in as whoever the test names (`stack.idp.signInAs(email)`).
 
 ### Running them
 

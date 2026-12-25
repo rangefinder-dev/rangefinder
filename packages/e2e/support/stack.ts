@@ -17,7 +17,7 @@ import {
   singleProjectSeed,
   TEAM_FIELD,
 } from '../../adapter-jira/src/test-support/fake-jira.ts';
-import { CLIENT_ID, type FakeIdp, fakeIdp, ISSUER } from './idp.ts';
+import { CLIENT_ID, type FakeIdp, fakeIdp } from './idp.ts';
 import { answerOutside } from './outside.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -132,10 +132,10 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
   if (identity === 'oidc') {
     idp = await fakeIdp();
     const provider = idp;
-    releases.push(answerOutside((target, init) => provider.respond(target, init)));
+    releases.push(() => void provider.close());
     identityPart = {
       kind: 'oidc',
-      issuer: ISSUER,
+      issuer: provider.issuer,
       clientId: CLIENT_ID,
       clientSecretEnv: 'E2E_OIDC_SECRET',
       sessionSecretEnv: 'E2E_SESSION_SECRET',
