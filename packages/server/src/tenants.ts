@@ -45,6 +45,11 @@ export interface TenantHostOptions {
    * limit, and a host that is no tenant's, are answered 429 with Retry-After before anything is built.
    */
   limits?: PlatformLimits;
+  /**
+   * The platform admin's app and the one host it answers on. A request to that host goes to it before
+   * any tenant is looked for, and no other host reaches it: `/platform-api` is a 404 everywhere else.
+   */
+  platform?: { host: string; app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } };
   /** Shown by /healthz. The check needs no tenant. */
   version?: string;
   logError?: (error: unknown) => void;
@@ -52,8 +57,20 @@ export interface TenantHostOptions {
   now?: () => number;
 }
 
+/** What can be said of a tenant's runtime without reading anything of its work. */
+export interface TenantRuntimeHealth {
+  /** Whether its runtime is held in memory now. */
+  held: boolean;
+  /** Whether its scheduled work is running. */
+  scheduleRunning: boolean;
+  /** The last failure to build or answer: the class of the error and when, never its words. */
+  lastError: { stage: 'build' | 'request'; kind: string; at: string } | null;
+}
+
 export interface TenantHost {
   readonly app: Hono;
+  /** Whether a tenant's runtime is held, its work running, and how it last failed. For the platform admin. */
+  health(id: string): TenantRuntimeHealth;
   /** Tenants held now, by id. For tests and for an operator. */
   held(): string[];
   /**
@@ -96,6 +113,15 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const now = options.now ?? Date.now;
   const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const held = new Map<string, Held>();
+  const lastErrors = new Map<string, NonNullable<TenantRuntimeHealth['lastError']>>();
+  const failed = (id: string, stage: 'build' | 'request', error: unknown): void => {
+    const name = error instanceof Error ? error.name : '';
+    lastErrors.set(id, {
+      stage,
+      kind: /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(name) ? name : 'Error',
+      at: new Date(now()).toISOString(),
+    });
+  };
 
   const dispose = async (entry: Held): Promise<void> => {
     try {
@@ -173,7 +199,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       lastUsed: now(),
     };
     // A build that failed is not kept: the next request tries again.
-    made.runtime.catch(() => {
+    made.runtime.catch((error: unknown) => {
+      failed(tenant.id, 'build', error);
       if (held.get(tenant.id) === made) held.delete(tenant.id);
     });
     held.set(tenant.id, made);
@@ -212,6 +239,14 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const app = new Hono();
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
   app.all('*', async (c) => {
+    const platform = options.platform;
+    if (platform && hostOf(c.req.header('host') ?? new URL(c.req.url).host) === platform.host) {
+      return platform.app.fetch(c.req.raw, c.env);
+    }
+    // The platform's API is on its own host and nowhere else: a tenant's host does not answer for it.
+    if (platform && (c.req.path === '/platform-api' || c.req.path.startsWith('/platform-api/'))) {
+      return c.json({ error: 'not_found' }, 404);
+    }
     let tenant: Tenant | null;
     try {
       tenant = await options.resolver.resolve({
@@ -248,6 +283,14 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       const runtime = await entry.runtime;
       return await runInTenant(tenant.id, () => Promise.resolve(runtime.app.fetch(c.req.raw, c.env)));
     } catch (error) {
+      // A runtime that could not be built was noted as that; this is for a failure after it was built.
+      if (
+        await entry.runtime.then(
+          () => true,
+          () => false,
+        )
+      )
+        failed(tenant.id, 'request', error);
       runInTenant(tenant.id, () => logError(error));
       return c.json({ error: 'tenant_unavailable' }, 503);
     } finally {
@@ -257,6 +300,11 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
 
   return {
     app,
+    health: (id) => ({
+      held: held.has(id),
+      scheduleRunning: Boolean(held.get(id)?.stopBackground),
+      lastError: lastErrors.get(id) ?? null,
+    }),
     held: () => [...held.keys()],
     running: () => [...held].filter(([, entry]) => entry.stopBackground).map(([id]) => id),
     sync,

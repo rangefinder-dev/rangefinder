@@ -16,6 +16,7 @@ export * from './limits.js';
 export * from './live.js';
 export * from './local-identity.js';
 export * from './moves.js';
+export * from './platform-admin.js';
 export * from './platform-audit.js';
 export * from './platform-config.js';
 export * from './release.js';

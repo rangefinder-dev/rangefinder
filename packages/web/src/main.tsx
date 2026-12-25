@@ -2,6 +2,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
+import { PlatformApp } from './PlatformApp';
+import { onPlatformHost } from './platform-api';
 import { installApiFetch } from './slice-shown';
 import { applyTheme, rememberedTheme } from './theme';
 // Only the latin subsets, and only the weights the stylesheet uses. They are bundled and served by
@@ -22,10 +24,11 @@ if (!root) throw new Error('Missing #root element');
 // Every request the app makes: what a slice's page showed goes back with its writes, and notices are heard.
 installApiFetch();
 
+// The platform admin host serves this same page with a marker in it: there it is the Platform page
+// and nothing of a tenant's app. No other host's page carries the marker.
+
 createRoot(root).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <BrowserRouter>{onPlatformHost() ? <PlatformApp /> : <App />}</BrowserRouter>
   </StrictMode>,
 );

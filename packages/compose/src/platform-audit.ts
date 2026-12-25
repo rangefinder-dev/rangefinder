@@ -25,6 +25,8 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'tenant.suspended',
   'tenant.resumed',
   'tenant.deleted',
+  'tenant.restored',
+  'tenant.purged',
   'tenant.hosts-changed',
   'tenant.config-changed',
   'tenant.admins-changed',

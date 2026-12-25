@@ -1,0 +1,418 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PlatformApp } from './PlatformApp';
+import { onPlatformHost } from './platform-api';
+import { jsonResponse } from './test/fixtures';
+
+const tenant = (over: Record<string, unknown> = {}) => ({
+  id: 'acme',
+  name: 'Acme',
+  status: 'active',
+  hosts: ['acme.rf.example'],
+  source: 'platform store',
+  identityKind: 'oidc',
+  adminCount: 2,
+  env: [{ name: 'ACME_TOKEN', set: false }],
+  deletedAt: null,
+  ...over,
+});
+const health = (over: Record<string, unknown> = {}) => ({
+  id: 'acme',
+  status: 'active',
+  held: true,
+  scheduleRunning: false,
+  lastError: null,
+  missingEnv: ['ACME_TOKEN'],
+  ...over,
+});
+const me = {
+  user: { name: 'Pat Platform', email: 'pat@platform.example' },
+  adminHost: 'platform.rf.example',
+  signOut: true,
+};
+
+type Handler = (body: unknown) => Response;
+/** Answers each "METHOD path" with the handler given; anything else is a loud failure. */
+function routes(table: Record<string, Handler | Response>) {
+  const calls: { key: string; body: unknown }[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`;
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ key, body });
+    const found = table[key];
+    if (!found) throw new Error(`unexpected request: ${key}`);
+    return typeof found === 'function' ? found(body) : found.clone();
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return calls;
+}
+
+function show(path = '/') {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <PlatformApp />
+    </MemoryRouter>,
+  );
+}
+
+const base = {
+  'GET /platform-api/me': jsonResponse(200, me),
+  'GET /platform-api/tenants': jsonResponse(200, { tenants: [tenant()] }),
+  'GET /platform-api/health': jsonResponse(200, { tenants: [health()] }),
+};
+
+beforeEach(() => {
+  document.title = '';
+});
+
+describe('the Platform page: signing in', () => {
+  it('offers to sign in where the server signs platform admins in itself', async () => {
+    routes({ 'GET /platform-api/me': jsonResponse(401, { error: 'unauthenticated', signIn: true }) });
+    show();
+    expect(await screen.findByRole('alert')).toHaveTextContent('You are not signed in.');
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/auth/login?returnTo='),
+    );
+  });
+
+  it('says so when someone is signed in but is not a platform admin, and offers no sign-in', async () => {
+    routes({ 'GET /platform-api/me': jsonResponse(403, { error: 'forbidden' }) });
+    show();
+    expect(await screen.findByRole('heading', { name: 'Not a platform admin' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument();
+  });
+
+  it('says when the server cannot be reached, and tries again on request', async () => {
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
+    show();
+    expect(await screen.findByText(/The server could not be reached/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+});
+
+describe('the tenants', () => {
+  it('lists each tenant with its status, hosts, sign-in, admin count and how it is running, and shows no admin address', async () => {
+    routes(base);
+    show();
+    const table = await screen.findByRole('table', { name: 'Tenants' });
+    const row = within(table).getByRole('row', { name: /Acme/ });
+    expect(row).toHaveTextContent('Active');
+    expect(row).toHaveTextContent('acme.rf.example');
+    expect(row).toHaveTextContent('OpenID Connect');
+    expect(row).toHaveTextContent('2 admins');
+    expect(row).toHaveTextContent('In memory now');
+    expect(row).toHaveTextContent('Not set on the platform: ACME_TOKEN');
+    expect(screen.getByText('Pat Platform')).toBeVisible();
+  });
+
+  it('says how a tenant last failed by its class and time only', async () => {
+    routes({
+      ...base,
+      'GET /platform-api/health': jsonResponse(200, {
+        tenants: [
+          health({ lastError: { stage: 'build', kind: 'ConfigError', at: '2026-12-01T00:00:00.000Z' } }),
+        ],
+      }),
+    });
+    show();
+    expect(await screen.findByText(/could not be started \(ConfigError\) at 2026-12-01/)).toBeVisible();
+  });
+
+  it('suspends a tenant from the list and reads the list again', async () => {
+    const calls = routes({
+      ...base,
+      'POST /platform-api/tenants/acme/suspend': jsonResponse(200, {
+        tenant: tenant({ status: 'suspended' }),
+      }),
+    });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Suspend acme' }));
+    expect(await screen.findByText(/Acme is suspended/)).toBeVisible();
+    expect(calls.filter((call) => call.key === 'GET /platform-api/tenants')).toHaveLength(2);
+  });
+
+  it('says plainly when an act is refused', async () => {
+    routes({
+      ...base,
+      'POST /platform-api/tenants/acme/suspend': jsonResponse(409, {
+        error: 'listed_in_file',
+        reason: 'The tenant "acme" is listed in the platform config file: change it there.',
+      }),
+    });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Suspend acme' }));
+    expect(await screen.findByText(/listed in the platform config file/)).toBeVisible();
+  });
+
+  it('shows a tenant listed in the platform file as set there, with nothing to press', async () => {
+    routes({
+      ...base,
+      'GET /platform-api/tenants': jsonResponse(200, { tenants: [tenant({ source: 'config file' })] }),
+    });
+    show();
+    expect(await screen.findByText('Set in the platform file')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Suspend acme' })).not.toBeInTheDocument();
+  });
+
+  it('says there are no tenants yet, in words', async () => {
+    routes({
+      ...base,
+      'GET /platform-api/tenants': jsonResponse(200, { tenants: [] }),
+      'GET /platform-api/health': jsonResponse(200, { tenants: [] }),
+    });
+    show();
+    expect(await screen.findByText(/No tenants yet/)).toBeVisible();
+  });
+});
+
+describe('making a tenant', () => {
+  const fill = async (user: ReturnType<typeof userEvent.setup>, values: Record<string, string>) => {
+    for (const [label, value] of Object.entries(values)) {
+      const box = screen.getByLabelText(label);
+      await user.clear(box);
+      if (value !== '') await user.click(box);
+      if (value !== '') await user.paste(value);
+    }
+  };
+
+  it('asks for what is missing, in words, before it asks the server', async () => {
+    const calls = routes({ 'GET /platform-api/me': jsonResponse(200, me) });
+    const user = userEvent.setup();
+    show('/tenants/new');
+    await user.click(await screen.findByRole('button', { name: 'Make the tenant' }));
+    expect(screen.getByText('Give the tenant an id.')).toBeVisible();
+    expect(screen.getByText('Give at least one host name.')).toBeVisible();
+    expect(screen.getByText(/Name at least one admin/)).toBeVisible();
+    expect(screen.getByText('Say how this tenant signs people in.')).toBeVisible();
+    expect(calls.map((call) => call.key)).toEqual(['GET /platform-api/me']);
+  });
+
+  it('says when a box of JSON is not JSON', async () => {
+    routes({ 'GET /platform-api/me': jsonResponse(200, me) });
+    const user = userEvent.setup();
+    show('/tenants/new');
+    await screen.findByRole('button', { name: 'Make the tenant' });
+    await fill(user, {
+      Id: 'acme',
+      'Host names, one on each line': 'acme.rf.example',
+      'First admins, by email address, one on each line': 'boss@acme.example',
+      'Sign-in, as JSON': '{ nope',
+    });
+    await user.click(screen.getByRole('button', { name: 'Make the tenant' }));
+    expect(screen.getByText(/not a JSON object/)).toBeVisible();
+  });
+
+  it('sends the tenant, then shows it; and shows where the settings were wrong when the server refuses', async () => {
+    let answer: Response = jsonResponse(422, {
+      error: 'invalid_config',
+      reason: 'The settings are not valid.',
+      problems: [{ path: 'tracker', message: 'Invalid input: expected object, received undefined' }],
+    });
+    const calls = routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'POST /platform-api/tenants': () => answer.clone(),
+      'GET /platform-api/tenants/acme': jsonResponse(200, { tenant: tenant() }),
+    });
+    const user = userEvent.setup();
+    show('/tenants/new');
+    await screen.findByRole('button', { name: 'Make the tenant' });
+    await fill(user, {
+      Id: 'acme',
+      Name: 'Acme',
+      'Host names, one on each line': 'acme.rf.example',
+      'First admins, by email address, one on each line': 'boss@acme.example, other@acme.example',
+      'Sign-in, as JSON': '{"kind":"oidc"}',
+      'Other settings, as JSON': '{"modules":{}}',
+    });
+    await user.click(screen.getByRole('button', { name: 'Make the tenant' }));
+    const refusal = await screen.findByRole('alert');
+    expect(refusal).toHaveTextContent('The settings are not valid.');
+    expect(refusal).toHaveTextContent('tracker: Invalid input');
+    expect(calls.find((call) => call.key === 'POST /platform-api/tenants')?.body).toEqual({
+      id: 'acme',
+      name: 'Acme',
+      hosts: ['acme.rf.example'],
+      admins: ['boss@acme.example', 'other@acme.example'],
+      identity: { kind: 'oidc' },
+      config: { modules: {} },
+    });
+    answer = jsonResponse(201, { tenant: tenant() });
+    await user.click(screen.getByRole('button', { name: 'Make the tenant' }));
+    expect(await screen.findByRole('heading', { name: 'Acme' })).toBeVisible();
+  });
+});
+
+describe('one tenant', () => {
+  const open = (over: Record<string, unknown> = {}, extra: Record<string, Handler | Response> = {}) =>
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/tenants/acme': jsonResponse(200, { tenant: tenant(over) }),
+      ...extra,
+    });
+
+  it('shows its facts and never an admin address, a setting or a key', async () => {
+    open();
+    show('/tenants/acme');
+    const facts = await screen.findByRole('region', { name: 'Facts' });
+    expect(facts).toHaveTextContent('acme.rf.example');
+    expect(facts).toHaveTextContent('2 (their addresses are not shown)');
+    expect(facts).toHaveTextContent('ACME_TOKEN (not set)');
+  });
+
+  it('changes only what was changed, and leaves sign-in and admins alone when their boxes are empty', async () => {
+    const calls = open(
+      {},
+      { 'PATCH /platform-api/tenants/acme': jsonResponse(200, { tenant: tenant({ name: 'Acme Ltd' }) }) },
+    );
+    const user = userEvent.setup();
+    show('/tenants/acme');
+    const name = await screen.findByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Acme Ltd');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/Saved\./)).toBeVisible();
+    expect(calls.find((call) => call.key === 'PATCH /platform-api/tenants/acme')?.body).toEqual({
+      name: 'Acme Ltd',
+    });
+  });
+
+  it('says so when nothing was changed', async () => {
+    open();
+    const user = userEvent.setup();
+    show('/tenants/acme');
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was changed');
+  });
+
+  it('deletes only after the id is typed, and says it is kept', async () => {
+    const calls = open(
+      {},
+      {
+        'DELETE /platform-api/tenants/acme': jsonResponse(200, {
+          tenant: tenant({ status: 'deleted', deletedAt: '2026-12-01T00:00:00.000Z' }),
+        }),
+      },
+    );
+    const user = userEvent.setup();
+    show('/tenants/acme');
+    const button = await screen.findByRole('button', { name: 'Delete the tenant' });
+    expect(button).toBeDisabled();
+    await user.type(screen.getByLabelText('Type acme to confirm'), 'acm');
+    expect(button).toBeDisabled();
+    await user.type(screen.getByLabelText('Type acme to confirm'), 'e');
+    await user.click(button);
+    expect(await screen.findByText(/deleted, and kept until it is purged/)).toBeVisible();
+    expect(calls.find((call) => call.key === 'DELETE /platform-api/tenants/acme')?.body).toEqual({
+      confirm: 'acme',
+    });
+  });
+
+  it('offers a deleted tenant to be restored or purged for good, and the purge needs the id typed', async () => {
+    const calls = open(
+      { status: 'deleted', deletedAt: '2026-12-01T00:00:00.000Z' },
+      {
+        'POST /platform-api/tenants/acme/purge': jsonResponse(200, { id: 'acme', purged: true }),
+        'GET /platform-api/tenants': jsonResponse(200, { tenants: [] }),
+        'GET /platform-api/health': jsonResponse(200, { tenants: [] }),
+      },
+    );
+    const user = userEvent.setup();
+    show('/tenants/acme');
+    expect(await screen.findByRole('button', { name: 'Restore' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    const purge = screen.getByRole('button', { name: 'Purge the tenant for good' });
+    expect(purge).toBeDisabled();
+    await user.type(screen.getByLabelText('Type acme to confirm'), 'acme');
+    await user.click(purge);
+    await waitFor(() =>
+      expect(calls.some((call) => call.key === 'POST /platform-api/tenants/acme/purge')).toBe(true),
+    );
+    expect(calls.find((call) => call.key === 'POST /platform-api/tenants/acme/purge')?.body).toEqual({
+      confirm: 'acme',
+    });
+    expect(await screen.findByRole('heading', { name: 'Tenants' })).toBeVisible();
+  });
+
+  it('shows a tenant listed in the platform file with no way to change it here', async () => {
+    open({ source: 'config file' });
+    show('/tenants/acme');
+    expect(await screen.findByText(/listed in the platform file/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Delete the tenant' })).not.toBeInTheDocument();
+  });
+
+  it('says there is no such tenant', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/tenants/nobody': jsonResponse(404, { error: 'not_found' }),
+    });
+    show('/tenants/nobody');
+    expect(await screen.findByText('There is no such tenant.')).toBeVisible();
+  });
+});
+
+describe('the audit log', () => {
+  it('reads each act in plain words, with who and when', async () => {
+    const calls = routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, {
+        entries: [
+          {
+            id: 2,
+            at: '2026-12-02T03:04:05.000Z',
+            by: { name: 'Pat Platform', email: 'pat@platform.example' },
+            action: 'tenant.hosts-changed',
+            tenant: 'acme',
+            detail: { hosts: 2 },
+          },
+        ],
+      }),
+      'GET /platform-api/audit?tenant=acme': jsonResponse(200, { entries: [] }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    const row = await screen.findByRole('row', { name: /Host names changed/ });
+    expect(row).toHaveTextContent('2026-12-02 03:04:05');
+    expect(row).toHaveTextContent('Pat Platform (pat@platform.example)');
+    expect(row).toHaveTextContent('hosts: 2');
+    await user.type(screen.getByLabelText('Show only this tenant'), 'acme');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(await screen.findByText('Nothing has been done yet.')).toBeVisible();
+    expect(calls.some((call) => call.key === 'GET /platform-api/audit?tenant=acme')).toBe(true);
+  });
+});
+
+describe('what the page is', () => {
+  it("has the navigation, one heading on a page, and asks for nothing of a tenant's app", async () => {
+    const calls = routes(base);
+    show();
+    await screen.findByRole('table', { name: 'Tenants' });
+    expect(screen.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(calls.every((call) => call.key.split(' ')[1]?.startsWith('/platform-api/'))).toBe(true);
+  });
+
+  it('signs out when the server keeps the session itself', async () => {
+    const calls = routes({ ...base, 'POST /auth/logout': jsonResponse(200, { ok: true }) });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(calls.some((call) => call.key === 'POST /auth/logout')).toBe(true));
+  });
+});
+
+describe('which page a host serves', () => {
+  it('is the Platform page only where the server marked it, never on a page without the marker', () => {
+    document.head.innerHTML = '';
+    expect(onPlatformHost()).toBe(false);
+    document.head.innerHTML = '<meta name="rangefinder-surface" content="platform">';
+    expect(onPlatformHost()).toBe(true);
+    document.head.innerHTML = '<meta name="rangefinder-surface" content="other">';
+    expect(onPlatformHost()).toBe(false);
+    document.head.innerHTML = '';
+  });
+});

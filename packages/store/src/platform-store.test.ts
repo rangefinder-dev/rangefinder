@@ -130,3 +130,73 @@ test('a tenant store, or any other file, is not taken for a platform store', () 
   expect(() => open(keyOf(), join(dir, 'junk.db'))).toThrow(StoreError);
   expect(() => openPlatformStore({ path: 'relative.db', key: null })).toThrow(/absolute/);
 });
+
+test('a tenant is edited in one step: name, hosts and config, with the version counting up', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), null);
+  store.insert(record('beta'), null);
+  const edited = store.update('acme', {
+    name: 'Acme Ltd',
+    hosts: ['New.rf.example', 'second.rf.example'],
+    config: '{"b":2}',
+  });
+  expect(edited).toMatchObject({ name: 'Acme Ltd', config: '{"b":2}', version: 2 });
+  expect(edited?.hosts).toEqual(['new.rf.example', 'second.rf.example']);
+  expect(store.byHost('acme.rf.example')).toBeNull();
+  expect(store.byHost('new.rf.example')?.id).toBe('acme');
+  // Only what is given changes.
+  expect(store.update('acme', { name: 'Acme' })).toMatchObject({
+    name: 'Acme',
+    config: '{"b":2}',
+    version: 3,
+  });
+  expect(store.update('nobody', { name: 'X' })).toBeNull();
+});
+
+test("an edit that takes another tenant's host is refused and changes nothing", () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), null);
+  store.insert(record('beta'), null);
+  expect(() => store.update('acme', { name: 'Changed', hosts: ['beta.rf.example'] })).toThrow(
+    PlatformConflictError,
+  );
+  expect(store.get('acme')).toMatchObject({ name: 'ACME', version: 1, hosts: ['acme.rf.example'] });
+  // Keeping its own host is not a clash.
+  expect(store.update('acme', { hosts: ['acme.rf.example'] })?.hosts).toEqual(['acme.rf.example']);
+});
+
+test('a deleted tenant is suspended and kept; restoring leaves it suspended; resuming it is refused until then', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), readKey(newKey(), 'DATA'));
+  const deleted = store.setDeleted('acme', true);
+  expect(deleted).toMatchObject({ status: 'suspended', hasDataKey: true });
+  expect(deleted?.deletedAt).not.toBeNull();
+  expect(store.setStatus('acme', 'active')?.status).toBe('suspended');
+  const restored = store.setDeleted('acme', false);
+  expect(restored).toMatchObject({ status: 'suspended', deletedAt: null });
+  expect(store.setStatus('acme', 'active')?.status).toBe('active');
+});
+
+test('a tenant is purged only after it was deleted, and its key and hosts go with it', () => {
+  const key = keyOf();
+  const store = open(key);
+  store.insert(record('acme'), readKey(newKey(), 'DATA'));
+  expect(store.purge('acme')).toBe(false);
+  expect(store.get('acme')).not.toBeNull();
+  store.setDeleted('acme', true);
+  expect(store.purge('acme')).toBe(true);
+  expect(store.get('acme')).toBeNull();
+  expect(store.byHost('acme.rf.example')).toBeNull();
+  expect(store.dataKeyOf('acme')).toBeNull();
+  // The id and its host can be used again.
+  expect(store.insert(record('acme'), null).version).toBe(1);
+});
+
+test('a store of the first schema is carried forward and keeps its tenants', () => {
+  const key = keyOf();
+  const path = join(dir, 'old.db');
+  const store = open(key, path);
+  store.insert(record('acme'), null);
+  store.close();
+  expect(open(key, path).get('acme')?.deletedAt).toBeNull();
+});

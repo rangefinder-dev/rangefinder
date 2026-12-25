@@ -1,0 +1,415 @@
+import type { PlatformTenant } from '@rangefinder-dev/core/model';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { usePageTitle } from './load';
+import { PlatformError, platformApi, whyFailed } from './platform-api';
+import { identityWords, STATUS_WORDS } from './platform-words';
+import { ConfirmByTyping } from './ui/ConfirmByTyping';
+import { FormField } from './ui/FormField';
+import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
+
+const lines = (text: string): string[] =>
+  text
+    .split(/[\s,]+/)
+    .map((one) => one.trim())
+    .filter((one) => one !== '');
+
+/** Reads a box of JSON. Empty is `undefined`; text that is not JSON, or not an object, is `null`. */
+function readObject(text: string): Record<string, unknown> | null | undefined {
+  if (text.trim() === '') return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const IDENTITY_EXAMPLE = `{
+  "kind": "trusted-proxy",
+  "header": "x-proxy-assertion",
+  "jwksUrl": "https://proxy.example/keys",
+  "issuer": "https://proxy.example",
+  "audience": "rangefinder"
+}`;
+const SETTINGS_EXAMPLE = `{
+  "modules": { "plan": true, "review": false, "boardSummary": true },
+  "tracker": { "kind": "memory" }
+}`;
+
+/** The refusal of a form, as words: the server's own reason, and where each setting was wrong. */
+function Refusal({ error }: { error: unknown }) {
+  const problems = error instanceof PlatformError ? error.problems : [];
+  return (
+    <div role="alert" className="field-error">
+      <p>{whyFailed(error)}</p>
+      {problems.length > 0 && (
+        <ul>
+          {problems.map((one) => (
+            <li key={`${one.path}:${one.message}`}>
+              {one.path}: {one.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function TenantForm({
+  tenant,
+  onSaved,
+}: {
+  tenant: PlatformTenant | null;
+  onSaved: (saved: PlatformTenant) => void;
+}) {
+  const editing = tenant !== null;
+  const [id, setId] = useState('');
+  const [name, setName] = useState(tenant?.name ?? '');
+  const [hosts, setHosts] = useState(tenant?.hosts.join('\n') ?? '');
+  const [admins, setAdmins] = useState('');
+  const [identity, setIdentity] = useState('');
+  const [settings, setSettings] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [refused, setRefused] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const found: Record<string, string> = {};
+    const identityObject = readObject(identity);
+    const settingsObject = readObject(settings);
+    if (identityObject === null) found.identity = 'This is not a JSON object. Check the braces and quotes.';
+    if (settingsObject === null) found.settings = 'This is not a JSON object. Check the braces and quotes.';
+    if (!editing) {
+      if (id.trim() === '') found.id = 'Give the tenant an id.';
+      if (lines(hosts).length === 0) found.hosts = 'Give at least one host name.';
+      if (lines(admins).length === 0) found.admins = 'Name at least one admin, by email address.';
+      if (identityObject === undefined) found.identity = 'Say how this tenant signs people in.';
+    }
+    setErrors(found);
+    setRefused(null);
+    if (Object.keys(found).length > 0) return;
+    setBusy(true);
+    try {
+      if (!editing) {
+        onSaved(
+          await platformApi.create({
+            id: id.trim(),
+            ...(name.trim() ? { name: name.trim() } : {}),
+            hosts: lines(hosts),
+            admins: lines(admins),
+            identity: identityObject,
+            config: settingsObject ?? {},
+          }),
+        );
+      } else {
+        const change: Record<string, unknown> = {};
+        if (name.trim() !== '' && name.trim() !== tenant.name) change.name = name.trim();
+        if (lines(hosts).join(' ') !== tenant.hosts.join(' ')) change.hosts = lines(hosts);
+        if (lines(admins).length > 0) change.admins = lines(admins);
+        if (identityObject !== undefined) change.identity = identityObject;
+        if (Object.keys(change).length === 0) {
+          setRefused(new PlatformError(400, 'invalid', 'Nothing was changed: change a field first.'));
+          return;
+        }
+        onSaved(await platformApi.edit(tenant.id, change));
+        setAdmins('');
+        setIdentity('');
+      }
+    } catch (error) {
+      setRefused(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(event) => void submit(event)} noValidate>
+      {!editing && (
+        <FormField label="Id" {...(errors.id ? { error: errors.id } : {})}>
+          <input type="text" value={id} autoComplete="off" onChange={(event) => setId(event.target.value)} />
+        </FormField>
+      )}
+      <FormField label="Name" {...(errors.name ? { error: errors.name } : {})}>
+        <input
+          type="text"
+          value={name}
+          autoComplete="off"
+          onChange={(event) => setName(event.target.value)}
+        />
+      </FormField>
+      <FormField label="Host names, one on each line" {...(errors.hosts ? { error: errors.hosts } : {})}>
+        <textarea rows={3} value={hosts} onChange={(event) => setHosts(event.target.value)} />
+      </FormField>
+      <FormField
+        label={
+          editing
+            ? 'New tenant admins, by email address (leave empty to keep them)'
+            : 'First admins, by email address, one on each line'
+        }
+        {...(errors.admins ? { error: errors.admins } : {})}
+      >
+        <textarea rows={3} value={admins} onChange={(event) => setAdmins(event.target.value)} />
+      </FormField>
+      <FormField
+        label={editing ? 'New sign-in, as JSON (leave empty to keep it)' : 'Sign-in, as JSON'}
+        {...(errors.identity ? { error: errors.identity } : {})}
+      >
+        <textarea
+          rows={8}
+          value={identity}
+          placeholder={IDENTITY_EXAMPLE}
+          spellCheck={false}
+          onChange={(event) => setIdentity(event.target.value)}
+        />
+      </FormField>
+      {!editing && (
+        <FormField label="Other settings, as JSON" {...(errors.settings ? { error: errors.settings } : {})}>
+          <textarea
+            rows={8}
+            value={settings}
+            placeholder={SETTINGS_EXAMPLE}
+            spellCheck={false}
+            onChange={(event) => setSettings(event.target.value)}
+          />
+        </FormField>
+      )}
+      <p className="muted">
+        Secrets are never typed here. A setting names the environment variable that holds its secret, such as
+        "tokenEnv": "ACME_JIRA_TOKEN", and the variable is set on the server.
+      </p>
+      {refused !== null && <Refusal error={refused} />}
+      <p>
+        <button type="submit" className="button" aria-disabled={busy}>
+          {editing ? 'Save changes' : 'Make the tenant'}
+        </button>
+      </p>
+    </form>
+  );
+}
+
+/** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
+export function PlatformTenantPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [tenant, setTenant] = useState<PlatformTenant | null>(null);
+  const [problem, setProblem] = useState('');
+  const [said, setSaid] = useState('');
+  const [refused, setRefused] = useState<unknown>(null);
+  usePageTitle(id ? `Tenant ${id}` : 'New tenant');
+
+  const load = useCallback(async () => {
+    if (!id) return;
+    try {
+      setTenant(await platformApi.tenant(id));
+      setProblem('');
+    } catch (error) {
+      setProblem(
+        error instanceof PlatformError && error.status === 404
+          ? 'There is no such tenant.'
+          : `The tenant could not be read. ${whyFailed(error)}`,
+      );
+    }
+  }, [id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (!id) {
+    return (
+      <section className="page">
+        <PageHeader title="New tenant" />
+        <p className="muted">
+          The platform gives the tenant its own settings file and its own key. The key is never shown to
+          anyone.
+        </p>
+        <Panel>
+          <TenantForm
+            tenant={null}
+            onSaved={(saved) => navigate(`/tenants/${encodeURIComponent(saved.id)}`)}
+          />
+        </Panel>
+      </section>
+    );
+  }
+  if (problem) {
+    return (
+      <section className="page">
+        <PageHeader title="Tenant" />
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+        <p>
+          <Link to="/">Back to the tenants</Link>
+        </p>
+      </section>
+    );
+  }
+  if (!tenant) {
+    return (
+      <p className="muted" role="status">
+        Loading the tenant
+      </p>
+    );
+  }
+
+  const act = async (words: string, run: () => Promise<unknown>, then?: () => void) => {
+    setSaid('');
+    setRefused(null);
+    try {
+      await run();
+      setSaid(words);
+      if (then) then();
+      else await load();
+    } catch (error) {
+      setRefused(error);
+    }
+  };
+  const fromFile = tenant.source === 'config file';
+
+  return (
+    <section className="page">
+      <PageHeader
+        title={tenant.name}
+        actions={
+          <Link to="/" className="button">
+            All tenants
+          </Link>
+        }
+      />
+      <Panel title="Facts">
+        <dl className="platform-facts">
+          <dt>Id</dt>
+          <dd>{tenant.id}</dd>
+          <dt>Status</dt>
+          <dd>{STATUS_WORDS[tenant.status]}</dd>
+          <dt>Host names</dt>
+          <dd>{tenant.hosts.join(', ')}</dd>
+          <dt>Sign-in</dt>
+          <dd>{identityWords(tenant.identityKind)}</dd>
+          <dt>Tenant admins</dt>
+          <dd>
+            {tenant.adminCount === null ? 'Not known' : tenant.adminCount} (their addresses are not shown)
+          </dd>
+          <dt>Variables it is passed</dt>
+          <dd>
+            {tenant.env.length === 0
+              ? 'None'
+              : tenant.env.map((one) => `${one.name} (${one.set ? 'set' : 'not set'})`).join(', ')}
+          </dd>
+        </dl>
+      </Panel>
+      <div role="status">{said && <p>{said}</p>}</div>
+      {refused !== null && <Refusal error={refused} />}
+      {fromFile ? (
+        <p className="muted">
+          This tenant is listed in the platform file. Change it there, then restart the server.
+        </p>
+      ) : (
+        <>
+          {tenant.status !== 'deleted' && (
+            <Panel title="Change the tenant">
+              <TenantForm
+                key={`${tenant.name}|${tenant.hosts.join(' ')}`}
+                tenant={tenant}
+                onSaved={(saved) => {
+                  setTenant(saved);
+                  setSaid('Saved. The tenant starts again from what it is now on its next request.');
+                }}
+              />
+            </Panel>
+          )}
+          <Panel title="Stop, delete or bring back">
+            {tenant.status === 'active' && (
+              <p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void act(
+                      `${tenant.name} is suspended: it answers "unavailable" until it is resumed.`,
+                      () => platformApi.act(tenant.id, 'suspend'),
+                    )
+                  }
+                >
+                  Suspend
+                </button>{' '}
+                <span className="muted">Everyone gets "unavailable". All its data is kept.</span>
+              </p>
+            )}
+            {tenant.status === 'suspended' && (
+              <p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void act(`${tenant.name} is active again.`, () => platformApi.act(tenant.id, 'resume'))
+                  }
+                >
+                  Resume
+                </button>
+              </p>
+            )}
+            {tenant.status === 'deleted' && (
+              <>
+                <p>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() =>
+                      void act(
+                        `${tenant.name} is restored, and still suspended. Resume it when you are ready.`,
+                        () => platformApi.act(tenant.id, 'restore'),
+                      )
+                    }
+                  >
+                    Restore
+                  </button>{' '}
+                  <span className="muted">Brings it back, suspended.</span>
+                </p>
+                <p>
+                  Purging is permanent. It removes the tenant and its key, so its settings file can never be
+                  opened again. The file itself is left on the server for an operator to remove.
+                </p>
+                <ConfirmByTyping
+                  expected={tenant.id}
+                  action="Purge the tenant for good"
+                  onConfirm={() =>
+                    void act(
+                      `${tenant.id} is purged.`,
+                      () => platformApi.purge(tenant.id, tenant.id),
+                      () => navigate('/'),
+                    )
+                  }
+                />
+              </>
+            )}
+            {tenant.status !== 'deleted' && (
+              <>
+                <h3>Delete</h3>
+                <p>
+                  Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you restore
+                  it or purge it.
+                </p>
+                <ConfirmByTyping
+                  expected={tenant.id}
+                  action="Delete the tenant"
+                  onConfirm={() =>
+                    void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
+                      platformApi.remove(tenant.id, tenant.id),
+                    )
+                  }
+                />
+              </>
+            )}
+          </Panel>
+        </>
+      )}
+    </section>
+  );
+}

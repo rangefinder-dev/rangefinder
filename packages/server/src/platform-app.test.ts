@@ -1,0 +1,330 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  FilePlatformAuditLog,
+  HostTenantResolver,
+  PlatformAdmin,
+  PlatformConfigSchema,
+  PlatformTenantRegistry,
+} from '@rangefinder-dev/compose';
+import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefinder-dev/store';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { createPlatformApp } from './platform-app.js';
+import { buildTenantRuntime, createTenantHost, type TenantHost } from './tenants.js';
+
+const PAT = 'pat@platform.example';
+const ADMIN_HOST = 'platform.rf.example';
+const JSON_HEADERS = { 'content-type': 'application/json', 'x-test-email': PAT };
+
+const identity = {
+  kind: 'trusted-proxy',
+  header: 'x-proxy-assertion',
+  jwksUrl: 'https://proxy.example/keys',
+  issuer: 'https://proxy.example',
+  audience: 'rangefinder',
+};
+const acme = (over: Record<string, unknown> = {}) => ({
+  id: 'acme',
+  name: 'Acme',
+  hosts: ['acme.rf.example'],
+  admins: ['boss@acme.example'],
+  identity,
+  config: { modules: { plan: false, review: false, boardSummary: false }, tracker: { kind: 'memory' } },
+  ...over,
+});
+
+let dir: string;
+let store: PlatformStore;
+let host: TenantHost;
+let built: string[];
+
+function setup(staticDir?: string) {
+  dir = mkdtempSync(join(tmpdir(), 'rf-platform-app-'));
+  built = [];
+  store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
+  const registry = new PlatformTenantRegistry({ store, env: {}, reservedHosts: [ADMIN_HOST] });
+  const file = PlatformConfigSchema.parse({
+    store: { path: join(dir, 'platform.db'), keyEnv: 'K' },
+    platform: {
+      adminHost: ADMIN_HOST,
+      admins: [PAT],
+      identity: { ...identity, audience: 'rangefinder-platform' },
+    },
+  });
+  const access = file.platform;
+  if (!access) throw new Error('no platform section');
+  const admin = new PlatformAdmin({
+    store,
+    registry,
+    audit: new FilePlatformAuditLog(join(dir, 'platform-audit.jsonl')),
+    tenantsDir: join(dir, 'tenants'),
+    adminHost: ADMIN_HOST,
+    platformKeyEnv: 'K',
+  });
+  const platformIdentity = {
+    identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
+      const email = headers['x-test-email'];
+      return email ? { id: email, name: 'Pat Platform', email, emailVerified: true } : null;
+    },
+  };
+  host = createTenantHost({
+    resolver: new HostTenantResolver(registry),
+    build: (tenant) => {
+      built.push(tenant.id);
+      return buildTenantRuntime(tenant, {}, () => {});
+    },
+    logError: () => {},
+    platform: {
+      host: ADMIN_HOST,
+      app: createPlatformApp({
+        admin,
+        identity: platformIdentity,
+        signIn: null,
+        access,
+        adminHost: ADMIN_HOST,
+        health: { health: (id) => host.health(id) },
+        ...(staticDir ? { staticDir } : {}),
+        logError: () => {},
+      }),
+    },
+  });
+}
+
+beforeEach(() => setup());
+afterEach(async () => {
+  await host.close();
+  store.close();
+});
+
+const platform = (path: string, init: RequestInit = {}) =>
+  host.app.request(`http://${ADMIN_HOST}${path}`, { headers: JSON_HEADERS, ...init });
+const send = (method: string, path: string, body?: unknown) =>
+  platform(path, {
+    method,
+    headers: JSON_HEADERS,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const tenantHost = (path: string, name = 'acme.rf.example') =>
+  host.app.request(`http://${name}${path}`, { headers: { 'x-test-email': 'boss@acme.example' } });
+
+test('a tenant is made, answers on its own host, and is suspended, deleted and purged from the platform host', async () => {
+  const made = await send('POST', '/platform-api/tenants', acme());
+  expect(made.status).toBe(201);
+  expect(((await made.json()) as { tenant: unknown }).tenant).toMatchObject({
+    id: 'acme',
+    status: 'active',
+    identityKind: 'trusted-proxy',
+    adminCount: 1,
+  });
+  // Its own host answers from its own composition: signed in is needed there.
+  expect((await tenantHost('/api/me')).status).toBe(401);
+  expect(built).toEqual(['acme']);
+
+  expect((await send('POST', '/platform-api/tenants/acme/suspend')).status).toBe(200);
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'tenant_suspended' });
+  expect((await send('POST', '/platform-api/tenants/acme/resume')).status).toBe(200);
+  expect((await tenantHost('/api/me')).status).toBe(401);
+
+  expect((await send('DELETE', '/platform-api/tenants/acme', { confirm: 'acme' })).status).toBe(200);
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'tenant_suspended' });
+  expect(store.dataKeyOf('acme')).not.toBeNull();
+  const purged = await send('POST', '/platform-api/tenants/acme/purge', { confirm: 'acme' });
+  expect(await purged.json()).toEqual({ id: 'acme', purged: true });
+  expect(await (await tenantHost('/api/me')).json()).toEqual({ error: 'unknown_tenant' });
+});
+
+test('the platform host builds no tenant and reads no tenant data: the tenant API is not there', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  expect(built).toEqual([]);
+  for (const path of ['/api/slices', '/api/settings', '/api/secrets', '/api/audit']) {
+    expect((await platform(path)).status).toBe(404);
+  }
+  expect(built).toEqual([]);
+});
+
+test('/platform-api answers on the platform host only', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  for (const name of ['acme.rf.example', 'unknown.example']) {
+    const res = await host.app.request(`http://${name}/platform-api/tenants`, { headers: JSON_HEADERS });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'not_found' });
+  }
+  expect(built).toEqual([]);
+});
+
+test('no tenant may take the platform host, and a refusal says where the settings are wrong', async () => {
+  const taken = await send('POST', '/platform-api/tenants', acme({ hosts: [ADMIN_HOST] }));
+  expect(taken.status).toBe(409);
+  const bad = await send('POST', '/platform-api/tenants', acme({ config: {} }));
+  expect(bad.status).toBe(422);
+  const said = (await bad.json()) as { error: string; reason: string; problems: { path: string }[] };
+  expect(said.error).toBe('invalid_config');
+  expect(said.problems.map((one) => one.path)).toContain('tracker');
+  expect((await send('POST', '/platform-api/tenants', acme({ id: 'platform' }))).status).toBe(400);
+  expect((await send('GET', '/platform-api/tenants')).status).toBe(200);
+});
+
+test("nothing it says holds a tenant's config, admin address, key or settings file path", async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  await send('PATCH', '/platform-api/tenants/acme', { name: 'Acme Ltd', admins: ['new.boss@acme.example'] });
+  const said = [
+    await (await send('GET', '/platform-api/tenants')).text(),
+    await (await send('GET', '/platform-api/tenants/acme')).text(),
+    await (await send('GET', '/platform-api/health')).text(),
+    await (await send('GET', '/platform-api/audit')).text(),
+    readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8'),
+  ].join('\n');
+  for (const secret of [
+    'boss@acme.example',
+    'new.boss@acme.example',
+    'proxy.example',
+    'jwksUrl',
+    'acme.db',
+    store.dataKeyOf('acme')?.toString('base64') ?? 'x',
+  ]) {
+    expect(said).not.toContain(secret);
+  }
+  expect(said).toContain('Acme Ltd');
+});
+
+test('the tenant is edited, and every change is in the audit log with who made it, newest first', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  const edited = await send('PATCH', '/platform-api/tenants/acme', {
+    name: 'Acme Ltd',
+    hosts: ['acme.other.example'],
+  });
+  expect(((await edited.json()) as { tenant: { hosts: string[] } }).tenant.hosts).toEqual([
+    'acme.other.example',
+  ]);
+  expect((await tenantHost('/api/me', 'acme.rf.example')).status).toBe(404);
+  expect((await tenantHost('/api/me', 'acme.other.example')).status).toBe(401);
+  await send('POST', '/platform-api/tenants/acme/suspend');
+  const log = (await (await send('GET', '/platform-api/audit?tenant=acme')).json()) as {
+    entries: { action: string; by: { email: string }; tenant: string }[];
+  };
+  expect(log.entries.map((entry) => entry.action)).toEqual([
+    'tenant.suspended',
+    'tenant.hosts-changed',
+    'tenant.renamed',
+    'tenant.created',
+  ]);
+  expect(log.entries.every((entry) => entry.by.email === PAT && entry.tenant === 'acme')).toBe(true);
+  // The file is there, next to the store, one entry a line.
+  expect(existsSync(join(dir, 'platform-audit.jsonl'))).toBe(true);
+  expect(readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8').trim().split('\n')).toHaveLength(4);
+});
+
+test('delete needs the id typed and is soft first: a wrong id changes nothing, and a purge needs a delete before it', async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  expect((await send('DELETE', '/platform-api/tenants/acme', { confirm: 'Acme' })).status).toBe(400);
+  expect((await send('DELETE', '/platform-api/tenants/acme', {})).status).toBe(400);
+  expect((await send('POST', '/platform-api/tenants/acme/purge', { confirm: 'acme' })).status).toBe(409);
+  expect(store.get('acme')?.deletedAt).toBeNull();
+  await send('DELETE', '/platform-api/tenants/acme', { confirm: 'acme' });
+  expect((await send('POST', '/platform-api/tenants/acme/resume')).status).toBe(409);
+  expect((await send('POST', '/platform-api/tenants/acme/restore')).status).toBe(200);
+  expect(store.get('acme')).toMatchObject({ deletedAt: null, status: 'suspended' });
+});
+
+test('a body must be JSON sent as JSON, and an id that is no tenant id is not found', async () => {
+  const text = await platform('/platform-api/tenants', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain', 'x-test-email': PAT },
+    body: '{}',
+  });
+  expect(text.status).toBe(415);
+  const broken = await platform('/platform-api/tenants', {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: '{',
+  });
+  expect(broken.status).toBe(400);
+  expect((await send('GET', '/platform-api/tenants/NOT%20AN%20ID')).status).toBe(404);
+  expect((await send('GET', '/platform-api/tenants/nobody')).status).toBe(404);
+});
+
+test('health says whether a tenant is held, its schedule running, how it last failed and what it lacks, and no content', async () => {
+  await send(
+    'POST',
+    '/platform-api/tenants',
+    acme({
+      config: {
+        modules: { plan: false, review: false, boardSummary: false },
+        tracker: { kind: 'memory' },
+        notifier: { kind: 'webhook', urlEnv: 'ACME_HOOK_URL' },
+      },
+    }),
+  );
+  const before = (await (await send('GET', '/platform-api/health')).json()) as {
+    tenants: Record<string, unknown>[];
+  };
+  expect(before.tenants).toEqual([
+    {
+      id: 'acme',
+      status: 'active',
+      held: false,
+      scheduleRunning: false,
+      lastError: null,
+      missingEnv: ['ACME_HOOK_URL'],
+    },
+  ]);
+  // One that can be built is held once it has answered.
+  await send('POST', '/platform-api/tenants', acme({ id: 'beta', hosts: ['beta.rf.example'] }));
+  await tenantHost('/api/me', 'beta.rf.example');
+  const during = (await (await send('GET', '/platform-api/health')).json()) as {
+    tenants: { id: string; held: boolean }[];
+  };
+  expect(during.tenants.map((one) => [one.id, one.held])).toEqual([
+    ['acme', false],
+    ['beta', true],
+  ]);
+});
+
+test('a tenant that cannot be built shows the class of its last error, never its words', async () => {
+  await send(
+    'POST',
+    '/platform-api/tenants',
+    acme({
+      config: {
+        modules: { plan: false, review: false, boardSummary: false },
+        tracker: { kind: 'memory' },
+        notifier: { kind: 'webhook', urlEnv: 'ACME_HOOK_URL' },
+      },
+    }),
+  );
+  // The variable the notifier names is not set, so the tenant cannot be composed.
+  const res = await tenantHost('/api/me');
+  expect(res.status).toBe(503);
+  const health = (await (await send('GET', '/platform-api/health')).json()) as {
+    tenants: { lastError: { stage: string; kind: string; at: string } | null }[];
+  };
+  const last = health.tenants[0]?.lastError;
+  expect(last).toMatchObject({ stage: 'build', kind: 'ConfigError' });
+  expect(Object.keys(last ?? {}).sort()).toEqual(['at', 'kind', 'stage']);
+  expect(JSON.stringify(health)).not.toContain('ACME_HOOK_URL" is not set');
+});
+
+test('the Platform page is the web app marked as the platform surface, on every path but a missing file', async () => {
+  await host.close();
+  store.close();
+  const web = mkdtempSync(join(tmpdir(), 'rf-platform-web-'));
+  mkdirSync(join(web, 'assets'));
+  writeFileSync(
+    join(web, 'index.html'),
+    '<!doctype html><html><head><title>R</title></head><body><div id="root"></div></body></html>',
+  );
+  writeFileSync(join(web, 'assets', 'app-abc123.js'), 'console.log(1)');
+  setup(web);
+  for (const path of ['/', '/index.html', '/tenants/acme', '/audit']) {
+    const res = await platform(path, { headers: {} });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('<meta name="rangefinder-surface" content="platform">');
+  }
+  expect(await (await platform('/assets/app-abc123.js', { headers: {} })).text()).toBe('console.log(1)');
+  expect((await platform('/assets/nothing.js', { headers: {} })).status).toBe(404);
+  expect((await platform('/favicon.ico', { headers: {} })).status).toBe(404);
+  const csp = (await platform('/', { headers: {} })).headers.get('content-security-policy');
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("frame-ancestors 'none'");
+});

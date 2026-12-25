@@ -28,6 +28,8 @@ export interface PlatformRegistryOptions {
   /** What is held back when a stored tenant cannot be built (its config is no longer valid). Fixed words, no detail. */
   logError?: (line: string) => void;
   now?: () => number;
+  /** Host names no tenant may answer to (the platform admin host). A stored tenant that has one stops start-up. */
+  reservedHosts?: readonly string[];
 }
 
 export interface ImportRequest {
@@ -54,7 +56,8 @@ export interface ImportResult {
 export interface TenantSummary {
   id: string;
   name: string;
-  status: 'active' | 'suspended';
+  /** "deleted" is a tenant taken out from the platform page and kept (suspended) until it is purged. */
+  status: 'active' | 'suspended' | 'deleted';
   hosts: readonly string[];
   source: 'config file' | 'platform store';
   storePath: string | null;
@@ -76,6 +79,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
   readonly #env: Env;
   readonly #logError: (line: string) => void;
   readonly #now: () => number;
+  readonly #reserved: readonly string[];
   readonly #built = new Map<string, { version: number; tenant: Tenant }>();
 
   constructor(options: PlatformRegistryOptions) {
@@ -85,11 +89,19 @@ export class PlatformTenantRegistry implements TenantRegistry {
     this.#env = options.env ?? process.env;
     this.#logError = options.logError ?? ((line) => console.error(line));
     this.#now = options.now ?? Date.now;
+    this.#reserved = options.reservedHosts ?? [];
     // A stored tenant that collides with a listed one is a mistake of whoever made the file: said before serving.
-    for (const record of this.#store.list()) this.#refuseClash(record.id, record.hosts, record.storePath);
+    for (const record of this.#store.list()) this.refuseClash(record.id, record.hosts, record.storePath);
   }
 
-  #refuseClash(id: string, hosts: readonly string[], storePath: string | null): void {
+  /** Refuses an id, a host or a store file that a tenant listed in the platform file, or the platform itself, already has. */
+  refuseClash(id: string, hosts: readonly string[], storePath: string | null): void {
+    const reserved = hosts.find((name) => this.#reserved.includes(name));
+    if (reserved !== undefined) {
+      throw new ConfigError(
+        `The host ${reserved} is the platform admin host (platform.adminHost): the tenant "${id}" may not answer to it.`,
+      );
+    }
     if (this.#fixedList.some((one) => one.id === id)) {
       throw new ConfigError(
         `The tenant "${id}" is in the platform store and also listed in the platform config file.`,
@@ -181,7 +193,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
       (record): TenantSummary => ({
         id: record.id,
         name: record.name,
-        status: record.status,
+        status: record.deletedAt !== null ? 'deleted' : record.status,
         hosts: record.hosts,
         source: 'platform store',
         storePath: record.storePath,
@@ -217,7 +229,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
     const problem = notForSharedHosting(config);
     if (problem) throw new ConfigError(`The tenant "${id}" cannot be served here: ${problem}`);
     const storePath = config.store?.path ?? null;
-    this.#refuseClash(id, hosts, storePath);
+    this.refuseClash(id, hosts, storePath);
 
     let dataKey: Buffer | null = null;
     let keyFrom: ImportResult['keyFrom'] = 'none';
@@ -274,6 +286,9 @@ export class PlatformTenantRegistry implements TenantRegistry {
   setStatus(id: string, status: 'active' | 'suspended'): TenantSummary {
     if (this.#fixedList.some((one) => one.id === id)) {
       throw new ConfigError(`The tenant "${id}" is listed in the platform config file: change it there.`);
+    }
+    if (this.#store.get(id)?.deletedAt) {
+      throw new ConfigError(`The tenant "${id}" is deleted: restore it from the platform page first.`);
     }
     if (!this.#store.setStatus(id, status)) throw new ConfigError(`There is no tenant "${id}".`);
     const found = this.summaries().find((one) => one.id === id);

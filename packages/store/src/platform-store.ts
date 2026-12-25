@@ -13,7 +13,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 1;
+export const PLATFORM_SCHEMA_VERSION = 2;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -42,6 +42,11 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       CREATE TABLE hosts (host TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id));
     `,
   },
+  {
+    // A tenant deleted from the platform page is kept (suspended, with its hosts and key) until it is purged.
+    version: 2,
+    sql: 'ALTER TABLE tenants ADD COLUMN deleted_at TEXT;',
+  },
 ];
 
 /** A tenant as the platform store keeps it. `config` is the tenant's config as JSON text: the store does not read it. */
@@ -59,6 +64,8 @@ export interface TenantRecord {
   legacySessionsUntil: number | null;
   /** Whether a sealed data key is held. */
   hasDataKey: boolean;
+  /** When it was deleted (ISO 8601), or null. A deleted tenant is suspended and kept until it is purged. */
+  deletedAt: string | null;
   /** Counts up with every change, so that a runtime built from an older one is known to be stale. */
   version: number;
 }
@@ -83,6 +90,14 @@ export class PlatformConflictError extends Error {
   }
 }
 
+/** What can change about a tenant after it was made. Left out: unchanged. */
+export interface TenantPatch {
+  name?: string;
+  hosts?: readonly string[];
+  config?: string;
+  passEnv?: readonly string[];
+}
+
 export interface PlatformStoreOptions {
   path: string;
   /** The platform key (32 bytes). Left out, the store can be read and tenants suspended or resumed, but nothing sealed is touched. */
@@ -97,6 +112,12 @@ export interface PlatformStore {
   /** Adds a tenant. With a data key, it is sealed under the platform key and kept beside the record. */
   insert(record: NewTenantRecord, dataKey: Buffer | null): TenantRecord;
   setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null;
+  /** Changes a tenant's name, hosts, config or passEnv in one step. Null when there is no such tenant; refuses a host another tenant has. */
+  update(id: string, patch: TenantPatch): TenantRecord | null;
+  /** Deletes a tenant in the first, kept way: it is suspended and marked, with its hosts and key. Restoring clears the mark and leaves it suspended. */
+  setDeleted(id: string, deleted: boolean): TenantRecord | null;
+  /** Removes a tenant that was deleted: its record, its hosts and its sealed key (so its store file can no longer be opened). False when it was not deleted first. */
+  purge(id: string): boolean;
   /** The tenant's data key, opened with the platform key. Null when the tenant has none. */
   dataKeyOf(id: string): Buffer | null;
   close(): void;
@@ -276,6 +297,7 @@ class SqlitePlatformStore implements PlatformStore {
       storePath: row.store_path === null ? null : String(row.store_path),
       legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),
       hasDataKey: row.sealed_key !== null,
+      deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : String(row.deleted_at),
       version: Number(row.version),
     };
   }
@@ -372,9 +394,91 @@ class SqlitePlatformStore implements PlatformStore {
   setStatus(id: string, status: 'active' | 'suspended'): TenantRecord | null {
     const db = this.#open();
     db.prepare(
-      'UPDATE tenants SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND status <> ?',
+      'UPDATE tenants SET status = ?, version = version + 1, updated_at = ? WHERE id = ? AND status <> ? AND deleted_at IS NULL',
     ).run(status, this.#now().toISOString(), id, status);
     return this.get(id);
+  }
+
+  update(id: string, patch: TenantPatch): TenantRecord | null {
+    const db = this.#open();
+    const hosts = patch.hosts?.map((host) => host.toLowerCase());
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!db.prepare('SELECT 1 AS one FROM tenants WHERE id = ?').get(id)) {
+        db.exec('ROLLBACK');
+        return null;
+      }
+      if (hosts) {
+        for (const host of hosts) {
+          const owner = db.prepare('SELECT tenant_id FROM hosts WHERE host = ?').get(host);
+          if (owner && String(owner.tenant_id) !== id) {
+            throw new PlatformConflictError(
+              'host',
+              `The host ${host} already belongs to the tenant "${String(owner.tenant_id)}".`,
+            );
+          }
+        }
+        db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
+        for (const host of hosts)
+          db.prepare('INSERT INTO hosts (host, tenant_id) VALUES (?, ?)').run(host, id);
+      }
+      db.prepare(
+        'UPDATE tenants SET name = COALESCE(?, name), config = COALESCE(?, config), pass_env = COALESCE(?, pass_env), version = version + 1, updated_at = ? WHERE id = ?',
+      ).run(
+        patch.name ?? null,
+        patch.config ?? null,
+        patch.passEnv ? JSON.stringify(patch.passEnv) : null,
+        this.#now().toISOString(),
+        id,
+      );
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+    return this.get(id);
+  }
+
+  setDeleted(id: string, deleted: boolean): TenantRecord | null {
+    const db = this.#open();
+    const at = this.#now().toISOString();
+    if (deleted) {
+      db.prepare(
+        "UPDATE tenants SET status = 'suspended', deleted_at = ?, version = version + 1, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+      ).run(at, at, id);
+    } else {
+      db.prepare(
+        'UPDATE tenants SET deleted_at = NULL, version = version + 1, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL',
+      ).run(at, id);
+    }
+    return this.get(id);
+  }
+
+  purge(id: string): boolean {
+    const db = this.#open();
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT deleted_at FROM tenants WHERE id = ?').get(id);
+      if (!row || row.deleted_at === null) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
+      db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
+      db.exec('COMMIT');
+      return true;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
   }
 
   dataKeyOf(id: string): Buffer | null {
