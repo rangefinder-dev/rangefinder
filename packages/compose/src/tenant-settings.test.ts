@@ -500,3 +500,115 @@ test('the platform sign-in cannot be chosen where the server does not offer it',
   expect(check.ok).toBe(false);
   expect(check.problems.some((p) => p.path === 'identity.kind')).toBe(true);
 });
+
+test('a Jira connection that is typed and not saved is read like a save would read it, before its statuses are looked up', async () => {
+  const editor = admin.settingsFor('acme');
+  const candidate = {
+    baseUrl: JIRA.baseUrl,
+    projectKey: JIRA.projectKey,
+    auth: JIRA.auth,
+  };
+  const read = await editor.probeJira(BOSS, candidate, SECRETS);
+  expect(read).toMatchObject({ kind: 'jira', baseUrl: JIRA.baseUrl, projectKey: 'ABC' });
+  // Nothing was saved by asking.
+  expect(JSON.parse(store.get('acme')?.config ?? '{}').tracker.kind).toBe('none');
+  expect(store.get('acme')?.version).toBe(1);
+
+  // A secret that is not set is refused beside its setting, though nothing would be saved.
+  const missing = await refused(editor.probeJira(BOSS, candidate, ['JIRA_EMAIL']));
+  expect(missing.code).toBe('invalid_config');
+  expect(missing.problems).toEqual([
+    expect.objectContaining({
+      path: 'tracker.auth.tokenEnv',
+      message: expect.stringContaining('JIRA_TOKEN'),
+    }),
+  ]);
+  // Not a Jira Cloud address, and not a project key.
+  const bad = await refused(
+    editor.probeJira(BOSS, { ...candidate, baseUrl: 'nowhere', projectKey: 'no' }, SECRETS),
+  );
+  expect(bad.problems.map((one) => one.path)).toEqual(
+    expect.arrayContaining(['tracker.baseUrl', 'tracker.projectKey']),
+  );
+  // A name the platform itself reads is never usable.
+  const own = await refused(
+    editor.probeJira(BOSS, { ...candidate, auth: { ...candidate.auth, tokenEnv: 'RF_SESSION_SECRET' } }, [
+      ...SECRETS,
+      'RF_SESSION_SECRET',
+    ]),
+  );
+  expect(own.problems[0]?.message).toContain('belongs to the platform');
+});
+
+test('the lookup checks the address against the platform deny list even when it is what is saved', async () => {
+  build({
+    checkHost: async (host) => {
+      if (host === 'internal.example') throw new Error('refused');
+    },
+  });
+  const editor = admin.settingsFor('acme');
+  const bad = await refused(
+    editor.probeJira(
+      BOSS,
+      { baseUrl: 'https://internal.example', projectKey: 'ABC', auth: JIRA.auth },
+      SECRETS,
+    ),
+  );
+  expect(bad.problems[0]?.message).toContain('internal.example');
+});
+
+test('an empty status map is refused with a message that says what to do, and a map that is not empty saves', async () => {
+  const editor = admin.settingsFor('acme');
+  const check = await editor.validate(BOSS, { tracker: { ...JIRA, statusMap: {} } }, SECRETS);
+  expect(check.ok).toBe(false);
+  expect(check.problems).toEqual([
+    {
+      path: 'tracker.statusMap',
+      message: expect.stringMatching(/Choose a stage for at least one Jira status.*Read statuses from Jira/),
+    },
+  ]);
+  expect((await editor.validate(BOSS, { tracker: JIRA }, SECRETS)).ok).toBe(true);
+});
+
+test('the settings say which stages a status may be mapped to', () => {
+  const view = admin.settingsFor('acme').read(SECRETS);
+  expect(view.statusStages).toContain('in-build');
+  expect(view.statusStages).toContain('selected');
+  expect(view.statusStages).not.toContain('being-sliced');
+});
+
+test('GitHub and Confluence: what is required and left empty is refused at the setting the page has a box for', async () => {
+  const editor = admin.settingsFor('acme');
+  const github = await editor.validate(
+    BOSS,
+    {
+      sourceControl: { kind: 'github', apiUrl: 'https://api.github.com', tokenEnv: 'ACME_TOKEN', repos: [] },
+    },
+    SECRETS,
+  );
+  expect(github.problems.map((one) => one.path)).toEqual(['sourceControl.repos']);
+  const noToken = await editor.validate(
+    BOSS,
+    { sourceControl: { kind: 'github', apiUrl: 'https://api.github.com', tokenEnv: '', repos: ['a/b'] } },
+    SECRETS,
+  );
+  expect(noToken.problems.map((one) => one.path)).toEqual(['sourceControl.tokenEnv']);
+  const confluence = await editor.validate(
+    BOSS,
+    {
+      documents: {
+        kind: 'confluence',
+        baseUrl: 'https://acme.atlassian.example',
+        emailEnv: '',
+        tokenEnv: '',
+        allowedSpaces: [],
+      },
+    },
+    SECRETS,
+  );
+  expect(confluence.problems.map((one) => one.path).sort()).toEqual([
+    'documents.allowedSpaces',
+    'documents.emailEnv',
+    'documents.tokenEnv',
+  ]);
+});

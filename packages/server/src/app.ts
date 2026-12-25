@@ -235,6 +235,7 @@ import {
   refuseSecretInUse,
   revertTenantSettings,
   saveTenantSettings,
+  suggestTenantJiraStatuses,
 } from './tenant-settings.js';
 import { recordOccurrence, toilPage } from './toil.js';
 import { buildUpstream } from './upstream.js';
@@ -553,6 +554,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       headers,
       remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
     });
+    // Signed in, but not let in: said apart from "not signed in", so that the page does not send
+    // the person round to sign in again. It is the person's own address, from their own session.
+    if (!user && signIn?.declined) {
+      const email = signIn.declined(c.req.header('cookie'));
+      if (email !== null) return c.json({ error: 'not_a_member', email }, 403);
+    }
     // Where Rangefinder signs people in itself it says so, and the page sends the browser to do it.
     if (!user)
       return c.json<ErrorResponse & { signIn?: true }>(
@@ -1501,6 +1508,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       '/api/check',
       '/api/check/*',
       '/api/tenant-settings/check',
+      '/api/tenant-settings/jira-statuses',
       '/api/settings/suggest/*',
       '/api/settings/drift',
     ]) {
@@ -1609,6 +1617,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json(await checkTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  // The statuses of the Jira project being set up, to build the status map from. Reads only.
+  app.post('/api/tenant-settings/jira-statuses', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await suggestTenantJiraStatuses(live, c.get('user'), options.tenantSettings, sent.body));
   });
   app.put('/api/tenant-settings', async (c) => {
     const sent = await settingsWrite(c);

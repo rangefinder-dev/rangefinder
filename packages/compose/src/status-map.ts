@@ -9,6 +9,7 @@ import {
 import {
   type FieldSuggestion,
   JiraTracker,
+  type JiraTrackerConfig,
   suggestFields,
   suggestStatusMap,
 } from '@rangefinder-dev/adapter-jira';
@@ -37,6 +38,45 @@ export async function suggestStatusMapFrom(tracker: unknown): Promise<StatusMapS
     map: { ...got.map },
     unplaced: [...got.unplaced],
   };
+}
+
+/** The site and the account to read a workflow with, before any of it is saved. Names of secrets, never their values. */
+export interface JiraCandidate {
+  baseUrl: string;
+  projectKey: string;
+  auth: { emailEnv: string; tokenEnv: string };
+}
+
+/**
+ * Reads the statuses of a Jira project that is not connected yet, for a tenant that is setting it up:
+ * the account comes from the secrets the candidate names (read through `env`) and every call goes
+ * through `fetch`, which is the tenant's guarded one. `config` is the candidate after the settings
+ * schema has read it. Changes nothing, and keeps nothing.
+ */
+export async function suggestStatusMapOfCandidate(
+  config: JiraTrackerConfig,
+  env: Record<string, string | undefined>,
+  fetchWith?: typeof fetch,
+): Promise<StatusMapSuggestion> {
+  const email = env[config.auth.emailEnv];
+  const token = env[config.auth.tokenEnv];
+  if (!email || !token) {
+    throw new MissingCandidateSecret(!email ? config.auth.emailEnv : config.auth.tokenEnv);
+  }
+  const reader = new JiraTracker(config, { email, token }, fetchWith ? { fetch: fetchWith } : {});
+  const got = await suggestStatusMapFrom(reader);
+  if (got === null) throw new Error('Not a Jira tracker.');
+  return got;
+}
+
+/** A secret the candidate names is not set. Names the secret, never a value. */
+export class MissingCandidateSecret extends Error {
+  readonly name_: string;
+  constructor(name: string) {
+    super(`The secret ${name} is not set.`);
+    this.name = 'MissingCandidateSecret';
+    this.name_ = name;
+  }
 }
 
 /** The fields of the site that could be the owning team, the flag and the slice owner. Null where the tracker is not Jira. */

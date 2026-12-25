@@ -4,6 +4,7 @@ import { ApiError } from './api';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { ChangeError, call, SecretsSection, whyRefused } from './SettingsPage';
 import {
+  JiraStatusesSchema,
   type Problem,
   type SecretUse,
   type TenantCheck,
@@ -73,6 +74,8 @@ function why(error: unknown): string {
       return 'It was saved, but the audit log could not be written. Tell whoever runs the platform.';
     case 'invalid_settings':
       return 'These settings cannot be saved yet. What to fix is shown with each setting.';
+    case 'jira_unreachable':
+      return "Jira's statuses could not be read.";
     default:
       return whyRefused(error);
   }
@@ -351,6 +354,139 @@ function Panel({
 
 // --- Jira ---------------------------------------------------------------------------------------
 
+interface StatusRow {
+  status: string;
+  stage: string;
+}
+
+const rowsOf = (map: unknown): StatusRow[] =>
+  Object.entries(asObject(map)).map(([status, stage]) => ({ status, stage: asText(stage) }));
+
+const stageWords = (stage: string): string => {
+  const spaced = stage.replace(/-/g, ' ');
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
+
+/**
+ * The statuses of the Jira project and the stage each one is, which is how Rangefinder reads Jira's
+ * workflow. A new organisation has none yet, so they can be read from the project (with the address
+ * and secrets typed above, which need not be saved first) and then changed by hand.
+ */
+function StatusMapFields({
+  rows,
+  onRows,
+  stages,
+  problems,
+  lookup,
+}: {
+  rows: StatusRow[];
+  onRows: (rows: StatusRow[]) => void;
+  stages: readonly string[];
+  problems: readonly Problem[];
+  lookup: () => Promise<string>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState('');
+  const [failed, setFailed] = useState('');
+  const mine = problems.filter(
+    (one) => one.path === 'tracker.statusMap' || one.path.startsWith('tracker.statusMap.'),
+  );
+  const errorId = useId();
+  const read = async () => {
+    if (busy) return;
+    setBusy(true);
+    setSaid('');
+    setFailed('');
+    try {
+      setSaid(await lookup());
+    } catch (error) {
+      const detail = issuesOf(error)
+        .map((one) => one.message)
+        .join(' ');
+      setFailed(`${why(error)}${detail ? ` ${detail}` : ''}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const change = (index: number, part: Partial<StatusRow>) =>
+    onRows(rows.map((row, at) => (at === index ? { ...row, ...part } : row)));
+  return (
+    <fieldset
+      className="setting-field"
+      aria-describedby={mine.length > 0 ? errorId : undefined}
+      aria-invalid={mine.length > 0}
+    >
+      <legend>Jira statuses and their stages</legend>
+      <p className="muted">
+        Rangefinder reads a ticket's stage from its Jira status, so each status that tickets sit in needs a
+        stage. Fill the list in from the project, then change what is wrong. A status with no stage is left
+        out. Add the address, project key and secret names above first; the secrets must be set.
+      </p>
+      {rows.map((row, index) => (
+        // The list is edited in place, so a row's place in it is its identity.
+        // biome-ignore lint/suspicious/noArrayIndexKey: rows have no other identity
+        <div className="setting-field" key={index}>
+          <label>
+            <span className="visually-hidden">Jira status, row {index + 1}</span>
+            <input
+              type="text"
+              aria-label={`Jira status, row ${index + 1}`}
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={255}
+              value={row.status}
+              onChange={(event) => change(index, { status: event.target.value })}
+            />
+          </label>{' '}
+          <select
+            aria-label={`Stage for ${row.status || `row ${index + 1}`}`}
+            value={row.stage}
+            onChange={(event) => change(index, { stage: event.target.value })}
+          >
+            <option value="">Choose a stage</option>
+            {stages.map((stage) => (
+              <option key={stage} value={stage}>
+                {stageWords(stage)}
+              </option>
+            ))}
+          </select>{' '}
+          <button
+            type="button"
+            className="button"
+            aria-label={`Remove ${row.status || `row ${index + 1}`}`}
+            onClick={() => onRows(rows.filter((_, at) => at !== index))}
+          >
+            Remove
+          </button>
+        </div>
+      ))}
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void read()}>
+          Read statuses from Jira
+        </button>{' '}
+        <button type="button" className="button" onClick={() => onRows([...rows, { status: '', stage: '' }])}>
+          Add a status
+        </button>
+      </p>
+      {said && (
+        <p role="status" className="muted">
+          {said}
+        </p>
+      )}
+      {failed && (
+        <p role="alert" className="field-error">
+          {failed}
+        </p>
+      )}
+      {mine.length > 0 && (
+        <p className="field-error" id={errorId}>
+          {mine.map((one) => one.message).join(' ')}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 function JiraPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.tracker);
   const auth = asObject(current.auth);
@@ -359,20 +495,55 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
   const [projectKey, setProjectKey] = useState(asText(current.projectKey));
   const [emailEnv, setEmailEnv] = useState(asText(auth.emailEnv));
   const [tokenEnv, setTokenEnv] = useState(asText(auth.tokenEnv));
+  const [rows, setRows] = useState<StatusRow[]>(() => rowsOf(current.statusMap));
   const kindId = useId();
+  const statusMap = () =>
+    Object.fromEntries(
+      rows
+        .map((row) => [row.status.trim(), row.stage] as const)
+        .filter(([status, stage]) => status !== '' && stage !== ''),
+    );
   const build = () =>
     kind === 'jira'
       ? {
-          // Everything else the tenant has set for Jira (statuses, fields, scope) stays as it is.
-          ...(current.kind === 'jira' ? current : { statusMap: {} }),
+          // Everything else the tenant has set for Jira (fields, scope) stays as it is.
+          ...(current.kind === 'jira' ? current : {}),
           kind: 'jira',
           baseUrl: baseUrl.trim(),
           projectKey: projectKey.trim(),
           auth: { ...auth, emailEnv: emailEnv.trim(), tokenEnv: tokenEnv.trim() },
+          statusMap: statusMap(),
         }
       : kind === 'memory'
         ? current
         : { kind: 'none' };
+  // Reads the project's workflow with what is typed (not saved), and puts what it says in the list:
+  // the statuses it found are set to the stage their names suggest, and a row the person added by hand stays.
+  const lookup = async (): Promise<string> => {
+    const got = await call('POST', '/api/tenant-settings/jira-statuses', JiraStatusesSchema, {
+      baseUrl: baseUrl.trim(),
+      projectKey: projectKey.trim(),
+      auth: { emailEnv: emailEnv.trim(), tokenEnv: tokenEnv.trim() },
+    });
+    const found = new Set(got.statuses.map((one) => one.status.toLowerCase()));
+    const kept = rows.filter(
+      (row) => row.status.trim() !== '' && !found.has(row.status.trim().toLowerCase()),
+    );
+    setRows([
+      ...got.statuses.map((one) => ({
+        status: one.status,
+        stage:
+          rows.find((row) => row.status.trim().toLowerCase() === one.status.toLowerCase())?.stage ||
+          one.stage ||
+          '',
+      })),
+      ...kept,
+    ]);
+    if (got.statuses.length === 0) return 'Jira shows no statuses for this project.';
+    return got.unplaced.length === 0
+      ? 'Filled in from Jira. Check each stage, then check and save.'
+      : `Filled in from Jira. These have no stage yet, because their names say none: ${got.unplaced.join(', ')}. Choose one for each that matters, then check and save.`;
+  };
   return (
     <Panel
       id="section-tracker"
@@ -381,11 +552,12 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
       settings={settings}
       build={build}
       onSaved={onSaved}
-      known={['tracker.kind', 'tracker.baseUrl', 'tracker.projectKey', 'tracker.auth']}
+      known={['tracker.kind', 'tracker.baseUrl', 'tracker.projectKey', 'tracker.auth', 'tracker.statusMap']}
       intro={
         <p>
-          Where your work is. Rangefinder reads Jira and never keeps the work. Statuses are matched to stages
-          under <Link to="/settings#setting-tracker-statusMap">Settings</Link>, once Jira is connected.
+          Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched to
+          a stage below. Other Jira settings, such as fields and scope, are on the{' '}
+          <Link to="/settings#setting-tracker-statusMap">Settings</Link> page, once Jira is connected.
         </p>
       }
     >
@@ -433,6 +605,13 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
                 problems={problems}
                 value={tokenEnv}
                 onChange={setTokenEnv}
+              />
+              <StatusMapFields
+                rows={rows}
+                onRows={setRows}
+                stages={settings.statusStages}
+                problems={problems}
+                lookup={lookup}
               />
             </>
           )}

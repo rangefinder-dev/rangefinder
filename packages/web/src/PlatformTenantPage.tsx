@@ -215,6 +215,65 @@ function TenantForm({
 }
 
 /** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
+/**
+ * The keys of a tenant, in words. The platform key cannot be rotated from a page: the new key has to
+ * be given to the server from outside it, and the server restarted with it, so the page says how it
+ * is done and when it last was. A tenant's own data key is not changed by that.
+ */
+function KeysPanel() {
+  const [last, setLast] = useState<{ at: string; by: string } | 'none' | 'unknown' | null>(null);
+  useEffect(() => {
+    let current = true;
+    platformApi.audit(undefined, 'platform.key-rotated', 1).then(
+      (entries) => {
+        if (!current) return;
+        const one = entries[0];
+        setLast(
+          one
+            ? {
+                at: one.at.replace('T', ' ').slice(0, 16),
+                by: one.by.name,
+              }
+            : 'none',
+        );
+      },
+      () => {
+        if (current) setLast('unknown');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  return (
+    <Panel title="Keys">
+      <p>
+        This tenant's data key is sealed under the platform key and is never shown to anyone. Rotating the
+        platform key seals every tenant's data key again, this one included, and changes none of the tenant's
+        data. It is done from the command line, not from this page: the new key must reach the server from
+        outside it, and the server must be restarted with it.
+      </p>
+      <p>
+        Run <code>rangefinder tenants rotate-key --platform platform.yaml --new-key-env NAME</code> (add{' '}
+        <code>--dry-run</code> first to see it work without changing anything), then restart the server with
+        the new key. The steps are in <code>docs/operations-multi-tenant.md</code>.
+      </p>
+      <p role="status" className="muted">
+        {last === null
+          ? 'Looking for the last rotation of the platform key.'
+          : last === 'none'
+            ? 'The audit log holds no rotation of the platform key.'
+            : last === 'unknown'
+              ? 'The last rotation of the platform key could not be read.'
+              : `The platform key was last rotated at ${last.at} UTC, by ${last.by}.`}
+      </p>
+      <p className="muted">
+        A tenant's own data key is not changed by that rotation, and there is no page for changing it.
+      </p>
+    </Panel>
+  );
+}
+
 export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -380,6 +439,7 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
               />
             </Panel>
           )}
+          {tenant.status !== 'pending' && tenant.status !== 'deleted' && <KeysPanel />}
           {tenant.status !== 'pending' && (
             <Panel title="Stop, delete or bring back">
               {tenant.status === 'active' && (

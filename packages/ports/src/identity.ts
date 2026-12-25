@@ -32,6 +32,11 @@ export interface SignIn {
   ): Promise<SignInStep | { failed: SignInFailure; setCookies: string[] }>;
   /** Cookies that end the session here. It does not sign the person out at the provider. */
   end(): string[];
+  /**
+   * The address of a person who is signed in here but not let in (not a member), from the request's
+   * cookie, or null. It is their own address, read from their own session: it says nothing of anyone else.
+   */
+  declined?(cookieHeader: string | undefined): string | null;
 }
 
 export type SignInFailure =

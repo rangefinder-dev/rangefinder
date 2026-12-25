@@ -15,6 +15,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   history: [],
   passable: { names: [], prefixes: [] },
   secrets: [],
+  statusStages: ['backlog', 'ready', 'in-build', 'in-testing', 'released'],
   vault: true,
   sections: {
     modules: { plan: true, review: false, boardSummary: false },
@@ -190,23 +191,214 @@ describe('Settings, Connections', () => {
     expect(within(jira).getByText('Keep another browser signed in.')).toBeInTheDocument();
   });
 
-  it('lists a problem that no box on the Jira panel is for, so "what to fix is shown below" is true', async () => {
+  it('says what is wrong with the status map beside the map, in words, so "what to fix is shown below" is true', async () => {
     const user = userEvent.setup();
     start(reads(), () =>
       jsonResponse(
         200,
         check({
           ok: false,
-          problems: [{ path: 'tracker.statusMap', message: 'must map at least one Jira status to a stage' }],
+          problems: [
+            {
+              path: 'tracker.statusMap',
+              message: 'Choose a stage for at least one Jira status. Use "Read statuses from Jira".',
+            },
+          ],
         }),
       ),
     );
     const jira = await panel('Jira');
     await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    const map = within(jira).getByRole('group', { name: 'Jira statuses and their stages' });
+    expect(await within(map).findByText(/Choose a stage for at least one Jira status/)).toBeInTheDocument();
+    expect(map).toHaveAccessibleDescription(/Choose a stage for at least one Jira status/);
+  });
+
+  it('reads the statuses from Jira with what is typed, puts a stage on each, and saves the map with the rest', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) => {
+      if (one.url.endsWith('/jira-statuses')) {
+        return jsonResponse(200, {
+          statuses: [
+            { status: 'To Do', stage: 'ready' },
+            { status: 'In Progress', stage: 'in-build' },
+            { status: 'Parked', stage: null },
+          ],
+          map: { 'To Do': 'ready', 'In Progress': 'in-build' },
+          unplaced: ['Parked'],
+        });
+      }
+      return one.url.endsWith('/check')
+        ? jsonResponse(200, check())
+        : jsonResponse(200, view({ version: 2 }));
+    });
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
+    await user.type(within(jira).getByLabelText('Project key'), 'ABC');
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+      'JIRA_EMAIL',
+    );
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+      'JIRA_TOKEN',
+    );
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    expect(await within(jira).findByText(/These have no stage yet.*Parked/)).toBeInTheDocument();
+    // What was typed was sent to be read, and nothing was saved by reading.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/tenant-settings/jira-statuses',
+      body: {
+        baseUrl: 'https://acme.atlassian.example',
+        projectKey: 'ABC',
+        auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+      },
+    });
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('To Do');
+    expect(within(jira).getByLabelText('Stage for To Do')).toHaveValue('ready');
+    expect(within(jira).getByLabelText('Stage for Parked')).toHaveValue('');
+    // The person chooses a stage for the one that had none, and takes out one they do not want.
+    await user.selectOptions(within(jira).getByLabelText('Stage for Parked'), 'backlog');
+    await user.click(within(jira).getByRole('button', { name: 'Remove To Do' }));
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(jira).findByText('Checked. You can save.')).toBeInTheDocument();
+    await user.click(within(jira).getByRole('button', { name: 'Save' }));
+    expect(await within(jira).findByText('Saved. Jira is now in use.')).toBeInTheDocument();
+    expect(sent[2]?.body).toMatchObject({
+      sections: { tracker: { statusMap: { 'In Progress': 'in-build', Parked: 'backlog' } } },
+    });
+  });
+
+  it('keeps a status added by hand when the statuses are read again, and a stage the person chose', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(200, {
+        statuses: [{ status: 'To Do', stage: 'ready' }],
+        map: { 'To Do': 'ready' },
+        unplaced: [],
+      }),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
+    await user.type(within(jira).getByLabelText('Jira status, row 1'), 'Review');
+    await user.selectOptions(within(jira).getByLabelText('Stage for Review'), 'in-testing');
+    await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
+    await user.type(within(jira).getByLabelText('Jira status, row 2'), 'to do');
+    await user.selectOptions(within(jira).getByLabelText('Stage for to do'), 'in-build');
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    expect(await within(jira).findByText(/Filled in from Jira/)).toBeInTheDocument();
+    // "To Do" came from Jira with the stage the person gave it (names ignore letter case); "Review" stays.
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('To Do');
+    expect(within(jira).getByLabelText('Stage for To Do')).toHaveValue('in-build');
+    expect(within(jira).getByLabelText('Jira status, row 2')).toHaveValue('Review');
+    expect(within(jira).getByLabelText('Stage for Review')).toHaveValue('in-testing');
+  });
+
+  it('says why the statuses could not be read, and leaves the list as it was', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(503, {
+        error: 'jira_unreachable',
+        issues: [{ path: 'tracker', message: 'Jira did not accept the account. Check the email and token.' }],
+      }),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    const alert = await within(jira).findByText(/could not be read/);
+    expect(alert).toHaveTextContent('Jira did not accept the account');
+    expect(within(jira).queryByLabelText('Jira status, row 1')).not.toBeInTheDocument();
+  });
+
+  it('shows the statuses a connected tenant already maps, and keeps them when other things are changed', async () => {
+    const user = userEvent.setup();
+    const sent = start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: {
+            ...view().sections,
+            tracker: {
+              kind: 'jira',
+              baseUrl: 'https://acme.atlassian.example',
+              projectKey: 'ABC',
+              auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+              statusMap: { Done: 'released' },
+              owningTeamField: 'customfield_10001',
+            },
+          },
+        }),
+      }),
+      () => jsonResponse(200, check()),
+    );
+    const jira = await panel('Jira');
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('Done');
+    expect(within(jira).getByLabelText('Stage for Done')).toHaveValue('released');
+    await user.clear(within(jira).getByLabelText('Project key'));
+    await user.type(within(jira).getByLabelText('Project key'), 'XYZ');
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    await within(jira).findByText('Checked. You can save.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: {
+        tracker: { projectKey: 'XYZ', statusMap: { Done: 'released' }, owningTeamField: 'customfield_10001' },
+      },
+    });
+  });
+
+  it('GitHub and Confluence have a box for everything they need: what is missing is said beside that box', async () => {
+    const user = userEvent.setup();
+    start(reads(), (one) =>
+      jsonResponse(
+        200,
+        check(
+          one.body !== undefined && JSON.stringify(one.body).includes('github')
+            ? {
+                ok: false,
+                problems: [
+                  { path: 'sourceControl.repos', message: 'must list at least one repository' },
+                  { path: 'sourceControl.tokenEnv', message: 'must be the name of an environment variable' },
+                ],
+              }
+            : {
+                ok: false,
+                problems: [
+                  {
+                    path: 'documents.allowedSpaces',
+                    message: 'needs at least one space: with none, no page could be read',
+                  },
+                  { path: 'documents.emailEnv', message: 'must be the name of an environment variable' },
+                ],
+              },
+        ),
+      ),
+    );
+    const github = await panel('GitHub');
+    await user.selectOptions(within(github).getByLabelText('What holds your code'), 'github');
+    await user.click(within(github).getByRole('button', { name: 'Check these settings' }));
+    const repos = await within(github).findByLabelText('Repositories, one on each line');
+    await waitFor(() => expect(repos).toHaveAttribute('aria-invalid', 'true'));
+    expect(repos).toHaveAccessibleDescription(/must list at least one repository/);
+    expect(within(github).getByLabelText('Name of the secret that holds the GitHub token')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    const confluence = await panel('Confluence');
+    await user.click(within(confluence).getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }));
+    await user.click(within(confluence).getByRole('button', { name: 'Check these settings' }));
+    const spaces = await within(confluence).findByLabelText(
+      'Spaces pages may be read from, one on each line',
+    );
+    await waitFor(() => expect(spaces).toHaveAttribute('aria-invalid', 'true'));
+    expect(spaces).toHaveAccessibleDescription(/needs at least one space/);
     expect(
-      await within(jira).findByText('tracker.statusMap: must map at least one Jira status to a stage'),
-    ).toBeInTheDocument();
+      within(confluence).getByLabelText('Name of the secret that holds the account email'),
+    ).toHaveAttribute('aria-invalid', 'true');
+    // Nothing is left unsaid beneath the boxes.
+    expect(within(github).queryByRole('list')).not.toBeInTheDocument();
   });
 
   it('will not save a change to sign-in until it has been checked, and again if it is changed after', async () => {

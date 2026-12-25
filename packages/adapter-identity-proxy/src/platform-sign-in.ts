@@ -206,6 +206,17 @@ export class TenantPlatformSignIn implements Identity, SignIn {
     }
   }
 
+  declined(cookieHeader: string | undefined): string | null {
+    try {
+      const cookie = readCookie(cookieHeader, this.#sessionName);
+      if (cookie === null) return null;
+      const held = unseal(this.#sessionKey, 'session', cookie, SessionSchema, this.#now());
+      return held !== null && !this.#allowed(held.email) ? held.email : null;
+    } catch {
+      return null;
+    }
+  }
+
   async begin(returnTo: string | undefined): Promise<SignInStep> {
     const state = randomBytes(32).toString('base64url');
     const login = seal(this.#sessionKey, 'login', {
@@ -240,10 +251,13 @@ export class TenantPlatformSignIn implements Identity, SignIn {
         return fail('the provider sent something we would not accept');
       }
       // An address the provider does not vouch for is no address to let in by.
-      if (!token.ev || !this.#allowed(token.email)) {
+      if (!token.ev) {
         this.#warn('person not allowed in');
         return fail('this account is not allowed in');
       }
+      // A verified address that nobody let in gets a session that opens nothing (`identify` asks
+      // again on every request) so that the page can say who they signed in as and why they are not in.
+      if (!this.#allowed(token.email)) this.#warn('person not allowed in');
       const seconds = this.#o.sessionHours * 3600;
       const session = seal(this.#sessionKey, 'session', {
         id: token.id,

@@ -281,9 +281,13 @@ test('open sign-up: two people each get a tenant, are signed in to it through th
   });
 
   // Strangers: nobody let Eve in, and neither admin is the other's.
-  expect((await signIn('acme.rf.example', EVE)).done.status).toBe(400);
-  expect((await signIn('acme.rf.example', BOB)).done.status).toBe(400);
-  expect((await signIn('globex.rf.example', ADA)).done.status).toBe(400);
+  const turnedAway = async (host: string, email: string) => {
+    const one = await signIn(host, email);
+    return (await asMember(host, one.jar, 'GET', '/api/me')).status;
+  };
+  expect(await turnedAway('acme.rf.example', EVE)).toBe(403);
+  expect(await turnedAway('acme.rf.example', BOB)).toBe(403);
+  expect(await turnedAway('globex.rf.example', ADA)).toBe(403);
   expect((await asMember('globex.rf.example', ada.jar, 'GET', '/api/me')).status).toBe(401);
 
   // Ada lets Eve in; Eve is a member and not an admin; Ada takes her out and her session ends at once.
@@ -299,9 +303,9 @@ test('open sign-up: two people each get a tenant, are signed in to it through th
     (await asMember('acme.rf.example', eve.jar, 'PUT', '/api/settings/members.emails', { value: [EVE, BOB] }))
       .status,
   ).toBe(403);
-  expect((await signIn('globex.rf.example', EVE)).done.status).toBe(400);
+  expect(await turnedAway('globex.rf.example', EVE)).toBe(403);
   expect((await put([])).status).toBe(200);
-  expect((await asMember('acme.rf.example', eve.jar, 'GET', '/api/me')).status).toBe(401);
+  expect((await asMember('acme.rf.example', eve.jar, 'GET', '/api/me')).status).toBe(403);
 
   // What a tenant can read of its own holds nothing of the other's; what the platform admin can read holds no tenant's people.
   for (const path of ['/api/me', '/api/settings', '/api/audit', '/api/secrets']) {

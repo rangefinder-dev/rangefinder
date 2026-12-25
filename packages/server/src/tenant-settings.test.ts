@@ -17,6 +17,7 @@ import {
   readKey,
 } from '@rangefinder-dev/store';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fakeJira } from '../../adapter-jira/src/test-support/fake-jira.js';
 import { createApp } from './app.js';
 import { createTenantHost, type TenantHost } from './tenants.js';
 
@@ -404,4 +405,131 @@ test('the check routes, which make the server reach out to addresses an admin ty
   expect(
     (await call('beta', BETA, 'POST', '/api/tenant-settings/check', { sections: { admins: [BETA] } })).status,
   ).toBe(200);
+});
+
+// --- the Jira lookup that builds the status map ---
+
+const SITE = 'https://example.atlassian.net';
+const LOOKUP = {
+  baseUrl: SITE,
+  projectKey: 'ABC',
+  auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+};
+
+async function withFakeJira(run: (jira: ReturnType<typeof fakeJira>) => Promise<void>) {
+  const jira = fakeJira({ features: [], slices: [], tasks: [] } as never, { statuses: ['Parked'] });
+  vi.stubGlobal('fetch', jira.fetch);
+  try {
+    await run(jira);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+const setSecrets = async () => {
+  await call('acme', ACME, 'PUT', '/api/secrets/JIRA_TOKEN', { value: TOKEN_VALUE });
+  await call('acme', ACME, 'PUT', '/api/secrets/JIRA_EMAIL', { value: 'robot@acme.example' });
+};
+
+test('an admin reads the statuses of their Jira project with the secrets they set, before anything is saved, and the map saves', async () => {
+  await setSecrets();
+  await withFakeJira(async (jira) => {
+    const got = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP);
+    expect(got.status).toBe(200);
+    const statuses = got.json.statuses as Array<{ status: string; stage: string | null }>;
+    expect(statuses.map((one) => one.status)).toEqual(expect.arrayContaining(['Backlog', 'Parked']));
+    // A name that says a stage is placed; one that says none is left for the person.
+    expect(statuses.find((one) => one.status === 'Parked')?.stage).toBeNull();
+    expect(got.json.unplaced).toEqual(expect.arrayContaining(['Parked']));
+    expect(Object.keys(got.json.map as object).length).toBeGreaterThan(3);
+    // It asked Jira as the account the secrets name, and nothing leaked back.
+    const auth = new Headers(jira.requests[0]?.init.headers).get('authorization') ?? '';
+    expect(Buffer.from(auth.replace('Basic ', ''), 'base64').toString()).toBe(
+      `robot@acme.example:${TOKEN_VALUE}`,
+    );
+    expect(got.text).not.toContain(TOKEN_VALUE);
+    // Nothing was saved by looking.
+    expect(platformStore.get('acme')?.config).not.toContain('atlassian');
+
+    // The map it suggested is a map that saves.
+    const saved = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+      sections: { tracker: { ...JIRA, baseUrl: SITE, statusMap: got.json.map } },
+      version: 1,
+    });
+    expect(saved.status).toBe(200);
+  });
+});
+
+test('the lookup is for an admin of the tenant alone, and needs the secrets set first', async () => {
+  expect((await call('acme', null, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status).toBe(401);
+  expect(
+    (await call('acme', 'someone@acme.example', 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status,
+  ).toBe(403);
+  // Another tenant's admin has no say here.
+  expect((await call('acme', BETA, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status).toBe(403);
+  const early = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP);
+  expect(early.status).toBe(400);
+  expect(JSON.stringify(early.json.issues)).toContain('Add it under Secrets first');
+});
+
+test('the lookup refuses what is not a Jira address, a platform variable it may not read, and extra fields', async () => {
+  await setSecrets();
+  const refused = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', {
+    ...LOOKUP,
+    baseUrl: 'not an address',
+  });
+  expect(refused.status).toBe(400);
+  expect(refused.json.error).toBe('invalid_settings');
+  const platform = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', {
+    ...LOOKUP,
+    auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'RF_PLATFORM_KEY' },
+  });
+  expect(platform.status).toBe(400);
+  expect(
+    (await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', { ...LOOKUP, extra: 1 })).status,
+  ).toBe(400);
+  expect((await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', {})).status).toBe(400);
+});
+
+test('when Jira does not accept the account or the project, the answer says which in plain words and no detail of Jira', async () => {
+  await setSecrets();
+  await withFakeJira(async (jira) => {
+    jira.failNext(401);
+    const denied = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP);
+    expect(denied.status).toBe(503);
+    expect(denied.json.error).toBe('jira_unreachable');
+    expect(JSON.stringify(denied.json.issues)).toContain('did not accept the account');
+    jira.failNext(404);
+    expect(
+      JSON.stringify(
+        (await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).json.issues,
+      ),
+    ).toContain('no such project');
+    jira.failNext('network');
+    expect(
+      JSON.stringify(
+        (await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).json.issues,
+      ),
+    ).toContain('could not be reached');
+    for (const answer of [denied.text]) expect(answer).not.toContain('simulated failure');
+  });
+});
+
+test('an empty status map is refused on save with a plain message that says what to do', async () => {
+  await setSecrets();
+  const empty = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+    sections: { tracker: { ...JIRA, statusMap: {} } },
+    version: 1,
+  });
+  expect(empty.status).toBe(400);
+  expect(JSON.stringify(empty.json.issues)).toContain('Choose a stage for at least one Jira status');
+  expect(JSON.stringify(empty.json.issues)).toContain('tracker.statusMap');
+});
+
+test('the lookup, which makes the server reach out to an address an admin typed, is limited per admin', async () => {
+  const statuses: number[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    statuses.push((await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status);
+  }
+  expect(statuses).toContain(429);
 });

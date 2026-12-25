@@ -15,6 +15,7 @@ import { DeploymentBoardPage } from './DeploymentBoardPage';
 import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
+import { usePageTitle } from './load';
 import { ModulesContext } from './modules';
 import { GithubSignInContext, MovesEnabledContext } from './moves';
 import { OnboardingPage } from './OnboardingPage';
@@ -77,6 +78,46 @@ function startSignIn(): boolean {
   return true;
 }
 
+/**
+ * Signed in, but not let in: not a member of this organisation. Said in its own words and not as a
+ * sign-in that failed, because signing in again would change nothing. It says only who they signed in
+ * as (their own address) and never who is a member.
+ */
+function NotAMember({ email }: { email: string }) {
+  usePageTitle('Not a member');
+  const leave = () => {
+    void api.signOut().then(() => {
+      try {
+        sessionStorage.removeItem(SIGN_IN_KEY);
+      } catch {
+        // No storage: nothing was remembered, so nothing to forget.
+      }
+      window.location.assign('/');
+    });
+  };
+  return (
+    <main className="content" tabIndex={-1}>
+      <h1>You are not a member of this organisation</h1>
+      <p>
+        {email ? (
+          <>
+            You are signed in as <strong>{email}</strong>, and that address has not been added here.
+          </>
+        ) : (
+          <>You are signed in, but your address has not been added here.</>
+        )}{' '}
+        Ask an admin of this organisation to add your email address, then reload this page.
+      </p>
+      <p>
+        If you meant to sign in with another address, sign out and try again.{' '}
+        <button type="button" className="button" onClick={leave}>
+          Sign out
+        </button>
+      </p>
+    </main>
+  );
+}
+
 /** Why the first question to the server failed, in words a person can act on. */
 function whyMeFailed(error: unknown): string {
   if (!(error instanceof ApiError)) return 'something went wrong in the page';
@@ -135,6 +176,8 @@ export function App() {
   /** True for an admin on a shared server where tenant admins change their own connections here. */
   const [tenantSettings, setTenantSettings] = useState(false);
   const [meFailed, setMeFailed] = useState<string | null>(null);
+  /** The address of a person who is signed in but is not a member of this organisation. */
+  const [notMember, setNotMember] = useState<string | null>(null);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
@@ -176,6 +219,10 @@ export function App() {
       },
       (error: unknown) => {
         if (!current) return;
+        if (error instanceof ApiError && error.code === 'not_a_member') {
+          setNotMember(error.email ?? '');
+          return;
+        }
         if (error instanceof ApiError && error.signIn && startSignIn()) return;
         setMeFailed(
           error instanceof ApiError && error.signIn
@@ -189,6 +236,8 @@ export function App() {
       current = false;
     };
   }, [meTry]);
+
+  if (notMember !== null) return <NotAMember email={notMember} />;
 
   return (
     <ModulesContext.Provider value={modules}>

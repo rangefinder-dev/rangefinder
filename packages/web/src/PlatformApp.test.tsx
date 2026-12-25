@@ -287,6 +287,76 @@ describe('one tenant', () => {
     expect(facts).toHaveTextContent('ACME_TOKEN (not set)');
   });
 
+  it('says how the platform key is rotated and when it last was, and offers no button that would do it', async () => {
+    const calls = open(
+      {},
+      {
+        'GET /platform-api/audit?action=platform.key-rotated&limit=1': jsonResponse(200, {
+          entries: [
+            {
+              id: 9,
+              at: '2026-12-02T03:04:05.000Z',
+              by: { name: 'command line (ops)', email: 'command-line' },
+              action: 'platform.key-rotated',
+              tenant: null,
+              detail: { tenantKeys: 3 },
+            },
+          ],
+        }),
+      },
+    );
+    show('/tenants/acme');
+    const keys = await screen.findByRole('region', { name: 'Keys' });
+    expect(keys).toHaveTextContent('rangefinder tenants rotate-key');
+    expect(keys).toHaveTextContent('restart the server with the new key');
+    expect(
+      await within(keys).findByText(/last rotated at 2026-12-02 03:04 UTC, by command line \(ops\)/),
+    ).toBeVisible();
+    // Rotating needs a key from outside the server and a restart, so no page does it.
+    expect(within(keys).queryByRole('button')).not.toBeInTheDocument();
+    expect(calls.some((call) => /rotate/.test(call.key) && call.key.startsWith('POST'))).toBe(false);
+  });
+
+  it('says when the platform key has never been rotated, and when that could not be read', async () => {
+    open(
+      {},
+      { 'GET /platform-api/audit?action=platform.key-rotated&limit=1': jsonResponse(200, { entries: [] }) },
+    );
+    const first = show('/tenants/acme');
+    const keys = await screen.findByRole('region', { name: 'Keys' });
+    expect(
+      await within(keys).findByText('The audit log holds no rotation of the platform key.'),
+    ).toBeVisible();
+    first.unmount();
+    open(
+      {},
+      {
+        'GET /platform-api/audit?action=platform.key-rotated&limit=1': jsonResponse(500, {
+          error: 'internal',
+        }),
+      },
+    );
+    show('/tenants/acme');
+    expect(await screen.findByText('The last rotation of the platform key could not be read.')).toBeVisible();
+  });
+
+  it('has no Keys panel for a tenant that is deleted, waiting for approval or listed in the platform file', async () => {
+    open({ status: 'deleted', deletedAt: '2026-12-01T00:00:00.000Z' });
+    const first = show('/tenants/acme');
+    await screen.findByRole('button', { name: 'Restore' });
+    expect(screen.queryByRole('region', { name: 'Keys' })).not.toBeInTheDocument();
+    first.unmount();
+    open({ status: 'pending', requestedBy: 'ada@acme.example' });
+    const second = show('/tenants/acme');
+    await screen.findByRole('region', { name: 'Waiting for approval' });
+    expect(screen.queryByRole('region', { name: 'Keys' })).not.toBeInTheDocument();
+    second.unmount();
+    open({ source: 'config file' });
+    show('/tenants/acme');
+    await screen.findByText(/listed in the platform file/);
+    expect(screen.queryByRole('region', { name: 'Keys' })).not.toBeInTheDocument();
+  });
+
   it('changes only what was changed, and leaves sign-in and admins alone when their boxes are empty', async () => {
     const calls = open(
       {},

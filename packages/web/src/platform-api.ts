@@ -76,13 +76,19 @@ export const platformApi = {
   me: () => call('/platform-api/me', PlatformMeSchema),
   tenants: async () => (await call('/platform-api/tenants', PlatformTenantsResponseSchema)).tenants,
   health: async () => (await call('/platform-api/health', PlatformHealthResponseSchema)).tenants,
-  audit: async (tenant?: string) =>
-    (
+  audit: async (tenant?: string, action?: string, limit?: number) => {
+    const query = [
+      tenant ? `tenant=${encodeURIComponent(tenant)}` : '',
+      action ? `action=${encodeURIComponent(action)}` : '',
+      limit ? `limit=${limit}` : '',
+    ].filter(Boolean);
+    return (
       await call(
-        `/platform-api/audit${tenant ? `?tenant=${encodeURIComponent(tenant)}` : ''}`,
+        `/platform-api/audit${query.length > 0 ? `?${query.join('&')}` : ''}`,
         PlatformAuditResponseSchema,
       )
-    ).entries,
+    ).entries;
+  },
   tenant: async (id: string) => (await call(tenantPath(id), TenantAnswerSchema)).tenant,
   create: async (body: unknown) =>
     (await call('/platform-api/tenants', TenantAnswerSchema, 'POST', body)).tenant,
