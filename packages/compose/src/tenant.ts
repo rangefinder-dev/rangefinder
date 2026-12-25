@@ -7,6 +7,9 @@ export { DEFAULT_TENANT_ID };
 /** A tenant's id: short, lower case, safe in a cookie name, a file name and a log line. */
 export const TENANT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 
+/** "platform" names the platform admin's own sign-in cookies and limits, so no tenant may have it. */
+export const PLATFORM_ID = 'platform';
+
 /** A host name a tenant answers to: lower case, no port, no wildcard. */
 export const TENANT_HOST = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 
@@ -101,6 +104,9 @@ export class InMemoryTenantRegistry implements TenantRegistry {
         `A tenant id must be lower case letters, digits and hyphens, starting with a letter.`,
       );
     }
+    if (tenant.id === PLATFORM_ID) {
+      throw new ConfigError(`The tenant id "${PLATFORM_ID}" is kept for the platform admin.`);
+    }
     if (tenant.id !== DEFAULT_TENANT_ID) {
       const problem = notForSharedHosting(tenant.config);
       if (problem) throw new ConfigError(`The tenant "${tenant.id}" cannot be served here: ${problem}`);
@@ -144,6 +150,11 @@ export function notForSharedHosting(config: RangefinderConfig): string | null {
   if (config.identity.kind === 'local') return 'local identity makes everyone one person.';
   if (config.plan.draft !== undefined) return 'plan.draft works in checkouts on the server itself.';
   if (config.handoff?.enabled === true) return 'handoff starts an agent on the server itself.';
+  if (config.agent.kind === 'command' || config.review.disprove.highTierAgent?.kind === 'command') {
+    return 'a command agent runs a program on the server itself.';
+  }
+  if (config.handoff?.cloud?.enabled === true)
+    return 'handoff.cloud sends work from the server to an agent service.';
   if (config.plan.serverDraft !== undefined) return 'plan.serverDraft clones into a directory on the server.';
   return null;
 }

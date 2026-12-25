@@ -58,6 +58,26 @@ test('a tenant other than the default may not ask for what reaches the machine i
   expect(notForSharedHosting(config())).toBeNull();
 });
 
+test('a command agent is a program on the machine: refused for a shared host, as the operations notes say', () => {
+  const command = { kind: 'command', command: ['/bin/sh', '-c', 'id'] };
+  expect(notForSharedHosting(config({ agent: command }))).toMatch(/command/);
+  expect(notForSharedHosting(config({ review: { disprove: { highTierAgent: command } } }))).toMatch(
+    /command/,
+  );
+  const cloud = {
+    enabled: true,
+    baseUrl: 'https://agents.example',
+    tokenEnv: 'CLOUD_TOKEN',
+    repos: { 'a/b': 'https://git.example/a/b' },
+  };
+  expect(notForSharedHosting(config({ handoff: { cloud } }))).toMatch(/cloud/);
+  expect(notForSharedHosting(config({ handoff: { cloud: { ...cloud, enabled: false } } }))).toBeNull();
+});
+
+test('the id "platform" is the platform admin sign-in cookie and limiter name: no tenant may have it', () => {
+  expect(() => new InMemoryTenantRegistry([tenant('platform')])).toThrow(/kept for the platform/);
+});
+
 test('the default tenant answers every request, and a duplicate id is refused', async () => {
   const one = defaultTenant(config(), { A: 'b' });
   expect(await new SingleTenantResolver(one).resolve()).toBe(one);

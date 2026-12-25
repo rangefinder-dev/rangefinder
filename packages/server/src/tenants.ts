@@ -1,7 +1,10 @@
 import {
+  ConfigError,
   composeLive,
+  DEFAULT_TENANT_ID,
   hostOf,
   type Live,
+  notForSharedHosting,
   type PlatformLimits,
   type Tenant,
   type TenantRegistry,
@@ -100,8 +103,13 @@ interface Held {
   /** Stops this tenant's background work. Set once it is running; its presence is what pins the tenant. */
   stopBackground?: () => void;
   busy: number;
+  /** Called when the last request in flight ends. Set by `dispose`, which waits for it. */
+  drained?: () => void;
   lastUsed: number;
 }
+
+/** Longest a runtime that was let go waits for the requests it is still answering, before it is closed anyway. */
+const DRAIN_MS = 30_000;
 
 function tooMany(c: Context, retryAfterMs: number): Response {
   c.header('retry-after', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));
@@ -132,8 +140,18 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const dispose = async (entry: Held): Promise<void> => {
     try {
       const runtime = await entry.runtime;
-      // The work stops before the store it reads from is closed.
+      // The work stops before the store it reads from is closed, and a request being answered is finished first.
       stopBackground(entry);
+      if (entry.busy > 0) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, DRAIN_MS);
+          timer.unref();
+          entry.drained = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
       runtime.live.close();
     } catch {
       // A build that failed has nothing to close.
@@ -261,7 +279,9 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   );
   app.all('*', async (c) => {
     const platform = options.platform;
-    if (platform && hostOf(c.req.header('host') ?? new URL(c.req.url).host) === platform.host) {
+    // The host the request was addressed to: the one every decision below, and the app's own checks, go by.
+    const asked = c.req.header('host') ?? new URL(c.req.url).host;
+    if (platform && hostOf(asked) === platform.host) {
       return platform.app.fetch(c.req.raw, c.env);
     }
     // The platform's API is on its own host and nowhere else: a tenant's host does not answer for it.
@@ -271,7 +291,7 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     let tenant: Tenant | null;
     try {
       tenant = await options.resolver.resolve({
-        host: c.req.header('host') ?? new URL(c.req.url).host,
+        host: asked,
         path: c.req.path,
       });
     } catch (error) {
@@ -280,7 +300,7 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       return c.json({ error: 'tenant_unavailable' }, 503);
     }
     if (!tenant) {
-      const unknown = options.limits?.admitUnknownHost(hostOf(c.req.header('host') ?? c.req.url));
+      const unknown = options.limits?.admitUnknownHost(hostOf(asked));
       if (unknown && !unknown.ok) return tooMany(c, unknown.retryAfterMs);
       return c.json({ error: 'unknown_tenant' }, 404);
     }
@@ -316,6 +336,7 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       return c.json({ error: 'tenant_unavailable' }, 503);
     } finally {
       entry.busy -= 1;
+      if (entry.busy === 0) entry.drained?.();
     }
   });
 
@@ -381,6 +402,11 @@ export function buildTenantRuntime(
   log?: (line: string) => void,
   limits?: PlatformLimits,
 ): TenantRuntime {
+  // A record stored before a rule existed is still held to it: nothing that reaches the machine runs for a tenant.
+  if (tenant.id !== DEFAULT_TENANT_ID) {
+    const problem = notForSharedHosting(tenant.config);
+    if (problem) throw new ConfigError(`The tenant "${tenant.id}" cannot be served here: ${problem}`);
+  }
   // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
   const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
   const outbound = limits?.outboundFor(tenant.id);

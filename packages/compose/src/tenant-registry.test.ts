@@ -273,3 +273,24 @@ test('summaries say where each tenant is kept and read no config, and a record t
   expect((await reg.list()).map((one) => one.id)).toEqual(['acme']);
   await expect(reg.byHost('b.example')).rejects.toThrow(/stored config of the tenant "broken" is not valid/);
 });
+
+test('a tenant may not be imported as "platform": that is the platform admin sign-in', () => {
+  const { registry: reg } = registry();
+  expect(() =>
+    reg.importTenant({ id: 'platform', hosts: ['p.example'], config: withStore('p'), env: {} }),
+  ).toThrow(ConfigError);
+});
+
+test('a tenant purged and made again under the same id is the new one, never the old one kept in memory', async () => {
+  const { registry: reg, store } = registry();
+  reg.importTenant({ id: 'acme', hosts: ['old.example'], config: withStore('acme'), env: {} });
+  const old = await reg.get('acme');
+  expect(old?.hosts).toEqual(['old.example']);
+  store.setDeleted('acme', true);
+  store.purge('acme');
+  reg.importTenant({ id: 'acme', hosts: ['new.example'], config: withStore('acme'), env: {} });
+  const made = await reg.byHost('new.example');
+  expect(made?.hosts).toEqual(['new.example']);
+  // A new data key, not the old tenant's.
+  expect(made?.env.OLD_STORE_KEY).not.toBe(old?.env.OLD_STORE_KEY);
+});

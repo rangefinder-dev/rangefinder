@@ -173,6 +173,27 @@ test('identity discovery on a tenant goes through its controls; the default tena
   expect(asked.every((url) => url === 'https://idp.example/.well-known/openid-configuration')).toBe(true);
 });
 
+test('the cloud hand-off calls out through the tenant controls, so a loopback address is never reached by a tenant', async () => {
+  const { asked, controls } = refusing();
+  const config = parse({
+    tracker: { kind: 'memory' },
+    handoff: {
+      cloud: {
+        enabled: true,
+        baseUrl: 'http://127.0.0.1:9',
+        tokenEnv: 'CLOUD_TOKEN',
+        repos: { 'a/b': 'https://git.example/a/b' },
+      },
+    },
+  });
+  const deps = compose(config, { ...env, CLOUD_TOKEN: 'rf_abcdefghijklmnop' }, { outbound: controls });
+  await deps.cloudDispatch
+    ?.createSession({ repoUrl: 'https://git.example/a/b', branch: 'x' } as never)
+    .catch(() => undefined);
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.every((url) => url.startsWith('http://127.0.0.1:9/'))).toBe(true);
+});
+
 test('with no controls nothing changes: every adapter is built as it was', () => {
   const config = parse({ tracker: jira(), sourceControl: github, documents });
   const deps = compose(config, env);

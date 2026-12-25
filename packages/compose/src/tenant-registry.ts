@@ -13,6 +13,7 @@ import { envNamesOf, pickEnv } from './platform-config.js';
 import {
   InMemoryTenantRegistry,
   notForSharedHosting,
+  PLATFORM_ID,
   TENANT_HOST,
   TENANT_ID,
   type Tenant,
@@ -80,7 +81,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
   readonly #logError: (line: string) => void;
   readonly #now: () => number;
   readonly #reserved: readonly string[];
-  readonly #built = new Map<string, { version: number; tenant: Tenant }>();
+  readonly #built = new Map<string, { version: number; createdAt: string; tenant: Tenant }>();
 
   constructor(options: PlatformRegistryOptions) {
     this.#store = options.store;
@@ -122,7 +123,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
 
   #fromRecord(record: TenantRecord): Tenant {
     const held = this.#built.get(record.id);
-    if (held && held.version === record.version) return held.tenant;
+    if (held && held.version === record.version && held.createdAt === record.createdAt) return held.tenant;
     let config: ReturnType<typeof RangefinderConfigSchema.parse>;
     try {
       config = RangefinderConfigSchema.parse(JSON.parse(record.config));
@@ -146,7 +147,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
       env,
       ...(record.legacySessionsUntil !== null ? { carryOverUntil: record.legacySessionsUntil } : {}),
     };
-    this.#built.set(record.id, { version: record.version, tenant });
+    this.#built.set(record.id, { version: record.version, createdAt: record.createdAt, tenant });
     return tenant;
   }
 
@@ -215,6 +216,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         'A tenant id must be lower case letters, digits and hyphens, starting with a letter.',
       );
     }
+    if (id === PLATFORM_ID) throw new ConfigError(`The id "${PLATFORM_ID}" is kept for the platform admin.`);
     if (id === 'default')
       throw new ConfigError('The id "default" is the single-tenant deployment: choose another.');
     const hosts = request.hosts.map((host) => host.toLowerCase());

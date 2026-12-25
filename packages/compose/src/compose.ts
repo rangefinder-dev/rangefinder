@@ -226,7 +226,9 @@ export function compose(
       : {}),
     agent: makeAgent(config, env, 'agent', outbound),
     // Only where the config switches it on: with it off this is not there at all, as before.
-    ...(config.handoff?.cloud?.enabled === true ? { cloudDispatch: makeCloudDispatch(config, env) } : {}),
+    ...(config.handoff?.cloud?.enabled === true
+      ? { cloudDispatch: makeCloudDispatch(config, env, outbound) }
+      : {}),
     // Only where the config names one: a different model for the second check of a high-tier change.
     ...(config.review.disprove.highTierAgent
       ? {
@@ -926,11 +928,15 @@ function makeAgentRaw(
   }
 }
 
-function makeCloudDispatch(config: RangefinderConfig, env: Env): AgentDispatch | null {
+function makeCloudDispatch(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): AgentDispatch | null {
   const cloud = config.handoff?.cloud;
   if (cloud?.enabled !== true) return null;
   try {
-    return CloudAgentsDispatch.fromEnv(cloud, env);
+    return CloudAgentsDispatch.fromEnv(cloud, env, outbound ? { fetch: outbound.fetch } : {});
   } catch (error) {
     // Not thrown on: a missing token must not stop what needs no cloud. The words name the
     // variable and never its value.
