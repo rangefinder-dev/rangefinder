@@ -3,12 +3,13 @@ import {
   assertSafeToServe,
   defaultTenant,
   HostTenantResolver,
+  InMemoryTenantRegistry,
   type RangefinderConfig,
   SingleTenantResolver,
   type TenantRegistry,
 } from '@rangefinder-dev/compose';
 import type { AppOptions } from './app.js';
-import { startSchedule } from './schedule.js';
+import { scheduleBackground } from './tenant-background.js';
 import { buildTenantRuntime, createTenantHost } from './tenants.js';
 
 export interface RunningServer {
@@ -117,11 +118,13 @@ async function startSingle(config: RangefinderConfig, options: StartOptions): Pr
   const tenant = defaultTenant(config, options.env);
   const runtime = buildTenantRuntime(tenant, options, options.log);
   const { live } = runtime;
-  const deps = live.deps();
   const tenants = createTenantHost({
     resolver: new SingleTenantResolver(tenant),
     build: () => runtime,
     maxHeld: 1,
+    // The schedule is the tenant's own, started from its own runtime once the server listens.
+    registry: new InMemoryTenantRegistry([tenant]),
+    background: scheduleBackground(options.log ? { log: options.log } : {}),
     ...(options.version ? { version: options.version } : {}),
   });
   const app = tenants.app;
@@ -130,23 +133,31 @@ async function startSingle(config: RangefinderConfig, options: StartOptions): Pr
     const server = serve({ fetch: app.fetch, hostname: host, port }, (info) => {
       const shown = host.includes(':') ? `[${host}]` : host;
       // Only once it is listening: a server that failed to start must not post anything.
-      const schedule = startSchedule(deps, {
-        ...(options.log ? { log: options.log } : {}),
-        current: () => live.deps(),
-      });
-      resolve({
-        url: `http://${shown}:${info.port}`,
-        close: () => {
-          schedule?.stop();
-          return new Promise<void>((done, fail) =>
-            server.close((error) => {
-              live.close();
-              if (error) fail(error);
-              else done();
-            }),
-          );
-        },
-      });
+      tenants
+        .start()
+        .catch((error: unknown) =>
+          options.log?.(
+            `Background work could not start (${error instanceof Error ? error.name : 'error'}).`,
+          ),
+        )
+        // Listening, and any schedule running, by the time the caller has the server.
+        .finally(() => {
+          resolve({
+            url: `http://${shown}:${info.port}`,
+            close: () => {
+              return new Promise<void>((done, fail) =>
+                server.close((error) => {
+                  // Stops the schedule first, then closes the store (closing twice is harmless).
+                  void tenants.close().finally(() => {
+                    live.close();
+                    if (error) fail(error);
+                    else done();
+                  });
+                }),
+              );
+            },
+          });
+        });
     });
     server.on('error', (error) => {
       live.close();

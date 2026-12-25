@@ -24,6 +24,7 @@ import {
   workKind,
 } from '@rangefinder-dev/core';
 import type { FeatureList } from '@rangefinder-dev/ports';
+import { tenantConsole } from '@rangefinder-dev/ports';
 import { roadmapWhys } from './position-why.js';
 import { forecastReleases, releaseNeededByOf } from './release-records.js';
 import { FORECAST_SLICES, type Reporting } from './reporting.js';
@@ -58,7 +59,7 @@ export async function buildRoadmap(
   options: RoadmapOptions,
 ): Promise<RoadmapResponse> {
   const { tracker, config, clock } = deps;
-  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const flight = await readFlightWithReleased({ tracker, config }, team);
   const now = clock.now();
 

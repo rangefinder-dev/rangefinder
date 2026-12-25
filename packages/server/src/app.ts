@@ -84,7 +84,13 @@ import {
   SpecifyGatherRequestSchema,
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
-import { isPullNumber, isRepo, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import {
+  isPullNumber,
+  isRepo,
+  PortUnavailableError,
+  SliceStoriesRefusedError,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -299,7 +305,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // whether this is a demo. Everything a request is answered with comes from `live`, per request.
   const { identity, config } = deps;
   const live = options.live ?? fixedLive(deps);
-  const logError = options.logError ?? ((error: unknown) => console.error(error));
+  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const app = new Hono<Env>();
 
   app.onError((error, c) => {

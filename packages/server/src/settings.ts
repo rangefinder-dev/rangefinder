@@ -16,6 +16,7 @@ import {
   type TeamIdSuggestion,
 } from '@rangefinder-dev/compose';
 import { isClaimed, type User } from '@rangefinder-dev/core';
+import { currentTenantId, DEFAULT_TENANT_ID } from '@rangefinder-dev/ports';
 import {
   type AuditEntry,
   DEFAULT_AUDIT_LISTED,
@@ -71,7 +72,8 @@ export interface SecretsResponse {
 }
 
 export interface AuditResponse {
-  entries: AuditEntry[];
+  /** `tenant` is the tenant the entry belongs to; left out for the default tenant, so one config file reads as before. */
+  entries: Array<AuditEntry & { tenant?: string }>;
 }
 
 /** A refusal: the status, a code the page can turn into words, and for a value that does not fit, where and why. */
@@ -429,5 +431,7 @@ export function listAudit(live: Live, user: User, limit: string | undefined): Au
   mustBeAdmin(live, user);
   const asked = limit !== undefined && /^[0-9]{1,6}$/.test(limit) ? Number(limit) : DEFAULT_AUDIT_LISTED;
   const bounded = Math.min(MAX_AUDIT_LISTED, Math.max(1, asked));
-  return { entries: live.store ? guarded(() => live.store?.audit.list(bounded) ?? []) : [] };
+  const entries = live.store ? guarded(() => live.store?.audit.list(bounded) ?? []) : [];
+  const tenant = currentTenantId();
+  return { entries: tenant === DEFAULT_TENANT_ID ? entries : entries.map((entry) => ({ ...entry, tenant })) };
 }

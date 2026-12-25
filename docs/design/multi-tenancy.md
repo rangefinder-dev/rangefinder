@@ -6,7 +6,7 @@ The direction: tenants are created and managed in the app, in a store. The confi
 
 Rangefinder stays a lens. Multi-tenancy changes who is served, not what is kept: work state is still in each tenant's own tracker, and the tool still writes only as a signed-in person with their own credential. The platform holds tenant records, settings, secrets (sealed) and an audit log, and nothing of any tenant's work.
 
-Status: phases 1, 2 and 3 are built (see "Phases"; how to use them is in [../multi-tenancy.md](../multi-tenancy.md)). The rest is the plan.
+Status: phases 1, 2, 3, 4, 7 and 9 are built (see "Phases"; how to use the registry is in [../multi-tenancy.md](../multi-tenancy.md)). The rest is the plan.
 
 ## What was found: state that would leak across tenants
 
@@ -76,11 +76,25 @@ A separate role with its own sign-in (its own host and its own identity), a list
 
 ### Background work
 
-Scheduled posts (the morning board summary) are per tenant. A tenant with a schedule is held for as long as the server runs and is not evictable. Phase 4 starts each tenant's schedule from its own `Live`, with the tenant in scope and in its log lines, and stops it when the tenant is suspended or released. One tenant's slow or failing job cannot hold another's: each tenant has its own timers and a failure is caught and logged per tenant.
+Built in phase 4. Scheduled posts (the morning board summary) are per tenant.
+
+- **Started from the tenant's own runtime.** `createTenantHost` takes a `background` (`scheduleBackground` in `server/tenant-background.ts`) and a `registry`. `start()` builds every active tenant whose config has a schedule, before any request, and starts its schedule from that tenant's own `Live`: its notifier, and the settings in use when the summary is due. A tenant built by a request starts its work the same way.
+- **Pinned.** A tenant whose work is running is not evictable: making room never lets it go. When every held runtime is busy or pinned, a request for a tenant that is not held is answered 503 `busy`, so `maxHeld` must be above the number of scheduled tenants. A tenant with no schedule is let go as before.
+- **Stopped.** The work stops, and then the store closes, when the tenant is suspended, removed from the registry, edited (it is built again, and starts afresh), released or when the host closes. `sync()` looks through the registry once; after `start()` it also runs every `syncEveryMs` (default 60 seconds), so these changes take effect without a request.
+- **One tenant's trouble is its own.** Each tenant has its own timer. A failed post is caught and logged under that tenant, and the next day still runs. A tenant whose work cannot start is logged, still answers requests, and is not pinned. The timer's wake-up runs inside the tenant's scope (`runInTenant`), so everything it does has the tenant in `currentTenantId()`.
+- **A single config file** is the same path with one tenant: its schedule is started by `start()` once the server is listening.
+
+Each instance with a schedule posts its own copy, as before: run scheduled tenants in one process.
+
+### Log lines
+
+Every line the server or a composition writes by itself carries the tenant: `[tenant acme] Scheduled board summary sent.` The default tenant's lines are exactly as they were. The prefix is added by `tenantLine` and `tenantLogger` (one tenant's lines) and `tenantConsole` (the default when no logger is given; it reads the running tenant). A log line never holds a secret, an address or a tenant's work, as before.
 
 ### Audit log
 
-Each tenant's store already records who changed a setting or secret and when (the history). That stays in the tenant's store and is shown only to that tenant's admins. The platform keeps a second, separate log of platform acts (a tenant created, suspended, host changed, who did it), with no tenant data in it. Every log line carries the tenant id.
+Each tenant's store already records who changed a setting or secret and when (the history). That stays in the tenant's store and is shown only to that tenant's admins. The platform keeps a second, separate log of platform acts (a tenant created, suspended, host changed, who did it), with no tenant data in it. Every log line carries the tenant id, and so does every entry a tenant's admin reads (`GET /api/audit` adds `tenant` to each entry; for the default tenant the field is left out, so a single-config deployment reads as before).
+
+The platform log is the `PlatformAuditLog` interface in `compose/platform-audit.ts`, with an in-memory and a file implementation (one JSON entry a line, appended). An entry is the platform admin who did it, one of a fixed list of actions (`tenant.created`, `tenant.suspended`, `tenant.hosts-changed` and so on), the tenant id or none, and a small `detail` of short words, numbers and flags: anything else is refused, text is cut to 200 characters and kept to one line, and a failure to write says nothing of the path. It is not wired to anything yet: the platform admin API (phase 5) calls it for each act, and lists it for the platform admin only.
 
 ### Isolation tests
 
@@ -93,7 +107,8 @@ The suite that ships with phase 1 (`server/src/tenants.test.ts`) is the pattern 
 - a limit used up in one is free in the other;
 - the writer queue of one does not wait for the other;
 - a tenant never reads a platform environment variable;
-- the number of runtimes held is capped, and a busy one is not let go.
+- the number of runtimes held is capped, and a busy one is not let go;
+- (phase 4) each tenant's schedule posts to its own notifier with its own id in scope, one tenant's failing job does not touch another's, work stops when a tenant is suspended, removed, edited or released, a tenant with running work is never let go, and every audit entry and log line carries its tenant (`tenant-background.test.ts`, and the audit case in `tenants.test.ts`).
 
 Every later phase adds its own case here; a phase is not done until it does.
 
@@ -124,11 +139,11 @@ Nothing to migrate. The config file is read as the tenant `default`: no host nam
 1. **Done in this change.** `TenantResolver`, `TenantRegistry` (in memory), the `default` tenant built from the config, request-scoped tenant host with a capped cache, per-tenant secrets source, tenant in the sign-in cookie, tenant in the writer queue, the isolation tests, and the refusal of server-local features for non-default tenants.
 2. **Done.** **Tenant-aware start-up from a list.** A `tenants` section in a platform config file (ids, hosts, the path of each tenant's config file) so a multi-tenant deployment can be run with no tenant API yet; `startServer` takes the registry; one session.
 3. **Done.** **Persistent registry and per-tenant keys.** The platform store, envelope encryption, `rangefinder tenants import|list|suspend|resume`, the cookie-name carry-over for an imported tenant. As built: the platform store is `packages/store/src/platform-store.ts` (its own file, application id apart from a tenant store's); `PlatformTenantRegistry` (`compose/src/tenant-registry.ts`) serves tenants listed in the platform file together with those in the store, reads the store on every request so a suspend is seen at once, and hands back the same `Tenant` object until its record's version changes. A stored tenant's environment is its own data key under the name its config gives `store.keyEnv`, plus the platform variables named in its `passEnv` (recorded at import, by name). A suspended tenant answers a plain 503 `tenant_suspended`. The carry-over is `carryOverUntil` on the tenant: the sign-in also accepts the old cookie name under the old key until then, for that tenant only. Not done here: the platform admin API and UI, rotation of the platform key, deleting a tenant, editing a tenant's hosts or config after import.
-4. **Background work and logs.** Per-tenant schedules, pinned runtimes, tenant id in every log line and audit entry, the platform audit log.
+4. **Done.** **Background work and logs.** Per-tenant schedules, pinned runtimes, tenant id in every log line and audit entry, the platform audit log.
 5. **Platform admin API.** Sign-in for platform admins, create, edit, suspend, resume, delete a tenant, health view; no tenant data readable.
 6. **Platform admin UI.** The pages over that API, in the web app, on the platform host only.
-7. **Budgets and network controls.** Per-tenant and platform request, outbound and model budgets; deny list for private ranges at connect time; limiter on unknown hosts.
+7. **Budgets and network controls.** Per-tenant and platform request, outbound and model budgets; deny list for private ranges at connect time; limiter on unknown hosts. Built: `compose/src/limits.ts`, wired in `createTenantHost({ limits })` and `buildTenantRuntime`; applied to the notifier and the model adapter, with the tracker, source control and documents adapters still to wrap. A name that rebinds between the check and the connect is not defended against by the global `fetch` (see [operations-multi-tenant.md](../operations-multi-tenant.md)).
 8. **Tenant onboarding.** A guided first-run for a new tenant's admin (connections, status map suggestions, repos), using the existing Settings page and suggestions on the tenant's host.
-9. **Operations.** Deployment notes for many hosts (wildcard certificate, proxy), a load check of the runtime cap, a runbook for rotating the platform key.
+9. **Operations.** Deployment notes for many hosts (wildcard certificate, proxy), a load check of the runtime cap, a runbook for rotating the platform key: [operations-multi-tenant.md](../operations-multi-tenant.md). The rotation runbook follows the design, since the platform key (phase 3) is not built.
 
 Every API shape and Jira, GitHub and Confluence behaviour above is the same as the existing adapters assume; nothing here was checked against a live site.

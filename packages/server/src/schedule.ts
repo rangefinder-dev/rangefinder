@@ -339,7 +339,13 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
   const arm = (): void => {
     if (stopped) return;
     const wait = Math.max(0, Math.min(due.getTime() - deps.clock.now().getTime(), LONGEST_WAIT_MS));
-    cancel = setTimer(() => void wake(), wait);
+    cancel = setTimer(() => {
+      // A failure here must never be an unhandled rejection: it would stop the whole server, and every tenant with it.
+      wake().catch(() => {
+        stopped = true;
+        log('Scheduled board summary stopped: its next time could not be worked out.');
+      });
+    }, wait);
   };
 
   const wake = async (): Promise<void> => {

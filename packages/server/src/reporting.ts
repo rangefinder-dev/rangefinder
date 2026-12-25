@@ -41,7 +41,7 @@ import {
   stageIndex,
   undecidedByWeek,
 } from '@rangefinder-dev/core';
-import { type NoteReader, notesOnce, PortUnavailableError } from '@rangefinder-dev/ports';
+import { type NoteReader, notesOnce, PortUnavailableError, tenantConsole } from '@rangefinder-dev/ports';
 import { RELEASE_DECISION_MARKER, readDecisions } from '@rangefinder-dev/release';
 import { buildReport, type ReportBlocked, type ReportInput } from '@rangefinder-dev/reporting';
 import { readSpecification, SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
@@ -234,7 +234,7 @@ export class Reporting {
     this.#maxHeld = options.maxHeld ?? MAX_HELD;
     this.#budget = options.budget ?? REPORT_BUDGET;
     this.#build = options.build ?? buildReport;
-    this.#logError = options.logError ?? ((error: unknown) => console.error(error));
+    this.#logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   }
 
   /**

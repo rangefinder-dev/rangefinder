@@ -9,6 +9,7 @@ import {
   resolveSliceLimit,
   type Slice,
 } from '@rangefinder-dev/core';
+import { tenantConsole } from '@rangefinder-dev/ports';
 import { featureOf } from './board-views.js';
 import type { ReadDefectsOptions } from './defects.js';
 import { shapedAhead, shapedOver } from './shaped-ahead.js';
@@ -104,7 +105,7 @@ export async function buildReplenishment(
     // The cut is said also when no team is over: `shapedOver` then says nothing at all.
     shapedNotLookedAt = all.notLookedAt;
   } catch (error) {
-    (options.logError ?? ((cause: unknown) => console.error(cause)))(error);
+    (options.logError ?? ((cause: unknown) => tenantConsole.error(cause)))(error);
   }
   const view = {
     committed: {
