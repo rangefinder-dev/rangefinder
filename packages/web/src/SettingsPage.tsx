@@ -20,6 +20,7 @@ import {
   type AuditResponse,
   AuditResponseSchema,
   BoardLimitSuggestionSchema,
+  DriftReportSchema,
   FieldSuggestionSchema,
   IdentityDiscoverySchema,
   MainLineSuggestionSchema,
@@ -1352,6 +1353,64 @@ function PlatformStoriesSection() {
   );
 }
 
+/** The configured values set against what Jira and GitHub hold now. Only shown: nothing is changed. */
+function DriftSection() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [found, setFound] = useState<z.infer<typeof DriftReportSchema> | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      setFound(await call('GET', '/api/settings/drift', DriftReportSchema));
+    } catch (error) {
+      setProblem(`The check could not be made. ${whyRefused(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel setting" aria-labelledby="drift-heading">
+      <h2 id="drift-heading" className="setting-heading">
+        Check against Jira and GitHub
+      </h2>
+      <p className="muted">
+        Sets the status map, field ids, GitHub repos and main-line branches you have configured against what
+        Jira and GitHub show now, so a renamed status or a lost repo is found before it breaks a page. Nothing
+        is changed.
+      </p>
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
+          Check now
+        </button>
+        {problem && <span className="field-error"> {problem}</span>}
+      </p>
+      {found && (
+        <>
+          {found.compared.length > 0 && found.items.length === 0 && (
+            <p>Nothing differs in what could be compared: {found.compared.join('; ').toLowerCase()}.</p>
+          )}
+          {found.items.length > 0 && (
+            <ul>
+              {found.items.map((item) => (
+                <li key={`${item.area}:${item.message}`}>
+                  <code>{item.area}</code>: {item.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          {found.notes.map((note) => (
+            <p key={note} className="muted">
+              {note}
+            </p>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** What an identity provider says to put in the file for sign-in by a proxy. Only shown, to copy. */
 function IdentitySection() {
   const [value, setValue] = useState('');
@@ -2279,6 +2338,7 @@ export function SettingsPage() {
           secretsVersion={version}
         />
       ))}
+      {canEdit && <DriftSection />}
       {canEdit && <AdminsSection />}
       {canEdit && <IdentitySection />}
       {canEdit && <PlatformStoriesSection />}
