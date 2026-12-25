@@ -95,7 +95,7 @@ The audit shows alice's change, and says `"tenant":"acme"`. The settings were wr
 
 ## 7. Make the second tenant as the platform admin
 
-Sign in as `pat@example.com` on the platform host, and make globex: its host, its first admin, its sign-in (its own provider, `globex`) and its other settings. No secret is typed here; a setting names the variable that holds one.
+Sign in as `pat@example.com` on the platform host, and make globex: its host, its first admin, its sign-in (its own provider, `globex`) and its other settings. No secret is typed here; a setting names the variable that holds one. A tenant made here may name only the variables that `platform.passableEnv` in the platform file lists (none by default; globex below names none).
 
 ```bash
 P="x-proxy-assertion: $(assert platform pat@example.com)"
