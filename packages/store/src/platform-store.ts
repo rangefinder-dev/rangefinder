@@ -68,6 +68,8 @@ export interface TenantRecord {
   deletedAt: string | null;
   /** Counts up with every change, so that a runtime built from an older one is known to be stale. */
   version: number;
+  /** When the record was made (ISO 8601). A tenant purged and made again under the same id has another one. */
+  createdAt: string;
 }
 
 export interface NewTenantRecord {
@@ -317,6 +319,7 @@ class SqlitePlatformStore implements PlatformStore {
       hasDataKey: row.sealed_key !== null,
       deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : String(row.deleted_at),
       version: Number(row.version),
+      createdAt: String(row.created_at),
     };
   }
 
