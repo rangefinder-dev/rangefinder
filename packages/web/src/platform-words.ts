@@ -4,6 +4,7 @@ import type { PlatformHealth, PlatformTenant } from '@rangefinder-dev/core/model
 
 export const STATUS_WORDS: Record<PlatformTenant['status'], string> = {
   active: 'Active',
+  pending: 'Waiting for approval',
   suspended: 'Suspended',
   deleted: 'Deleted, kept until purged',
 };
@@ -12,6 +13,7 @@ const IDENTITY_WORDS: Record<string, string> = {
   oidc: 'OpenID Connect',
   'trusted-proxy': 'Trusted proxy',
   'aws-alb': 'AWS load balancer',
+  platform: 'The platform sign-in (made by sign-up)',
 };
 
 export const identityWords = (kind: string | null): string =>
@@ -51,6 +53,10 @@ const ACTION_WORDS: Record<string, string> = {
   'tenant.admins-changed': 'Tenant admins changed',
   'tenant.imported': 'Tenant imported',
   'tenant.key-rotated': 'Tenant key rotated',
+  'signup.requested': 'Sign-up asked for a tenant',
+  'signup.created': 'Sign-up made a tenant',
+  'signup.approved': 'Sign-up approved',
+  'signup.rejected': 'Sign-up rejected',
   'platform.signed-in': 'Platform admin signed in',
   'platform.key-rotated': 'Platform key rotated',
 };

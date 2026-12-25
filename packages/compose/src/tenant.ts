@@ -21,8 +21,11 @@ export const TENANT_HOST = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 export interface Tenant {
   readonly id: string;
   readonly name: string;
-  /** A suspended tenant is known but answers nothing, and keeps its data. */
-  readonly status: 'active' | 'suspended';
+  /**
+   * A suspended tenant is known but answers nothing, and keeps its data. A pending one was asked for
+   * through sign-up and waits for a platform admin: it answers a page that says so, and nothing else.
+   */
+  readonly status: 'active' | 'suspended' | 'pending';
   /** The host names (lower case, no port) that mean this tenant. */
   readonly hosts: readonly string[];
   /** What a single-tenant deployment reads from its config file. */

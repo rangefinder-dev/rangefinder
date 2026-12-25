@@ -57,7 +57,12 @@ const provider = (asked: string[] = []): typeof fetch =>
   }) as typeof fetch;
 
 function build(
-  over: { passable?: string[]; fetch?: typeof fetch; checkHost?: (host: string) => Promise<void> } = {},
+  over: {
+    signup?: boolean;
+    passable?: string[];
+    fetch?: typeof fetch;
+    checkHost?: (host: string) => Promise<void>;
+  } = {},
 ) {
   const registry = new PlatformTenantRegistry({ store, env: {}, reservedHosts: ['platform.rf.example'] });
   admin = new PlatformAdmin({
@@ -66,6 +71,7 @@ function build(
     audit,
     tenantsDir: join(dir, 'tenants'),
     adminHost: 'platform.rf.example',
+    ...(over.signup ? { signupHost: 'signup.rf.example' } : {}),
     platformKeyEnv: 'RF_PLATFORM_KEY',
     env: { ACME_TOKEN: 'set', ACME_UNSET: '' },
     ownEnv: ['RF_SESSION_SECRET'],
@@ -468,4 +474,29 @@ test('a second tenant on the same provider and client is refused while the other
     .settingsFor('acme')
     .validate(BOSS, { identity: { ...OIDC, allowedEmailDomains: ['acme.example'] } }, SECRETS);
   expect(apart.ok).toBe(false);
+});
+
+test('the platform sign-in can be kept and its members list changed, but only where the server offers it', async () => {
+  build({ signup: true });
+  await makeTenant('globex', { identity: { kind: 'platform' } });
+  const editor = admin.settingsFor('globex');
+  const GLOBEX = { name: 'G', email: 'boss@globex.example' };
+  expect(editor.read([]).platformSignIn).toBe(true);
+  const members = { members: { emails: ['Pat@Globex.example'], domains: ['globex.example'] } };
+  const done = await editor.save(GLOBEX, { sections: members, version: 1 }, []);
+  expect(done.sections.members).toEqual({ emails: ['pat@globex.example'], domains: ['globex.example'] });
+  const bad = await editor.validate(GLOBEX, { members: { emails: ['not an address'] } }, []);
+  expect(bad.ok).toBe(false);
+  // Leaving it for a provider needs the provider to be tried first.
+  const unchecked = await editor
+    .save(GLOBEX, { sections: { identity: OIDC }, version: 2 }, SECRETS)
+    .catch((e) => e);
+  expect(unchecked).toMatchObject({ code: 'invalid_config' });
+  expect(JSON.stringify(unchecked.problems)).toContain('must be checked first');
+});
+
+test('the platform sign-in cannot be chosen where the server does not offer it', async () => {
+  const check = await admin.settingsFor('acme').validate(BOSS, { identity: { kind: 'platform' } }, []);
+  expect(check.ok).toBe(false);
+  expect(check.problems.some((p) => p.path === 'identity.kind')).toBe(true);
 });

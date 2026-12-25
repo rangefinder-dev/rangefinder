@@ -662,6 +662,10 @@ function AdminsPanel({ settings, onSaved }: PanelProps) {
 function SignInPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.identity);
   const isOidc = current.kind === 'oidc';
+  const isPlatform = current.kind === 'platform';
+  const platformOffered = isPlatform || settings.platformSignIn;
+  const [choice, setChoice] = useState<'oidc' | 'platform'>(isPlatform ? 'platform' : 'oidc');
+  const choiceId = useId();
   const [issuer, setIssuer] = useState(isOidc ? asText(current.issuer) : '');
   const [clientId, setClientId] = useState(isOidc ? asText(current.clientId) : '');
   const [clientSecretEnv, setClientSecretEnv] = useState(isOidc ? asText(current.clientSecretEnv) : '');
@@ -670,6 +674,7 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
   const [domains, setDomains] = useState(isOidc ? asLines(current.allowedEmailDomains) : '');
   const callback = settings.hosts[0] ? `https://${settings.hosts[0]}/auth/callback` : '';
   const build = () => {
+    if (choice === 'platform') return { ...(isPlatform ? current : {}), kind: 'platform' };
     const domainList = lines(domains);
     const base = isOidc ? { ...current } : {};
     if (domainList.length === 0) delete (base as Section).allowedEmailDomains;
@@ -703,7 +708,7 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
             the secrets named here must already be set. Keep another browser signed in until you have seen the
             new sign-in work.
           </p>
-          {!isOidc && (
+          {!isOidc && !isPlatform && (
             <p>
               This organisation signs in through a proxy that is set up by whoever runs the platform. Filling
               this in changes it to sign-in by OpenID Connect.
@@ -714,52 +719,120 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
     >
       {(problems) => (
         <>
-          <Text
-            label="Provider address (issuer)"
-            hint="An https address on a public name, such as https://login.example.com. Its details are read from that address."
-            path="identity.issuer"
+          {platformOffered && (
+            <div className="setting-field">
+              <label htmlFor={choiceId}>How people sign in</label>
+              <select
+                id={choiceId}
+                value={choice}
+                onChange={(event) => setChoice(event.target.value === 'platform' ? 'platform' : 'oidc')}
+              >
+                <option value="platform">The platform's sign-in (admins and the members below)</option>
+                <option value="oidc">My own OpenID Connect provider</option>
+              </select>
+            </div>
+          )}
+          {choice === 'platform' ? (
+            <p>
+              People sign in through the platform, with an address it has verified. Only the admins and the
+              people listed under Members may come in.
+            </p>
+          ) : (
+            <>
+              <Text
+                label="Provider address (issuer)"
+                hint="An https address on a public name, such as https://login.example.com. Its details are read from that address."
+                path="identity.issuer"
+                problems={problems}
+                value={issuer}
+                onChange={setIssuer}
+                type="url"
+              />
+              <Text
+                label="Client id"
+                hint="Given by the provider when Rangefinder was registered with it."
+                path="identity.clientId"
+                problems={problems}
+                value={clientId}
+                onChange={setClientId}
+              />
+              <Text
+                label="Name of the secret that holds the client secret"
+                hint="A name, not the secret. Set its value under Secrets, below, first."
+                path="identity.clientSecretEnv"
+                problems={problems}
+                value={clientSecretEnv}
+                onChange={setClientSecretEnv}
+              />
+              <Text
+                label="Name of the secret that signs sessions"
+                hint="A name. Its value should be a long random text of 32 characters or more."
+                path="identity.sessionSecretEnv"
+                problems={problems}
+                value={sessionSecretEnv}
+                onChange={setSessionSecretEnv}
+              />
+              <Text
+                label="Callback address (optional)"
+                hint={`Exactly the callback registered with the provider. It must be on this organisation's own address${callback ? `, such as ${callback}` : ''}.`}
+                path="identity.redirectUri"
+                problems={problems}
+                value={redirectUri}
+                onChange={setRedirectUri}
+                type="url"
+              />
+              <Lines
+                label="Only these email domains may sign in (optional), one on each line"
+                hint="Such as example.com. Subdomains are not included. Leave empty to let anyone the provider signs in."
+                path="identity.allowedEmailDomains"
+                problems={problems}
+                value={domains}
+                onChange={setDomains}
+                rows={3}
+              />
+            </>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+// --- Members (the platform's sign-in only) ------------------------------------------------------
+
+function MembersPanel({ settings, onSaved }: PanelProps) {
+  const current = asObject(settings.sections.members);
+  const [emails, setEmails] = useState(asLines(current.emails));
+  const [domains, setDomains] = useState(asLines(current.domains));
+  return (
+    <Panel
+      id="section-members"
+      title="Members"
+      section="members"
+      settings={settings}
+      build={() => ({ emails: lines(emails), domains: lines(domains) })}
+      onSaved={onSaved}
+      known={['members']}
+      intro={
+        <p>
+          Besides the admins, who may sign in through the platform's sign-in. Each person must have an address
+          the platform has verified.
+        </p>
+      }
+    >
+      {(problems) => (
+        <>
+          <Lines
+            label="People let in by email address, one on each line"
+            path="members.emails"
             problems={problems}
-            value={issuer}
-            onChange={setIssuer}
-            type="url"
-          />
-          <Text
-            label="Client id"
-            hint="Given by the provider when Rangefinder was registered with it."
-            path="identity.clientId"
-            problems={problems}
-            value={clientId}
-            onChange={setClientId}
-          />
-          <Text
-            label="Name of the secret that holds the client secret"
-            hint="A name, not the secret. Set its value under Secrets, below, first."
-            path="identity.clientSecretEnv"
-            problems={problems}
-            value={clientSecretEnv}
-            onChange={setClientSecretEnv}
-          />
-          <Text
-            label="Name of the secret that signs sessions"
-            hint="A name. Its value should be a long random text of 32 characters or more."
-            path="identity.sessionSecretEnv"
-            problems={problems}
-            value={sessionSecretEnv}
-            onChange={setSessionSecretEnv}
-          />
-          <Text
-            label="Callback address (optional)"
-            hint={`Exactly the callback registered with the provider. It must be on this organisation's own address${callback ? `, such as ${callback}` : ''}.`}
-            path="identity.redirectUri"
-            problems={problems}
-            value={redirectUri}
-            onChange={setRedirectUri}
-            type="url"
+            value={emails}
+            onChange={setEmails}
           />
           <Lines
-            label="Only these email domains may sign in (optional), one on each line"
-            hint="Such as example.com. Subdomains are not included. Leave empty to let anyone the provider signs in."
-            path="identity.allowedEmailDomains"
+            label="Everyone at these email domains, one on each line"
+            hint="Such as example.com. Subdomains are not included."
+            path="members.domains"
             problems={problems}
             value={domains}
             onChange={setDomains}
@@ -1036,6 +1109,9 @@ export function TenantSettingsPage() {
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
+      {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (
+        <MembersPanel key={`members-${key}`} settings={shown} onSaved={saved} />
+      )}
       <ModulesPanel key={`modules-${key}`} settings={shown} onSaved={saved} />
       <SecretNames uses={shown.secrets} />
       <p className="muted">

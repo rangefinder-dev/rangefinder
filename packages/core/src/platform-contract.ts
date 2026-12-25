@@ -6,7 +6,7 @@ import { z } from 'zod';
  * config, admins' addresses, settings, secrets, keys or work.
  */
 
-export const PlatformTenantStatusSchema = z.enum(['active', 'suspended', 'deleted']);
+export const PlatformTenantStatusSchema = z.enum(['active', 'suspended', 'pending', 'deleted']);
 export type PlatformTenantStatus = z.infer<typeof PlatformTenantStatusSchema>;
 
 export const PlatformTenantSchema = z.object({
@@ -17,6 +17,8 @@ export const PlatformTenantSchema = z.object({
   source: z.enum(['config file', 'platform store']),
   identityKind: z.string().nullable(),
   adminCount: z.number().nullable(),
+  /** For a tenant that asked to be made through sign-up and waits for approval: who asked. Null otherwise. */
+  requestedBy: z.string().nullable().optional(),
   env: z.array(z.object({ name: z.string(), set: z.boolean() })),
   deletedAt: z.string().nullable(),
 });

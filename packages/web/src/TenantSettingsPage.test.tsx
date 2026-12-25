@@ -292,6 +292,30 @@ describe('Settings, Connections', () => {
     expect(sent[1]?.body).toEqual({ seq: 1, version: 4 });
   });
 
+  it('keeps the platform sign-in selectable, shows Members for it, and saves the members lists', async () => {
+    const user = userEvent.setup();
+    const platformView = view({
+      sections: { ...view().sections, identity: { kind: 'platform', sessionHours: 8 } },
+    });
+    const sent = start(reads({ '/api/tenant-settings': platformView }), () =>
+      jsonResponse(200, platformView),
+    );
+    const sign = await panel('Sign-in');
+    expect(within(sign).getByLabelText('How people sign in')).toHaveValue('platform');
+    expect(within(sign).queryByLabelText('Provider address (issuer)')).not.toBeInTheDocument();
+    const members = await panel('Members');
+    await user.type(
+      within(members).getByLabelText('Everyone at these email domains, one on each line'),
+      'globex.example',
+    );
+    await user.click(within(members).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    const body = sent.at(-1)?.body as { sections: { members: unknown } };
+    expect(body.sections.members).toEqual({ emails: [], domains: ['globex.example'] });
+    await user.selectOptions(within(sign).getByLabelText('How people sign in'), 'oidc');
+    expect(within(sign).getByLabelText('Provider address (issuer)')).toBeInTheDocument();
+  });
+
   it('says plainly where the settings are kept in a file, and where only admins may', async () => {
     mockFetch(jsonResponse(404, { error: 'not_available' }));
     render(

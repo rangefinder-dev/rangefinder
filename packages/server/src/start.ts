@@ -11,6 +11,7 @@ import {
   type TenantRegistry,
   type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
+import type { Identity, SignIn } from '@rangefinder-dev/ports';
 import type { AppOptions } from './app.js';
 import type { PlatformHealthSource } from './platform-app.js';
 import { scheduleBackground } from './tenant-background.js';
@@ -65,6 +66,20 @@ export interface PlatformServing {
   tenantSettings?(tenantId: string): TenantSettingsEditor | undefined;
 }
 
+/** The public sign-up app, and the one host it answers on (see `createSignupApp`). */
+export interface SignupServing {
+  host: string;
+  app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
+  /**
+   * The sign-in of a tenant whose `identity.kind` is platform: through the platform's own identity,
+   * with the people its admins let in. `members` is read on every request.
+   */
+  tenantSignIn(
+    tenant: Tenant,
+    members: () => { emails: readonly string[]; domains: readonly string[] },
+  ): { identity: Identity; signIn: SignIn };
+}
+
 /** Many tenants, one deployment: who is served is whatever the registry says, found by host name. */
 export interface TenantServing {
   registry: TenantRegistry;
@@ -73,6 +88,8 @@ export interface TenantServing {
   maxHeld?: number;
   /** The platform admin page and API, on their own host. Left out, tenants are managed from the command line alone. */
   platform?: PlatformServing;
+  /** Self-service sign-up on its own public host. Left out: tenants are made by a platform admin alone. */
+  signup?: SignupServing;
   /**
    * Request limits, outbound and model budgets and the deny list (see PlatformLimits), passed to
    * the tenant host and to every tenant's runtime. `serve --platform` sets them from the platform
@@ -117,7 +134,14 @@ export function assertRoomForScheduled(
 async function startTenants(serving: TenantServing, options: StartOptions): Promise<RunningServer> {
   // Every tenant is checked as the single-tenant server checks its config, before anything listens.
   const listed = await serving.registry.list();
-  for (const tenant of listed) assertSafeToServe(tenant.config);
+  for (const tenant of listed) {
+    assertSafeToServe(tenant.config);
+    if (tenant.config.identity.kind === 'platform' && !serving.signup) {
+      throw new StartupError(
+        `Cannot start: the tenant "${tenant.id}" signs in through the platform (identity.kind platform), which needs signup.enabled in the platform file.`,
+      );
+    }
+  }
   const background = scheduleBackground(options.log ? { log: options.log } : {});
   assertRoomForScheduled(listed, serving.maxHeld ?? DEFAULT_MAX_HELD, background.wanted);
   const platform = serving.platform;
@@ -126,6 +150,7 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
     ...(platform
       ? { platform: { host: platform.host, app: platform.app({ health: (id) => tenants.health(id) }) } }
       : {}),
+    ...(serving.signup ? { signup: { host: serving.signup.host, app: serving.signup.app } } : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
       const editor = platform?.tenantSettings?.(tenant.id);
@@ -134,6 +159,7 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
         editor ? { ...options, tenantSettings: editor } : options,
         options.log,
         serving.limits,
+        serving.signup,
       );
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),

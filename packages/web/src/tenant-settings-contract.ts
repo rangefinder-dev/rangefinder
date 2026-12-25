@@ -28,6 +28,7 @@ export const TenantSettingsSchema = z.object({
     }),
   ),
   passable: z.object({ names: z.array(z.string()), prefixes: z.array(z.string()) }),
+  platformSignIn: z.boolean().default(false),
   secrets: z.array(SecretUseSchema),
   vault: z.boolean(),
 });

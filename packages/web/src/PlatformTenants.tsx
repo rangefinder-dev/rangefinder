@@ -15,6 +15,7 @@ export function PlatformTenantsPage() {
   const [problem, setProblem] = useState('');
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
+  const [rejecting, setRejecting] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +50,29 @@ export function PlatformTenantsPage() {
     }
   };
 
+  const decide = async (tenant: PlatformTenant, verb: 'approve' | 'reject') => {
+    if (busy) return;
+    setBusy(true);
+    setSaid('');
+    setRejecting(null);
+    try {
+      if (verb === 'approve') await platformApi.approve(tenant.id);
+      else await platformApi.reject(tenant.id);
+      setSaid(
+        verb === 'approve'
+          ? `${tenant.name} is approved and active. Its first admin can sign in now.`
+          : `${tenant.name} is rejected and removed. Its address can be used again.`,
+      );
+      await load();
+    } catch (error) {
+      setSaid(`That was not done. ${whyFailed(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const waiting = tenants?.filter((one) => one.status === 'pending').length ?? 0;
+
   const columns: DataColumn<PlatformTenant>[] = [
     {
       key: 'tenant',
@@ -61,7 +85,21 @@ export function PlatformTenantsPage() {
         </>
       ),
     },
-    { key: 'status', header: 'Status', render: (tenant) => STATUS_WORDS[tenant.status] },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (tenant) => (
+        <>
+          {STATUS_WORDS[tenant.status]}
+          {tenant.status === 'pending' && tenant.requestedBy && (
+            <>
+              <br />
+              <span className="muted">Asked for by {tenant.requestedBy}</span>
+            </>
+          )}
+        </>
+      ),
+    },
     {
       key: 'hosts',
       header: 'Host names',
@@ -99,6 +137,45 @@ export function PlatformTenantsPage() {
       render: (tenant) =>
         tenant.source === 'config file' ? (
           <span className="muted">Set in the platform file</span>
+        ) : tenant.status === 'pending' ? (
+          rejecting === tenant.id ? (
+            <>
+              <p>Reject {tenant.name} and remove it?</p>
+              <button
+                type="button"
+                className="button"
+                aria-label={`Yes, reject ${tenant.id}`}
+                aria-disabled={busy}
+                onClick={() => void decide(tenant, 'reject')}
+              >
+                Yes, reject it
+              </button>{' '}
+              <button type="button" className="button" onClick={() => setRejecting(null)}>
+                Keep waiting
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="button"
+                aria-label={`Approve ${tenant.id}`}
+                aria-disabled={busy}
+                onClick={() => void decide(tenant, 'approve')}
+              >
+                Approve
+              </button>{' '}
+              <button
+                type="button"
+                className="button"
+                aria-label={`Reject ${tenant.id}`}
+                aria-disabled={busy}
+                onClick={() => setRejecting(tenant.id)}
+              >
+                Reject
+              </button>
+            </>
+          )
         ) : tenant.status === 'active' ? (
           <button
             type="button"
@@ -140,6 +217,11 @@ export function PlatformTenantsPage() {
         cannot see anything of their work, settings or secrets.
       </p>
       <div role="status">{said && <p>{said}</p>}</div>
+      {waiting > 0 && (
+        <p>
+          {waiting} sign-up{waiting === 1 ? ' is' : 's are'} waiting for you to approve or reject.
+        </p>
+      )}
       {problem && (
         <p className="field-error" role="alert">
           {problem}

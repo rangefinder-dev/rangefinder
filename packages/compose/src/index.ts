@@ -22,6 +22,8 @@ export * from './platform-config.js';
 export * from './release.js';
 export * from './settings.js';
 export * from './settings-export.js';
+export * from './signup.js';
+export * from './signup-config.js';
 export * from './status-map.js';
 export * from './team.js';
 export * from './tenant.js';

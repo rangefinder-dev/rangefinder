@@ -27,6 +27,7 @@ export const EDITABLE_SECTIONS = [
   'notifier',
   'admins',
   'identity',
+  'members',
 ] as const;
 export type EditableSection = (typeof EDITABLE_SECTIONS)[number];
 const isEditable = (name: string): name is EditableSection =>
@@ -95,6 +96,8 @@ export interface TenantSettingsView {
   history: ConfigVersionSummary[];
   /** Which platform variables a config may name; the rest are secrets of the tenant's own. */
   passable: { names: string[]; prefixes: string[] };
+  /** Whether the platform's own sign-in can be chosen (the server offers sign-up). */
+  platformSignIn: boolean;
   secrets: SecretUse[];
 }
 
@@ -125,6 +128,8 @@ export interface TenantSettingsServiceOptions {
   fetchFor?: (tenantId: string) => typeof fetch | undefined;
   /** Whether a platform variable is set (its name only; never read out). Left out: assumed set. */
   envSet?: (name: string) => boolean;
+  /** Whether this server offers the platform's own sign-in (`identity.kind: platform`, from sign-up). */
+  platformSignIn?: boolean;
   /** Every address a host resolves to, for the sign-in provider check. For tests; default is the system resolver. */
   resolve?: (host: string) => Promise<string[]>;
   now?: () => number;
@@ -307,6 +312,7 @@ export class TenantSettingsService {
       hosts: record.hosts,
       history: this.#options.store.configVersions(id),
       passable: describePassable(this.#options.passableEnv ?? []),
+      platformSignIn: this.#options.platformSignIn === true,
       secrets: this.#uses(sections, secretNames, record, config).uses,
     };
   }
@@ -483,6 +489,23 @@ export class TenantSettingsService {
             });
           }
         }
+      } else if (identity.kind === 'platform') {
+        // The platform's own sign-in (from sign-up): nothing to ask a provider, but the server must offer it
+        // and the people let in are the admins and the members lists, which the schema has already read.
+        if (this.#options.platformSignIn === false) {
+          problems.push({
+            path: 'identity.kind',
+            message: 'This server does not offer sign-in through the platform, so it cannot be chosen.',
+          });
+        } else if (options.tryProvider && problems.length === 0) {
+          signIn = 'checked';
+        }
+        const members = next.members;
+        warnings.push(
+          members && (members.emails.length > 0 || members.domains.length > 0)
+            ? 'After this, only the admins and the people listed under Members can sign in, through the platform sign-in.'
+            : 'After this, only the admins can sign in, through the platform sign-in. Add members if others need to.',
+        );
       } else {
         // A proxy or load balancer answers on its own; only its addresses can be looked at from here.
         if (options.tryProvider && problems.length === 0) signIn = 'checked';
