@@ -266,7 +266,11 @@ describe('rows a hand or a crash left wrong', () => {
     (bad) => {
       const store = tamper('UPDATE tenants SET pass_env = ? WHERE id = ?', [bad, 'acme']);
       expect(store.get('beta')?.id).toBe('beta');
-      for (const read of [() => store.get('acme'), () => store.list(), () => store.byHost('acme.rf.example')]) {
+      for (const read of [
+        () => store.get('acme'),
+        () => store.list(),
+        () => store.byHost('acme.rf.example'),
+      ]) {
         let failure: unknown;
         try {
           read();
