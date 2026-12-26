@@ -1,0 +1,5 @@
+{
+  "note": "Overall line coverage of the whole suite. CI fails when it drops more than 2 points below overall.linePct. Refresh with: pnpm coverage --update",
+  "overall": { "linePct": 95 },
+  "packages": {}
+}

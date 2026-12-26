@@ -21,6 +21,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm test
+      # Line coverage per package in the job summary; fails if it drops more than 2 points below coverage-baseline.json.
+      - run: pnpm coverage --check
       - run: pnpm build
 
   # The web app in a real browser, against fakes only (docs/testing.md).

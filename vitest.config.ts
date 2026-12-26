@@ -39,6 +39,13 @@ export const alias = {
 
 export default defineConfig({
   test: {
+    coverage: {
+      provider: 'v8',
+      include: ['packages/*/src/**/*.{ts,tsx}'],
+      exclude: ['**/*.test.{ts,tsx}', '**/test-support/**', '**/*.d.ts', 'packages/web/src/main.tsx'],
+      reporter: ['text-summary', 'json-summary'],
+      reportsDirectory: 'coverage',
+    },
     globalSetup: [fileURLToPath(new URL('./vitest.global-setup.ts', import.meta.url))],
     projects: [
       {
