@@ -565,7 +565,7 @@ class SqliteStore implements Store {
            ON CONFLICT (who, purpose) DO UPDATE SET sealed = excluded.sealed, at = excluded.at, refused = 0`,
           // The person's own id and the purpose are sealed in: a row moved under another person,
           // or copied among the vault's secrets, finds no seal that fits.
-        ).run(hashed, purpose, seal(key, personSealedAs(who, purpose), value), at);
+        ).run(hashed, purpose, seal(key, personSealedAs(hashed, purpose), value), at);
         // Who, when and what for. The row has nowhere a value could go, and holds no identity id.
         const action = existed ? 'replace' : 'set';
         this.#record(db, { at, by: actor, kind: 'connection', target: purpose, action }, null, null);
@@ -581,8 +581,30 @@ class SqliteStore implements Store {
           .prepare('SELECT sealed FROM people WHERE who = ? AND purpose = ?')
           .get(personOf(who), purpose);
         if (row === undefined) return null;
-        const value =
-          row.sealed instanceof Uint8Array ? open(key, personSealedAs(who, purpose), row.sealed) : null;
+        let value =
+          row.sealed instanceof Uint8Array
+            ? open(key, personSealedAs(personOf(who), purpose), row.sealed)
+            : null;
+        // A value kept before the sealing named the person by their hash was sealed under their own
+        // id. It is read as before and, where the store may be written, sealed again the new way, so
+        // that a change of the store's key can move it (the file holds only the hash).
+        if (value === null && row.sealed instanceof Uint8Array) {
+          value = open(key, legacyPersonSealedAs(who, purpose), row.sealed);
+          if (value !== null && !this.#readOnly) {
+            const upgraded = value;
+            try {
+              this.#write("sealing a person's value again", (db) => {
+                db.prepare('UPDATE people SET sealed = ? WHERE who = ? AND purpose = ?').run(
+                  seal(key, personSealedAs(personOf(who), purpose), upgraded),
+                  personOf(who),
+                  purpose,
+                );
+              });
+            } catch {
+              // The value was read; sealing it again is tried at the next read.
+            }
+          }
+        }
         if (value === null) {
           throw new VaultError(
             'unreadable',
@@ -686,10 +708,14 @@ const isPersonId = (who: unknown): who is string =>
 const personOf = (who: string): string => createHash('sha256').update(`person:${who}`).digest('hex');
 
 /**
- * What a person's value is sealed as: the purpose and the person's own id together. The prefix is
- * not one any secret of the vault is sealed under ("secret:..."), so neither opens as the other.
+ * What a person's value is sealed as: the purpose and the person as the table files them (the hash
+ * of their id), so that a change of the store's key can seal every row again from what the file
+ * holds. The prefix is not one any secret of the vault is sealed under ("secret:..."), so neither
+ * opens as the other.
  */
-const personSealedAs = (who: string, purpose: PersonPurpose): string => `person:${purpose}:${who}`;
+const personSealedAs = (hashed: string, purpose: PersonPurpose): string => `person-v2:${purpose}:${hashed}`;
+/** How a value was sealed before that: under the person's own id, which the file does not hold. Read, never written. */
+const legacyPersonSealedAs = (who: string, purpose: PersonPurpose): string => `person:${purpose}:${who}`;
 
 /** A person as the counts keep them: a hash of exactly what the identity provider gave, so nothing of them is kept. */
 const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');
@@ -930,4 +956,332 @@ export function openStore(options: OpenStoreOptions): Store {
 /** The same store, kept in memory and gone when closed. For tests. */
 export function openMemoryStore(options: Omit<OpenStoreOptions, 'path' | 'readOnly'>): Store {
   return openDatabase(':memory:', { ...options, path: ':memory:' });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Changing the key a store is sealed under
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Every place in a store's file where a value is sealed under the store's key. `rotateStoreKey` seals
+ * each of them again, and a test (sqlite-store-rotate.test.ts) fails when the schema has a binary
+ * column that is in neither this list nor `UNSEALED_COLUMNS`, or a new call to the seal function appears
+ * that is not counted. Adding a sealed column therefore means adding it here and to `rotateStoreKey`.
+ */
+export const SEALED_COLUMNS: readonly { table: string; column: string; metaName?: string; what: string }[] = [
+  { table: 'secrets', column: 'sealed', what: "the vault's secrets" },
+  { table: 'people', column: 'sealed', what: "each person's own tokens" },
+  { table: 'meta', column: 'value', metaName: 'key-check', what: "the check that a key is the store's key" },
+];
+
+/** Binary columns that hold nothing sealed: named so that the test can tell them from a column someone forgot. */
+export const UNSEALED_COLUMNS: readonly { table: string; column: string; metaName?: string; what: string }[] =
+  [
+    {
+      table: 'meta',
+      column: 'value',
+      metaName: 'opened',
+      what: 'the time the file was last opened for writing',
+    },
+  ];
+
+export interface StoreKeyRotation {
+  dryRun: boolean;
+  /** The store was already sealed under the new key (an earlier rotation got as far as this file): nothing was changed. */
+  alreadySealed: boolean;
+  /** Vault secrets sealed again (or, for a dry run, that would be). */
+  secrets: number;
+  /** People's own tokens sealed again. */
+  people: number;
+  /** People's own tokens that were sealed in the first way, under an id the file does not keep, so they cannot be sealed again: removed (or, for a dry run, that would be). The people connect again. */
+  peopleDropped: number;
+  /** Whether the file was rewritten with VACUUM afterwards, so that free pages no longer hold the old ciphertext. */
+  vacuumed: boolean;
+}
+
+export interface RotateStoreKeyOptions {
+  path: string;
+  oldKey: Buffer;
+  newKey: Buffer;
+  /** Check everything and change nothing: the file is opened for reading only. */
+  dryRun?: boolean;
+  now?: () => Date;
+  /** For tests: called inside the transaction after the new values were written and checked, before it commits. Throw to stop. */
+  beforeCommit?: () => void;
+  /** For tests: called after the commit, before the file is rewritten. */
+  afterCommit?: () => void;
+}
+
+/** Whether a store file is there. Refuses what is not a plain file, as `openStore` does. */
+function storeFileExists(path: string): boolean {
+  if (!isAbsolute(path) || /[\u0000-\u001f]/.test(path)) {
+    throw new StoreError('unreadable', 'The store path must be an absolute path to a file.');
+  }
+  try {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      throw new StoreError('unreadable', `The store path ${path} is a symbolic link: give the real path.`);
+    }
+    if (!stat.isFile()) throw new StoreError('unreadable', `The store path ${path} is not a file.`);
+    return true;
+  } catch (error) {
+    if (error instanceof StoreError) throw error;
+    const code = (error as { code?: string } | null)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
+    throw new StoreError('unreadable', `The store file ${path} cannot be looked at.`);
+  }
+}
+
+/**
+ * Whether `key` is the key a store file was sealed under, by its key check, reading only. "absent":
+ * no file. "unchecked": a file that was never opened with a key, so it holds nothing sealed.
+ */
+export function storeOpensWith(path: string, key: Buffer): 'yes' | 'no' | 'absent' | 'unchecked' {
+  if (!storeFileExists(path)) return 'absent';
+  let db: DatabaseSync | null = null;
+  try {
+    db = new (sqlite().DatabaseSync)(path, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${WRITE_BUSY_TIMEOUT_MS}`);
+    const applicationId = Number(db.prepare('PRAGMA application_id').get()?.application_id ?? 0);
+    if (applicationId !== APPLICATION_ID) {
+      throw new StoreError('not-a-store', 'The file is a database that Rangefinder did not make.');
+    }
+    const row = db.prepare("SELECT value FROM meta WHERE name = 'key-check'").get();
+    if (row === undefined) return 'unchecked';
+    return row.value instanceof Uint8Array && open(key, 'meta:key-check', row.value) === KEY_CHECK
+      ? 'yes'
+      : 'no';
+  } catch (error) {
+    throw storeError(error, 'checking its key');
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+const digestOf = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+
+/**
+ * Seals everything in a store's file that is sealed under `oldKey` again under `newKey`, in ONE
+ * transaction: every secret, every person's token and the key check change together or not at all.
+ * Before the commit each new value is read back from the file, opened with the new key and compared
+ * with what it was; a mismatch rolls the whole change back.
+ *
+ * It can be run again after any failure. A file whose key check already opens with the new key was
+ * sealed by an earlier run and is left as it is. A value that does not open with the old key stops
+ * the run (nothing changed): the store is damaged there, or `oldKey` is not its key.
+ *
+ * After the commit the file is rewritten with VACUUM, so that free pages do not keep the old
+ * ciphertext. That cannot reach a journal file the operating system has since deleted, or a copy of
+ * the volume: it is a reduction, not a guarantee.
+ */
+export function rotateStoreKey(options: RotateStoreKeyOptions): StoreKeyRotation {
+  const { path, oldKey, newKey } = options;
+  const dryRun = options.dryRun === true;
+  if (oldKey.length !== 32 || newKey.length !== 32) {
+    throw new StoreError('unreadable', 'A store key must be 32 bytes.');
+  }
+  if (oldKey.equals(newKey)) {
+    throw new StoreError('unreadable', 'The new store key is the same as the current one.');
+  }
+  if (!storeFileExists(path)) {
+    throw new StoreError('absent', 'The store has not been made yet, so there is nothing to seal again.');
+  }
+  let db: DatabaseSync | null = null;
+  let committed = false;
+  const result: StoreKeyRotation = {
+    dryRun,
+    alreadySealed: false,
+    secrets: 0,
+    people: 0,
+    peopleDropped: 0,
+    vacuumed: false,
+  };
+  try {
+    db = new (sqlite().DatabaseSync)(path, { readOnly: dryRun });
+    // `prepare` brings an older file up to date (a real run) or refuses one that is not (a dry run), and
+    // checks nothing about the key: that is done below, against both keys.
+    prepare(db, {
+      path,
+      key: null,
+      schemas: new Map(),
+      readOnly: dryRun,
+      ...(options.now ? { now: options.now } : {}),
+    });
+    db.exec(dryRun ? 'BEGIN' : 'BEGIN IMMEDIATE');
+    try {
+      const check = db.prepare("SELECT value FROM meta WHERE name = 'key-check'").get();
+      let sealedUnder: 'old' | 'new' | 'none';
+      if (check === undefined) sealedUnder = 'none';
+      else if (!(check.value instanceof Uint8Array)) sealedUnder = 'none';
+      else if (open(oldKey, 'meta:key-check', check.value) === KEY_CHECK) sealedUnder = 'old';
+      else if (open(newKey, 'meta:key-check', check.value) === KEY_CHECK) sealedUnder = 'new';
+      else {
+        throw new StoreError(
+          'wrong-key',
+          'The current store key is not the one this store was made with. Nothing was changed.',
+        );
+      }
+      const secretRows = db
+        .prepare('SELECT name, sealed, purpose FROM secrets ORDER BY name LIMIT ?')
+        .all(MAX_SECRETS + 1);
+      const peopleRows = db
+        .prepare('SELECT who, purpose, sealed FROM people ORDER BY who, purpose LIMIT ?')
+        .all(MAX_PEOPLE + 1);
+      if (secretRows.length > MAX_SECRETS || peopleRows.length > MAX_PEOPLE) {
+        throw new StoreError(
+          'damaged',
+          'The store holds more sealed values than it ever lets be kept. Nothing was changed.',
+        );
+      }
+      if (sealedUnder === 'none' && (secretRows.length > 0 || peopleRows.length > 0)) {
+        throw new StoreError(
+          'damaged',
+          'The store holds sealed values but no key check, so its key cannot be told. Nothing was changed.',
+        );
+      }
+      // Work out every new value first, from what the file holds now. Nothing is written until all are known.
+      const from = sealedUnder === 'new' ? newKey : oldKey;
+      const secrets: { name: string; plain: string; purpose: SecretPurpose; sealed: Buffer }[] = [];
+      for (const row of secretRows) {
+        const name = String(row.name);
+        const purpose: SecretPurpose = isSecretPurpose(row.purpose) ? row.purpose : 'other';
+        const sealed = row.sealed instanceof Uint8Array ? row.sealed : null;
+        let plain = sealed ? open(from, sealedAs(name, purpose), sealed) : null;
+        if (plain === null && purpose === 'other' && sealed) plain = open(from, `secret:${name}`, sealed);
+        if (plain === null) {
+          throw new StoreError(
+            'unreadable',
+            `The secret ${name} could not be read with the current store key: it was not sealed under this name with this key, or it has been changed. Delete it or set it again, then try again. Nothing was changed.`,
+          );
+        }
+        secrets.push({ name, plain, purpose, sealed: seal(newKey, sealedAs(name, purpose), plain) });
+      }
+      const people: { who: string; purpose: PersonPurpose; plain: string; sealed: Buffer }[] = [];
+      let dropped = 0;
+      const droppedKeys: { who: string; purpose: string }[] = [];
+      for (const row of peopleRows) {
+        const who = String(row.who);
+        const purpose = row.purpose;
+        const sealed = row.sealed instanceof Uint8Array ? row.sealed : null;
+        const plain =
+          sealed && isPersonPurpose(purpose) ? open(from, personSealedAs(who, purpose), sealed) : null;
+        if (plain === null || !isPersonPurpose(purpose)) {
+          // Sealed under an id that the file does not keep (before person values were sealed under the hash), or damaged.
+          dropped += 1;
+          droppedKeys.push({ who, purpose: String(purpose) });
+          continue;
+        }
+        people.push({ who, purpose, plain, sealed: seal(newKey, personSealedAs(who, purpose), plain) });
+      }
+      result.secrets = secrets.length;
+      result.people = people.length;
+      result.peopleDropped = dropped;
+      result.alreadySealed = sealedUnder === 'new';
+      if (sealedUnder === 'new') {
+        // An earlier run got here: the values opened with the new key above, and nothing is left to do.
+        result.peopleDropped = 0;
+        db.exec('ROLLBACK');
+        return result;
+      }
+      if (dryRun) {
+        db.exec('ROLLBACK');
+        return result;
+      }
+      for (const one of secrets) {
+        db.prepare('UPDATE secrets SET sealed = ? WHERE name = ?').run(one.sealed, one.name);
+      }
+      for (const one of people) {
+        db.prepare('UPDATE people SET sealed = ? WHERE who = ? AND purpose = ?').run(
+          one.sealed,
+          one.who,
+          one.purpose,
+        );
+      }
+      for (const gone of droppedKeys) {
+        db.prepare('DELETE FROM people WHERE who = ? AND purpose = ?').run(gone.who, gone.purpose);
+      }
+      const checkValue = seal(newKey, 'meta:key-check', KEY_CHECK);
+      db.prepare(
+        "INSERT INTO meta (name, value) VALUES ('key-check', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+      ).run(checkValue);
+      // Read back from the file, opened with the new key, and the same as before: or nothing is kept.
+      const after = db.prepare("SELECT value FROM meta WHERE name = 'key-check'").get();
+      if (
+        !(after?.value instanceof Uint8Array) ||
+        open(newKey, 'meta:key-check', after.value) !== KEY_CHECK
+      ) {
+        throw new StoreError('wrong-key', 'The new key did not open the check value. Nothing was changed.');
+      }
+      for (const one of secrets) {
+        const row = db.prepare('SELECT sealed FROM secrets WHERE name = ?').get(one.name);
+        const back =
+          row?.sealed instanceof Uint8Array
+            ? open(newKey, sealedAs(one.name, one.purpose), row.sealed)
+            : null;
+        if (back === null || digestOf(back) !== digestOf(one.plain)) {
+          throw new StoreError(
+            'wrong-key',
+            `The secret ${one.name} did not open with the new key after it was sealed. Nothing was changed.`,
+          );
+        }
+      }
+      for (const one of people) {
+        const row = db
+          .prepare('SELECT sealed FROM people WHERE who = ? AND purpose = ?')
+          .get(one.who, one.purpose);
+        const back =
+          row?.sealed instanceof Uint8Array
+            ? open(newKey, personSealedAs(one.who, one.purpose), row.sealed)
+            : null;
+        if (back === null || digestOf(back) !== digestOf(one.plain)) {
+          throw new StoreError(
+            'wrong-key',
+            "A person's value did not open with the new key after it was sealed. Nothing was changed.",
+          );
+        }
+      }
+      // Nothing may be left that only the old key opens.
+      const leftSecrets = db.prepare('SELECT COUNT(*) AS n FROM secrets').get();
+      const leftPeople = db.prepare('SELECT COUNT(*) AS n FROM people').get();
+      if (Number(leftSecrets?.n) !== secrets.length || Number(leftPeople?.n) !== people.length) {
+        throw new StoreError(
+          'damaged',
+          'The number of sealed values changed while they were sealed again. Nothing was changed.',
+        );
+      }
+      options.beforeCommit?.();
+      db.exec('COMMIT');
+      committed = true;
+    } catch (error) {
+      if (!committed) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // Already ended.
+        }
+      }
+      throw error;
+    }
+    options.afterCommit?.();
+    try {
+      // Free pages may still hold the old ciphertext (secure_delete overwrites what was deleted, not every page an update left behind).
+      db.exec('VACUUM');
+      result.vacuumed = true;
+    } catch {
+      // The rotation is done; the file is only not rewritten. Said in the result.
+    }
+    return result;
+  } catch (error) {
+    throw storeError(error, 'sealing it again');
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already closed.
+    }
+  }
 }

@@ -275,7 +275,9 @@ test.describe('keys', () => {
     const keys = page.getByRole('region', { name: 'Keys' });
     await expect(keys).toContainText('rangefinder tenants rotate-key');
     await expect(keys).toContainText('The audit log holds no rotation of the platform key.');
-    await expect(keys.getByRole('button')).toHaveCount(0);
+    // The only button is for the tenant's own data key: the platform key is never rotated from a page.
+    await expect(keys.getByRole('button')).toHaveCount(1);
+    await expect(keys.getByRole('button', { name: "Rotate this tenant's data key" })).toBeVisible();
 
     // After the command is run (as an operator would, against the platform file), the page says when.
     const out: string[] = [];

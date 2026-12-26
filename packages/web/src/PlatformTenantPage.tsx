@@ -1,4 +1,4 @@
-import type { PlatformMe, PlatformTenant } from '@rangefinder-dev/core/model';
+import type { PlatformDataKeyRotation, PlatformMe, PlatformTenant } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { usePageTitle } from './load';
@@ -214,44 +214,171 @@ function TenantForm({
   );
 }
 
-/** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
 /**
- * The keys of a tenant, in words. The platform key cannot be rotated from a page: the new key has to
- * be given to the server from outside it, and the server restarted with it, so the page says how it
- * is done and when it last was. A tenant's own data key is not changed by that.
+ * The keys of a tenant, in words, and the one act this page can do about them: change the tenant's own
+ * data key. The platform key cannot be rotated from a page: the new key has to be given to the server
+ * from outside it, and the server restarted with it, so the page says how that is done and when it last was.
  */
-function KeysPanel() {
+function KeysPanel({ tenant }: { tenant: PlatformTenant }) {
   const [last, setLast] = useState<{ at: string; by: string } | 'none' | 'unknown' | null>(null);
+  const [lastTenant, setLastTenant] = useState<{ at: string; by: string } | 'none' | 'unknown' | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [done, setDone] = useState<PlatformDataKeyRotation | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
+    const shown = (one: { at: string; by: { name: string } } | undefined) =>
+      one ? { at: one.at.replace('T', ' ').slice(0, 16), by: one.by.name } : ('none' as const);
     platformApi.audit(undefined, 'platform.key-rotated', 1).then(
       (entries) => {
-        if (!current) return;
-        const one = entries[0];
-        setLast(
-          one
-            ? {
-                at: one.at.replace('T', ' ').slice(0, 16),
-                by: one.by.name,
-              }
-            : 'none',
-        );
+        if (current) setLast(shown(entries[0]));
       },
       () => {
         if (current) setLast('unknown');
       },
     );
+    platformApi.audit(tenant.id, 'tenant.key-rotated', 1).then(
+      (entries) => {
+        if (current) setLastTenant(shown(entries[0]));
+      },
+      () => {
+        if (current) setLastTenant('unknown');
+      },
+    );
     return () => {
       current = false;
     };
-  }, []);
+  }, [tenant.id]);
+
+  const rotate = async () => {
+    setWorking(true);
+    setFailed(null);
+    setDone(null);
+    try {
+      setDone(await platformApi.rotateDataKey(tenant.id, tenant.id));
+      setConfirming(false);
+      platformApi.audit(tenant.id, 'tenant.key-rotated', 1).then(
+        (entries) => {
+          const one = entries[0];
+          setLastTenant(one ? { at: one.at.replace('T', ' ').slice(0, 16), by: one.by.name } : 'none');
+        },
+        () => setLastTenant('unknown'),
+      );
+    } catch (error) {
+      setFailed(whyFailed(error));
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const when = (value: typeof last, what: string, unknownWords: string): string =>
+    value === null
+      ? `Looking for the last ${what}.`
+      : value === 'none'
+        ? `The audit log holds no ${what}.`
+        : value === 'unknown'
+          ? unknownWords
+          : `Last ${what}: ${value.at} UTC, by ${value.by}.`;
+
   return (
     <Panel title="Keys">
+      <h3>This tenant's data key</h3>
       <p>
-        This tenant's data key is sealed under the platform key and is never shown to anyone. Rotating the
-        platform key seals every tenant's data key again, this one included, and changes none of the tenant's
-        data. It is done from the command line, not from this page: the new key must reach the server from
-        outside it, and the server must be restarted with it.
+        The tenant's secrets (its Jira and GitHub tokens, and each person's own tokens) are sealed with its
+        own data key. The key is kept sealed under the platform key and is never shown to anyone. Changing it
+        makes a new key and seals everything of the tenant's again under it.
+      </p>
+      <p>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={working}
+          onClick={() => {
+            if (working) return;
+            setConfirming(true);
+            setDone(null);
+            setFailed(null);
+          }}
+        >
+          Rotate this tenant's data key
+        </button>
+      </p>
+      {confirming && (
+        <section aria-labelledby="rotate-heading" className="confirm-by-typing">
+          <h4 id="rotate-heading">Rotate the data key of {tenant.name}?</h4>
+          <ul>
+            <li>
+              The tenant stops answering for a moment (usually a second or two) and answers "busy" to anyone
+              who asks. Its settings stay as they are, and it carries on as{' '}
+              {tenant.status === 'active' ? 'active' : tenant.status} afterwards.
+            </li>
+            <li>
+              Every secret is sealed again under the new key in one step: it is all done or none of it is. If
+              something goes wrong part way, the tenant still opens, and you can press the button again to
+              finish.
+            </li>
+            <li>
+              People who saved a personal token in an older way that cannot be moved to a new key will need to
+              connect again.
+            </li>
+            <li>
+              The change is written to the platform audit log. No key and no secret is ever shown or logged.
+            </li>
+          </ul>
+          <p>
+            <button type="button" className="button" aria-disabled={working} onClick={() => void rotate()}>
+              {working ? 'Rotating the data key' : 'Rotate the data key now'}
+            </button>{' '}
+            <button
+              type="button"
+              className="button"
+              disabled={working}
+              onClick={() => {
+                setConfirming(false);
+              }}
+            >
+              Cancel
+            </button>
+          </p>
+        </section>
+      )}
+      <div role="status">
+        {working && <p>Rotating the data key. The tenant is busy for a moment. Please wait.</p>}
+        {done && (
+          <p>
+            The data key was changed.{' '}
+            {done.noStoreFile
+              ? 'The tenant has no settings file yet, so there was nothing to seal again.'
+              : `${done.secrets} secret${done.secrets === 1 ? '' : 's'} and ${done.people} personal token${done.people === 1 ? '' : 's'} were sealed again.`}
+            {done.resumed ? ' An earlier change that stopped part way was finished.' : ''}
+            {done.peopleDropped > 0
+              ? ` ${done.peopleDropped} personal token${done.peopleDropped === 1 ? ' was' : 's were'} saved in an older way that cannot be moved, so ${done.peopleDropped === 1 ? 'that person' : 'those people'} will need to connect again.`
+              : ''}
+            {done.vacuumed
+              ? ''
+              : ' The settings file could not be rewritten afterwards; ask the operator to run VACUUM on it.'}
+          </p>
+        )}
+      </div>
+      {failed !== null && (
+        <p role="alert" className="field-error">
+          {failed} Nothing was left half done: the tenant still opens. You can press the button again.
+        </p>
+      )}
+      <p role="status" className="muted">
+        {when(
+          lastTenant,
+          "change of this tenant's data key",
+          "The last change of this tenant's data key could not be read.",
+        )}
+      </p>
+
+      <h3>The platform key</h3>
+      <p>
+        Rotating the platform key seals every tenant's data key again, this one included, and changes none of
+        the tenant's data. It is done from the command line, not from this page: the new key must reach the
+        server from outside it, and the server must be restarted with it.
       </p>
       <p>
         Run <code>rangefinder tenants rotate-key --platform platform.yaml --new-key-env NAME</code> (add{' '}
@@ -267,13 +394,11 @@ function KeysPanel() {
               ? 'The last rotation of the platform key could not be read.'
               : `The platform key was last rotated at ${last.at} UTC, by ${last.by}.`}
       </p>
-      <p className="muted">
-        A tenant's own data key is not changed by that rotation, and there is no page for changing it.
-      </p>
     </Panel>
   );
 }
 
+/** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
 export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -439,7 +564,7 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
               />
             </Panel>
           )}
-          {tenant.status !== 'pending' && tenant.status !== 'deleted' && <KeysPanel />}
+          {tenant.status !== 'pending' && tenant.status !== 'deleted' && <KeysPanel tenant={tenant} />}
           {tenant.status !== 'pending' && (
             <Panel title="Stop, delete or bring back">
               {tenant.status === 'active' && (

@@ -1,5 +1,6 @@
 import {
   PlatformAuditResponseSchema,
+  PlatformDataKeyRotationResponseSchema,
   PlatformHealthResponseSchema,
   PlatformMeSchema,
   PlatformTenantSchema,
@@ -101,6 +102,16 @@ export const platformApi = {
   approve: async (id: string) => (await call(`${tenantPath(id)}/approve`, TenantAnswerSchema, 'POST')).tenant,
   reject: (id: string) => call(`${tenantPath(id)}/reject`, RejectedSchema, 'POST'),
   purge: (id: string, confirm: string) => call(`${tenantPath(id)}/purge`, PurgedSchema, 'POST', { confirm }),
+  /** Changes one tenant's own data key. `confirm` is the tenant's id. With `dryRun`, counts and changes nothing. */
+  rotateDataKey: async (id: string, confirm: string, dryRun = false) =>
+    (
+      await call(
+        `${tenantPath(id)}/rotate-key`,
+        PlatformDataKeyRotationResponseSchema,
+        'POST',
+        dryRun ? { confirm, dryRun: true } : { confirm },
+      )
+    ).rotation,
   signOut: async (): Promise<void> => {
     await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });
   },

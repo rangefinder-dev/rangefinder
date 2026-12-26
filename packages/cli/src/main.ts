@@ -133,6 +133,9 @@ Commands:
   tenants rotate-key           Seal every tenant's data key again under a new platform key, in one transaction,
                                then check each opens: needs --platform and --new-key-env (--old-key-env
                                defaults to the platform file's store.keyEnv). --dry-run changes nothing
+  tenants rotate-data-key <id> Change one tenant's own data key: seal what its store holds under a new one, in one
+                               transaction, then make it current (needs --platform; the tenant must be suspended
+                               or the server stopped). --dry-run counts what would be sealed and changes nothing
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
   serve                        Start the web app and API
@@ -148,7 +151,8 @@ Options:
   --name <text>      With "tenants import": a display name for the tenant (default: the id)
   --old-key-env <NAME>  With "tenants rotate-key": the variable holding the current platform key
   --new-key-env <NAME>  With "tenants rotate-key": the variable holding the new platform key
-  --dry-run          With "tenants rotate-key": do and check everything, then roll it back
+  --dry-run          With "tenants rotate-key": do and check everything, then roll it back.
+                     With "tenants rotate-data-key": count and check, change nothing
   --guidance <dir>   A checked-out repo whose .rangefinder/ guidance to include. Repeatable
   --file <path>      With "plan check" and "review": the plan, or the agent's reply containing it
   --since <day>      With "report": the first day of the period, as YYYY-MM-DD. Default: the start

@@ -148,7 +148,12 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
   const tenants: TenantHost = createTenantHost({
     resolver: new HostTenantResolver(serving.registry),
     ...(platform
-      ? { platform: { host: platform.host, app: platform.app({ health: (id) => tenants.health(id) }) } }
+      ? {
+          platform: {
+            host: platform.host,
+            app: platform.app({ health: (id) => tenants.health(id), quiesce: (id) => tenants.quiesce(id) }),
+          },
+        }
       : {}),
     ...(serving.signup ? { signup: { host: serving.signup.host, app: serving.signup.app } } : {}),
     build: (tenant) => {

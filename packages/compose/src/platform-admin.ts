@@ -5,6 +5,7 @@ import {
   PlatformConflictError,
   type PlatformStore,
   readKey,
+  StoreError,
   type TenantRecord,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
@@ -13,6 +14,7 @@ import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchem
 import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from './platform-audit.js';
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
+import { type DataKeyRotation, type RotationStep, rotateTenantDataKey } from './tenant-key-rotation.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
 import { type TenantSettingsEditor, TenantSettingsService } from './tenant-settings.js';
 
@@ -27,6 +29,19 @@ import { type TenantSettingsEditor, TenantSettingsService } from './tenant-setti
 const RESERVED_IDS: readonly string[] = [DEFAULT_TENANT_ID, 'platform', 'signup'];
 /** The variable a new tenant's data key is handed over in. The key itself never leaves the store. */
 export const TENANT_STORE_KEY_ENV = 'RANGEFINDER_TENANT_STORE_KEY';
+
+/**
+ * What stops a tenant's requests for the length of one act that needs its store to be still, and
+ * lets them go again afterwards (even when the act failed). Given by the running server; a command
+ * line has none and may only change the data key of a tenant that is not being served.
+ */
+export interface TenantQuiesce {
+  /**
+   * Refuses the tenant's new requests (503 "tenant_busy"), stops its scheduled work, waits for the
+   * requests it is answering, and lets its runtime go. Throws when the requests do not end in time.
+   */
+  quiesce(id: string): Promise<{ release(): void }>;
+}
 
 export interface PlatformActor {
   name: string;
@@ -44,6 +59,7 @@ export type PlatformAdminErrorCode =
   | 'confirm_mismatch'
   | 'not_pending'
   | 'pending'
+  | 'rotation_failed'
   | 'audit_failed';
 
 /** A refusal in plain words that is safe to show: it names no secret and no tenant data. */
@@ -124,6 +140,11 @@ export const EditTenantSchema = z
   .refine((edit) => Object.keys(edit).length > 0, 'says nothing to change');
 
 export const ConfirmSchema = z.strictObject({ confirm: z.string().max(100) });
+export const RotateDataKeySchema = z.strictObject({
+  confirm: z.string().max(100),
+  /** Check what would be sealed again and change nothing. */
+  dryRun: z.boolean().optional(),
+});
 
 export interface PlatformAdminOptions {
   store: PlatformStore;
@@ -147,6 +168,8 @@ export interface PlatformAdminOptions {
    */
   passableEnv?: readonly string[];
   /** For the editor a tenant's own admins use (see `settingsFor`): how it checks addresses and the sign-in provider. */
+  /** For tests: called between the steps of a change of a data key; a throw is a crash at that step. */
+  rotationFault?: (step: RotationStep) => void;
   tenantSettings?: {
     /** Refuses (throws) a host a tenant may not reach, as the platform's deny list does. */
     checkHost?: (host: string) => Promise<void>;
@@ -172,6 +195,8 @@ const MISSING = (id: string): PlatformAdminError =>
 
 export class PlatformAdmin {
   readonly #settings: TenantSettingsService;
+  /** Tenants whose data key is being changed now: a second request for one is refused. */
+  readonly #rotating = new Set<string>();
 
   constructor(private readonly options: PlatformAdminOptions) {
     this.#settings = new TenantSettingsService({
@@ -472,6 +497,90 @@ export class PlatformAdmin {
     this.options.store.purge(id);
     await this.#record(actor, 'tenant.purged', id, { stage: 'purged' });
     return { id, purged: true };
+  }
+
+  /**
+   * Changes the tenant's own data key: a new key is made, everything the tenant's store holds sealed
+   * under the old one is sealed again in one transaction, and the new key is made current (see
+   * tenant-key-rotation.ts for why a crash anywhere leaves a state that opens and can be finished).
+   * While it runs the tenant answers 503 "tenant_busy" (`quiesce`), and afterwards it is built again
+   * from its new key. Its status is never changed, so a suspended or waiting tenant stays so. Without
+   * `quiesce` (a command line) only a tenant that is not active may be changed. `dryRun` writes
+   * nothing and stops nothing. Two at once for one tenant: the second is refused.
+   */
+  async rotateDataKey(
+    actor: PlatformActor,
+    id: string,
+    input: unknown,
+    control?: TenantQuiesce,
+  ): Promise<DataKeyRotation> {
+    const parsed = RotateDataKeySchema.safeParse(input);
+    if (!parsed.success) throw new PlatformAdminError('invalid', 'That is not a request to change a key.');
+    if (parsed.data.confirm !== id) {
+      throw new PlatformAdminError('confirm_mismatch', `Type the tenant's id, "${id}", to confirm.`);
+    }
+    const dryRun = parsed.data.dryRun === true;
+    const record = this.#stored(id);
+    if (record.deletedAt !== null) {
+      throw new PlatformAdminError('deleted', `The tenant "${id}" is deleted: restore it first.`);
+    }
+    if (!record.hasDataKey || record.storePath === null) {
+      throw new PlatformAdminError('invalid', `The tenant "${id}" has no data key of its own to change.`);
+    }
+    if (!dryRun && !control && record.status === 'active') {
+      throw new PlatformAdminError(
+        'conflict',
+        `The tenant "${id}" is active, and this program cannot stop its requests. Suspend it first (and give a running server a minute to let go of it), or stop the server.`,
+      );
+    }
+    if (this.#rotating.has(id)) {
+      throw new PlatformAdminError(
+        'conflict',
+        `The data key of the tenant "${id}" is already being changed.`,
+      );
+    }
+    this.#rotating.add(id);
+    let result: DataKeyRotation;
+    try {
+      let held: { release(): void } | null = null;
+      if (!dryRun && control) {
+        try {
+          held = await control.quiesce(id);
+        } catch (error) {
+          throw new PlatformAdminError(
+            'conflict',
+            error instanceof Error && error.name === 'TenantBusyError'
+              ? error.message
+              : `The tenant "${id}" could not be stopped for a moment, so nothing was changed. Try again.`,
+          );
+        }
+      }
+      try {
+        result = rotateTenantDataKey(this.options.store, id, {
+          dryRun,
+          ...(this.options.rotationFault ? { fault: this.options.rotationFault } : {}),
+        });
+      } catch (error) {
+        if (error instanceof StoreError) throw new PlatformAdminError('rotation_failed', error.message);
+        throw error;
+      } finally {
+        // Whatever happened, the tenant is built again from what is on disk now, and its requests go on.
+        this.options.registry.refresh(id);
+        held?.release();
+      }
+    } finally {
+      this.#rotating.delete(id);
+    }
+    if (!dryRun) {
+      await this.#record(actor, 'tenant.key-rotated', id, {
+        secrets: result.secrets,
+        people: result.people,
+        peopleDropped: result.peopleDropped,
+        resumed: result.resumed,
+        vacuumed: result.vacuumed,
+      });
+    }
+    return result;
   }
 
   // Inside ----------------------------------------------------------------------------------

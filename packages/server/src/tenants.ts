@@ -60,6 +60,8 @@ export interface TenantHostOptions {
    * sign-up"). A request to that host goes to it before any tenant is looked for.
    */
   signup?: { host: string; app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } };
+  /** How long `quiesce` waits for the requests a tenant is answering. Default 30 000. */
+  quiesceMs?: number;
   /** Shown by /healthz. The check needs no tenant. */
   version?: string;
   logError?: (error: unknown) => void;
@@ -101,6 +103,16 @@ export interface TenantHost {
   ready(): boolean;
   /** Lets go of one tenant's runtime (it was edited, suspended or removed). Closes its store. */
   release(id: string): Promise<void>;
+  /**
+   * Holds a tenant still for an act that needs its store to be still (changing its data key). From
+   * the call until `release`: the tenant's new requests are answered 503 `tenant_busy` and its
+   * runtime is not built (not by a request, not by the look through the registry); its scheduled work
+   * is stopped; the requests it was answering are waited for (at most `quiesceMs`: past that the call
+   * throws a `TenantBusyError` and the tenant carries on as before, nothing having been changed);
+   * and its runtime is let go, so that the next one is built from the tenant as it is by then. The
+   * tenant's status is not touched. Two holds on one tenant: the second throws.
+   */
+  quiesce(id: string): Promise<{ release(): void }>;
   close(): Promise<void>;
 }
 
@@ -113,6 +125,14 @@ interface Held {
   /** Called when the last request in flight ends. Set by `dispose`, which waits for it. */
   drained?: () => void;
   lastUsed: number;
+}
+
+/** A tenant could not be held still: another hold is on it, or its requests did not end in time. The words are safe to show. */
+export class TenantBusyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TenantBusyError';
+  }
 }
 
 /** Longest a runtime that was let go waits for the requests it is still answering, before it is closed anyway. */
@@ -184,6 +204,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
   const knownHosts = new KnownHosts();
   const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   const held = new Map<string, Held>();
+  /** Tenants held still by `quiesce`: their requests are refused and their runtime is not built. */
+  const quiesced = new Set<string>();
   const lastErrors = new Map<string, NonNullable<TenantRuntimeHealth['lastError']>>();
   const failed = (id: string, stage: 'build' | 'request', error: unknown): void => {
     const name = error instanceof Error ? error.name : '';
@@ -312,6 +334,8 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     const building: Promise<unknown>[] = [];
     for (const tenant of tenants) {
       if (tenant.status !== 'active' || !background.wanted(tenant)) continue;
+      // Held still for the moment: it is built again by the first look after it is let go.
+      if (quiesced.has(tenant.id)) continue;
       const entry = obtain(tenant);
       // A runtime that cannot be built is logged, and tried again at the next look.
       if (entry)
@@ -388,6 +412,11 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       // Plain on purpose: no page, no name of the tenant, nothing but the fact that it is not answering.
       return c.json({ error: 'tenant_suspended' }, 503);
     }
+    // Held still (its data key is being changed): said at once, in fixed words, before anything is built or touched.
+    if (quiesced.has(tenant.id)) {
+      c.header('retry-after', '5');
+      return c.json({ error: 'tenant_busy' }, 503);
+    }
     const admitted = options.limits?.admit(tenant.id);
     if (admitted && !admitted.ok) return tooMany(c, admitted.retryAfterMs);
     // A tenant edited since it was built is built again from what it is now.
@@ -440,6 +469,47 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
       if (!entry) return;
       held.delete(id);
       await dispose(entry);
+    },
+    quiesce: async (id) => {
+      if (quiesced.has(id)) {
+        throw new TenantBusyError(`The tenant "${id}" is already being held still for another change.`);
+      }
+      // From here no request for it reaches a runtime: the check is before `obtain`, with no wait between.
+      quiesced.add(id);
+      try {
+        const entry = held.get(id);
+        if (entry) {
+          if (entry.busy > 0) {
+            const ended = await new Promise<boolean>((resolve) => {
+              const timer = setTimeout(() => resolve(false), options.quiesceMs ?? DRAIN_MS);
+              timer.unref();
+              entry.drained = () => {
+                clearTimeout(timer);
+                resolve(true);
+              };
+            });
+            delete entry.drained;
+            if (!ended) {
+              throw new TenantBusyError(
+                `The tenant "${id}" is still answering requests, so nothing was changed. Try again in a moment.`,
+              );
+            }
+          }
+          if (held.get(id) === entry) held.delete(id);
+          await dispose(entry);
+        }
+      } catch (error) {
+        quiesced.delete(id);
+        throw error;
+      }
+      let released = false;
+      return {
+        release: () => {
+          if (released) return;
+          released = true;
+          quiesced.delete(id);
+        },
+      };
     },
     close: async () => {
       closing = true;

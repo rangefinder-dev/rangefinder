@@ -667,3 +667,136 @@ test('serve with sign-up on needs its secret and answers the sign-up host; with 
   ).toBe(1);
   expect(refused.err.join(' ')).toContain('platform admin host');
 });
+
+// rotate-data-key: one tenant's own data key ---------------------------------------------------
+
+const WHO = { name: 'Bo Boss', email: 'bo@acme.example' };
+
+async function tenantWithSecret(platform: string, id: string) {
+  const tenantKey = newKey();
+  const storePath = await importWithStore(platform, id, tenantKey, env());
+  const store = openStore({ path: storePath, key: readKey(tenantKey, 'K'), schemas: settingSchemas() });
+  store.vault.set('JIRA_TOKEN', 'jira-token-for-the-test', WHO);
+  store.close();
+  return { storePath, tenantKey };
+}
+
+function platformKeyStore() {
+  return openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'K') });
+}
+
+test('rotate-data-key refuses an active tenant, says to suspend it, and changes nothing', async () => {
+  const platform = platformFile(PLATFORM_SECTION);
+  await tenantWithSecret(platform, 'acme');
+  const t = io(env());
+  expect(await run(['tenants', 'rotate-data-key', 'acme', '--platform', platform], t.value)).toBe(1);
+  expect(t.err.join(' ')).toMatch(/is active/);
+  expect(t.err.join(' ')).toMatch(/Suspend it first/);
+  const store = platformKeyStore();
+  expect(store.get('acme')?.rotationPending).toBe(false);
+  store.close();
+});
+
+test('rotate-data-key --dry-run counts what would be sealed again, opens every one with the current key, and changes nothing', async () => {
+  const platform = platformFile(PLATFORM_SECTION);
+  const { storePath, tenantKey } = await tenantWithSecret(platform, 'acme');
+  const before = readFileSync(storePath);
+  const platformBefore = readFileSync(join(dir, 'platform.db'));
+  const t = io(env());
+  // A dry run needs the tenant to be neither suspended nor stopped: it only reads.
+  expect(
+    await run(['tenants', 'rotate-data-key', 'acme', '--dry-run', '--platform', platform], t.value),
+  ).toBe(0);
+  expect(t.out.join('\n')).toMatch(/Dry run: 1 secret and 0 personal tokens would be sealed again/);
+  expect(t.out.join('\n')).toMatch(/Nothing was changed/);
+  expect(readFileSync(storePath).equals(before)).toBe(true);
+  expect(readFileSync(join(dir, 'platform.db')).equals(platformBefore)).toBe(true);
+  expect(existsSync(join(dir, 'platform-audit.jsonl'))).toBe(false);
+  openStore({ path: storePath, key: readKey(tenantKey, 'K'), schemas: settingSchemas() }).close();
+});
+
+test('rotate-data-key on a suspended tenant seals its store under a new key, keeps it suspended, audits it, and prints no key', async () => {
+  const platform = platformFile(PLATFORM_SECTION);
+  const { storePath, tenantKey } = await tenantWithSecret(platform, 'acme');
+  expect(await run(['tenants', 'suspend', 'acme', '--platform', platform], io(env()).value)).toBe(0);
+  const t = io(env({ USER: 'olive' }));
+  expect(await run(['tenants', 'rotate-data-key', 'acme', '--platform', platform], t.value)).toBe(0);
+  const said = `${t.out.join('\n')}\n${t.err.join('\n')}`;
+  expect(said).toMatch(/The data key of "acme" is changed: 1 secret and 0 personal tokens sealed again/);
+  expect(said).toMatch(/rewritten/);
+  expect(said).toContain('tenant.key-rotated');
+  expect(said).not.toContain(tenantKey);
+  expect(said).not.toContain(PLATFORM_KEY);
+  expect(said).not.toContain('jira-token-for-the-test');
+
+  const store = platformKeyStore();
+  expect(store.get('acme')).toMatchObject({ status: 'suspended', rotationPending: false });
+  const next = store.dataKeyOf('acme');
+  expect(next?.toString('base64')).not.toBe(tenantKey);
+  const opened = openStore({ path: storePath, key: next ?? null, schemas: settingSchemas() });
+  expect(opened.vault.reveal('JIRA_TOKEN')).toBe('jira-token-for-the-test');
+  opened.close();
+  store.close();
+  // The old key opens nothing now.
+  expect(() =>
+    openStore({ path: storePath, key: readKey(tenantKey, 'K'), schemas: settingSchemas() }),
+  ).toThrow();
+
+  const log = readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8');
+  expect(log).toContain('tenant.key-rotated');
+  expect(log).toContain('command line (olive)');
+  expect(log).not.toContain(tenantKey);
+  expect(log).not.toContain('jira-token-for-the-test');
+});
+
+test('rotate-data-key goes on with a change that stopped part way, and says so', async () => {
+  const platform = platformFile(PLATFORM_SECTION);
+  const { storePath } = await tenantWithSecret(platform, 'acme');
+  await run(['tenants', 'suspend', 'acme', '--platform', platform], io(env()).value);
+  // An earlier run got as far as the pending key and the sealed store, and stopped before making it current.
+  const store = platformKeyStore();
+  const current = store.dataKeyOf('acme');
+  const pending = store.beginDataKeyRotation('acme', Buffer.alloc(32, 7));
+  const { rotateStoreKey } = await import('@rangefinder-dev/store');
+  rotateStoreKey({ path: storePath, oldKey: current as Buffer, newKey: pending });
+  store.close();
+
+  const dry = io(env());
+  expect(
+    await run(['tenants', 'rotate-data-key', 'acme', '--dry-run', '--platform', platform], dry.value),
+  ).toBe(0);
+  expect(dry.out.join('\n')).toMatch(/already sealed under the new key/);
+  const t = io(env());
+  expect(await run(['tenants', 'rotate-data-key', 'acme', '--platform', platform], t.value)).toBe(0);
+  expect(t.out.join('\n')).toMatch(/finished it/);
+  const after = platformKeyStore();
+  expect(after.dataKeyOf('acme')?.equals(Buffer.alloc(32, 7))).toBe(true);
+  expect(after.get('acme')?.rotationPending).toBe(false);
+  after.close();
+});
+
+test('rotate-data-key asks for what it needs and refuses what cannot work, without changing anything', async () => {
+  const platform = platformFile(PLATFORM_SECTION);
+  await tenantWithSecret(platform, 'acme');
+  const none = io(env());
+  expect(await run(['tenants', 'rotate-data-key', '--platform', platform], none.value)).toBe(2);
+  expect(none.err.join(' ')).toMatch(/needs exactly one tenant id/);
+  const many = io(env());
+  expect(await run(['tenants', 'rotate-data-key', 'a', 'b', '--platform', platform], many.value)).toBe(2);
+  const nobody = io(env());
+  expect(await run(['tenants', 'rotate-data-key', 'nobody', '--platform', platform], nobody.value)).toBe(1);
+  expect(nobody.err.join(' ')).toMatch(/There is no tenant "nobody"/);
+  const noPlatformKey = io({});
+  expect(await run(['tenants', 'rotate-data-key', 'acme', '--platform', platform], noPlatformKey.value)).toBe(
+    1,
+  );
+  const withoutAdmin = platformFile();
+  const noAdmin = io(env());
+  expect(await run(['tenants', 'rotate-data-key', 'acme', '--platform', withoutAdmin], noAdmin.value)).toBe(
+    1,
+  );
+  expect(noAdmin.err.join(' ')).toMatch(/sets no platform admin/);
+  const store = platformKeyStore();
+  expect(store.get('acme')?.rotationPending).toBe(false);
+  store.close();
+});

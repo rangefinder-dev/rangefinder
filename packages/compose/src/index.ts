@@ -27,6 +27,7 @@ export * from './signup-config.js';
 export * from './status-map.js';
 export * from './team.js';
 export * from './tenant.js';
+export * from './tenant-key-rotation.js';
 export * from './tenant-registry.js';
 export * from './tenant-settings.js';
 export * from './unconfigured-agent.js';
