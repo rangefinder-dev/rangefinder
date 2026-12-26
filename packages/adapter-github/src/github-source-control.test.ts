@@ -252,7 +252,10 @@ describe('the token goes to the configured address and nowhere else', () => {
 
   test('a token that cannot be a header fails without being echoed', async () => {
     const config = GitHubConfigSchema.parse({ kind: 'github', tokenEnv: 'T', repos: [REPO] });
-    const sc = new GitHubSourceControl(config, { token: 'bad\ntoken-SECRET' });
+    // What a real fetch does with a header value it cannot send: refuses before any connection (a Response built
+    // from the same headers refuses the same way), so the test never needs the network.
+    const refuses: typeof fetch = async (_url, init) => new Response(null, { headers: init?.headers });
+    const sc = new GitHubSourceControl(config, { token: 'bad\ntoken-SECRET' }, { fetch: refuses });
     const cause = await causeOf(sc.getPullRequest(REPO, 42));
     expect(cause).toBe('GitHub could not be reached: the request failed');
   });

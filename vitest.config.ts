@@ -53,6 +53,7 @@ export default defineConfig({
         test: {
           name: 'node',
           environment: 'node',
+          setupFiles: [fileURLToPath(new URL('./vitest.no-network.ts', import.meta.url))],
           include: ['packages/*/src/**/*.test.ts'],
           exclude: ['packages/web/**'],
         },
