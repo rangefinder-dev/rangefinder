@@ -1,0 +1,594 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { SettingsPage } from './SettingsPage';
+import { TenantSettingsPage } from './TenantSettingsPage';
+import { TenantSettingsContext } from './tenant-settings-context';
+import { jsonResponse, mockFetch } from './test/fixtures';
+
+const SECRET_VALUE = 'MARKER-s3cret-7f3a9c';
+
+const view = (over: Record<string, unknown> = {}) => ({
+  version: 1,
+  hosts: ['acme.rf.example'],
+  history: [],
+  passable: { names: [], prefixes: [] },
+  secrets: [],
+  statusStages: ['backlog', 'ready', 'in-build', 'in-testing', 'released'],
+  vault: true,
+  sections: {
+    modules: { plan: true, review: false, boardSummary: false },
+    tracker: { kind: 'none' },
+    sourceControl: { kind: 'none' },
+    notifier: { kind: 'none' },
+    admins: ['boss@acme.example'],
+    identity: {
+      kind: 'trusted-proxy',
+      header: 'x-proxy-assertion',
+      jwksUrl: 'https://proxy.example/keys',
+      issuer: 'https://proxy.example',
+      audience: 'rangefinder',
+    },
+  },
+  ...over,
+});
+const check = (over: Record<string, unknown> = {}) => ({
+  ok: true,
+  problems: [],
+  warnings: [],
+  changed: ['tracker'],
+  secrets: [],
+  signIn: 'unchanged',
+  ...over,
+});
+
+interface Sent {
+  method: string;
+  url: string;
+  body: unknown;
+  contentType: string | null;
+}
+
+function start(
+  reads: Record<string, unknown>,
+  write: (sent: Sent) => Response = () => jsonResponse(200, view()),
+) {
+  const sent: Sent[] = [];
+  const fetchMock = mockFetch();
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    if (method === 'GET') {
+      const body = reads[url];
+      return body === undefined ? jsonResponse(404, { error: 'not_found' }) : jsonResponse(200, body);
+    }
+    const one: Sent = {
+      method,
+      url,
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      contentType: new Headers(init?.headers).get('content-type'),
+    };
+    sent.push(one);
+    return write(one);
+  });
+  render(
+    <MemoryRouter initialEntries={['/settings/connections']}>
+      <TenantSettingsPage />
+    </MemoryRouter>,
+  );
+  return sent;
+}
+const reads = (over: Record<string, unknown> = {}) => ({
+  '/api/tenant-settings': view(),
+  '/api/secrets': { secrets: [] },
+  ...over,
+});
+const panel = (name: string) => screen.findByRole('region', { name });
+
+describe('Settings, Connections', () => {
+  it('shows a panel for each part of what the config file holds, and the secrets they name', async () => {
+    start(
+      reads({
+        '/api/tenant-settings': view({
+          secrets: [
+            { name: 'JIRA_TOKEN', path: 'tracker.auth.tokenEnv', source: 'secret' },
+            { name: 'SHARED_X', path: 'sourceControl.tokenEnv', source: 'platform' },
+            { name: 'LATER', path: 'documents.tokenEnv', source: 'missing' },
+          ],
+        }),
+      }),
+    );
+    for (const name of [
+      'Jira',
+      'GitHub',
+      'Confluence',
+      'Admins',
+      'Sign-in',
+      'Parts that are on',
+      'Secrets these settings use',
+      'Secrets',
+      'Earlier settings',
+    ]) {
+      expect(await panel(name)).toBeInTheDocument();
+    }
+    const names = await panel('Secrets these settings use');
+    expect(within(names).getByText('Set under Secrets')).toBeInTheDocument();
+    expect(within(names).getByText('Passed by the platform')).toBeInTheDocument();
+    expect(within(names).getByText('Not set yet')).toBeInTheDocument();
+    expect(screen.getByLabelText('Admin email addresses, one on each line')).toHaveValue('boss@acme.example');
+  });
+
+  it('checks Jira first, then saves it with the version it was read at, sending only that part, as JSON', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
+    await user.type(within(jira).getByLabelText('Project key'), 'ABC');
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+      'JIRA_EMAIL',
+    );
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+      'JIRA_TOKEN',
+    );
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(jira).findByText('Checked. You can save.')).toBeInTheDocument();
+    await user.click(within(jira).getByRole('button', { name: 'Save' }));
+    expect(await within(jira).findByText('Saved. Jira is now in use.')).toBeInTheDocument();
+    expect(sent.map((one) => `${one.method} ${one.url}`)).toEqual([
+      'POST /api/tenant-settings/check',
+      'PUT /api/tenant-settings',
+    ]);
+    expect(sent[0]?.contentType).toBe('application/json');
+    expect(sent[1]?.body).toEqual({
+      version: 1,
+      sections: {
+        tracker: {
+          kind: 'jira',
+          statusMap: {},
+          baseUrl: 'https://acme.atlassian.example',
+          projectKey: 'ABC',
+          auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+        },
+      },
+    });
+  });
+
+  it('puts what is wrong next to the box it is about, in words, and says which secret is not set yet', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(
+        200,
+        check({
+          ok: false,
+          problems: [
+            { path: 'tracker.projectKey', message: 'must be a Jira project key such as CLAIM' },
+            {
+              path: 'tracker.auth.tokenEnv',
+              message:
+                'tracker.auth.tokenEnv names JIRA_TOKEN, which is not set. Add it under Secrets first.',
+            },
+          ],
+          warnings: ['Keep another browser signed in.'],
+        }),
+      ),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    const project = await within(jira).findByLabelText('Project key');
+    await waitFor(() => expect(project).toHaveAttribute('aria-invalid', 'true'));
+    expect(within(jira).getByText('must be a Jira project key such as CLAIM')).toBeInTheDocument();
+    expect(
+      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+    ).toHaveAccessibleDescription(/Add it under Secrets first/);
+    expect(within(jira).getByRole('alert')).toHaveTextContent('cannot be saved yet');
+    expect(within(jira).getByText('Keep another browser signed in.')).toBeInTheDocument();
+  });
+
+  it('says what is wrong with the status map beside the map, in words, so "what to fix is shown below" is true', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(
+        200,
+        check({
+          ok: false,
+          problems: [
+            {
+              path: 'tracker.statusMap',
+              message: 'Choose a stage for at least one Jira status. Use "Read statuses from Jira".',
+            },
+          ],
+        }),
+      ),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    const map = within(jira).getByRole('group', { name: 'Jira statuses and their stages' });
+    expect(await within(map).findByText(/Choose a stage for at least one Jira status/)).toBeInTheDocument();
+    expect(map).toHaveAccessibleDescription(/Choose a stage for at least one Jira status/);
+  });
+
+  it('reads the statuses from Jira with what is typed, puts a stage on each, and saves the map with the rest', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) => {
+      if (one.url.endsWith('/jira-statuses')) {
+        return jsonResponse(200, {
+          statuses: [
+            { status: 'To Do', stage: 'ready' },
+            { status: 'In Progress', stage: 'in-build' },
+            { status: 'Parked', stage: null },
+          ],
+          map: { 'To Do': 'ready', 'In Progress': 'in-build' },
+          unplaced: ['Parked'],
+        });
+      }
+      return one.url.endsWith('/check')
+        ? jsonResponse(200, check())
+        : jsonResponse(200, view({ version: 2 }));
+    });
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
+    await user.type(within(jira).getByLabelText('Project key'), 'ABC');
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+      'JIRA_EMAIL',
+    );
+    await user.type(
+      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+      'JIRA_TOKEN',
+    );
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    expect(await within(jira).findByText(/These have no stage yet.*Parked/)).toBeInTheDocument();
+    // What was typed was sent to be read, and nothing was saved by reading.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/tenant-settings/jira-statuses',
+      body: {
+        baseUrl: 'https://acme.atlassian.example',
+        projectKey: 'ABC',
+        auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+      },
+    });
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('To Do');
+    expect(within(jira).getByLabelText('Stage for To Do')).toHaveValue('ready');
+    expect(within(jira).getByLabelText('Stage for Parked')).toHaveValue('');
+    // The person chooses a stage for the one that had none, and takes out one they do not want.
+    await user.selectOptions(within(jira).getByLabelText('Stage for Parked'), 'backlog');
+    await user.click(within(jira).getByRole('button', { name: 'Remove To Do' }));
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(jira).findByText('Checked. You can save.')).toBeInTheDocument();
+    await user.click(within(jira).getByRole('button', { name: 'Save' }));
+    expect(await within(jira).findByText('Saved. Jira is now in use.')).toBeInTheDocument();
+    expect(sent[2]?.body).toMatchObject({
+      sections: { tracker: { statusMap: { 'In Progress': 'in-build', Parked: 'backlog' } } },
+    });
+  });
+
+  it('keeps a status added by hand when the statuses are read again, and a stage the person chose', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(200, {
+        statuses: [{ status: 'To Do', stage: 'ready' }],
+        map: { 'To Do': 'ready' },
+        unplaced: [],
+      }),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
+    await user.type(within(jira).getByLabelText('Jira status, row 1'), 'Review');
+    await user.selectOptions(within(jira).getByLabelText('Stage for Review'), 'in-testing');
+    await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
+    await user.type(within(jira).getByLabelText('Jira status, row 2'), 'to do');
+    await user.selectOptions(within(jira).getByLabelText('Stage for to do'), 'in-build');
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    expect(await within(jira).findByText(/Filled in from Jira/)).toBeInTheDocument();
+    // "To Do" came from Jira with the stage the person gave it (names ignore letter case); "Review" stays.
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('To Do');
+    expect(within(jira).getByLabelText('Stage for To Do')).toHaveValue('in-build');
+    expect(within(jira).getByLabelText('Jira status, row 2')).toHaveValue('Review');
+    expect(within(jira).getByLabelText('Stage for Review')).toHaveValue('in-testing');
+  });
+
+  it('says why the statuses could not be read, and leaves the list as it was', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(503, {
+        error: 'jira_unreachable',
+        issues: [{ path: 'tracker', message: 'Jira did not accept the account. Check the email and token.' }],
+      }),
+    );
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
+    const alert = await within(jira).findByText(/could not be read/);
+    expect(alert).toHaveTextContent('Jira did not accept the account');
+    expect(within(jira).queryByLabelText('Jira status, row 1')).not.toBeInTheDocument();
+  });
+
+  it('shows the statuses a connected tenant already maps, and keeps them when other things are changed', async () => {
+    const user = userEvent.setup();
+    const sent = start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: {
+            ...view().sections,
+            tracker: {
+              kind: 'jira',
+              baseUrl: 'https://acme.atlassian.example',
+              projectKey: 'ABC',
+              auth: { emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' },
+              statusMap: { Done: 'released' },
+              owningTeamField: 'customfield_10001',
+            },
+          },
+        }),
+      }),
+      () => jsonResponse(200, check()),
+    );
+    const jira = await panel('Jira');
+    expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('Done');
+    expect(within(jira).getByLabelText('Stage for Done')).toHaveValue('released');
+    await user.clear(within(jira).getByLabelText('Project key'));
+    await user.type(within(jira).getByLabelText('Project key'), 'XYZ');
+    await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
+    await within(jira).findByText('Checked. You can save.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: {
+        tracker: { projectKey: 'XYZ', statusMap: { Done: 'released' }, owningTeamField: 'customfield_10001' },
+      },
+    });
+  });
+
+  it('GitHub and Confluence have a box for everything they need: what is missing is said beside that box', async () => {
+    const user = userEvent.setup();
+    start(reads(), (one) =>
+      jsonResponse(
+        200,
+        check(
+          one.body !== undefined && JSON.stringify(one.body).includes('github')
+            ? {
+                ok: false,
+                problems: [
+                  { path: 'sourceControl.repos', message: 'must list at least one repository' },
+                  { path: 'sourceControl.tokenEnv', message: 'must be the name of an environment variable' },
+                ],
+              }
+            : {
+                ok: false,
+                problems: [
+                  {
+                    path: 'documents.allowedSpaces',
+                    message: 'needs at least one space: with none, no page could be read',
+                  },
+                  { path: 'documents.emailEnv', message: 'must be the name of an environment variable' },
+                ],
+              },
+        ),
+      ),
+    );
+    const github = await panel('GitHub');
+    await user.selectOptions(within(github).getByLabelText('What holds your code'), 'github');
+    await user.click(within(github).getByRole('button', { name: 'Check these settings' }));
+    const repos = await within(github).findByLabelText('Repositories, one on each line');
+    await waitFor(() => expect(repos).toHaveAttribute('aria-invalid', 'true'));
+    expect(repos).toHaveAccessibleDescription(/must list at least one repository/);
+    expect(within(github).getByLabelText('Name of the secret that holds the GitHub token')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    );
+    const confluence = await panel('Confluence');
+    await user.click(within(confluence).getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }));
+    await user.click(within(confluence).getByRole('button', { name: 'Check these settings' }));
+    const spaces = await within(confluence).findByLabelText(
+      'Spaces pages may be read from, one on each line',
+    );
+    await waitFor(() => expect(spaces).toHaveAttribute('aria-invalid', 'true'));
+    expect(spaces).toHaveAccessibleDescription(/needs at least one space/);
+    expect(
+      within(confluence).getByLabelText('Name of the secret that holds the account email'),
+    ).toHaveAttribute('aria-invalid', 'true');
+    // Nothing is left unsaid beneath the boxes.
+    expect(within(github).queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('will not save a change to sign-in until it has been checked, and again if it is changed after', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['identity'], signIn: 'checked' }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const sign = await panel('Sign-in');
+    await user.type(within(sign).getByLabelText('Provider address (issuer)'), 'https://idp.example');
+    await user.type(within(sign).getByLabelText('Client id'), 'client-1');
+    await user.type(
+      within(sign).getByLabelText('Name of the secret that holds the client secret'),
+      'CLIENT_SECRET',
+    );
+    await user.type(within(sign).getByLabelText('Name of the secret that signs sessions'), 'SESSION_SECRET');
+    await user.click(within(sign).getByRole('button', { name: 'Save' }));
+    expect(await within(sign).findByRole('alert')).toHaveTextContent('Check these settings first');
+    expect(sent).toHaveLength(0);
+    await user.click(within(sign).getByRole('button', { name: 'Check these settings' }));
+    expect(
+      await within(sign).findByText('Checked. The sign-in provider answered. You can save.'),
+    ).toBeInTheDocument();
+    await user.type(within(sign).getByLabelText('Client id'), '2');
+    await user.click(within(sign).getByRole('button', { name: 'Save' }));
+    expect(await within(sign).findByRole('alert')).toHaveTextContent('Check these settings first');
+    expect(sent.map((one) => one.method)).toEqual(['POST']);
+    await user.click(within(sign).getByRole('button', { name: 'Check these settings' }));
+    await within(sign).findByText('Checked. The sign-in provider answered. You can save.');
+    await user.click(within(sign).getByRole('button', { name: 'Save' }));
+    await within(sign).findByText('Saved. Sign-in is now in use.');
+    const saved = sent.at(-1)?.body as { sections: { identity: Record<string, unknown> } };
+    expect(saved.sections.identity).toMatchObject({
+      kind: 'oidc',
+      issuer: 'https://idp.example',
+      clientId: 'client-12',
+    });
+    // Never a value of a secret: only the names.
+    expect(JSON.stringify(sent)).not.toContain(SECRET_VALUE);
+  });
+
+  it('saves the admins as a list, and tells the person when someone else changed things first', async () => {
+    const user = userEvent.setup();
+    start(reads(), () => jsonResponse(409, { error: 'stale' }));
+    const admins = await panel('Admins');
+    const box = within(admins).getByLabelText('Admin email addresses, one on each line');
+    await user.clear(box);
+    await user.type(box, 'a@acme.example{enter}b@acme.example');
+    await user.click(within(admins).getByRole('button', { name: 'Save' }));
+    expect(await within(admins).findByRole('alert')).toHaveTextContent('Someone else changed these settings');
+  });
+
+  it('turns parts on and off', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));
+    const modules = await panel('Parts that are on');
+    await user.click(within(modules).getByRole('checkbox', { name: 'Review' }));
+    await user.click(within(modules).getByRole('checkbox', { name: 'Plan' }));
+    await user.click(within(modules).getByRole('button', { name: 'Save' }));
+    await within(modules).findByText('Saved. Parts that are on is now in use.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: { modules: { plan: false, review: true, boardSummary: false } },
+    });
+  });
+
+  it('goes back one change, and lists the earlier versions without any value', async () => {
+    const user = userEvent.setup();
+    const history = [
+      {
+        seq: 2,
+        at: '2026-12-01T10:30:00.000Z',
+        by: { name: 'Bo Boss', email: 'boss@acme.example' },
+        sections: ['tracker', 'admins'],
+      },
+      {
+        seq: 1,
+        at: '2026-11-30T09:00:00.000Z',
+        by: { name: 'Cy', email: 'cy@acme.example' },
+        sections: ['identity'],
+      },
+    ];
+    const sent = start(reads({ '/api/tenant-settings': view({ version: 3, history }) }), () =>
+      jsonResponse(200, view({ version: 4, history })),
+    );
+    const earlier = await panel('Earlier settings');
+    expect(within(earlier).getByText('Jira, Admins')).toBeInTheDocument();
+    expect(within(earlier).getByText('Sign-in')).toBeInTheDocument();
+    await user.click(within(earlier).getByRole('button', { name: 'Go back one change' }));
+    await within(earlier).findByText('Put back. The settings from before that change are in use again.');
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: '/api/tenant-settings/revert',
+      body: { version: 3 },
+    });
+    await user.click(
+      within(earlier).getByRole('button', {
+        name: 'Put these back: the settings from before the change at 2026-11-30 09:00 UTC',
+      }),
+    );
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.body).toEqual({ seq: 1, version: 4 });
+  });
+
+  it('keeps the platform sign-in selectable, shows Members for it, and saves the members lists', async () => {
+    const user = userEvent.setup();
+    const platformView = view({
+      sections: { ...view().sections, identity: { kind: 'platform', sessionHours: 8 } },
+    });
+    const sent = start(reads({ '/api/tenant-settings': platformView }), () =>
+      jsonResponse(200, platformView),
+    );
+    const sign = await panel('Sign-in');
+    expect(within(sign).getByLabelText('How people sign in')).toHaveValue('platform');
+    expect(within(sign).queryByLabelText('Provider address (issuer)')).not.toBeInTheDocument();
+    const members = await panel('Members');
+    await user.type(
+      within(members).getByLabelText('Everyone at these email domains, one on each line'),
+      'globex.example',
+    );
+    await user.click(within(members).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent.length).toBeGreaterThan(0));
+    const body = sent.at(-1)?.body as { sections: { members: unknown } };
+    expect(body.sections.members).toEqual({ emails: [], domains: ['globex.example'] });
+    await user.selectOptions(within(sign).getByLabelText('How people sign in'), 'oidc');
+    expect(within(sign).getByLabelText('Provider address (issuer)')).toBeInTheDocument();
+  });
+
+  it('says plainly where the settings are kept in a file, and where only admins may', async () => {
+    mockFetch(jsonResponse(404, { error: 'not_available' }));
+    render(
+      <MemoryRouter>
+        <TenantSettingsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/kept in a config file here/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  });
+
+  it('says only an admin can change these, to anyone else', async () => {
+    mockFetch(jsonResponse(403, { error: 'not_admin' }));
+    render(
+      <MemoryRouter>
+        <TenantSettingsPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Only an admin can change these settings.')).toBeInTheDocument();
+  });
+});
+
+describe('the Settings page, on a shared server', () => {
+  const settingsReads = {
+    '/api/settings': {
+      admin: true,
+      demo: false,
+      store: { configured: true, problem: null },
+      problems: [],
+      settings: [],
+      serverDraft: null,
+    },
+    '/api/secrets': { secrets: [] },
+    '/api/audit': { entries: [] },
+  };
+  const open = async (on: boolean) => {
+    const fetchMock = mockFetch();
+    fetchMock.mockImplementation(async (input) => {
+      const body = (settingsReads as Record<string, unknown>)[String(input)];
+      return body === undefined ? jsonResponse(404, { error: 'not_found' }) : jsonResponse(200, body);
+    });
+    render(
+      <MemoryRouter>
+        <TenantSettingsContext.Provider value={on}>
+          <SettingsPage />
+        </TenantSettingsContext.Provider>
+      </MemoryRouter>,
+    );
+  };
+
+  it('points to Connections, and no longer says everything else is only in the file', async () => {
+    await open(true);
+    expect(await screen.findByRole('link', { name: 'Connections' })).toHaveAttribute(
+      'href',
+      '/settings/connections',
+    );
+    expect(screen.queryByText(/Everything else, such as/)).not.toBeInTheDocument();
+  });
+
+  it('with one config file, is as it was', async () => {
+    await open(false);
+    expect(await screen.findByText(/Everything else, such as/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Connections' })).not.toBeInTheDocument();
+  });
+});

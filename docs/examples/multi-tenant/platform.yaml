@@ -44,6 +44,27 @@ platform:
     issuer: https://idp.example/platform
     audience: rangefinder-platform
 
+# Self-service sign-up (optional, OFF by default): a person visits the sign-up host, signs in through
+# the platform identity above, names their organisation and gets a tenant of their own with
+# themselves as its first admin. Needs "store" and "platform" above. It is the operator's job to
+# point wildcard DNS (*.rf.example) and the sign-up host at the server and to get a certificate that
+# covers them: Rangefinder makes neither. Read docs/multi-tenancy.md, "Self-service sign-up".
+# signup:
+#   enabled: true
+#   mode: approval                  # open | approval | invite (default approval)
+#   baseDomain: rf.example          # a tenant is served at <address>.rf.example
+#   host: join.rf.example           # the public sign-up host: not the admin host, and no tenant's
+#   secretEnv: SIGNUP_SECRET        # the NAME of a variable holding a random secret, 32 characters or more
+#   scheme: https                   # "http" only to try it on one machine
+#   reservedSlugs: [careers]        # addresses nobody may take, besides the built-in ones
+#   maxTenants: 100                 # in all, waiting ones included
+#   maxTenantsPerPerson: 1
+#   allowedEmailDomains: [example.com]   # optional
+#   inviteCodesEnv: SIGNUP_INVITES  # the NAME of a variable of codes; needed with mode invite
+#   inviteSingleUse: false
+#   trustedProxyHops: 0             # proxies you run in front (reads X-Forwarded-For); 0 never does
+#   template: {}                    # the starting config of a new tenant; default: no tracker, every module off
+
 # Tenants served exactly as written here. Tenants made on the Platform page need no entry.
 tenants:
   - id: acme

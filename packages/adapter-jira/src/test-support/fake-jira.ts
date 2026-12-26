@@ -13,6 +13,7 @@ export const STAGE_TO_STATUS: Record<Stage, string> = {
   'being-sliced': 'Being Sliced',
   sliced: 'Sliced',
   committed: 'Committed',
+  shaping: 'Shaping',
   specifying: 'Specifying',
   planning: 'Planning',
   ready: 'Ready for Dev',
@@ -183,6 +184,8 @@ export interface FakeJiraOptions {
    * answered 400 with the field named, as Jira answers a project that requires more than a title.
    */
   requiredOnCreate?: Record<string, string[]>;
+  /** Jira's category for a status, by its name: new, indeterminate or done. A status not named has none given. */
+  statusCategories?: Record<string, string>;
 }
 
 export interface FakeAccount {
@@ -200,8 +203,6 @@ export interface FakeAccount {
    * sent other words for the same things, with the same ids.
    */
   speaks?: Record<string, string>;
-  /** Jira's category for a status, by its name: new, indeterminate or done. A status not named has none given. */
-  statusCategories?: Record<string, string>;
 }
 
 /** The id the fake gives a status, an issue type and a priority: fixed by its name in the site's language. */
@@ -351,7 +352,7 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         status: { name: STAGE_TO_STATUS[s.stage] },
         parent: s.featureKey ? { key: s.featureKey, fields: { issuetype: { name: 'Epic' } } } : undefined,
         description: lines.length ? { type: 'doc', version: 1, content: lines } : null,
-        updated: jiraTime(s.updatedAt),
+        updated: jiraTime(s.updatedAt ?? '2026-11-20T00:00:00.000Z'),
         labels: [],
         [TEAM_FIELD]: s.owningTeam ? { id: 'team-id', name: s.owningTeam } : null,
         [RANK_FIELD]: s.rank,
@@ -1056,6 +1057,20 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     if (method === 'GET' && url.pathname === '/rest/api/3/field') {
       if (url.search) throw new Error(`fake Jira: unexpected fields query ${url.search}`);
       return json(200, options.fieldList ?? DEFAULT_FIELD_LIST);
+    }
+    // The people in the site-admins group, for the Settings page's list of who could be an admin.
+    // From memory of Jira Cloud's REST API v3; not verified.
+    if (method === 'GET' && url.pathname === '/rest/api/3/group/member') {
+      return json(200, {
+        values: [
+          {
+            displayName: 'Site Admin',
+            emailAddress: 'site.admin@example.test',
+            accountType: 'atlassian',
+            active: true,
+          },
+        ],
+      });
     }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
       if (account) {

@@ -215,6 +215,65 @@ function TenantForm({
 }
 
 /** One tenant: its facts, the form to change it, and the acts that stop, delete or bring it back. */
+/**
+ * The keys of a tenant, in words. The platform key cannot be rotated from a page: the new key has to
+ * be given to the server from outside it, and the server restarted with it, so the page says how it
+ * is done and when it last was. A tenant's own data key is not changed by that.
+ */
+function KeysPanel() {
+  const [last, setLast] = useState<{ at: string; by: string } | 'none' | 'unknown' | null>(null);
+  useEffect(() => {
+    let current = true;
+    platformApi.audit(undefined, 'platform.key-rotated', 1).then(
+      (entries) => {
+        if (!current) return;
+        const one = entries[0];
+        setLast(
+          one
+            ? {
+                at: one.at.replace('T', ' ').slice(0, 16),
+                by: one.by.name,
+              }
+            : 'none',
+        );
+      },
+      () => {
+        if (current) setLast('unknown');
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, []);
+  return (
+    <Panel title="Keys">
+      <p>
+        This tenant's data key is sealed under the platform key and is never shown to anyone. Rotating the
+        platform key seals every tenant's data key again, this one included, and changes none of the tenant's
+        data. It is done from the command line, not from this page: the new key must reach the server from
+        outside it, and the server must be restarted with it.
+      </p>
+      <p>
+        Run <code>rangefinder tenants rotate-key --platform platform.yaml --new-key-env NAME</code> (add{' '}
+        <code>--dry-run</code> first to see it work without changing anything), then restart the server with
+        the new key. The steps are in <code>docs/operations-multi-tenant.md</code>.
+      </p>
+      <p role="status" className="muted">
+        {last === null
+          ? 'Looking for the last rotation of the platform key.'
+          : last === 'none'
+            ? 'The audit log holds no rotation of the platform key.'
+            : last === 'unknown'
+              ? 'The last rotation of the platform key could not be read.'
+              : `The platform key was last rotated at ${last.at} UTC, by ${last.by}.`}
+      </p>
+      <p className="muted">
+        A tenant's own data key is not changed by that rotation, and there is no page for changing it.
+      </p>
+    </Panel>
+  );
+}
+
 export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -334,7 +393,40 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
         </p>
       ) : (
         <>
-          {tenant.status !== 'deleted' && (
+          {tenant.status === 'pending' && (
+            <Panel title="Waiting for approval">
+              <p>
+                {tenant.requestedBy
+                  ? `${tenant.requestedBy} asked for this tenant.`
+                  : 'Someone asked for this tenant.'}{' '}
+                Until you approve it, it answers "waiting for approval" to everyone and nobody can sign in.
+                Rejecting removes it, and its address can be used again.
+              </p>
+              <p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void act(`${tenant.name} is approved and active.`, () => platformApi.approve(tenant.id))
+                  }
+                >
+                  Approve
+                </button>
+              </p>
+              <ConfirmByTyping
+                expected={tenant.id}
+                action="Reject the tenant"
+                onConfirm={() =>
+                  void act(
+                    `${tenant.id} is rejected and removed.`,
+                    () => platformApi.reject(tenant.id),
+                    () => navigate('/'),
+                  )
+                }
+              />
+            </Panel>
+          )}
+          {tenant.status !== 'deleted' && tenant.status !== 'pending' && (
             <Panel title="Change the tenant">
               <TenantForm
                 key={`${tenant.name}|${tenant.hosts.join(' ')}`}
@@ -347,90 +439,93 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
               />
             </Panel>
           )}
-          <Panel title="Stop, delete or bring back">
-            {tenant.status === 'active' && (
-              <p>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() =>
-                    void act(
-                      `${tenant.name} is suspended: it answers "unavailable" until it is resumed.`,
-                      () => platformApi.act(tenant.id, 'suspend'),
-                    )
-                  }
-                >
-                  Suspend
-                </button>{' '}
-                <span className="muted">Everyone gets "unavailable". All its data is kept.</span>
-              </p>
-            )}
-            {tenant.status === 'suspended' && (
-              <p>
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() =>
-                    void act(`${tenant.name} is active again.`, () => platformApi.act(tenant.id, 'resume'))
-                  }
-                >
-                  Resume
-                </button>
-              </p>
-            )}
-            {tenant.status === 'deleted' && (
-              <>
+          {tenant.status !== 'pending' && tenant.status !== 'deleted' && <KeysPanel />}
+          {tenant.status !== 'pending' && (
+            <Panel title="Stop, delete or bring back">
+              {tenant.status === 'active' && (
                 <p>
                   <button
                     type="button"
                     className="button"
                     onClick={() =>
                       void act(
-                        `${tenant.name} is restored, and still suspended. Resume it when you are ready.`,
-                        () => platformApi.act(tenant.id, 'restore'),
+                        `${tenant.name} is suspended: it answers "unavailable" until it is resumed.`,
+                        () => platformApi.act(tenant.id, 'suspend'),
                       )
                     }
                   >
-                    Restore
+                    Suspend
                   </button>{' '}
-                  <span className="muted">Brings it back, suspended.</span>
+                  <span className="muted">Everyone gets "unavailable". All its data is kept.</span>
                 </p>
+              )}
+              {tenant.status === 'suspended' && (
                 <p>
-                  Purging is permanent. It removes the tenant and its key, so its settings file can never be
-                  opened again. The file itself is left on the server for an operator to remove.
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() =>
+                      void act(`${tenant.name} is active again.`, () => platformApi.act(tenant.id, 'resume'))
+                    }
+                  >
+                    Resume
+                  </button>
                 </p>
-                <ConfirmByTyping
-                  expected={tenant.id}
-                  action="Purge the tenant for good"
-                  onConfirm={() =>
-                    void act(
-                      `${tenant.id} is purged.`,
-                      () => platformApi.purge(tenant.id, tenant.id),
-                      () => navigate('/'),
-                    )
-                  }
-                />
-              </>
-            )}
-            {tenant.status !== 'deleted' && (
-              <>
-                <h3>Delete</h3>
-                <p>
-                  Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you restore
-                  it or purge it.
-                </p>
-                <ConfirmByTyping
-                  expected={tenant.id}
-                  action="Delete the tenant"
-                  onConfirm={() =>
-                    void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
-                      platformApi.remove(tenant.id, tenant.id),
-                    )
-                  }
-                />
-              </>
-            )}
-          </Panel>
+              )}
+              {tenant.status === 'deleted' && (
+                <>
+                  <p>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() =>
+                        void act(
+                          `${tenant.name} is restored, and still suspended. Resume it when you are ready.`,
+                          () => platformApi.act(tenant.id, 'restore'),
+                        )
+                      }
+                    >
+                      Restore
+                    </button>{' '}
+                    <span className="muted">Brings it back, suspended.</span>
+                  </p>
+                  <p>
+                    Purging is permanent. It removes the tenant and its key, so its settings file can never be
+                    opened again. The file itself is left on the server for an operator to remove.
+                  </p>
+                  <ConfirmByTyping
+                    expected={tenant.id}
+                    action="Purge the tenant for good"
+                    onConfirm={() =>
+                      void act(
+                        `${tenant.id} is purged.`,
+                        () => platformApi.purge(tenant.id, tenant.id),
+                        () => navigate('/'),
+                      )
+                    }
+                  />
+                </>
+              )}
+              {tenant.status !== 'deleted' && (
+                <>
+                  <h3>Delete</h3>
+                  <p>
+                    Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you
+                    restore it or purge it.
+                  </p>
+                  <ConfirmByTyping
+                    expected={tenant.id}
+                    action="Delete the tenant"
+                    onConfirm={() =>
+                      void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
+                        platformApi.remove(tenant.id, tenant.id),
+                      )
+                    }
+                  />
+                </>
+              )}
+            </Panel>
+          )}
         </>
       )}
     </section>

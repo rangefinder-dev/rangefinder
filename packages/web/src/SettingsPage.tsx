@@ -40,6 +40,7 @@ import {
   TeamIdSuggestionSchema,
   UnlinkedSlicesSchema,
 } from './settings-contract';
+import { TenantSettingsContext } from './tenant-settings-context';
 import { PageHeader } from './ui/PageHeader';
 
 /**
@@ -53,7 +54,7 @@ interface Parser<T> {
 }
 
 /** A refused change, with where and why when the server said. */
-class ChangeError extends ApiError {
+export class ChangeError extends ApiError {
   readonly issues: { path: string; message: string }[];
   constructor(status: number, code: string, issues: { path: string; message: string }[] = []) {
     super(status, code);
@@ -61,7 +62,7 @@ class ChangeError extends ApiError {
   }
 }
 
-async function call<T>(
+export async function call<T>(
   method: 'GET' | 'PUT' | 'DELETE' | 'POST',
   path: string,
   schema: Parser<T>,
@@ -103,7 +104,7 @@ const SECRET_NAME_RULE =
   'A name is upper-case letters, digits and underscores, starting with a letter, such as MODEL_API_KEY.';
 
 /** Why a change was refused, in words. */
-function whyRefused(error: unknown): string {
+export function whyRefused(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong in the page';
   switch (error.code) {
     case 'not_admin':
@@ -128,6 +129,8 @@ function whyRefused(error: unknown): string {
       return 'The vault is full: delete a secret first.';
     case 'secret_not_found':
       return 'That secret is no longer there.';
+    case 'secret_in_use':
+      return 'A setting under Connections uses this secret. Change that setting first, or save the secret again to replace its value.';
     default:
       return errorMessage(error);
   }
@@ -1935,7 +1938,7 @@ const PURPOSES: Record<SecretPurpose, string> = {
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 
-function SecretsSection({ onChanged }: { onChanged: () => void }) {
+export function SecretsSection({ onChanged }: { onChanged: () => void }) {
   const { state, retry } = useLoad(readSecrets);
   /** What the last change answered with, until the list is next read from the server. */
   const [fresh, setFresh] = useState<{ over: unknown; now: SecretsResponse } | null>(null);
@@ -2317,6 +2320,7 @@ const readSettings = () => call('GET', '/api/settings', SettingsResponseSchema);
 export function SettingsPage() {
   usePageTitle('Settings');
   const moves = useContext(MovesEnabledContext);
+  const tenantSettings = useContext(TenantSettingsContext);
   const { state, retry } = useLoad(readSettings);
   /** What the last change answered with, until the page next reads from the server. */
   const [fresh, setFresh] = useState<{ over: unknown; now: SettingsResponse } | null>(null);
@@ -2398,10 +2402,18 @@ export function SettingsPage() {
         <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
       )}
       {state.status === 'loading' && <Loading>Reading the settings again</Loading>}
-      <p className="muted">
-        These settings can be changed here by an admin, and take effect at once. Everything else, such as who
-        the admins are and what Rangefinder connects to, is set only in the config file.
-      </p>
+      {tenantSettings ? (
+        <p className="muted">
+          These settings can be changed here by an admin, and take effect at once. What your organisation
+          connects to, who its admins are, how people sign in and which parts are on are changed on the{' '}
+          <Link to="/settings/connections">Connections</Link> page.
+        </p>
+      ) : (
+        <p className="muted">
+          These settings can be changed here by an admin, and take effect at once. Everything else, such as
+          who the admins are and what Rangefinder connects to, is set only in the config file.
+        </p>
+      )}
       {moves && (
         <p className="muted">
           Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.

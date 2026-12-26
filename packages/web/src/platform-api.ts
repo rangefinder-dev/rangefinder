@@ -24,6 +24,7 @@ export class PlatformError extends Error {
 
 const TenantAnswerSchema = z.object({ tenant: PlatformTenantSchema });
 const PurgedSchema = z.object({ id: z.string(), purged: z.literal(true) });
+const RejectedSchema = z.object({ id: z.string(), rejected: z.literal(true) });
 
 async function call<S extends z.ZodType>(
   path: string,
@@ -75,13 +76,19 @@ export const platformApi = {
   me: () => call('/platform-api/me', PlatformMeSchema),
   tenants: async () => (await call('/platform-api/tenants', PlatformTenantsResponseSchema)).tenants,
   health: async () => (await call('/platform-api/health', PlatformHealthResponseSchema)).tenants,
-  audit: async (tenant?: string) =>
-    (
+  audit: async (tenant?: string, action?: string, limit?: number) => {
+    const query = [
+      tenant ? `tenant=${encodeURIComponent(tenant)}` : '',
+      action ? `action=${encodeURIComponent(action)}` : '',
+      limit ? `limit=${limit}` : '',
+    ].filter(Boolean);
+    return (
       await call(
-        `/platform-api/audit${tenant ? `?tenant=${encodeURIComponent(tenant)}` : ''}`,
+        `/platform-api/audit${query.length > 0 ? `?${query.join('&')}` : ''}`,
         PlatformAuditResponseSchema,
       )
-    ).entries,
+    ).entries;
+  },
   tenant: async (id: string) => (await call(tenantPath(id), TenantAnswerSchema)).tenant,
   create: async (body: unknown) =>
     (await call('/platform-api/tenants', TenantAnswerSchema, 'POST', body)).tenant,
@@ -91,6 +98,8 @@ export const platformApi = {
     (await call(`${tenantPath(id)}/${verb}`, TenantAnswerSchema, 'POST')).tenant,
   remove: async (id: string, confirm: string) =>
     (await call(tenantPath(id), TenantAnswerSchema, 'DELETE', { confirm })).tenant,
+  approve: async (id: string) => (await call(`${tenantPath(id)}/approve`, TenantAnswerSchema, 'POST')).tenant,
+  reject: (id: string) => call(`${tenantPath(id)}/reject`, RejectedSchema, 'POST'),
   purge: (id: string, confirm: string) => call(`${tenantPath(id)}/purge`, PurgedSchema, 'POST', { confirm }),
   signOut: async (): Promise<void> => {
     await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });
@@ -108,6 +117,8 @@ export function whyFailed(error: unknown): string {
       return 'You are not signed in.';
     case 'forbidden':
       return 'You are signed in, but you are not a platform admin.';
+    case 'rate_limited':
+      return 'Too many requests just now. Wait a minute, then try again.';
     case 'cross_site':
       return 'That request came from another site, so it was refused.';
     case 'bad_response':

@@ -2,7 +2,7 @@
 
 One deployment can serve many organisations ("tenants"), each with its own Jira, GitHub and Confluence connections, settings, secrets, admins and sign-in, and strict walls between them. The reasoning is in [design/multi-tenancy.md](design/multi-tenancy.md). **A deployment with one config file is unchanged, and never needs anything here.**
 
-What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, and the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below).
+What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below), optional **self-service sign-up**, so a person can make a tenant of their own and become its first admin ([below](#self-service-sign-up)), and **tenant settings**: a tenant's own admins change their connections, admins, sign-in and modules from the app, with no config file and no environment variables ([below](#a-tenants-own-settings)).
 
 ## Choose one mode
 
@@ -44,6 +44,12 @@ tenants: # tenants served exactly as written here
     hosts: [acme.rf.example] # lower case, no port, no wildcard
     config: tenants/acme.yaml # this tenant's own config file (relative to this file)
     passEnv: [ACME_JIRA_TOKEN] # the NAMES of platform variables this tenant may read
+signup: # optional, and OFF unless enabled: true (see "Self-service sign-up" below)
+  enabled: true
+  mode: approval # open, approval or invite
+  baseDomain: rf.example # a tenant made by sign-up is served at <address>.rf.example
+  host: join.rf.example # the public host of the sign-up page
+  secretEnv: SIGNUP_SECRET # the NAME of a variable holding a random secret of 32 characters or more
 ```
 
 - Each tenant's config file is the ordinary config file: its connections, identity, `admins`, modules. Its `server` section is not used. A request finds its tenant by host name before anything else, and a host no tenant has gets `404 {"error":"unknown_tenant"}`. There is no fallback tenant.
@@ -51,6 +57,58 @@ tenants: # tenants served exactly as written here
 - The file is checked when the server starts: two tenants may not share an id, a host or a store file, and a tenant may not ask for what reaches the machine itself (`demo`, `identity.kind: local`, `plan.draft`, `plan.serverDraft`, `handoff`). The server does not start otherwise.
 - Tenants listed here are changed by editing the file and restarting. They are not touched by the `tenants` commands.
 - **Scheduled posts** (the morning board summary) run for each tenant that sets `schedule.boardSummary`, from that tenant's own notifier and settings, in a timer of its own. The server builds such tenants when it starts and looks through the registry every minute, so a tenant added, edited, suspended or removed from the store is brought up to date without a restart. A tenant with running work is kept in memory (never let go to make room), so **`maxHeld` must be above the number of tenants that have a schedule**; the server refuses to start otherwise and says so. `/readyz` and `/healthz` are described in [operations-multi-tenant.md](operations-multi-tenant.md).
+
+## Self-service sign-up
+
+Off unless the platform file has a `signup` section with `enabled: true`. When it is on, a person visits the **sign-up host**, signs in, gives the name of their organisation and an address (a subdomain), and gets a new tenant with themselves as its first admin, landing on the first-run checklist. Without it only platform admins make tenants, as before. It needs `store` and `platform` in the platform file.
+
+```yaml
+signup:
+  enabled: true
+  mode: approval # open | approval | invite (default approval)
+  baseDomain: rf.example # tenants are served at <address>.<baseDomain>
+  host: join.rf.example # the public host of the sign-up page; not the platform admin host, and no tenant's
+  secretEnv: SIGNUP_SECRET # NAME of a variable holding a random secret, 32 characters or more
+  scheme: https # "http" only to try it on one machine
+  reservedSlugs: [careers] # addresses nobody may take, besides the built-in ones
+  maxTenants: 100 # the most tenants sign-up may have made, waiting ones included
+  maxTenantsPerPerson: 1 # by verified address
+  allowedEmailDomains: [example.com] # optional: only these domains may sign up
+  inviteCodesEnv: SIGNUP_INVITES # NAME of a variable of codes (commas or spaces); needed with mode invite
+  inviteSingleUse: false # true: each code works once
+  trustedProxyHops: 0 # proxies you run in front; 0 never reads X-Forwarded-For
+  redirectUri: https://join.rf.example/auth/callback # with an OIDC platform sign-in; this is the default
+  template: # the starting config of a new tenant; default: no tracker, every module off
+    modules: {}
+```
+
+**Who can sign up.** Anyone the platform's own sign-in (`platform.identity`) lets in, with an email address the provider says is verified. Rangefinder sends no email. The person who signs up is the new tenant's first admin (its `admins`, which stays in the tenant's config, tier 1).
+
+**The three modes.**
+
+| Mode       | What happens                                                                                                                                                                                                                                                                                                                                                                                                |
+| :--------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open`     | The tenant is made at once and is active.                                                                                                                                                                                                                                                                                                                                                                   |
+| `approval` | The tenant is made and **waits**: it answers "waiting for approval" to everyone (`503 {"error":"tenant_pending"}`, a plain page for a browser). A platform admin approves or rejects it, from the Platform page (a Waiting section with Approve and Reject) or with `rangefinder tenants approve <id>` / `reject <id>`. Approving makes it active. Rejecting removes it, and its address can be used again. |
+| `invite`   | The person must give a valid invitation code. Codes are in the variable named by `inviteCodesEnv`, never in the file. They are compared in constant time. With `inviteSingleUse: true` a code works once (a code is spent only when its tenant is made).                                                                                                                                                    |
+
+**How the tenant's people sign in.** A tenant made by sign-up has `identity: { kind: platform }`: its people sign in through the platform's sign-in, by way of the sign-up host. The identity provider is only ever visited on the sign-up host, so you register one callback with it (`https://<signup host>/auth/callback`, for OIDC) and not one per tenant. A tenant's `/auth/login` sends the person to the sign-up host, which (after the platform sign-in) hands back a short-lived (60 seconds) token bound to that tenant and that sign-in attempt, signed with `signup.secretEnv`. The tenant checks it, and sets its own session cookie. A person is let in when they are one of the tenant's `admins`, or on the tenant's **member list**: the tier 2 settings `members.emails` and `members.domains`, which a tenant admin edits on the Settings page ([settings.md](settings.md)). The list is read on every request, so removing someone ends their session at once. A tenant admin does not need the list, and an address must be verified. Whichever host is given to the tenant, the hand-off goes to its first host name, which is `<address>.<baseDomain>` for a tenant made by sign-up.
+
+**What stops abuse.**
+
+- Every sign-up route needs a signed-in person. The address check (`GET /signup-api/slug`) answers only "available or not": it does not say whether an address is taken, reserved or waiting.
+- The form is protected against forged requests: the page's token (from `GET /signup-api/me`, signed with the secret, good for two hours, tied to the person) must come back in `x-csrf-token`, the request must be JSON, and one from another site is refused.
+- Limits per minute (a token bucket, per process): address checks 60 per client address (burst 20) and 30 per person (burst 15); sign-ups 6 per client address (burst 3), 3 per person (burst 3) and 60 in all (burst 20); sign-in 30 per client address (burst 15). A refusal is `429 {"error":"rate_limited"}`. The client address is the connection's, unless `trustedProxyHops` is set.
+- An address is 3 to 40 characters: lower case letters, digits and hyphens, starting with a letter, ending with a letter or digit, no two hyphens in a row. Built-in reserved words (`www`, `admin`, `api`, `platform`, `signup`, `login`, `support` and others), your `reservedSlugs` and the platform's own host names under `baseDomain` are refused.
+- Quotas: `maxTenants` in all and `maxTenantsPerPerson`. Checking the address, the quotas and making the tenant are one step, so two requests at once cannot both pass.
+- A tenant made by sign-up gets the platform's default limits, and the same refusals as any tenant for what reaches the machine itself (`notForSharedHosting`). The `template` may not set `identity`, `admins`, `store` or `members`, and may not name `...Env` variables.
+- Audit: `signup.requested`, `signup.created`, `signup.approved` and `signup.rejected` in the platform audit log. A sign-up is recorded under the name "Sign-up" with a short tag made from a hash of the address, not the address. Approve and reject are recorded with the platform admin (or "Command line"). If the request cannot be written, nothing is made (`503 audit_failed`). The Platform page shows the address of whoever asked for a waiting tenant, which the platform admin may already see, and no more.
+
+**The page.** The sign-up host serves the same web app with the sign-up page marked: sign in, name, address (checked as you type, after a short pause), an invitation code in invite mode, then the tenant's address or a "waiting for approval" note. A person sees their own tenants and where each stands. The sign-up host has no tenant API and no platform API: `/api`, `/platform-api` and unknown `/signup-api` routes answer `404`.
+
+**What you must provide.** Wildcard DNS (`*.<baseDomain>` and the sign-up host pointing at the server), a certificate that covers them (a wildcard certificate, or one per tenant), and a proxy that sends every host to the server: see [operations-multi-tenant.md](operations-multi-tenant.md). Rangefinder does not make DNS records or certificates. Register the sign-up callback with an OIDC provider. Set `secretEnv` (and `inviteCodesEnv`) in the server's environment and keep them out of any tenant's `passEnv`: they are the platform's own variables and are refused for a tenant.
+
+A tenant made by sign-up has no connections yet: its first admin gets the first-run checklist and connects Jira, GitHub and Confluence under Settings, Connections ([below](#a-tenants-own-settings)). Jira's status map is built there too.
 
 ## The platform store and the platform key
 
@@ -71,6 +129,8 @@ rangefinder tenants import <config-file> --id acme --host acme.rf.example [--hos
 rangefinder tenants list
 rangefinder tenants suspend acme
 rangefinder tenants resume acme
+rangefinder tenants approve <id> # a sign-up waiting for approval becomes active
+rangefinder tenants reject <id> # a sign-up waiting for approval is removed, and its address is free again
 rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--old-key-env NAME] [--dry-run]
 ```
 
@@ -80,6 +140,7 @@ rangefinder tenants rotate-key --new-key-env RANGEFINDER_PLATFORM_KEY_NEXT [--ol
 - **list** prints each tenant: id, status, hosts, then in brackets its name (where it differs from the id), where it is kept (`config file` or `platform store`) and whether it has its own store (`own store` or `no store`). It reads only the tenant's record: no health, no config and no tenant data, and it needs no key.
 - There is no command to change a tenant's host names from here. That change needs the same checks as the platform admin makes (host syntax, the admin host, clashes, an audit entry), so it is done on the Platform page or with `PATCH /platform-api/tenants/:id`, where it is recorded in the audit log.
 - **rotate-key** seals every tenant's data key again under a new platform key, in one transaction, then opens each one again with the new key to prove it. `--new-key-env` names the variable holding the new key; `--old-key-env` names the one holding the current key (default: the platform file's `store.keyEnv`). `--dry-run` does and checks everything and then rolls it back. Only names of variables are ever printed. Stop the server first and restart it with the new key in `store.keyEnv` afterwards. The full, tested procedure, with backups and what to do if it fails, is in [operations-multi-tenant.md](operations-multi-tenant.md).
+- **approve** and **reject** act on a tenant made by sign-up that is waiting (see "Self-service sign-up"). They need the platform key and write to the audit log as "Command line". A waiting tenant cannot be suspended or resumed; it is approved or rejected.
 - **suspend** and **resume** need no key. A running server sees the change on the next request, with no restart. **A suspended tenant answers `503 {"error":"tenant_suspended"}` to everything but the health check**, and keeps all its data. Its held runtime is let go at once.
 
 ### Moving a single-tenant deployment to a tenant
@@ -128,12 +189,62 @@ platform:
 The Platform page (the same web app, marked by the server as the platform surface on that host) has three parts: **Tenants** (each tenant with its status, host names, sign-in, admin count and how it is running, and Suspend or Resume), **a tenant's page** (its facts, a form to change it, and the acts that delete or bring back), and the **Audit log**.
 
 - **New tenant** takes an id, a name, host names, the first admins (by address), the sign-in as JSON (the same as `identity` in a config file) and the other settings as JSON (the same as the rest of a config file). Left out or empty, a tenant has no tracker (`tracker.kind: none`) and every module off, so it starts with nothing connected. All of it is checked as a config file is, and a refusal says where a setting is wrong. The platform gives the tenant its own settings file (`tenants/<id>.db` beside the platform store) and its own data key, sealed under the platform key. **You cannot set `store` yourself, and the key is never shown to anyone.**
-- **A new tenant's first admin is guided.** On first sign-in the first admin is offered the **first-run checklist** ([setup-walkthrough.md](setup-walkthrough.md)): connections, status map, admins, sign-in and the checks, each done or not done as read from the tenant's own settings, each linking to the Settings page on the tenant's host. It is put away per tenant, with a flag in the tenant's own settings store. Connections are in the tenant's config, which the platform admin sets and a tenant admin cannot change, so for those steps the list says to ask whoever runs the deployment.
-- **Secrets are never typed.** A setting names the environment variable that holds its secret, such as `tokenEnv: ACME_JIRA_TOKEN`, and the variable is set on the server. The tenant is passed exactly the variables its config names, and the page shows each name and whether it is set. A tenant is passed only the variables `platform.passableEnv` lists, and never one of the platform's own. (Writing a tenant's vault secrets at creation, which the design allows, is not built: a tenant admin puts them in the vault from the Settings page on the tenant's host.)
+- **A new tenant's first admin is guided.** On first sign-in the first admin is offered the **first-run checklist** ([setup-walkthrough.md](setup-walkthrough.md)): connections, status map, admins, sign-in and the checks, each done or not done as read from the tenant's own settings, each linking to the Settings page on the tenant's host. It is put away per tenant, with a flag in the tenant's own settings store. For a tenant kept in the platform store, the steps that were the config file's (connections, admins, sign-in) are done in the app, under Settings, Connections ([below](#a-tenants-own-settings)); for a tenant listed in the platform file they still say to ask whoever runs the deployment.
+- **Secrets are not typed here, and a tenant's own are never in a variable.** A setting names its secret, such as `tokenEnv: JIRA_TOKEN`. For a tenant on a shared server the secret is read from **the tenant's own vault first** (set by the tenant's admin under Secrets, write-only, sealed with the tenant's data key), and then, only if the platform lists the name in `platform.passableEnv`, from the platform's environment. A tenant is passed only the variables `platform.passableEnv` lists, and never one of the platform's own. So a platform admin has no need to put a tenant's secrets in the server's environment: list nothing in `passableEnv` and tenants use their vaults alone.
 - **Changing** a tenant: its name, host names, sign-in and tenant admins. Leaving the sign-in or admins empty keeps what is set. The tenant is built again from what it is now on its next request.
 - **Suspend and resume** act at once, as from the command line.
 - **Delete is two steps.** The first (type the tenant's id to confirm) stops the tenant and marks it deleted, keeping everything (its record, host names, key and settings file). A deleted tenant can be **restored** (it comes back suspended). **Purge** (type the id again) then removes the record, the host names and the sealed key, so the settings file can never be opened again. The file itself is left on the server for an operator to remove: the platform admin does not delete files. A purged id can be used again only once that file is gone.
 - Tenants listed in the platform file are shown, and are changed in the file, not here.
+- A tenant's own admins change its connections, admins, sign-in and modules themselves ([above](#a-tenants-own-settings)); this page shows a count of its admins and the act in the audit log, never a setting or an address.
+
+### A tenant's own settings
+
+On a shared server a tenant's admins have no config file and no environment to set. For a tenant **kept in the platform store** (made on the platform page or imported), its admins change what the file would hold for their own tenant, in the app, under **Settings, Connections** (`/settings/connections`, reached from the user menu, the Settings page and the first-run checklist):
+
+| Part              | What the admin sets                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Jira              | The site address, the project key, the names of the secrets that hold the Jira email and token, and the **status map** (each Jira status and its stage). "Read statuses from Jira" fills the map in from the project, using the secrets named above (set them first, nothing needs saving), through the tenant's guarded fetch and the per-person limit on checks. The suggestion places a status only where its name says a stage; the rest are left for the admin. Saving needs at least one status mapped. |
+| GitHub            | The API address, the repositories, and the name of the secret that holds the token.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Confluence        | The site address, the spaces pages may be read from, and the names of the secrets for the account.                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Admins            | Who may change these settings, by email. At least one.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Sign-in           | OpenID Connect: the issuer, client id, the names of the client and session secrets, callback, allowed email domains. A tenant on the platform's own sign-in can keep it (and choose it, where sign-up is on); any change of sign-in is checked before it can be saved.                                                                                                                                                                                                                                        |
+| Members           | For a tenant that signs in through the platform (from sign-up): the email addresses and email domains let in besides the admins.                                                                                                                                                                                                                                                                                                                                                                              |
+| Parts that are on | Plan, Review, Board summary, Release, Specify, Reporting, Operate, Roadmap.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Secrets           | The values the settings above name. Write-only: shown as a name and a date, replaced or deleted, never read back.                                                                                                                                                                                                                                                                                                                                                                                             |
+| Earlier settings  | The last five replaced settings, each one click from being put back.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+What a tenant's admins cannot change from here, by any route: the tenant's id, name, host names, status, limits, store, key, `server`, `plan` (server-side drafting), agents and hand-off. Those stay the platform admin's (or the platform file's). The editable parts are exactly `modules`, `tracker`, `sourceControl`, `documents`, `notifier`, `admins` and `identity` (`EDITABLE_SECTIONS` in `compose/src/tenant-settings.ts`); any other key in a request is refused. A tenant listed in the platform file, and a deployment with no `platform` section (no platform admin to save through), have no such page: `/api/tenant-settings` answers 404 `not_available` and the page says the settings are kept in a file.
+
+**Signed in, but not a member.** On a tenant that signs in through the platform, a person whom nobody let in signs in (the platform vouches for their address) and then sees "You are not a member of this organisation", with the address they signed in as and the words "ask an admin to add your email". The server answers `403 not_a_member` with that person's own address for every `/api` call; a person with no session at all still gets `401`. Nothing says who the members are. The session they hold opens nothing, and adding them to Members lets them in at once.
+
+**How it is saved.** The tenant's admin never writes the platform store. The route (`server/src/tenant-settings.ts`) hands the change to `PlatformAdmin.settingsFor(tenantId)`, an editor bound to that one tenant, and the platform's one writer replaces only the editable sections of that tenant's stored config. The tenant is built again from the new record on its next request, through the registry's existing cache key (the record's `version`), with no restart.
+
+**Secrets, in order.** A config names a secret; the value lives in the tenant's own vault (the existing Secrets section, now also on the Connections page). For a tenant other than the default, the adapters read each name from the vault first (only secrets saved with the purpose "Something else"), then from the variables the platform passed it (`passableEnv`), and never from anything else (the store key is never handed to a connection, and a connection may not name the tenant's store key or sign-in secrets). A name a tenant adds for the platform to pass must be passable and start with the tenant's own prefix (`ACME_` for `acme`), so a shared prefix cannot reach another tenant's variable. Giving a second tenant the same sign-in provider and client as another is refused unless their email domains are apart (tenants kept in the platform store). A single config file is unchanged. Consequences, on purpose:
+
+- A change that names a secret that is not set yet is refused, saying which one: otherwise the tenant could not be built and nobody could open the page to fix it. Set the secret first, then name it. (A name the platform itself reads, such as the platform key, is refused always, even if the tenant has a vault secret of that name.)
+- A secret that a saved setting names cannot be deleted (409 `secret_in_use`); it can be replaced.
+- A secret's value is never returned, logged, audited or put in an error. The vault already limits the count and size of secrets (`MAX_SECRETS`, `MAX_SECRET_VALUE_BYTES`).
+
+**Checked before it is kept.** `POST /api/tenant-settings/check` is a dry run of everything a save checks, and keeps nothing:
+
+- the same config schema as a file, and the same rule for shared servers (`notForSharedHosting`: no local sign-in, no commands run on the server);
+- at least one admin (a warning if you remove yourself);
+- the variable rules above;
+- every address in a changed part against the platform's deny list (private, link-local and internal names are refused);
+- for sign-in: the provider is asked for its details (`<issuer>/.well-known/openid-configuration`, through the tenant's guarded fetch: https, public name, no redirect, 64 KB), the client and session secrets must already be set, and a callback address must be on one of the tenant's own host names. A sign-in change **cannot be saved until a check of exactly that sign-in has passed** (kept in memory for 15 minutes). Sign-in by a proxy or load balancer cannot be tried from here; the check says so.
+
+**Taking a change back.** Every save keeps the settings it replaced (the last five). `POST /api/tenant-settings/revert` puts one back (the newest unless a `seq` is given); the settings it replaces are kept too, so a revert can itself be undone. A save over settings that changed after they were read is refused (409 `stale`). A tenant whose sign-in was broken in a way no check could see is recovered by the platform admin, who can still change a tenant's sign-in and admins from the platform page.
+
+**Who did it.** The list of earlier settings (which only that tenant's admins read) names who replaced each, and which parts changed. The platform audit log records `tenant.settings-saved` or `tenant.settings-reverted` for the tenant with the parts changed, and, so that the platform admin learns no tenant person's address, names no person (`A tenant admin`, `tenant:<id>`). Neither holds a setting's value or a secret.
+
+| Route (on the tenant's own host, admins only) | What it does                                                                                                                                                              |
+| :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/tenant-settings`                    | The editable parts, the tenant's host names, earlier versions, the secrets the settings name and where each is read from (never a value), and the `version` to send back. |
+| `POST /api/tenant-settings/check`             | `{ sections }`: a dry run. Returns `{ ok, problems, warnings, changed, secrets, signIn }`.                                                                                |
+| `PUT /api/tenant-settings`                    | `{ sections, version }`: save. A part sent as `null` is removed where it may be (`documents`).                                                                            |
+| `POST /api/tenant-settings/revert`            | `{ seq?, version }`: put an earlier version back.                                                                                                                         |
+
+The routes are in `route-authorization.test.ts` (admin-only, 401 when not signed in) and `tenant-settings.test.ts` (tenant A's admin is a stranger to tenant B on every route; nothing of a secret in any answer, log or audit entry).
 
 ### The API
 
@@ -159,7 +270,9 @@ Every act is written to the platform audit log, a file next to the platform stor
 
 ### What was not checked
 
-Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post.
+Self-service sign-up, like the rest, is checked against fakes: the end-to-end test is `packages/cli/src/platform-signup-e2e.test.ts` (a real listening server, a fake proxy as the platform sign-in, requests with the Host header chosen). No real identity provider (so the OIDC hand-off from the sign-up host was not run against one), no wildcard DNS or certificate, and no browser beyond the component tests.
+
+Everything here is checked against fakes and stand-ins: no real identity provider, and no browser beyond the component tests. The OIDC sign-in of the platform admin is the same code as a tenant's (with its own cookie name and key), and was not run against a provider. Scheduled work for tenants served from a platform file was checked with fakes (a fake notifier and an injected timer), not by waiting for a real morning post. Tenant settings were checked with fakes too: the sign-in provider is a stand-in, no real Jira, GitHub or Confluence is asked, and the Connections page was run only by component tests, not in a browser. Whether a real provider's discovery document passes the check, and whether a saved Jira or GitHub connection works, is shown by the Setup check after saving, not by the check on the page.
 
 ## Known gaps
 

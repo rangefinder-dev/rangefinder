@@ -13,6 +13,9 @@ import {
   AwsAlbIdentity,
   OidcConfigError,
   OidcSignIn,
+  PlatformHandoff,
+  PlatformSignInConfigError,
+  TenantPlatformSignIn,
   TrustedProxyIdentity,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import {
@@ -105,6 +108,8 @@ import { movesOf } from './moves.js';
 import { NoTracker } from './no-tracker.js';
 import type { PlatformAdminConfig } from './platform-config.js';
 import { releaseSettings } from './release.js';
+import type { EnabledSignup } from './signup-config.js';
+import type { Tenant } from './tenant.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
 
@@ -244,7 +249,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env, outbound),
     notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env, outbound),
-    ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound),
+    ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -261,6 +266,8 @@ export interface ComposeOptions {
   carryOverUntil?: number;
   /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
   outbound?: OutboundControls;
+  /** The sign-in of a tenant whose `identity.kind` is platform: made by the deployment, which holds its secret. */
+  platformSignIn?: { identity: Identity; signIn: SignIn | null };
 }
 
 /** The tracker and its writer alone: also what is rebuilt when a tracker setting is changed in the app. */
@@ -993,6 +1000,7 @@ function makeIdentity(
   tenant?: string,
   carryOverUntil?: number,
   outbound?: OutboundControls,
+  platformSignIn?: { identity: Identity; signIn: SignIn | null },
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   // The sign-in key fetches (and the provider's token and user-info calls) use the tenant's guarded fetch.
@@ -1001,6 +1009,14 @@ function makeIdentity(
   switch (identity.kind) {
     case 'local':
       return { identity: new LocalIdentity(identity.user), signIn: null };
+    case 'platform':
+      // Made by the deployment that serves sign-up (it holds the secret that signs the hand-off); a config file alone cannot have one.
+      if (!platformSignIn) {
+        throw new ConfigError(
+          'identity.kind platform is for a tenant of a platform deployment that offers sign-up (signup in the platform file): a single config file cannot use it.',
+        );
+      }
+      return platformSignIn;
     case 'trusted-proxy':
       // Why someone was not signed in goes to the log as a short fixed phrase; tokens never do.
       return {
@@ -1092,6 +1108,83 @@ export function makePlatformIdentity(
         throw error;
       }
     }
+  }
+}
+
+/** The cookie name and key of the sign-up host's own sign-in: no tenant may be called this. */
+export const SIGNUP_COOKIE_TENANT = 'signup';
+
+/**
+ * How people are signed in on the public sign-up host: the platform's identity, the same provider
+ * and client. With OIDC the callback is the one registered for that host (`signup.redirectUri`, or
+ * `<scheme>://<host>/auth/callback`), and its cookies are its own. With a proxy in front it is the
+ * same assertion, read on this host.
+ */
+export function makeSignupIdentity(
+  admin: Pick<PlatformAdminConfig, 'identity'>,
+  signup: Pick<EnabledSignup, 'host' | 'scheme' | 'redirectUri'>,
+  env: Env,
+): { identity: Identity; signIn: SignIn | null } {
+  const identity = admin.identity;
+  if (identity.kind !== 'oidc') return makePlatformIdentity(admin, env);
+  try {
+    const flow = new OidcSignIn(
+      identity,
+      {
+        clientSecret: secret(env, identity.clientSecretEnv, 'platform.identity.clientSecretEnv'),
+        sessionSecret: secret(env, identity.sessionSecretEnv, 'platform.identity.sessionSecretEnv'),
+        redirectUri: signup.redirectUri ?? `${signup.scheme}://${signup.host}/auth/callback`,
+      },
+      { logger: { warn: (message) => tenantConsole.warn(message) }, tenant: SIGNUP_COOKIE_TENANT },
+    );
+    return { identity: flow, signIn: flow };
+  } catch (error) {
+    if (error instanceof OidcConfigError) throw new ConfigError(error.message);
+    throw error;
+  }
+}
+
+/**
+ * The two halves of the hand-off that signs the people of a sign-up tenant in: the token maker for
+ * the public host, and the sign-in of each tenant. Both hold the secret named by `signup.secretEnv`;
+ * a tenant is never given the variable.
+ */
+export function makeSignupHandoff(
+  signup: Pick<EnabledSignup, 'host' | 'scheme' | 'secretEnv'>,
+  env: Env,
+): {
+  secret: string;
+  handoff: PlatformHandoff;
+  tenantSignIn(
+    tenant: Tenant,
+    members: () => { emails: readonly string[]; domains: readonly string[] },
+  ): { identity: Identity; signIn: SignIn };
+} {
+  const key = secret(env, signup.secretEnv, 'signup.secretEnv');
+  try {
+    const handoff = new PlatformHandoff(key);
+    return {
+      secret: key,
+      handoff,
+      tenantSignIn: (tenant, members) => {
+        const sessionHours =
+          tenant.config.identity.kind === 'platform' ? tenant.config.identity.sessionHours : 8;
+        const flow = new TenantPlatformSignIn({
+          tenant: tenant.id,
+          secret: key,
+          signInUrl: `${signup.scheme}://${signup.host}/tenant-signin`,
+          secure: signup.scheme === 'https',
+          sessionHours,
+          admins: () => tenant.config.admins,
+          members,
+          logger: { warn: (message) => tenantConsole.warn(message) },
+        });
+        return { identity: flow, signIn: flow };
+      },
+    };
+  } catch (error) {
+    if (error instanceof PlatformSignInConfigError) throw new ConfigError(error.message);
+    throw error;
   }
 }
 

@@ -35,9 +35,14 @@ const ADMIN_ONLY = [
   'GET /api/settings/suggest/status-map',
   'GET /api/settings/suggest/team-ids',
   'GET /api/settings/unlinked-slices',
+  'GET /api/tenant-settings',
   'POST /api/plan/server-draft/test-model',
   'POST /api/plan/server-draft/test-repos',
+  'POST /api/tenant-settings/check',
+  'POST /api/tenant-settings/jira-statuses',
+  'POST /api/tenant-settings/revert',
   'PUT /api/secrets/:name',
+  'PUT /api/tenant-settings',
   'PUT /api/settings/:key',
 ];
 
@@ -263,7 +268,7 @@ test('every registered /api route is recorded as admin only or open to anyone si
 });
 
 test('no route about settings, the vault, the history or drafting tests is left out of the admin list', () => {
-  const sensitive = /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft)/;
+  const sensitive = /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings)/;
   const unlisted = registered.filter(
     (route) =>
       sensitive.test(route) &&

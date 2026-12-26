@@ -110,10 +110,10 @@ describe('the Team board with a card for each slice', () => {
 
   it('links out to the tracker only when the slice has an address', async () => {
     await renderBoard();
-    const out = screen.getByRole('link', { name: 'Open CLAIM-1 in the tracker (opens in a new tab)' });
+    const out = screen.getByRole('link', { name: 'open in tracker for CLAIM-1 (opens in a new tab)' });
     expect(out).toHaveAttribute('href', 'https://tracker.example/browse/CLAIM-1');
     expect(out).toHaveTextContent('open in tracker');
-    expect(screen.getAllByRole('link', { name: /in the tracker/ })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: /opens in a new tab/ })).toHaveLength(1);
   });
 
   it('leaves a slice that is past proved off the board altogether', async () => {

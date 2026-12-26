@@ -52,13 +52,16 @@ export class ApiError extends Error {
   readonly code: string;
   /** True when the server signs people in itself and says that this is what is needed. */
   readonly signIn: boolean;
+  /** For `not_a_member`: the address the person is signed in as. */
+  readonly email: string | undefined;
 
-  constructor(status: number, code: string, signIn = false) {
+  constructor(status: number, code: string, signIn = false, email?: string) {
     super(`API request failed: ${status} ${code}`);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.signIn = signIn;
+    this.email = email;
   }
 }
 
@@ -76,6 +79,12 @@ async function readJson(response: Response): Promise<unknown> {
 
 function saysSignIn(body: unknown): boolean {
   return typeof body === 'object' && body !== null && 'signIn' in body && body.signIn === true;
+}
+
+function emailOf(body: unknown): string | undefined {
+  return typeof body === 'object' && body !== null && 'email' in body && typeof body.email === 'string'
+    ? body.email.slice(0, 254)
+    : undefined;
 }
 
 function errorCode(body: unknown): string {
@@ -99,7 +108,12 @@ async function read<T>(path: string, schema: Parser<T>): Promise<T> {
   }
   const body = await readJson(response);
   if (!response.ok) {
-    throw new ApiError(response.status, errorCode(body), response.status === 401 && saysSignIn(body));
+    throw new ApiError(
+      response.status,
+      errorCode(body),
+      response.status === 401 && saysSignIn(body),
+      errorCode(body) === 'not_a_member' ? emailOf(body) : undefined,
+    );
   }
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new ApiError(response.status, 'bad_response');

@@ -9,8 +9,11 @@ import {
   fixedLive,
   type Live,
   movesOf,
+  type RateLimiter,
   releaseSettings,
   roleOf,
+  type TenantSettingsEditor,
+  TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
 import type {
   AuthoredResponse,
@@ -226,6 +229,14 @@ import { requestOverlap, requestSummary, sliceCandidates } from './slicing-offer
 import { registerSlicingRoutes } from './slicing-routes.js';
 import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } from './specify.js';
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
+import {
+  checkTenantSettings,
+  readTenantSettings,
+  refuseSecretInUse,
+  revertTenantSettings,
+  saveTenantSettings,
+  suggestTenantJiraStatuses,
+} from './tenant-settings.js';
 import { recordOccurrence, toilPage } from './toil.js';
 import { buildUpstream } from './upstream.js';
 
@@ -244,6 +255,18 @@ const RunRequestSchema = z.strictObject({ model: z.boolean() });
 const DraftRequestSchema = z.strictObject({});
 
 export interface AppOptions {
+  /**
+   * On a shared (multi-tenant) server: the editor that lets this tenant's own admins change its
+   * connections, admins, sign-in and modules from the app. Bound to this tenant by whoever builds
+   * the app. Left out (one config file, or no platform admin), those routes answer 404.
+   */
+  tenantSettings?: TenantSettingsEditor;
+  /**
+   * Limits the routes that make the server reach out to places a person typed or configured (the Setup
+   * check, the checks of tenant settings, the suggestions), by who is asking. On a shared server
+   * (`tenantSettings` is given) the default is 12 a minute with a burst of 6; left out elsewhere: none.
+   */
+  checkLimiter?: RateLimiter;
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
@@ -531,6 +554,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       headers,
       remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
     });
+    // Signed in, but not let in: said apart from "not signed in", so that the page does not send
+    // the person round to sign in again. It is the person's own address, from their own session.
+    if (!user && signIn?.declined) {
+      const email = signIn.declined(c.req.header('cookie'));
+      if (email !== null) return c.json({ error: 'not_a_member', email }, 403);
+    }
     // Where Rangefinder signs people in itself it says so, and the page sends the browser to do it.
     if (!user)
       return c.json<ErrorResponse & { signIn?: true }>(
@@ -585,6 +614,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
       // Only for an admin, where the list can be put away and has not been: the menu and the home page then offer it.
       ...(offerOnboarding(live, c.get('user')) ? { onboarding: true as const } : {}),
+      ...(options.tenantSettings && roleOf(live.file, c.get('user')) === 'admin'
+        ? { tenantSettings: true as const }
+        : {}),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.
@@ -1458,6 +1490,32 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<ShapesResponse>(await shapesFor(c.get('deps'), keys));
   });
 
+  // Each of these makes the server connect to addresses a person typed or configured: a person may not
+  // use them as a way to probe the network or to make the server busy. Per person, and per tenant (this app is one tenant's).
+  const checkLimiter =
+    options.checkLimiter ??
+    (options.tenantSettings ? new TokenBucketLimiter({ perMinute: 12, burst: 6 }) : undefined);
+  if (checkLimiter) {
+    const limited = async (c: Context<Env>, next: () => Promise<void>) => {
+      const verdict = checkLimiter.take(c.get('user').id);
+      if (!verdict.ok) {
+        c.header('Retry-After', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+        return c.json<ErrorResponse>({ error: 'rate_limited' }, 429);
+      }
+      await next();
+    };
+    for (const path of [
+      '/api/check',
+      '/api/check/*',
+      '/api/tenant-settings/check',
+      '/api/tenant-settings/jira-statuses',
+      '/api/settings/suggest/*',
+      '/api/settings/drift',
+    ]) {
+      app.use(path, limited);
+    }
+  }
+
   // --- the Setup check: what "rangefinder check" says, a section at a time, for an admin. Reads only. ---
 
   app.get('/api/check/sections', (c) => c.json<CheckSectionsResponse>(checkSectionsFor(live, c.get('user'))));
@@ -1475,7 +1533,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   // --- the first-run checklist: what is in place, worked out from the settings. Admin only; reads only. ---
 
-  app.get('/api/onboarding', (c) => c.json<OnboardingResponse>(onboardingFor(live, c.get('user'))));
+  app.get('/api/onboarding', (c) =>
+    c.json<OnboardingResponse>(
+      onboardingFor(live, c.get('user'), { tenantSettings: options.tenantSettings !== undefined }),
+    ),
+  );
 
   // --- settings, the vault and their history: see ./settings.ts ---
 
@@ -1546,6 +1608,33 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<SettingsResponse>(deleteSetting(live, c.get('user'), c.req.param('key')));
   });
 
+  // A tenant's own admins change their tenant's config from here, where there is no file to edit.
+  // See ./tenant-settings.ts. Admin only; 404 where the deployment has no such thing.
+  app.get('/api/tenant-settings', async (c) =>
+    c.json(await readTenantSettings(live, c.get('user'), options.tenantSettings)),
+  );
+  app.post('/api/tenant-settings/check', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await checkTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  // The statuses of the Jira project being set up, to build the status map from. Reads only.
+  app.post('/api/tenant-settings/jira-statuses', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await suggestTenantJiraStatuses(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  app.put('/api/tenant-settings', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await saveTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  app.post('/api/tenant-settings/revert', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await revertTenantSettings(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+
   // Names, who and when. There is no route that gives a value, and none is to be added.
   app.get('/api/secrets', (c) => c.json<SecretsResponse>(listSecrets(live, c.get('user'))));
   app.put('/api/secrets/:name', async (c) => {
@@ -1556,6 +1645,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.delete('/api/secrets/:name', async (c) => {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    refuseSecretInUse(live, c.get('user'), options.tenantSettings, c.req.param('name'));
     return c.json<SecretsResponse>(deleteSecret(live, c.get('user'), c.req.param('name')));
   });
 
