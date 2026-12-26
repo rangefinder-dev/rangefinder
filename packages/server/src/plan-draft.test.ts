@@ -574,14 +574,21 @@ test('closing the connection stops a stand-in agent started by a real server, an
     expect(count()).toBe('0');
     // And the slice can be drafted again: its place was given back.
     const again = new AbortController();
+    // What the second request was answered with, if it was answered while the agent should be running.
+    let answered = 'not answered';
     const second = fetch(`${server.url}/api/slices/CLAIM-2/plan/draft`, {
       method: 'POST',
       headers: JSON_HEADERS,
       body: '{}',
       signal: again.signal,
-    }).catch((error: unknown) => error);
+    })
+      .then(async (res) => {
+        answered = `${res.status} ${await res.text()}`;
+        return res;
+      })
+      .catch((error: unknown) => error);
     for (let i = 0; i < 100 && count() === '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
-    expect(count()).toBe('1');
+    expect({ running: count(), answered }).toEqual({ running: '1', answered: 'not answered' });
     again.abort();
     await second;
     for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
