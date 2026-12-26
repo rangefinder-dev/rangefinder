@@ -10,12 +10,14 @@
   "scripts": {
     "build": "tsc -b && pnpm --filter @rangefinder-dev/web build",
     "test": "vitest run",
+    "coverage": "node scripts/coverage.mjs",
     "lint": "biome check .",
     "format": "biome check --write ."
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
     "@types/node": "^26.0.0",
+    "@vitest/coverage-v8": "5.1.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   }
