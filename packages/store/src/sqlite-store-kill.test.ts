@@ -26,7 +26,7 @@ beforeAll(() => {
   work = mkdtempSync(join(import.meta.dirname, '..', '.kill-'));
   for (const name of ['seal', 'store', 'sqlite-store']) {
     const code = readFileSync(join(import.meta.dirname, `${name}.ts`), 'utf8');
-    writeFileSync(join(work, `${name}.js`), stripTypeScriptTypes(code, { mode: 'transform' }));
+    writeFileSync(join(work, `${name}.js`), stripTypeScriptTypes(code));
   }
   writeFileSync(join(work, 'package.json'), '{"type":"module"}');
   writeFileSync(
