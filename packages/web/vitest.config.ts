@@ -16,6 +16,6 @@ export default defineConfig({
     name: 'web',
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
-    setupFiles: [here('./src/test/setup.ts')],
+    setupFiles: [here('../../vitest.no-network.ts'), here('./src/test/setup.ts')],
   },
 });

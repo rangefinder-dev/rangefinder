@@ -322,6 +322,10 @@ function prepare(db: DatabaseSync, key: Buffer | null): void {
         'The platform store file is a database that this part of Rangefinder did not make (a tenant store is not a platform store). It has not been changed.',
       );
     }
+    if (fresh && key === null) {
+      // A file with nothing in it is a store not yet made: only a key may begin one, as for a path with no file.
+      throw new StoreError('absent', 'The platform store has not been made yet: "tenants import" makes it.');
+    }
     if (fresh) {
       db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
       db.exec('CREATE TABLE migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
@@ -367,6 +371,20 @@ function prepare(db: DatabaseSync, key: Buffer | null): void {
 
 type Row = Record<string, unknown>;
 
+/** The names a tenant may be passed, as kept. A value that is not a list of names says the record is damaged, in words and without the value. */
+function passEnvOf(id: string, stored: unknown): string[] {
+  try {
+    const value: unknown = JSON.parse(String(stored));
+    if (Array.isArray(value) && value.every((one) => typeof one === 'string')) return value as string[];
+  } catch {
+    // Said below.
+  }
+  throw new StoreError(
+    'damaged',
+    `The platform store's record of the tenant "${id}" is damaged (its list of passed variables cannot be read): restore the store from a backup.`,
+  );
+}
+
 class SqlitePlatformStore implements PlatformStore {
   #db: DatabaseSync | null;
   #key: Buffer | null;
@@ -401,7 +419,7 @@ class SqlitePlatformStore implements PlatformStore {
       hosts,
       config: String(row.config),
       createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
-      passEnv: JSON.parse(String(row.pass_env)) as string[],
+      passEnv: passEnvOf(id, row.pass_env),
       storePath: row.store_path === null ? null : String(row.store_path),
       legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),
       hasDataKey: row.sealed_key !== null,
