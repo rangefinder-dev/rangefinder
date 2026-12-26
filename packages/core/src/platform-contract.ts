@@ -66,3 +66,19 @@ export const PlatformAuditEntrySchema = z.object({
 });
 export const PlatformAuditResponseSchema = z.object({ entries: z.array(PlatformAuditEntrySchema) });
 export type PlatformAuditResponse = z.infer<typeof PlatformAuditResponseSchema>;
+
+/** What changing a tenant's data key did (or, for a dry run, would do). Counts only: never a key or a value. */
+export const PlatformDataKeyRotationSchema = z.object({
+  dryRun: z.boolean(),
+  /** An earlier change was begun and did not finish: this one went on with its key. */
+  resumed: z.boolean(),
+  noStoreFile: z.boolean(),
+  alreadySealed: z.boolean(),
+  secrets: z.number(),
+  people: z.number(),
+  /** People's own tokens that could not be sealed again and were removed (or would be): those people connect again. */
+  peopleDropped: z.number(),
+  vacuumed: z.boolean(),
+});
+export type PlatformDataKeyRotation = z.infer<typeof PlatformDataKeyRotationSchema>;
+export const PlatformDataKeyRotationResponseSchema = z.object({ rotation: PlatformDataKeyRotationSchema });

@@ -287,7 +287,7 @@ describe('one tenant', () => {
     expect(facts).toHaveTextContent('ACME_TOKEN (not set)');
   });
 
-  it('says how the platform key is rotated and when it last was, and offers no button that would do it', async () => {
+  it('says how the platform key is rotated (from the command line, not from the page) and when it last was', async () => {
     const calls = open(
       {},
       {
@@ -312,9 +312,183 @@ describe('one tenant', () => {
     expect(
       await within(keys).findByText(/last rotated at 2026-12-02 03:04 UTC, by command line \(ops\)/),
     ).toBeVisible();
-    // Rotating needs a key from outside the server and a restart, so no page does it.
-    expect(within(keys).queryByRole('button')).not.toBeInTheDocument();
+    // Rotating the platform key needs a key from outside the server and a restart, so no page does it:
+    // the only button is for the tenant's own data key, and nothing is sent until it is used.
+    expect(
+      within(keys)
+        .getAllByRole('button')
+        .map((one) => one.textContent),
+    ).toEqual(["Rotate this tenant's data key"]);
     expect(calls.some((call) => /rotate/.test(call.key) && call.key.startsWith('POST'))).toBe(false);
+  });
+
+  describe("the tenant's own data key", () => {
+    const rotation = (over: Record<string, unknown> = {}) => ({
+      rotation: {
+        dryRun: false,
+        resumed: false,
+        noStoreFile: false,
+        alreadySealed: false,
+        secrets: 3,
+        people: 1,
+        peopleDropped: 0,
+        vacuumed: true,
+        ...over,
+      },
+    });
+    const lastRotated = (entries: unknown[]) => ({
+      'GET /platform-api/audit?tenant=acme&action=tenant.key-rotated&limit=1': jsonResponse(200, { entries }),
+    });
+
+    it('asks first, says what happens, and sends nothing until it is confirmed; cancelling sends nothing', async () => {
+      const calls = open({}, lastRotated([]));
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      const ask = within(keys).getByRole('region', { name: /Rotate the data key of Acme/ });
+      expect(ask).toHaveTextContent('stops answering for a moment');
+      expect(ask).toHaveTextContent('all done or none of it is');
+      expect(ask).toHaveTextContent('personal token');
+      expect(ask).toHaveTextContent('audit log');
+      await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+      expect(within(keys).queryByRole('region', { name: /Rotate the data key of/ })).not.toBeInTheDocument();
+      expect(calls.some((call) => call.key.startsWith('POST'))).toBe(false);
+    });
+
+    it('rotates on confirmation with the tenant id, and says what was sealed again and when it was last done', async () => {
+      const calls = open(
+        {},
+        {
+          ...lastRotated([]),
+          'POST /platform-api/tenants/acme/rotate-key': jsonResponse(200, rotation()),
+        },
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      expect(
+        await within(keys).findByText("The audit log holds no change of this tenant's data key."),
+      ).toBeVisible();
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      expect(
+        await within(keys).findByText(
+          /The data key was changed\. 3 secrets and 1 personal token were sealed again\./,
+        ),
+      ).toBeVisible();
+      expect(calls.find((call) => call.key === 'POST /platform-api/tenants/acme/rotate-key')?.body).toEqual({
+        confirm: 'acme',
+      });
+      // The question is closed, and nothing in the words is a key.
+      expect(within(keys).queryByRole('region', { name: /Rotate the data key of/ })).not.toBeInTheDocument();
+    });
+
+    it('says what could not be moved, what was finished, and that the file was not rewritten', async () => {
+      open(
+        {},
+        {
+          ...lastRotated([]),
+          'POST /platform-api/tenants/acme/rotate-key': jsonResponse(
+            200,
+            rotation({ secrets: 1, people: 0, peopleDropped: 2, resumed: true, vacuumed: false }),
+          ),
+        },
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      const said = await within(keys).findByText(/The data key was changed\./);
+      expect(said).toHaveTextContent('1 secret and 0 personal tokens were sealed again');
+      expect(said).toHaveTextContent('An earlier change that stopped part way was finished.');
+      expect(said).toHaveTextContent('2 personal tokens were saved in an older way that cannot be moved');
+      expect(said).toHaveTextContent('run VACUUM');
+    });
+
+    it('says a tenant with no settings file yet had nothing to seal again', async () => {
+      open(
+        {},
+        {
+          ...lastRotated([]),
+          'POST /platform-api/tenants/acme/rotate-key': jsonResponse(
+            200,
+            rotation({ noStoreFile: true, secrets: 0, people: 0 }),
+          ),
+        },
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      expect(
+        await within(keys).findByText(/no settings file yet, so there was nothing to seal again/),
+      ).toBeVisible();
+    });
+
+    it("shows the server's own plain words when it is refused, and keeps the question open to try again", async () => {
+      open(
+        {},
+        {
+          ...lastRotated([]),
+          'POST /platform-api/tenants/acme/rotate-key': jsonResponse(409, {
+            error: 'conflict',
+            reason: 'The data key of the tenant "acme" is already being changed.',
+          }),
+        },
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      const alert = await within(keys).findByRole('alert');
+      expect(alert).toHaveTextContent('already being changed');
+      expect(alert).toHaveTextContent('the tenant still opens');
+      expect(within(keys).getByRole('button', { name: 'Rotate the data key now' })).toBeVisible();
+    });
+
+    it('says a rate limit and a lost connection in plain words, not codes', async () => {
+      open(
+        {},
+        {
+          ...lastRotated([]),
+          'POST /platform-api/tenants/acme/rotate-key': jsonResponse(429, { error: 'rate_limited' }),
+        },
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
+      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      expect(await within(keys).findByRole('alert')).toHaveTextContent('Too many requests just now.');
+    });
+
+    it('shows when the data key was last changed, and by whom', async () => {
+      open(
+        {},
+        lastRotated([
+          {
+            id: 4,
+            at: '2026-12-03T05:06:07.000Z',
+            by: { name: 'Pat Platform', email: 'pat@platform.example' },
+            action: 'tenant.key-rotated',
+            tenant: 'acme',
+            detail: { secrets: 3 },
+          },
+        ]),
+      );
+      show('/tenants/acme');
+      const keys = await screen.findByRole('region', { name: 'Keys' });
+      expect(
+        await within(keys).findByText(
+          "Last change of this tenant's data key: 2026-12-03 05:06 UTC, by Pat Platform.",
+        ),
+      ).toBeVisible();
+    });
+
+    it('is not offered for a tenant that is listed in the platform file (it has no key kept here)', async () => {
+      open({ source: 'config file' });
+      show('/tenants/acme');
+      await screen.findByText(/listed in the platform file/);
+      expect(screen.queryByRole('button', { name: "Rotate this tenant's data key" })).not.toBeInTheDocument();
+    });
   });
 
   it('says when the platform key has never been rotated, and when that could not be read', async () => {

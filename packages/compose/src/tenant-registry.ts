@@ -19,6 +19,7 @@ import {
   type Tenant,
   type TenantRegistry,
 } from './tenant.js';
+import { chooseOpeningKey } from './tenant-key-rotation.js';
 
 export interface PlatformRegistryOptions {
   store: PlatformStore;
@@ -158,8 +159,12 @@ export class PlatformTenantRegistry implements TenantRegistry {
       if (!config.store)
         throw new ConfigError(`The tenant "${record.id}" has a key but its config has no store.`);
       // Opened with the platform key; the tenant sees its own data key, under the name its config gives, and nothing else of the platform's.
-      const key = this.#store.dataKeyOf(record.id);
-      if (key) env[config.store.keyEnv] = key.toString('base64');
+      // That is the current key, except where a change of it stopped after the store was sealed under the new one.
+      const key = chooseOpeningKey(this.#store, record.id, record.storePath);
+      if (key) {
+        env[config.store.keyEnv] = key.toString('base64');
+        key.fill(0);
+      }
     }
     const tenant: Tenant = {
       id: record.id,
@@ -172,6 +177,11 @@ export class PlatformTenantRegistry implements TenantRegistry {
     };
     this.#built.set(record.id, { version: record.version, createdAt: record.createdAt, tenant });
     return tenant;
+  }
+
+  /** Forgets the tenant as it was built, so that its next use reads its key again (after its data key was changed or a change failed). */
+  refresh(id: string): void {
+    this.#built.delete(id);
   }
 
   async get(id: string): Promise<Tenant | null> {

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   ConfigError,
+  type DataKeyRotation,
   enabledSignup,
   FilePlatformAuditLog,
   InMemoryTenantRegistry,
@@ -425,7 +426,84 @@ async function rotatePlatformKey(
   };
 }
 
-/** `rangefinder tenants import|list|suspend|resume|rotate-key`. Returns lines for stdout and stderr; throws ConfigError. */
+/**
+ * `tenants rotate-data-key <id>`: changes one tenant's own data key (see `PlatformAdmin.rotateDataKey`).
+ * This program cannot stop a running server's requests, so it changes only a tenant that is not
+ * active: suspend it first (and a running server lets go of it within a minute), or stop the server.
+ * Prints counts and never a key.
+ */
+async function rotateTenantKey(
+  opened: OpenedPlatform,
+  input: TenantsInput,
+  id: string,
+): Promise<{ out: string[]; err: string[] }> {
+  const dryRun = input.dryRun === true;
+  const { platformAdmin } = adminOf(opened, input.env);
+  const user = (input.env.USER ?? input.env.USERNAME ?? '').trim() || 'unknown user';
+  const actor = { name: `command line (${user})`, email: 'command-line' };
+  let result: DataKeyRotation;
+  try {
+    result = await platformAdmin.rotateDataKey(actor, id, {
+      confirm: id,
+      ...(dryRun ? { dryRun: true } : {}),
+    });
+  } catch (error) {
+    if (error instanceof PlatformAdminError) {
+      if (error.code === 'audit_failed') {
+        return {
+          out: [`The data key of "${id}" was changed.`],
+          err: [
+            'It was done, but the platform audit log could not be written. Note it in your own change record.',
+          ],
+        };
+      }
+      throw new ConfigError(
+        error.code === 'rotation_failed'
+          ? `${error.message} (Nothing was left half done: run it again.)`
+          : error.message,
+      );
+    }
+    throw error;
+  }
+  const counts = `${result.secrets} secret${result.secrets === 1 ? '' : 's'} and ${result.people} personal token${result.people === 1 ? '' : 's'}`;
+  const dropped =
+    result.peopleDropped > 0
+      ? [
+          `${result.peopleDropped} personal token${result.peopleDropped === 1 ? ' was' : 's were'} saved in an older way that cannot be moved to a new key: ${dryRun ? 'they would be removed' : 'they were removed'}, and those people connect again.`,
+        ]
+      : [];
+  if (dryRun) {
+    return {
+      out: [
+        result.noStoreFile
+          ? `Dry run: the tenant "${id}" has no settings file yet, so there is nothing to seal again. Nothing was changed.`
+          : result.alreadySealed
+            ? `Dry run: an earlier change of the data key of "${id}" stopped part way. Its settings file is already sealed under the new key; running it again only makes that key current. Nothing was changed.`
+            : `Dry run: ${counts} would be sealed again under a new data key, and every one opened with the current key. Nothing was changed.`,
+        ...dropped,
+      ],
+      err: [],
+    };
+  }
+  return {
+    out: [
+      result.noStoreFile
+        ? `The data key of "${id}" is changed. It had no settings file yet, so nothing needed sealing again.`
+        : `The data key of "${id}" is changed: ${counts} sealed again under it, in one transaction, and the new key is current.${result.resumed ? ' (An earlier change had stopped part way: this one finished it.)' : ''}`,
+      ...dropped,
+      ...(result.vacuumed
+        ? ['The settings file was rewritten, so that free pages no longer hold the old ciphertext.']
+        : [
+            'The settings file could not be rewritten (VACUUM): free pages may still hold old ciphertext. Run VACUUM on it later.',
+          ]),
+      'Noted in the platform audit log as "tenant.key-rotated".',
+      'A running server builds the tenant again from the new key on its next request.',
+    ],
+    err: [],
+  };
+}
+
+/** `rangefinder tenants import|list|suspend|resume|rotate-key|rotate-data-key`. Returns lines for stdout and stderr; throws ConfigError. */
 export async function tenantsCommand(input: TenantsInput): Promise<{ out: string[]; err: string[] }> {
   const { sub, rest } = input;
   if (
@@ -435,12 +513,13 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     sub !== 'resume' &&
     sub !== 'approve' &&
     sub !== 'reject' &&
-    sub !== 'rotate-key'
+    sub !== 'rotate-key' &&
+    sub !== 'rotate-data-key'
   ) {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject or rotate-key.',
+        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, rotate-key or rotate-data-key.',
     );
   }
   if (!input.platformPath) {
@@ -449,6 +528,16 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
   if (sub === 'rotate-key') {
     if (rest.length > 0) throw new UsageError('tenants rotate-key takes no argument.');
     return await rotatePlatformKey(input, input.platformPath);
+  }
+  if (sub === 'rotate-data-key') {
+    const [id, ...extra] = rest;
+    if (!id || extra.length > 0) throw new UsageError('tenants rotate-data-key needs exactly one tenant id.');
+    const opened = openPlatform(input.platformPath, input.env, 'needed');
+    try {
+      return await rotateTenantKey(opened, input, id);
+    } finally {
+      opened.close();
+    }
   }
   if (sub === 'list') {
     if (rest.length > 0) throw new UsageError('tenants list takes no argument.');

@@ -10,10 +10,14 @@ import {
   PlatformAdminError,
   type PlatformAdminErrorCode,
   type PlatformAuditAction,
+  type RateLimiter,
   TENANT_ID,
+  type TenantQuiesce,
+  TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
 import type {
   PlatformAuditResponse,
+  PlatformDataKeyRotation,
   PlatformHealthResponse,
   PlatformMe,
   PlatformTenantsResponse,
@@ -35,6 +39,8 @@ import type { TenantRuntimeHealth } from './tenants.js';
 export interface PlatformHealthSource {
   /** Ids of the tenants whose runtime is held now, and the health of each. */
   health(id: string): TenantRuntimeHealth;
+  /** Holds a tenant still while its data key is changed (the tenant host's `quiesce`). Left out: a data key is not changed from this app. */
+  quiesce?: TenantQuiesce['quiesce'];
 }
 
 export interface PlatformAppOptions {
@@ -56,6 +62,8 @@ export interface PlatformAppOptions {
    * sign-in is the start of a spell of use, not each request. Default 1 hour.
    */
   signInWindowMs?: number;
+  /** How often one admin may change a tenant's data key (it stops the tenant for a moment). Default 6 a minute, burst 3. */
+  rotateLimiter?: RateLimiter;
   /** For tests. */
   now?: () => number;
 }
@@ -74,6 +82,7 @@ const STATUS: Record<PlatformAdminErrorCode, 400 | 404 | 409 | 422 | 500> = {
   confirm_mismatch: 400,
   not_pending: 409,
   pending: 409,
+  rotation_failed: 500,
   audit_failed: 500,
 };
 
@@ -311,6 +320,23 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     const id = idOf(c);
     if (!id) return notFound(c);
     return act(c, async () => c.json(await admin.reject(actorOf(c), id)));
+  });
+
+  const rotateLimiter = options.rotateLimiter ?? new TokenBucketLimiter({ perMinute: 6, burst: 3 });
+  // Changes the tenant's own data key. Not a read: the tenant stops answering for a moment, so it is limited and confirmed by its id.
+  app.post('/platform-api/tenants/:id/rotate-key', async (c) => {
+    const id = idOf(c);
+    if (!id) return notFound(c);
+    const quiesce = options.health.quiesce;
+    return withBody(c, async (body) => {
+      const verdict = rotateLimiter.take(c.get('user').email.toLowerCase());
+      if (!verdict.ok) {
+        c.header('retry-after', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+        return c.json<ErrorBody>({ error: 'rate_limited' }, 429);
+      }
+      const result = await admin.rotateDataKey(actorOf(c), id, body, quiesce ? { quiesce } : undefined);
+      return c.json<{ rotation: PlatformDataKeyRotation }>({ rotation: result });
+    });
   });
 
   app.post('/platform-api/tenants/:id/purge', async (c) => {

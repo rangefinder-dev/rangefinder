@@ -10,6 +10,7 @@ import {
   PlatformConfigSchema,
   PlatformTenantRegistry,
   settingSchemas,
+  TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
 import { newKey, openMemoryStore, openPlatformStore, readKey } from '@rangefinder-dev/store';
 import type { Hono } from 'hono';
@@ -168,6 +169,8 @@ function platformSurface(): Surface {
     access,
     adminHost: access.adminHost,
     health: { health: () => ({ held: false, scheduleRunning: false, lastError: null }) },
+    // The cases below are many: a limit that stopped them would stop them testing what a route reads.
+    rotateLimiter: new TokenBucketLimiter({ perMinute: 1_000_000, burst: 1_000_000 }),
     logError: () => {},
   });
   const ready = admin.create(
@@ -457,6 +460,67 @@ for (const surface of [platform, signup, tenant.surface]) {
     });
   });
 }
+
+describe("changing a tenant's data key: hostile input", () => {
+  const route = (id: string) => `/platform-api/tenants/${id}/rotate-key`;
+  const confirms: Array<[string, unknown]> = [
+    ['the planted secret as the confirmation', SENTINEL],
+    ['another tenant', 'beta'],
+    ['the id in another case', 'ACME'],
+    ['the id with a space', ' acme '],
+    ['the id with a null byte', 'acme\u0000'],
+    ['a very long string', 'a'.repeat(5000)],
+    ['an object', { toString: 'acme' }],
+    ['an array holding the id', ['acme']],
+    ['a prototype key', { __proto__: { confirm: 'acme' } }],
+  ];
+  test.each(confirms)(
+    '%s is refused with a client error, nothing is said of it and nothing is changed',
+    async (_label, confirm) => {
+      const refused = await platform.call('POST', route('acme'), { body: JSON.stringify({ confirm }) });
+      expectSafe(refused, 'rotate-key');
+      expect([400, 413]).toContain(refused.status);
+      // And nothing was done: a dry run still finds the tenant as it was, with no pending change.
+      const after = await platform.call('POST', route('acme'), {
+        body: JSON.stringify({ confirm: 'acme', dryRun: true }),
+      });
+      expect(after.status).toBe(200);
+      expect(JSON.parse(after.text)).toMatchObject({ rotation: { dryRun: true, resumed: false } });
+    },
+  );
+  test.each([
+    '..%2F..%2Fetc%2Fpasswd',
+    '%00',
+    encodeURIComponent("'; DROP TABLE tenants; --"),
+    encodeURIComponent('A'.repeat(5000)),
+    'default',
+    'platform',
+    'signup',
+  ])('the id %s is a 404 or a refusal in JSON, never a server error', async (id) => {
+    const result = await platform.call('POST', route(id), {
+      body: JSON.stringify({ confirm: decodeURIComponent(id) }),
+    });
+    expectSafe(result, id);
+    expect([400, 404]).toContain(result.status);
+  });
+  test('the dry run of a real tenant says counts and no value, and none of the planted secrets', async () => {
+    const result = await platform.call('POST', route('acme'), {
+      body: JSON.stringify({ confirm: 'acme', dryRun: true }),
+    });
+    expect(result.status).toBe(200);
+    expectSafe(result, 'dry run');
+    expect(Object.keys((JSON.parse(result.text) as { rotation: object }).rotation).sort()).toEqual([
+      'alreadySealed',
+      'dryRun',
+      'noStoreFile',
+      'people',
+      'peopleDropped',
+      'resumed',
+      'secrets',
+      'vacuumed',
+    ]);
+  });
+});
 
 describe('the tenant routes: the planted secret is never read back', () => {
   test('listing the secrets gives names, not values', async () => {

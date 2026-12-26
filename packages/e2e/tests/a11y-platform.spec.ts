@@ -42,6 +42,20 @@ test.describe('the Platform page', () => {
     await clean(page);
   });
 
+  test("a tenant's Keys panel, with the question to rotate its data key open and answered, has no violations", async ({
+    page,
+    platform,
+  }) => {
+    await asPlatformAdmin(page, platform, '/tenants/acme');
+    const keys = page.getByRole('region', { name: 'Keys' });
+    await keys.getByRole('button', { name: "Rotate this tenant's data key" }).click();
+    await expect(keys.getByRole('region', { name: /Rotate the data key of/ })).toBeVisible();
+    await clean(page);
+    await keys.getByRole('button', { name: 'Rotate the data key now' }).click();
+    await expect(keys.getByRole('status').filter({ hasText: 'The data key was changed.' })).toBeVisible();
+    await clean(page);
+  });
+
   test('the sign-in and not-an-admin pages have no violations', async ({ page, platform }) => {
     await page.goto(`${platform.origin(platform.hosts.platform)}/`);
     await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();

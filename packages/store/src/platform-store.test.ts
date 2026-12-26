@@ -337,6 +337,7 @@ test('a platform store made before sign-up is upgraded in place and keeps its te
   db.exec('ALTER TABLE tenants DROP COLUMN pending_since');
   db.exec('DROP TABLE used_invites');
   db.exec('DROP TABLE config_versions');
+  db.exec('ALTER TABLE tenants DROP COLUMN pending_key');
   db.exec('DELETE FROM migrations WHERE version >= 3');
   db.close();
   const upgraded = open(key, path);
@@ -432,4 +433,123 @@ test('history belongs to its tenant, and a missing or deleted tenant is not save
   store.setDeleted('acme', true);
   expect(store.purge('acme')).toBe(true);
   expect(store.configVersions('acme')).toEqual([]);
+});
+
+// Changing a tenant's own data key: two phases ---------------------------------------------------
+
+test('phase one keeps a pending key sealed under the platform key and leaves the current key as it was', () => {
+  const platformKey = keyOf();
+  const store = open(platformKey);
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  expect(store.pendingDataKeyOf('acme')).toBeNull();
+  expect(store.get('acme')?.rotationPending).toBe(false);
+  const kept = store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  expect(kept.equals(Buffer.alloc(32, 2))).toBe(true);
+  expect(store.dataKeyOf('acme')?.equals(Buffer.alloc(32, 1))).toBe(true);
+  expect(store.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+  expect(store.get('acme')).toMatchObject({ rotationPending: true, version: 1 });
+  // Neither key is in the file in the clear.
+  const bytes = readFileSync(join(dir, 'platform.db'));
+  expect(bytes.includes(Buffer.alloc(32, 1))).toBe(false);
+  expect(bytes.includes(Buffer.alloc(32, 2))).toBe(false);
+  // Another session of the file, with the platform key, sees the same.
+  store.close();
+  const again = open(platformKey);
+  expect(again.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+});
+
+test('a second begin keeps the key already pending, so that a re-run goes on with the key the store may be sealed under', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  const second = store.beginDataKeyRotation('acme', Buffer.alloc(32, 3));
+  expect(second.equals(Buffer.alloc(32, 2))).toBe(true);
+  expect(store.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+});
+
+test('phase two makes the pending key current, clears it, and raises the version so a runtime is built again', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  expect(store.promoteDataKey('acme')).toBe(true);
+  expect(store.dataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+  expect(store.pendingDataKeyOf('acme')).toBeNull();
+  expect(store.get('acme')).toMatchObject({ rotationPending: false, version: 2, hasDataKey: true });
+  // Nothing pending: nothing to make current.
+  expect(store.promoteDataKey('acme')).toBe(false);
+  expect(store.promoteDataKey('nobody')).toBe(false);
+});
+
+test('a tenant with no data key, an unknown tenant, a short key and the same key are refused, and nothing is kept', () => {
+  const store = open(keyOf());
+  store.insert(record('plain'), null);
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  expect(() => store.beginDataKeyRotation('plain', Buffer.alloc(32, 2))).toThrow(/holds no data key/);
+  expect(() => store.beginDataKeyRotation('nobody', Buffer.alloc(32, 2))).toThrow(StoreError);
+  expect(() => store.beginDataKeyRotation('acme', Buffer.alloc(8))).toThrow(/32 bytes/);
+  expect(() => store.beginDataKeyRotation('acme', Buffer.alloc(32, 1))).toThrow(/same as the current/);
+  expect(store.get('acme')?.rotationPending).toBe(false);
+});
+
+test('a pending key moves with the others when the platform key is rotated, and opens with the new one only', () => {
+  const oldKey = keyOf();
+  const next = keyOf();
+  const store = open(oldKey);
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  store.rotateKey(next);
+  expect(store.dataKeyOf('acme')?.equals(Buffer.alloc(32, 1))).toBe(true);
+  expect(store.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+  store.close();
+  const again = open(next);
+  expect(again.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+  expect(again.promoteDataKey('acme')).toBe(true);
+  expect(again.dataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+});
+
+test('a dry run of the platform key rotation leaves a pending key as it was', () => {
+  const oldKey = keyOf();
+  const store = open(oldKey);
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  store.rotateKey(keyOf(), { dryRun: true });
+  expect(store.pendingDataKeyOf('acme')?.equals(Buffer.alloc(32, 2))).toBe(true);
+});
+
+test('a pending key that does not open stops the platform key rotation whole', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  const sqlite = process.getBuiltinModule('node:sqlite');
+  if (!sqlite) throw new Error('no node:sqlite');
+  const db = new sqlite.DatabaseSync(join(dir, 'platform.db'));
+  db.exec("UPDATE tenants SET pending_key = zeroblob(40) WHERE id = 'acme'");
+  db.close();
+  expect(() => store.rotateKey(keyOf())).toThrow(/held while its key is being changed/);
+  expect(() => store.pendingDataKeyOf('acme')).toThrow(/held while its key is being changed/);
+  expect(() => store.promoteDataKey('acme')).toThrow(/held while its key is being changed/);
+  // Nothing was made current by the failed phase two.
+  expect(store.dataKeyOf('acme')?.equals(Buffer.alloc(32, 1))).toBe(true);
+});
+
+test('without the platform key a pending key cannot be read, begun or made current', () => {
+  const key = keyOf();
+  const store = open(key);
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  store.close();
+  const readOnly = open(null);
+  expect(readOnly.get('acme')?.rotationPending).toBe(true);
+  expect(() => readOnly.pendingDataKeyOf('acme')).toThrow(/platform key is needed/);
+  expect(() => readOnly.beginDataKeyRotation('acme', Buffer.alloc(32, 3))).toThrow(/platform key is needed/);
+  expect(() => readOnly.promoteDataKey('acme')).toThrow(/platform key is needed/);
+});
+
+test('a purged tenant takes its pending key with it', () => {
+  const store = open(keyOf());
+  store.insert(record('acme'), Buffer.alloc(32, 1));
+  store.beginDataKeyRotation('acme', Buffer.alloc(32, 2));
+  store.setDeleted('acme', true);
+  expect(store.purge('acme')).toBe(true);
+  expect(store.pendingDataKeyOf('acme')).toBeNull();
 });

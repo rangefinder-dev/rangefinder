@@ -13,7 +13,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 4;
+export const PLATFORM_SCHEMA_VERSION = 5;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -80,6 +80,13 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // A tenant's data key while it is being changed: the new key, sealed under the platform key like
+    // the current one, kept beside it until the tenant's own store has been sealed under it. Null
+    // when no rotation is under way.
+    version: 5,
+    sql: 'ALTER TABLE tenants ADD COLUMN pending_key BLOB;',
+  },
 ];
 
 /** How many replaced configs are kept for a tenant, newest first out. */
@@ -103,6 +110,8 @@ export interface TenantRecord {
   legacySessionsUntil: number | null;
   /** Whether a sealed data key is held. */
   hasDataKey: boolean;
+  /** Whether a change of the data key was begun and not finished (a new key is held beside the current one). */
+  rotationPending: boolean;
   /** When it was deleted (ISO 8601), or null. A deleted tenant is suspended and kept until it is purged. */
   deletedAt: string | null;
   /** Counts up with every change, so that a runtime built from an older one is known to be stale. */
@@ -204,6 +213,22 @@ export interface PlatformStore {
   purge(id: string): boolean;
   /** The tenant's data key, opened with the platform key. Null when the tenant has none. */
   dataKeyOf(id: string): Buffer | null;
+  /** The new data key of a rotation that was begun and not finished, opened with the platform key. Null when there is none. */
+  pendingDataKeyOf(id: string): Buffer | null;
+  /**
+   * Phase one of changing a tenant's data key: keeps `candidate`, sealed under the platform key, as
+   * the tenant's pending key, in one transaction. When a pending key is already held (an earlier
+   * rotation did not finish) it is kept and returned and `candidate` is ignored, so a re-run goes on
+   * with the key the tenant's store may already have been sealed under. Throws when the tenant has no
+   * data key. The current key is not changed.
+   */
+  beginDataKeyRotation(id: string, candidate: Buffer): Buffer;
+  /**
+   * Phase two: the pending key becomes the current one and the pending key is cleared, in one
+   * transaction, with the record's version raised so that a runtime built from the old key is
+   * built again. False when there is no pending key.
+   */
+  promoteDataKey(id: string): boolean;
   /**
    * Seals every tenant's data key again under `newKey`, in one transaction: all of them change or
    * none do. The key the store was opened with must be the current one. Each re-sealed key is read
@@ -233,6 +258,7 @@ function sqlite(): typeof import('node:sqlite') {
 }
 
 const sealedAs = (id: string): string => `tenant:${id}:data-key`;
+const pendingSealedAs = (id: string): string => `tenant:${id}:pending-data-key`;
 
 /** Opens the platform store, making it when it is not there and a key is given. */
 export function openPlatformStore(options: PlatformStoreOptions): PlatformStore {
@@ -423,6 +449,7 @@ class SqlitePlatformStore implements PlatformStore {
       storePath: row.store_path === null ? null : String(row.store_path),
       legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),
       hasDataKey: row.sealed_key !== null,
+      rotationPending: row.pending_key !== null && row.pending_key !== undefined,
       deletedAt: row.deleted_at === null || row.deleted_at === undefined ? null : String(row.deleted_at),
       version: Number(row.version),
       createdAt: String(row.created_at),
@@ -746,6 +773,123 @@ class SqlitePlatformStore implements PlatformStore {
     return key;
   }
 
+  pendingDataKeyOf(id: string): Buffer | null {
+    const db = this.#open();
+    const row = db.prepare('SELECT pending_key FROM tenants WHERE id = ?').get(id);
+    if (!row || row.pending_key === null || row.pending_key === undefined) return null;
+    if (this.#key === null)
+      throw new StoreError('unreadable', 'The platform key is needed to open a tenant key.');
+    const text = open(this.#key, pendingSealedAs(id), row.pending_key as Uint8Array);
+    const key = text === null ? null : Buffer.from(text, 'base64');
+    if (key === null || key.length !== DATA_KEY_BYTES) {
+      throw new StoreError(
+        'wrong-key',
+        `The new key of the tenant "${id}", held while its key is being changed, could not be opened with the platform key.`,
+      );
+    }
+    return key;
+  }
+
+  beginDataKeyRotation(id: string, candidate: Buffer): Buffer {
+    const db = this.#open();
+    const platformKey = this.#key;
+    if (platformKey === null)
+      throw new StoreError('unreadable', 'The platform key is needed to change a tenant key.');
+    if (candidate.length !== DATA_KEY_BYTES)
+      throw new StoreError('unreadable', 'A tenant data key must be 32 bytes.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT sealed_key, pending_key FROM tenants WHERE id = ?').get(id);
+      if (!row || row.sealed_key === null) {
+        throw new StoreError('unreadable', `The tenant "${id}" holds no data key to change.`);
+      }
+      // Both must open under the platform key: a row that does not is a damaged store, said before anything is written.
+      const current = open(platformKey, sealedAs(id), row.sealed_key as Uint8Array);
+      if (current === null || Buffer.from(current, 'base64').length !== DATA_KEY_BYTES) {
+        throw new StoreError(
+          'wrong-key',
+          `The key of the tenant "${id}" could not be opened with the platform key.`,
+        );
+      }
+      let kept: Buffer;
+      if (row.pending_key !== null && row.pending_key !== undefined) {
+        const text = open(platformKey, pendingSealedAs(id), row.pending_key as Uint8Array);
+        const held = text === null ? null : Buffer.from(text, 'base64');
+        if (held === null || held.length !== DATA_KEY_BYTES) {
+          throw new StoreError(
+            'wrong-key',
+            `The new key of the tenant "${id}", held while its key is being changed, could not be opened with the platform key.`,
+          );
+        }
+        kept = held;
+      } else {
+        const text = candidate.toString('base64');
+        if (text === current) {
+          throw new StoreError('unreadable', 'The new data key is the same as the current one.');
+        }
+        db.prepare('UPDATE tenants SET pending_key = ? WHERE id = ?').run(
+          seal(platformKey, pendingSealedAs(id), text),
+          id,
+        );
+        // Read back from the file, opened, and the same key: or no commit.
+        const back = db.prepare('SELECT pending_key FROM tenants WHERE id = ?').get(id);
+        const again = back ? open(platformKey, pendingSealedAs(id), back.pending_key as Uint8Array) : null;
+        if (again !== text) {
+          throw new StoreError('wrong-key', 'The new data key did not open after it was sealed.');
+        }
+        kept = Buffer.from(candidate);
+      }
+      db.exec('COMMIT');
+      return kept;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+  }
+
+  promoteDataKey(id: string): boolean {
+    const db = this.#open();
+    const platformKey = this.#key;
+    if (platformKey === null)
+      throw new StoreError('unreadable', 'The platform key is needed to change a tenant key.');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db.prepare('SELECT pending_key FROM tenants WHERE id = ?').get(id);
+      if (!row || row.pending_key === null || row.pending_key === undefined) {
+        db.exec('ROLLBACK');
+        return false;
+      }
+      const text = open(platformKey, pendingSealedAs(id), row.pending_key as Uint8Array);
+      if (text === null || Buffer.from(text, 'base64').length !== DATA_KEY_BYTES) {
+        throw new StoreError(
+          'wrong-key',
+          `The new key of the tenant "${id}", held while its key is being changed, could not be opened with the platform key.`,
+        );
+      }
+      db.prepare(
+        'UPDATE tenants SET sealed_key = ?, pending_key = NULL, version = version + 1, updated_at = ? WHERE id = ?',
+      ).run(seal(platformKey, sealedAs(id), text), this.#now().toISOString(), id);
+      const back = db.prepare('SELECT sealed_key, pending_key FROM tenants WHERE id = ?').get(id);
+      const again = back ? open(platformKey, sealedAs(id), back.sealed_key as Uint8Array) : null;
+      if (again !== text || back?.pending_key !== null) {
+        throw new StoreError('wrong-key', 'The new data key did not open after it was made current.');
+      }
+      db.exec('COMMIT');
+      return true;
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+  }
+
   rotateKey(newKey: Buffer, options: { dryRun?: boolean } = {}): KeyRotation {
     const db = this.#open();
     const oldKey = this.#key;
@@ -768,8 +912,11 @@ class SqlitePlatformStore implements PlatformStore {
           'The platform key is not the one this platform store was made with.',
         );
       }
-      const rows = db.prepare('SELECT id, sealed_key FROM tenants ORDER BY id LIMIT ?').all(MAX_TENANTS);
+      const rows = db
+        .prepare('SELECT id, sealed_key, pending_key FROM tenants ORDER BY id LIMIT ?')
+        .all(MAX_TENANTS);
       const keys = new Map<string, string>();
+      const pendingKeys = new Map<string, string>();
       for (const row of rows) {
         const id = String(row.id);
         if (row.sealed_key === null) {
@@ -784,12 +931,30 @@ class SqlitePlatformStore implements PlatformStore {
           );
         }
         keys.set(id, text);
+        // A data key that is being changed has its new key here too: it moves with the rest, or it would be lost.
+        if (row.pending_key !== null && row.pending_key !== undefined) {
+          const waiting = open(oldKey, pendingSealedAs(id), row.pending_key as Uint8Array);
+          if (waiting === null || Buffer.from(waiting, 'base64').length !== DATA_KEY_BYTES) {
+            throw new StoreError(
+              'wrong-key',
+              `The new key of the tenant "${id}", held while its key is being changed, could not be opened with the current platform key. Nothing was changed.`,
+            );
+          }
+          pendingKeys.set(id, waiting);
+        }
       }
       for (const [id, text] of keys) {
         db.prepare('UPDATE tenants SET sealed_key = ? WHERE id = ?').run(
           seal(newKey, sealedAs(id), text),
           id,
         );
+        const waiting = pendingKeys.get(id);
+        if (waiting !== undefined) {
+          db.prepare('UPDATE tenants SET pending_key = ? WHERE id = ?').run(
+            seal(newKey, pendingSealedAs(id), waiting),
+            id,
+          );
+        }
         rotated.push(id);
       }
       db.prepare("UPDATE meta SET value = ? WHERE name = 'key_check'").run(
@@ -804,9 +969,16 @@ class SqlitePlatformStore implements PlatformStore {
         );
       }
       for (const [id, text] of keys) {
-        const row = db.prepare('SELECT sealed_key FROM tenants WHERE id = ?').get(id);
+        const row = db.prepare('SELECT sealed_key, pending_key FROM tenants WHERE id = ?').get(id);
         const back = row?.sealed_key ? open(newKey, sealedAs(id), row.sealed_key as Uint8Array) : null;
-        if (back !== text) {
+        const waiting = pendingKeys.get(id);
+        const waitingBack =
+          waiting === undefined
+            ? undefined
+            : row?.pending_key
+              ? open(newKey, pendingSealedAs(id), row.pending_key as Uint8Array)
+              : null;
+        if (back !== text || waitingBack !== waiting) {
           throw new StoreError(
             'wrong-key',
             `The key of the tenant "${id}" did not open with the new platform key after it was sealed. Nothing was changed.`,
