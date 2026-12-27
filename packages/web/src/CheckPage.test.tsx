@@ -112,3 +112,13 @@ describe('the setup check page', () => {
     expect(await screen.findByText(/The board is switched off here/)).toBeVisible();
   });
 });
+
+describe('Download diagnostics', () => {
+  it('offers the admin a file from the diagnostics route, and says what is taken out', async () => {
+    start(normal());
+    const link = await screen.findByRole('link', { name: 'Download diagnostics' });
+    expect(link).toHaveAttribute('href', '/api/diagnostics');
+    expect(link).toHaveAttribute('download', 'rangefinder-diagnostics.json');
+    expect(screen.getByText(/Secrets and addresses are taken out/)).toBeInTheDocument();
+  });
+});

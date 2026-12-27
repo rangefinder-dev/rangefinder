@@ -11,6 +11,7 @@ export * from './check-settings.js';
 export * from './check-symptoms.js';
 export * from './defects.js';
 export * from './diagnosis.js';
+export * from './diagnostics.js';
 export * from './gate-log.js';
 export * from './handoff.js';
 export * from './handoff-cloud.js';

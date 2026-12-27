@@ -1,5 +1,6 @@
 import { isLinkUrl } from '@rangefinder-dev/core';
 import {
+  badBodyCause,
   type DocumentPage,
   DocumentRefusedError,
   type Documents,
@@ -7,6 +8,10 @@ import {
   MAX_DOCUMENT_TEXT_CHARS,
   MAX_DOCUMENT_TITLE_CHARS,
   PortUnavailableError,
+  type ProbeFinding,
+  retryAfterWords,
+  shapeCause,
+  statusNote,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { type ConfluenceConfig, SPACE_KEY } from './config.js';
@@ -41,6 +46,9 @@ const PageSchema = z.object({
   body: z.object({ storage: z.object({ value: z.string() }) }),
 });
 const SpaceSchema = z.object({ key: z.string().max(300) });
+
+/** What `#get` answers for a 404: not null, since an answer of JSON `null` is a shape problem and not a missing page. */
+const NOT_FOUND = Symbol('not found');
 
 const unavailable = (why: string) => new PortUnavailableError('documents', new Error(why));
 
@@ -117,6 +125,46 @@ export class ConfluenceDocuments implements Documents {
     this.#fetch = options.fetch ?? fetch;
   }
 
+  /**
+   * Whether the account can see each space in documents.allowedSpaces, from the list of spaces the
+   * site shows it (GET /wiki/api/v2/spaces?keys=...). Read-only; the shape is written from memory and unverified.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const { allowedSpaces } = this.#config;
+    const raw = await this.#get(
+      `/wiki/api/v2/spaces?keys=${allowedSpaces.map(encodeURIComponent).join(',')}&limit=250`,
+      MAX_SPACE_BYTES,
+    );
+    if (raw === NOT_FOUND) {
+      throw unavailable(
+        'Confluence answered 404 for the list of spaces (documents.baseUrl may be the wrong address)',
+      );
+    }
+    const list = z.object({ results: z.array(z.object({ key: z.string().max(300) })) }).safeParse(raw);
+    if (!list.success) throw unavailable(shapeCause('Confluence', list.error.issues));
+    const seen = new Set(list.data.results.map((one) => one.key));
+    const missing = allowedSpaces.filter((key) => !seen.has(key));
+    if (missing.length === 0) {
+      return [
+        {
+          feature: 'Read pages in the allowed spaces',
+          verdict: 'allowed',
+          needed: true,
+          words: `all ${allowedSpaces.length} spaces in documents.allowedSpaces are visible to the account.`,
+        },
+      ];
+    }
+    return [
+      {
+        feature: 'Read pages in the allowed spaces',
+        verdict: 'denied',
+        needed: true,
+        words: `${missing.length} of ${allowedSpaces.length} spaces in documents.allowedSpaces are not visible to the account (${missing.join(', ')}).`,
+        fix: "Check the keys in documents.allowedSpaces against the keys in the spaces' addresses, and that the account behind documents.emailEnv and documents.tokenEnv may view them.",
+      },
+    ];
+  }
+
   async fetchPage(link: string): Promise<DocumentPage> {
     const { baseUrl, allowedSpaces } = this.#config;
     const named = pageOfLink(link, baseUrl);
@@ -127,9 +175,9 @@ export class ConfluenceDocuments implements Documents {
     }
 
     const raw = await this.#get(`/wiki/api/v2/pages/${named.id}?body-format=storage`, MAX_PAGE_BYTES);
-    if (raw === null) throw new DocumentRefusedError('not_found');
+    if (raw === NOT_FOUND) throw new DocumentRefusedError('not_found');
     const page = PageSchema.safeParse(raw);
-    if (!page.success) throw unavailable('Confluence answered in a shape this adapter does not understand');
+    if (!page.success) throw unavailable(shapeCause('Confluence', page.error.issues));
     // Only what is published: a draft or a page in the bin is not there to be read.
     if (page.data.status !== undefined && page.data.status !== 'current') {
       throw new DocumentRefusedError('not_found');
@@ -139,7 +187,10 @@ export class ConfluenceDocuments implements Documents {
     // link says (a page may have moved, and a link by number says nothing at all).
     const spaceRaw = await this.#get(`/wiki/api/v2/spaces/${page.data.spaceId}`, MAX_SPACE_BYTES);
     const space = SpaceSchema.safeParse(spaceRaw);
-    if (spaceRaw === null || !space.success || !allowedSpaces.includes(space.data.key)) {
+    // A space that answers without its key is not "a space that is not allowed": say which field was missing.
+    if (spaceRaw !== NOT_FOUND && !space.success)
+      throw unavailable(shapeCause('Confluence', space.error.issues));
+    if (spaceRaw === NOT_FOUND || !space.success || !allowedSpaces.includes(space.data.key)) {
       throw new DocumentRefusedError('space_not_allowed');
     }
 
@@ -181,14 +232,23 @@ export class ConfluenceDocuments implements Documents {
     }
     if (response.status === 404) {
       await response.body?.cancel().catch(() => undefined);
-      return null;
+      // A web page where Confluence's data should be is the wrong address (or a login in the way), not a missing page.
+      if (/text\/html/i.test(response.headers.get('content-type') ?? '')) {
+        throw unavailable(
+          'Confluence answered 404 with a web page instead of data (the site address in documents.baseUrl may be wrong, or a sign-in page is in front of it)',
+        );
+      }
+      return NOT_FOUND;
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
+      const note = statusNote(response);
       throw unavailable(
-        response.status === 401 || response.status === 403
-          ? `Confluence refused the credentials, or they may not read this (status ${response.status})`
-          : `Confluence answered with status ${response.status}`,
+        response.status === 429
+          ? `Confluence is limiting how often this token may ask (answered 429); ${retryAfterWords(response.headers.get('retry-after')) ?? 'retry later'}`
+          : response.status === 401 || response.status === 403
+            ? `Confluence refused the credentials, or they may not read this (status ${response.status})${note}`
+            : `Confluence answered with status ${response.status}${note}`,
       );
     }
     const chunks: Uint8Array[] = [];
@@ -212,10 +272,11 @@ export class ConfluenceDocuments implements Documents {
         throw unavailable(`Confluence could not be reached: ${describeFailure(error)}`);
       }
     }
+    const bytes = Buffer.concat(chunks);
     try {
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      return JSON.parse(bytes.toString('utf8'));
     } catch {
-      throw unavailable('Confluence answered with something that is not JSON');
+      throw unavailable(badBodyCause('Confluence', bytes, response.headers.get('content-type')));
     }
   }
 }

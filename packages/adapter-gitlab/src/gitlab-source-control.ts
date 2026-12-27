@@ -1,4 +1,5 @@
 import {
+  badBodyCause,
   type ChangedFile,
   type ChangedFileList,
   type CheckList,
@@ -27,6 +28,7 @@ import {
   MAX_REVIEWERS,
   type MainLineBuild,
   type OwnerGroup,
+  type ProbeFinding,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -47,6 +49,7 @@ import {
   type SummaryCommentInput,
   SummaryCommentInputSchema,
   type SummaryCommentResult,
+  statusNote,
   summaryCommentBody,
   type TextFile,
 } from '@rangefinder-dev/ports';
@@ -317,7 +320,7 @@ export class GitLabSourceControl implements SourceControl {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(`GitLab answered ${response.status}`);
+      throw unavailable(`GitLab answered ${response.status}${statusNote(response)}`);
     }
     const max = this.#config.maxFileBytes;
     const { bytes, cut } = await readBounded(response, max);
@@ -400,6 +403,66 @@ export class GitLabSourceControl implements SourceControl {
     if (!reply) return null;
     const pulls = parse(z.array(z.unknown()).max(PAGE_SIZE), reply.value);
     return { repo: allowed, openPullRequests: pulls.length, more: reply.more };
+  }
+
+  /**
+   * What the token may do, from GitLab's own account of the token (GET /personal_access_tokens/self,
+   * which lists its scopes). "read_api" reads but cannot comment; "api" can. Written from memory,
+   * unverified. A token that cannot be asked about itself gives "unknown", not a guess.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const reply = await this.#json('GET', '/personal_access_tokens/self', undefined, true);
+    const tokenEnv = this.#config.tokenEnv;
+    const read = (words: string): ProbeFinding => ({
+      feature: 'Read merge requests',
+      verdict: 'allowed',
+      needed: true,
+      words,
+    });
+    const unknown = (): ProbeFinding[] => [
+      read('reading is checked per project above.'),
+      {
+        feature: 'Comment on merge requests',
+        verdict: 'unknown',
+        needed: true,
+        words:
+          'GitLab would not say which scopes this token has, so commenting is only found out when a review is first published.',
+        fix: `If publishing fails, give the token in ${tokenEnv} the "api" scope: "read_api" cannot comment.`,
+      },
+    ];
+    if (!reply) return unknown();
+    const parsed = z.object({ scopes: z.array(z.string().max(60)).max(40) }).safeParse(reply.value);
+    if (!parsed.success) return unknown();
+    const scopes = parsed.data.scopes;
+    const reads = scopes.includes('api') || scopes.includes('read_api');
+    if (!reads) {
+      return [
+        {
+          feature: 'Read merge requests',
+          verdict: 'denied',
+          needed: true,
+          words: 'the token has neither the "api" nor the "read_api" scope.',
+          fix: `Create the token in ${tokenEnv} with at least the "read_api" scope.`,
+        },
+      ];
+    }
+    return [
+      read('the token has a scope that allows it.'),
+      scopes.includes('api')
+        ? {
+            feature: 'Comment on merge requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the token has the "api" scope.',
+          }
+        : {
+            feature: 'Comment on merge requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'the token can read ("read_api") but cannot comment.',
+            fix: `Create the token in ${tokenEnv} with the "api" scope, which is what writing a comment needs.`,
+          },
+    ];
   }
 
   async whoAmI(): Promise<string | null> {
@@ -974,7 +1037,7 @@ export class GitLabSourceControl implements SourceControl {
           ? await explain(response, this.#token)
           : '';
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(`GitLab answered ${response.status}${why}`);
+      throw unavailable(`GitLab answered ${response.status}${statusNote(response)}${why}`);
     }
     const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
     if (cut) throw unavailable('GitLab answered with more than could be real');
@@ -982,7 +1045,7 @@ export class GitLabSourceControl implements SourceControl {
     try {
       value = JSON.parse(bytes.toString('utf8'));
     } catch {
-      throw unavailable('GitLab answered with something that is not JSON');
+      throw unavailable(badBodyCause('GitLab', bytes, response.headers.get('content-type')));
     }
     const next = response.headers.get('x-next-page') ?? '';
     return { value, more: /^\d{1,6}$/.test(next) || /\brel="next"/.test(response.headers.get('link') ?? '') };

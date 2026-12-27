@@ -124,6 +124,7 @@ import {
   checkSymptomsFor,
 } from './check-routes.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
+import { diagnosticsFor, ErrorJournal } from './diagnostics.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { GithubConnections, GithubRequestError } from './github-connection.js';
@@ -270,6 +271,8 @@ export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
+  /** Where the last errors of each backend are kept, for the diagnostics bundle. Left out, the app keeps its own. */
+  errorJournal?: ErrorJournal;
   /** For tests: how long a Team board view waits for the code host. Left out, BUILD_BUDGET_MS. */
   buildBudgetMs?: number;
   /** Shown by /healthz so a deployment can be confirmed. */
@@ -329,7 +332,13 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // whether this is a demo. Everything a request is answered with comes from `live`, per request.
   const { identity, config } = deps;
   const live = options.live ?? fixedLive(deps);
-  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
+  const writeError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
+  // The last few outages of each backend, for the diagnostics bundle: this app's own, so a tenant never sees another's.
+  const journal = options.errorJournal ?? new ErrorJournal();
+  const logError = (error: unknown): void => {
+    journal.record(error);
+    writeError(error);
+  };
   const app = new Hono<Env>();
 
   app.onError((error, c) => {
@@ -1515,6 +1524,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     for (const path of [
       '/api/check',
       '/api/check/*',
+      '/api/diagnostics',
       '/api/tenant-settings/check',
       '/api/tenant-settings/jira-statuses',
       '/api/settings/suggest/*',
@@ -1538,6 +1548,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/check', async (c) =>
     c.json<CheckResponse>(await checkAllFor(live, c.get('user'), options.check ?? {})),
   );
+  // The bundle to paste into a chat when something differs from the fakes. Admin only; reads only.
+  app.get('/api/diagnostics', async (c) => {
+    const bundle = await diagnosticsFor(live, c.get('user'), {
+      ...(options.check ?? {}),
+      journal,
+      version: options.version ?? DEV_VERSION,
+    });
+    c.header('Content-Disposition', 'attachment; filename="rangefinder-diagnostics.json"');
+    c.header('Cache-Control', 'no-store');
+    return c.json(bundle);
+  });
 
   // --- the first-run checklist: what is in place, worked out from the settings. Admin only; reads only. ---
 

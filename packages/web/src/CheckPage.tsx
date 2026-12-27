@@ -234,9 +234,14 @@ export function CheckPage() {
       <PageHeader
         title="Setup check"
         actions={
-          <button type="button" className="button" onClick={() => setGeneration((n) => n + 1)}>
-            Check everything again
-          </button>
+          <>
+            <button type="button" className="button" onClick={() => setGeneration((n) => n + 1)}>
+              Check everything again
+            </button>{' '}
+            <a className="button" href="/api/diagnostics" download="rangefinder-diagnostics.json">
+              Download diagnostics
+            </a>
+          </>
         }
       />
       <p className="muted">
@@ -260,6 +265,11 @@ export function CheckPage() {
         />
       ))}
       <SymptomsCard />
+      <p className="muted">
+        If something here differs from what you expected, "Download diagnostics" gives a file to send:
+        versions, the shape of the config, these results and the last few errors. Secrets and addresses are
+        taken out; read it before you send it.
+      </p>
       <p className="muted">
         Whether the agent answers is not tried here, because that sends it a prompt and costs money. At a
         terminal, "rangefinder check --agent" tries it.

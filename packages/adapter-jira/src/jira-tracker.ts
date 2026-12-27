@@ -45,6 +45,7 @@ import {
   type PersonGateNote,
   POINTER_MARKER,
   PortUnavailableError,
+  type ProbeFinding,
   type RankSource,
   releasedWindowDays,
   riskOfLabels,
@@ -55,6 +56,7 @@ import {
   type StageHistoryOptions,
   type StageHistoryQuery,
   type StoryPlatforms,
+  shapeCause,
   type TaskList,
   type ToilList,
   type Tracker,
@@ -75,7 +77,7 @@ import {
   workKindOf,
 } from './config.js';
 import { splitDescription } from './examples.js';
-import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
@@ -87,6 +89,7 @@ import {
   sharedFeature,
   titleKeyOf,
 } from './platform-stories.js';
+import { PERMISSIONS_ASKED, permissionFindings } from './probe.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 import { refineSliceStage } from './stage-labels.js';
@@ -1654,6 +1657,24 @@ export class JiraTracker implements Tracker {
     });
   }
 
+  /**
+   * What the configured account may do in the project, one finding per feature. Read-only: it asks
+   * Jira's "my permissions" and changes nothing. A failure to ask is thrown like any other.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const asked = PERMISSIONS_ASKED.join(',');
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/mypermissions?projectKey=${encodeURIComponent(this.#config.projectKey)}&permissions=${asked}`,
+      undefined,
+    );
+    return permissionFindings(body, {
+      tokenEnv: this.#config.auth.tokenEnv,
+      projectKey: this.#config.projectKey,
+      writesEnabled: this.#config.writes.enabled,
+    });
+  }
+
   names(): Promise<JiraNames> {
     const held = this.#names;
     if (held && (held.until === null || this.#now() < held.until)) return held.reading;
@@ -2974,6 +2995,22 @@ export class JiraTracker implements Tracker {
         maxResults: Math.min(PAGE_SIZE, limit - looked),
         ...(nextPageToken ? { nextPageToken } : {}),
       });
+      // Issues that come with no "fields" at all, though fields were asked for, are a different Jira
+      // (or an API that changed), not issues with nothing in them: say so, rather than show blanks.
+      const listed = (body as { issues?: unknown } | null)?.issues;
+      if (
+        fields.length > 0 &&
+        Array.isArray(listed) &&
+        listed.length > 0 &&
+        listed.every((one) => typeof one === 'object' && one !== null && !('fields' in one))
+      ) {
+        throw new PortUnavailableError(
+          'tracker',
+          new Error(
+            shapeCause('Jira', [{ path: ['issues', 0, 'fields'], code: 'invalid_type', expected: 'object' }]),
+          ),
+        );
+      }
       const result = parse(SearchPageSchema, body);
       for (const issue of result.issues) {
         looked += 1;
@@ -3024,7 +3061,7 @@ export class JiraTracker implements Tracker {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError(
         'tracker',
-        new JiraAnswer(response.status, this.#withoutCredential(`Jira answered ${response.status}${why}`)),
+        new JiraAnswer(response.status, this.#withoutCredential(`${failureWords(response)}${why}`)),
       );
     }
     return await readJson(response);

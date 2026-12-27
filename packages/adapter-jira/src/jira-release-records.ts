@@ -11,7 +11,7 @@ import { PortUnavailableError, type ReleaseRecordList, type ReleaseRecords } fro
 import { z } from 'zod';
 import { adfToText } from './adf.js';
 import type { JiraCredentials, JiraTrackerConfig } from './config.js';
-import { describeFailure, parseAnswer, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer, readJson } from './http.js';
 
 const KEY = /^([A-Za-z][A-Za-z0-9_]{0,49})-(\d{1,12})$/;
 const SEARCH_PAGE = 100;
@@ -274,7 +274,7 @@ export class JiraReleaseRecords implements ReleaseRecords {
     }
     if (notFoundIsNull && response.status === 404) return null;
     // Nothing Jira says is quoted: only the status.
-    if (!response.ok) throw unavailable(`Jira answered ${response.status}`);
+    if (!response.ok) throw unavailable(failureWords(response));
     return await readJson(response);
   }
 }

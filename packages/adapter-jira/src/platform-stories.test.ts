@@ -1488,7 +1488,7 @@ describe('recently released slices, with platform stories shown as one', () => {
         {
           code: 'released_unavailable',
           message:
-            'Recently released slices are not shown: the query for released slices failed (Jira answered 503). Work in flight was read and is shown.',
+            'Recently released slices are not shown: the query for released slices failed (Jira answered 503, a fault at the service, not a setting here). Work in flight was read and is shown.',
         },
       ]);
       // What would have been said of a released group is not said of one that is not shown.

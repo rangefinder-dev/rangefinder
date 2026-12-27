@@ -1,4 +1,5 @@
 import {
+  badBodyCause,
   type ChangedFile,
   type ChangedFileList,
   type CheckList,
@@ -27,6 +28,7 @@ import {
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
   type MainLineBuild,
+  type ProbeFinding,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -45,6 +47,7 @@ import {
   type SummaryCommentInput,
   SummaryCommentInputSchema,
   type SummaryCommentResult,
+  statusNote,
   summaryCommentBody,
   type TextFile,
 } from '@rangefinder-dev/ports';
@@ -303,7 +306,7 @@ export class GitHubSourceControl implements SourceControl {
     if (response.status === 404) return null;
     // GitHub refuses, with 406, to render a diff it considers too large. That is "cut to nothing", not an outage.
     if (response.status === 406) return { text: '', truncated: true };
-    if (!response.ok) throw unavailable(`GitHub answered ${response.status}`);
+    if (!response.ok) throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
     const { bytes, cut } = await readBounded(response, this.#config.maxDiffBytes);
     const text = bytes.toString('utf8');
     // Cut at a line end, so a half line (or half a character) is never passed off as part of the diff.
@@ -399,6 +402,96 @@ export class GitHubSourceControl implements SourceControl {
     if (!reply) return null;
     const pulls = parse(z.array(z.unknown()).max(PAGE_SIZE), reply.value);
     return { repo: allowed, openPullRequests: pulls.length, more: reply.more };
+  }
+
+  /**
+   * What the token may do, per feature, from one read of the first listed repository. A classic token
+   * says its scopes in a header; a fine-grained token or an app does not, so for those the writing
+   * is "unknown" rather than guessed. The headers are written from memory and unverified.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const repo = this.#config.repos[0];
+    if (!repo) return [];
+    const { response } = await this.#request('GET', `/repos/${repo}`, JSON_TYPE);
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      return [
+        {
+          feature: 'Read pull requests',
+          verdict: 'denied',
+          needed: true,
+          words:
+            'GitHub says the first repository in sourceControl.repos is not there, or this credential cannot see it.',
+          fix: 'Check the spelling in sourceControl.repos, and that the token (or the app installation) has been given this repository.',
+        },
+      ];
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
+    }
+    const { bytes } = await readBounded(response, MAX_JSON_BYTES);
+    let body: unknown = null;
+    try {
+      body = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      throw unavailable(badBodyCause('GitHub', bytes, response.headers.get('content-type')));
+    }
+    const repoShape = parse(
+      z.object({
+        private: z.boolean().optional(),
+        permissions: z.object({ pull: z.boolean().optional() }).partial().optional(),
+      }),
+      body,
+    );
+    const scopeHeader = response.headers.get('x-oauth-scopes');
+    const tokenEnv = this.#config.tokenEnv ?? 'the token';
+    const read: ProbeFinding =
+      repoShape.permissions?.pull === false
+        ? {
+            feature: 'Read pull requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'GitHub says this credential has no read access to the first repository.',
+            fix: 'Give the token read access to "Pull requests" and "Contents" for it.',
+          }
+        : {
+            feature: 'Read pull requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the repository can be read.',
+          };
+    let comment: ProbeFinding;
+    if (scopeHeader === null) {
+      comment = {
+        feature: 'Comment on pull requests',
+        verdict: 'unknown',
+        needed: true,
+        words:
+          'GitHub does not say what a fine-grained token or an app may write, so this is only found out when a review is first published.',
+        fix: this.#app
+          ? 'The app needs read and write access to "Pull requests".'
+          : `If publishing a review fails, give the token in ${tokenEnv} read and write access to "Pull requests".`,
+      };
+    } else {
+      const scopes = scopeHeader.split(',').map((one) => one.trim());
+      const may = scopes.includes('repo') || (scopes.includes('public_repo') && repoShape.private === false);
+      comment = may
+        ? {
+            feature: 'Comment on pull requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the token has a scope that allows it.',
+          }
+        : {
+            feature: 'Comment on pull requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'the token can read but its scopes do not allow commenting on this repository.',
+            fix: `Give the token in ${tokenEnv} the "repo" scope (or, for a public repository, "public_repo"), or use a fine-grained token with "Pull requests" read and write.`,
+          };
+    }
+    return [read, comment];
   }
 
   async whoAmI(): Promise<string | null> {
@@ -920,7 +1013,7 @@ export class GitHubSourceControl implements SourceControl {
     if (!response.ok) {
       // Only a refused write explains itself: that text is about what we sent, and is needed to put it right.
       const why = response.status === 422 ? await explain(response, token) : '';
-      throw unavailable(`GitHub answered ${response.status}${why}`);
+      throw unavailable(`GitHub answered ${response.status}${statusNote(response)}${why}`);
     }
     const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
     if (cut) throw unavailable('GitHub answered with more than could be real');
@@ -928,7 +1021,7 @@ export class GitHubSourceControl implements SourceControl {
     try {
       value = JSON.parse(bytes.toString('utf8'));
     } catch {
-      throw unavailable('GitHub answered with something that is not JSON');
+      throw unavailable(badBodyCause('GitHub', bytes, response.headers.get('content-type')));
     }
     return { value, more: /\brel="next"/.test(response.headers.get('link') ?? '') };
   }

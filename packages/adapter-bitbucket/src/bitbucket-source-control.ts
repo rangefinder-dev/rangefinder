@@ -1,4 +1,5 @@
 import {
+  badBodyCause,
   type ChangedFile,
   type ChangedFileList,
   type CheckList,
@@ -27,6 +28,7 @@ import {
   MAX_REVIEWERS,
   type MainLineBuild,
   type OwnerGroup,
+  type ProbeFinding,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -47,6 +49,7 @@ import {
   type SummaryCommentInput,
   SummaryCommentInputSchema,
   type SummaryCommentResult,
+  statusNote,
   summaryCommentBody,
   type TextFile,
 } from '@rangefinder-dev/ports';
@@ -300,7 +303,7 @@ export class BitbucketSourceControl implements SourceControl {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(`Bitbucket answered ${response.status}`);
+      throw unavailable(`Bitbucket answered ${response.status}${statusNote(response)}`);
     }
     if ((response.headers.get('content-type') ?? '').toLowerCase().startsWith(JSON_TYPE)) {
       // The listing of a directory.
@@ -393,6 +396,71 @@ export class BitbucketSourceControl implements SourceControl {
     if (!reply) return null;
     const page = parse(BbPage, reply.value);
     return { repo: allowed, openPullRequests: page.values.length, more: reply.more };
+  }
+
+  /**
+   * What the credential may do, from the scopes Bitbucket lists in a header of its answer (X-OAuth-Scopes).
+   * Written from memory, unverified: where the header is missing, commenting is "unknown", not guessed.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const repo = this.#config.repos[0];
+    if (!repo) return [];
+    const allowed = this.#repo(repo);
+    if (!allowed) return [];
+    const response = await this.#once('GET', `${repoPath(allowed)}`, JSON_TYPE);
+    await response.body?.cancel().catch(() => undefined);
+    if (response.status === 404) {
+      return [
+        {
+          feature: 'Read pull requests',
+          verdict: 'denied',
+          needed: true,
+          words:
+            'Bitbucket says the first repository in sourceControl.repos is not there, or this credential cannot see it.',
+          fix: 'Check the spelling in sourceControl.repos, and that the credential has read access to it.',
+        },
+      ];
+    }
+    if (!response.ok) throw unavailable(`Bitbucket answered ${response.status}${statusNote(response)}`);
+    const header = response.headers.get('x-oauth-scopes');
+    const tokenEnv = this.#config.tokenEnv;
+    const read: ProbeFinding = {
+      feature: 'Read pull requests',
+      verdict: 'allowed',
+      needed: true,
+      words: 'the repository can be read.',
+    };
+    if (header === null) {
+      return [
+        read,
+        {
+          feature: 'Comment on pull requests',
+          verdict: 'unknown',
+          needed: true,
+          words:
+            'Bitbucket does not say which scopes this credential has, so commenting is only found out when a review is first published.',
+          fix: `If publishing fails, give the credential in ${tokenEnv} write access to pull requests ("pullrequest:write").`,
+        },
+      ];
+    }
+    const scopes = header.split(',').map((one) => one.trim());
+    return [
+      read,
+      scopes.includes('pullrequest:write')
+        ? {
+            feature: 'Comment on pull requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the credential has "pullrequest:write".',
+          }
+        : {
+            feature: 'Comment on pull requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'the credential can read but does not have "pullrequest:write".',
+            fix: `Give the credential in ${tokenEnv} the "pullrequest:write" scope.`,
+          },
+    ];
   }
 
   async whoAmI(): Promise<string | null> {
@@ -890,7 +958,7 @@ export class BitbucketSourceControl implements SourceControl {
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(`Bitbucket answered ${response.status}`);
+      throw unavailable(`Bitbucket answered ${response.status}${statusNote(response)}`);
     }
     const max = this.#config.maxDiffBytes;
     const { bytes, cut } = await readBounded(response, max);
@@ -1036,7 +1104,7 @@ export class BitbucketSourceControl implements SourceControl {
           ? await explain(response, this.#secrets())
           : '';
       await response.body?.cancel().catch(() => undefined);
-      throw unavailable(`Bitbucket answered ${response.status}${why}`);
+      throw unavailable(`Bitbucket answered ${response.status}${statusNote(response)}${why}`);
     }
     const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
     if (cut) throw unavailable('Bitbucket answered with more than could be real');
@@ -1044,7 +1112,7 @@ export class BitbucketSourceControl implements SourceControl {
     try {
       value = JSON.parse(bytes.toString('utf8'));
     } catch {
-      throw unavailable('Bitbucket answered with something that is not JSON');
+      throw unavailable(badBodyCause('Bitbucket', bytes, response.headers.get('content-type')));
     }
     const named = (value as { next?: unknown } | null)?.next;
     const next = typeof named === 'string' && named !== '' ? named : null;

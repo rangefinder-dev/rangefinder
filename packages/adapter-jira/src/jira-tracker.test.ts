@@ -1219,7 +1219,9 @@ describe('when Jira is not there', () => {
       const error = await tracker.listSlices({}).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(PortUnavailableError);
       expect((error as Error).message).toBe('tracker is unavailable');
-      expect(String((error as Error).cause)).toContain(`Jira answered ${status}`);
+      expect(String((error as Error).cause)).toContain(
+        status === 429 ? 'answered 429' : `Jira answered ${status}`,
+      );
       expect(String((error as Error).cause)).not.toContain('tok-secret');
     },
   );
@@ -1634,7 +1636,7 @@ describe('recently released slices', () => {
         {
           code: 'released_unavailable',
           message:
-            'Recently released slices are not shown: the query for released slices failed (Jira answered 503). Work in flight was read and is shown.',
+            'Recently released slices are not shown: the query for released slices failed (Jira answered 503, a fault at the service, not a setting here). Work in flight was read and is shown.',
         },
       ]);
     });

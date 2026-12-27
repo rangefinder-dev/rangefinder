@@ -237,7 +237,7 @@ describe('listFields', () => {
       new Response(JSON.stringify({ errorMessages: ['a secret detail'] }), {
         status,
       })) as typeof globalThis.fetch;
-    expect(await causeOf(listFields(site(fetch)))).toBe(`Jira answered ${status}`);
+    expect(await causeOf(listFields(site(fetch)))).toMatch(new RegExp(`^Jira answered ${status}(,|$)`));
   });
 
   test('it has a shorter timeout of its own, or the configured one when that is shorter still', () => {
