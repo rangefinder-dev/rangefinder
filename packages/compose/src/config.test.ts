@@ -75,6 +75,23 @@ test('the example GitLab config in the repo is valid, and builds a source contro
   expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_GITLAB_TOKEN/);
 });
 
+test('the example Bitbucket config in the repo is valid, and builds a source control that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.bitbucket.yaml', import.meta.url)));
+  expect(c.sourceControl.kind).toBe('bitbucket');
+  if (c.sourceControl.kind !== 'bitbucket') return;
+  expect(c.sourceControl.repos).toEqual(['your-workspace/claims-service', 'your-workspace/ios-app']);
+  expect(makeSourceControl(c, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token' })?.listRepos?.()).toEqual(
+    c.sourceControl.repos,
+  );
+  expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_BITBUCKET_TOKEN/);
+  // An app password needs its username too, and says which variable is not set.
+  const basic = { ...c, sourceControl: { ...c.sourceControl, usernameEnv: 'BB_USER' } };
+  expect(() => makeSourceControl(basic, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token' })).toThrow(/BB_USER/);
+  expect(
+    makeSourceControl(basic, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token', BB_USER: 'ada' })?.listRepos?.(),
+  ).toEqual(c.sourceControl.repos);
+});
+
 test('a mistake inside the Jira settings is named by its full path', () => {
   const path = tmpConfig({
     ...valid(),

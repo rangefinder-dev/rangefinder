@@ -1,5 +1,6 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
@@ -887,6 +888,18 @@ export function makeSourceControl(
       return new GitLabSourceControl(
         sourceControl,
         { token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv') },
+        outbound ? { fetch: outbound.fetch } : {},
+      );
+    case 'bitbucket':
+      // A token is sent as a bearer token; with a username it is an app password, sent as basic authentication.
+      return new BitbucketSourceControl(
+        sourceControl,
+        {
+          token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv'),
+          ...(sourceControl.usernameEnv === null
+            ? {}
+            : { username: secret(env, sourceControl.usernameEnv, 'sourceControl.usernameEnv') }),
+        },
         outbound ? { fetch: outbound.fetch } : {},
       );
   }

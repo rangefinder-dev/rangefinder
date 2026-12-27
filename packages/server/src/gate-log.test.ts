@@ -364,22 +364,32 @@ test('under a slow tracker the lines of one slice go one at a time; one whose wa
   const write = writer.upsertNote.bind(writer);
   let writing = 0;
   let most = 0;
+  // The tracker is slow until the test says otherwise: a write does not end until `release`. That
+  // makes the wait for a turn run out because the first write is still going, not because of how
+  // quickly this machine counts to 100 milliseconds.
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   writer.upsertNote = async (key, input) => {
     writing += 1;
     most = Math.max(most, writing);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await released;
     try {
       return await write(key, input);
     } finally {
       writing -= 1;
     }
   };
-  const people = ['One', 'Two', 'Three'].map((name) => ({ ...ana, name }));
-  const outcomes = await Promise.all(
-    people.map((person) =>
-      recordGateLine(deps, 'CLAIM-2', `Act by ${person.name}`, person, { budgetMs: 100 }),
-    ),
-  );
+  const [one, two, three] = ['One', 'Two', 'Three'].map((name) => ({ ...ana, name }));
+  if (!one || !two || !three) throw new Error('no people');
+  const WAIT_FOR_EVER = 60_000;
+  const first = recordGateLine(deps, 'CLAIM-2', 'Act by One', one, { budgetMs: WAIT_FOR_EVER });
+  const second = recordGateLine(deps, 'CLAIM-2', 'Act by Two', two, { budgetMs: WAIT_FOR_EVER });
+  // The third waits 100 ms for its turn, which does not come while the first is still being written.
+  const outcome3 = await recordGateLine(deps, 'CLAIM-2', 'Act by Three', three, { budgetMs: 100 });
+  release();
+  const outcomes = [await first, await second, outcome3];
   expect(most).toBe(1);
   expect(outcomes[0]).toEqual({ written: true });
   expect(outcomes[1]).toEqual({ written: true });

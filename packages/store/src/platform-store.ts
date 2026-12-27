@@ -117,6 +117,8 @@ export interface TenantRecord {
   config: string;
   /** Who asked for it through sign-up (lower case address), or null for a tenant a platform admin made. */
   createdBy: string | null;
+  /** When it began to wait for approval (ISO 8601), or null when it is not waiting. */
+  pendingSince: string | null;
   /** Names (never values) of platform environment variables this tenant may read. */
   passEnv: string[];
   /** The tenant's own store file, kept here so that two tenants can be refused one file. */
@@ -476,6 +478,8 @@ class SqlitePlatformStore implements PlatformStore {
       hosts,
       config: String(row.config),
       createdBy: row.created_by === null || row.created_by === undefined ? null : String(row.created_by),
+      pendingSince:
+        row.pending_since === null || row.pending_since === undefined ? null : String(row.pending_since),
       passEnv: passEnvOf(id, row.pass_env),
       storePath: row.store_path === null ? null : String(row.store_path),
       legacySessionsUntil: row.legacy_until === null ? null : Number(row.legacy_until),

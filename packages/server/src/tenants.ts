@@ -60,6 +60,13 @@ export interface TenantHostOptions {
    * sign-up"). A request to that host goes to it before any tenant is looked for.
    */
   signup?: { host: string; app: { fetch(request: Request, env?: unknown): Response | Promise<Response> } };
+  /**
+   * Work the platform does for itself now and then, run from the same look through the registry (so
+   * only where there is one): sign-ups that waited too long for approval are removed. Runs at most
+   * once in `everyMs` (default one hour), at the first look and after. A failure is logged and never
+   * stops the look.
+   */
+  housekeeping?: { everyMs?: number; run(): Promise<unknown> | unknown };
   /** How long `quiesce` waits for the requests a tenant is answering. Default 30 000. */
   quiesceMs?: number;
   /** Shown by /healthz. The check needs no tenant. */
@@ -310,7 +317,22 @@ export function createTenantHost(options: TenantHostOptions): TenantHost {
     return made;
   };
 
+  let housekept = Number.NEGATIVE_INFINITY;
+  const keepHouse = async (): Promise<void> => {
+    const work = options.housekeeping;
+    if (!work) return;
+    const at = (options.now ?? Date.now)();
+    if (at - housekept < (work.everyMs ?? 3_600_000)) return;
+    housekept = at;
+    try {
+      await work.run();
+    } catch (error) {
+      logError(error);
+    }
+  };
+
   const sync = async (): Promise<void> => {
+    await keepHouse();
     await look();
     looked = true;
   };

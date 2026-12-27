@@ -978,7 +978,9 @@ function storiesAndWrites(tracker: {
 function configuredRepos(config: RangefinderConfig): string[] {
   return [
     ...new Set([
-      ...(config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+      ...(config.sourceControl.kind === 'github' ||
+      config.sourceControl.kind === 'gitlab' ||
+      config.sourceControl.kind === 'bitbucket'
         ? config.sourceControl.repos
         : []),
       ...Object.keys(config.plan?.draft?.checkouts ?? {}),
@@ -1063,6 +1065,7 @@ function sourceControlFailure(
   appsOwn = false,
 ): CheckProblem {
   if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
+  if (config.sourceControl.kind === 'bitbucket') return bitbucketFailure(config.sourceControl, cause, doing);
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -1200,6 +1203,64 @@ function gitlabFailure(
   };
 }
 
+/** What a Bitbucket outage looks like, as far as its cause says and no further. */
+function bitbucketFailure(
+  source: Extract<RangefinderConfig['sourceControl'], { kind: 'bitbucket' }>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  if (/limiting how often/.test(cause)) {
+    return {
+      message: `${doing}: rate limited${said}.`,
+      fix: 'Wait until the time given and run the check again later; nothing is wrong with the setup itself.',
+    };
+  }
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: Bitbucket refused the credential${said}.`,
+      fix:
+        source.usernameEnv === null
+          ? `Check the access token in ${source.tokenEnv}: it may be mistyped, expired or revoked. If it is an app password, name the variable that holds its username in sourceControl.usernameEnv.`
+          : `Check the app password in ${source.tokenEnv} and the username in ${source.usernameEnv}: either may be mistyped, or the app password revoked. The username is the account's own, not its email address.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the credential does not have permission for this${said}.`,
+      fix: `Give the credential in ${source.tokenEnv} read access to repositories and pull requests (and write access to pull requests where Rangefinder is to leave comments).`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: Bitbucket pointed somewhere else, which usually means the repository was renamed or moved${said}.`,
+      fix: 'List the repository under its new name in sourceControl.repos, and check that sourceControl.baseUrl is the address Bitbucket itself uses (with no redirect to another one).',
+    };
+  }
+  if (/set sourceControl\.login/.test(cause)) {
+    return {
+      message: `${doing}: Bitbucket would not say which account the credential belongs to${said}.`,
+      fix: 'Set sourceControl.login to the nickname the credential writes as (as comments show it). Repository and workspace access tokens are often not allowed to say who they are.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.baseUrl (it ends in /2.0) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/bitbucket.md for what the credential needs.',
+  };
+}
+
 async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const kind = config.sourceControl.kind;
@@ -1222,7 +1283,9 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       ? 'Source control is the sample data held in memory; there is no outside system to reach.'
       : config.sourceControl.kind === 'gitlab'
         ? `Source control is GitLab at ${config.sourceControl.baseUrl}.`
-        : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+        : config.sourceControl.kind === 'bitbucket'
+          ? `Source control is Bitbucket Cloud at ${config.sourceControl.baseUrl}.`
+          : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
   const app = appOf(config);
   if (app) {
@@ -1237,6 +1300,12 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (config.sourceControl.kind === 'gitlab') {
     lines.push(
       `It authenticates with a token, read from the environment variable ${config.sourceControl.tokenEnv}.`,
+    );
+  } else if (config.sourceControl.kind === 'bitbucket') {
+    lines.push(
+      config.sourceControl.usernameEnv === null
+        ? `It authenticates with an access token, read from the environment variable ${config.sourceControl.tokenEnv}.`
+        : `It authenticates with an app password, read from the environment variable ${config.sourceControl.tokenEnv}, and the username in ${config.sourceControl.usernameEnv}.`,
     );
   }
 
@@ -1254,10 +1323,12 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   if (!sourceControl) return section('source-control', lines, problems);
 
   const all =
-    config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+    config.sourceControl.kind === 'github' ||
+    config.sourceControl.kind === 'gitlab' ||
+    config.sourceControl.kind === 'bitbucket'
       ? config.sourceControl.repos
       : [];
-  const host = kind === 'gitlab' ? 'GitLab' : 'GitHub';
+  const host = kind === 'gitlab' ? 'GitLab' : kind === 'bitbucket' ? 'Bitbucket' : 'GitHub';
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
   // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
@@ -1340,7 +1411,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (who && 'login' in who) {
     problems.push({
       message: `${host} will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.`,
-      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : 'login'} the token acts as${kind === 'gitlab' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
+      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
     });
   } else if (who) {
     fail(
@@ -1371,7 +1442,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
     );
   }
-  if (kind === 'github' || kind === 'gitlab')
+  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket')
     lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);

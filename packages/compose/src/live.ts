@@ -318,10 +318,11 @@ export function composeLive(
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
-      // Only GitHub and GitLab have settings here; the sample is never rebuilt.
+      // Only GitHub, GitLab and Bitbucket have settings here; the sample is never rebuilt.
       if (
         effective.config.sourceControl.kind === 'github' ||
-        effective.config.sourceControl.kind === 'gitlab'
+        effective.config.sourceControl.kind === 'gitlab' ||
+        effective.config.sourceControl.kind === 'bitbucket'
       ) {
         sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
       }

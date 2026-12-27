@@ -60,6 +60,10 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
     names.push(config.sourceControl.tokenEnv);
   }
   if (config.sourceControl.kind === 'gitlab') names.push(config.sourceControl.tokenEnv);
+  if (config.sourceControl.kind === 'bitbucket') {
+    names.push(config.sourceControl.tokenEnv);
+    if (config.sourceControl.usernameEnv !== null) names.push(config.sourceControl.usernameEnv);
+  }
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
   if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);

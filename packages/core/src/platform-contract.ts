@@ -68,6 +68,8 @@ export type PlatformAuditHealth = z.infer<typeof PlatformAuditHealthSchema>;
 export const PlatformHealthResponseSchema = z.object({
   tenants: z.array(PlatformHealthSchema),
   audit: PlatformAuditHealthSchema.optional(),
+  /** Lines about the deployment as a whole, in fixed plain words (for example a proxy that sign-up does not know of). Empty when all is well. */
+  notes: z.array(z.string()).default([]),
 });
 export type PlatformHealthResponse = z.infer<typeof PlatformHealthResponseSchema>;
 

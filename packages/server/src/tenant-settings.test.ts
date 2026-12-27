@@ -542,22 +542,21 @@ test('GET returns the backends of every category, planned ones marked, to an adm
   >;
   expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
-  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['bitbucket', 'azure-repos']);
+  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['azure-repos']);
   expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards', 'jira-server']);
   expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
   // Nothing of any tenant is in it, and a person who is not an admin is not told it.
   expect(read.text).not.toContain('acme.atlassian');
   const stranger = await call('acme', 'someone@acme.example', 'GET', '/api/tenant-settings');
   expect(stranger.status).toBe(403);
-  expect(stranger.text).not.toContain('bitbucket');
+  expect(stranger.text).not.toContain('azure-repos');
 });
 
 test('a planned or unknown backend is refused by check and by save, however the request is made', async () => {
   const before = platformStore.get('acme');
   let checked = 0;
   for (const section of [
-    { sourceControl: { kind: 'bitbucket', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
-    { sourceControl: { kind: 'bitbucket' } },
+    { sourceControl: { kind: 'azure-repos', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
     { sourceControl: { kind: 'azure-repos' } },
     { tracker: { kind: 'azure-boards' } },
     { tracker: { kind: 'jira-server' } },
@@ -577,9 +576,9 @@ test('a planned or unknown backend is refused by check and by save, however the 
     expect(save.json.error).toBe('invalid_settings');
   }
   const named = await call('acme', ACME, 'POST', '/api/tenant-settings/check', {
-    sections: { sourceControl: { kind: 'bitbucket' } },
+    sections: { sourceControl: { kind: 'azure-repos' } },
   });
-  expect(JSON.stringify(named.json.problems)).toContain('Bitbucket is not available yet');
+  expect(JSON.stringify(named.json.problems)).toContain('Azure Repos is not available yet');
   expect(platformStore.get('acme')).toEqual(before);
 });
 
@@ -609,4 +608,34 @@ test('switching a backend drops the old one in the same save, and the check says
   });
   expect(stray.status).toBe(400);
   expect(JSON.stringify(stray.json)).toContain('unknown setting: format');
+});
+
+test('a sign-in that another tenant already has is a 409 that names both tenants and no client id', async () => {
+  const oidc = (extra: Record<string, unknown> = {}) => ({
+    kind: 'oidc',
+    issuer: 'https://idp.example',
+    clientId: 'shared-client',
+    clientSecretEnv: 'ACME_CLIENT_SECRET',
+    sessionSecretEnv: 'ACME_SESSION_SECRET',
+    redirectUri: 'https://acme.rf.example/auth/callback',
+    ...extra,
+  });
+  const beta = platformStore.get('beta');
+  if (!beta) throw new Error('no beta');
+  platformStore.update('beta', {
+    config: JSON.stringify({
+      ...JSON.parse(beta.config),
+      identity: oidc({ redirectUri: 'https://beta.rf.example/auth/callback' }),
+    }),
+  });
+  const saved = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+    sections: { identity: oidc({ issuer: 'https://IDP.example/', clientId: 'SHARED-CLIENT' }) },
+    version: 1,
+  });
+  expect(saved.status).toBe(409);
+  expect(saved.json.error).toBe('identity_clash');
+  expect(saved.text).toContain('\\"acme\\" and \\"beta\\"');
+  expect(saved.text).not.toMatch(/shared-client/i);
+  // Nothing was saved.
+  expect(JSON.parse(platformStore.get('acme')?.config ?? '{}').identity.kind).toBe('trusted-proxy');
 });

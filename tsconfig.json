@@ -20,6 +20,9 @@
       "path": "packages/adapter-gitlab"
     },
     {
+      "path": "packages/adapter-bitbucket"
+    },
+    {
       "path": "packages/adapter-agent-command"
     },
     {

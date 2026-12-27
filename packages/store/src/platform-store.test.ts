@@ -554,3 +554,14 @@ test('a purged tenant takes its pending key with it', () => {
   expect(store.purge('acme')).toBe(true);
   expect(store.pendingDataKeyOf('acme')).toBeNull();
 });
+
+test('a tenant that waits shows when it began to wait, and one that does not wait shows none', () => {
+  const at = new Date('2026-03-01T10:00:00.000Z');
+  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: keyOf(), now: () => at });
+  opened.push(store);
+  expect(
+    store.insert(record('waits', { pending: true, createdBy: 'ada@acme.example' }), null).pendingSince,
+  ).toBe(at.toISOString());
+  expect(store.insert(record('plain'), null).pendingSince).toBeNull();
+  expect(store.approve('waits')?.pendingSince).toBeNull();
+});

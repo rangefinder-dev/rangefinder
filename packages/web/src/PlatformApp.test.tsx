@@ -990,3 +990,68 @@ describe('sign-ups waiting for a decision', () => {
     expect(screen.queryByRole('heading', { name: 'Stop, delete or bring back' })).not.toBeInTheDocument();
   });
 });
+
+describe('sign-ups that waited too long, and notes about the deployment', () => {
+  const waitingList = {
+    'GET /platform-api/tenants': jsonResponse(200, {
+      tenants: [tenant({ status: 'pending', requestedBy: 'ada@acme.example' })],
+    }),
+  };
+
+  it('removes expired sign-ups on request and says how many', async () => {
+    const calls = routes({
+      ...base,
+      ...waitingList,
+      'POST /platform-api/signups/expire': jsonResponse(200, { expired: ['old-one', 'older'] }),
+    });
+    const user = userEvent.setup();
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Remove expired sign-ups' }));
+    expect(
+      await screen.findByText('2 expired sign-ups removed. Their addresses can be used again.'),
+    ).toBeVisible();
+    expect(calls.some((call) => call.key === 'POST /platform-api/signups/expire')).toBe(true);
+  });
+
+  it('says so when none had expired, and when it could not be done', async () => {
+    routes({
+      ...base,
+      ...waitingList,
+      'POST /platform-api/signups/expire': jsonResponse(200, { expired: [] }),
+    });
+    const user = userEvent.setup();
+    const first = show();
+    await user.click(await screen.findByRole('button', { name: 'Remove expired sign-ups' }));
+    expect(await screen.findByText('No waiting sign-up has expired.')).toBeVisible();
+    first.unmount();
+    routes({
+      ...base,
+      ...waitingList,
+      'POST /platform-api/signups/expire': jsonResponse(400, {
+        error: 'invalid',
+        reason: 'Sign-up is not switched on, so no sign-up can expire.',
+      }),
+    });
+    show();
+    await user.click(await screen.findByRole('button', { name: 'Remove expired sign-ups' }));
+    expect(await screen.findByText(/That was not done\./)).toBeVisible();
+  });
+
+  it('shows the deployment notes, such as the proxy one, and nothing when there are none', async () => {
+    routes({
+      ...base,
+      'GET /platform-api/health': jsonResponse(200, {
+        tenants: [health()],
+        notes: ['Sign-up sees every request from one address (trustedProxyHops).'],
+      }),
+    });
+    const first = show();
+    const panel = await screen.findByRole('status', { name: 'Deployment health' });
+    expect(panel).toHaveTextContent('Sign-up sees every request from one address');
+    first.unmount();
+    routes(base);
+    show();
+    await screen.findByRole('table', { name: 'Tenants' });
+    expect(screen.queryByRole('status', { name: 'Deployment health' })).not.toBeInTheDocument();
+  });
+});

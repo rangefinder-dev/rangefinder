@@ -535,11 +535,15 @@ const SIGNUP_SECTION = `signup:
 const SIGNUP_SECRET = 'a-long-random-secret-that-is-at-least-32-chars';
 
 /** A tenant held for approval, made as the sign-up page makes one. */
-async function waitingTenant(id: string, email: string) {
+async function waitingTenant(id: string, email: string, since: Date = new Date()) {
   const { FilePlatformAuditLog, PlatformAdmin, PlatformTenantRegistry } = await import(
     '@rangefinder-dev/compose'
   );
-  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'K') });
+  const store = openPlatformStore({
+    path: join(dir, 'platform.db'),
+    key: readKey(PLATFORM_KEY, 'K'),
+    now: () => since,
+  });
   try {
     const admin = new PlatformAdmin({
       store,
@@ -799,4 +803,37 @@ test('rotate-data-key asks for what it needs and refuses what cannot work, witho
   const store = platformKeyStore();
   expect(store.get('acme')?.rotationPending).toBe(false);
   store.close();
+});
+
+test('tenants expire removes sign-ups that waited longer than signup.pendingTtlDays and says which', async () => {
+  const platform = platformFile(`${PLATFORM_SECTION}${SIGNUP_SECTION}  pendingTtlDays: 3\n`);
+  await waitingTenant('acme', 'ada@acme.example', new Date(Date.now() - 4 * 86_400_000));
+  await waitingTenant('globex', 'bob@globex.example', new Date(Date.now() - 1 * 86_400_000));
+
+  const expired = io(env());
+  expect(await run(['tenants', 'expire', '--platform', platform], expired.value)).toBe(0);
+  expect(expired.out.join(' ')).toMatch(/1 expired sign-up removed: acme/);
+  const again = io(env());
+  expect(await run(['tenants', 'expire', '--platform', platform], again.value)).toBe(0);
+  expect(again.out.join(' ')).toMatch(/No waiting sign-up has expired/);
+
+  const after = io(env());
+  await run(['tenants', 'list', '--platform', platform], after.value);
+  expect(after.out.join('\n')).toMatch(/globex\s+pending/);
+  expect(after.out.join('\n')).not.toContain('acme');
+  const log = readFileSync(join(dir, 'platform-audit.jsonl'), 'utf8');
+  expect(log).toContain('signup.expired');
+  expect(log).not.toContain('ada@acme.example');
+});
+
+test('tenants expire takes no argument, needs a platform file, and says when sign-up is not on', async () => {
+  const platform = platformFile(`${PLATFORM_SECTION}${SIGNUP_SECTION}`);
+  const extra = io(env());
+  expect(await run(['tenants', 'expire', 'acme', '--platform', platform], extra.value)).toBe(2);
+  const none = io(env());
+  expect(await run(['tenants', 'expire'], none.value)).toBe(1);
+  expect(none.err.join(' ')).toMatch(/No platform config given/);
+  const off = io(env());
+  expect(await run(['tenants', 'expire', '--platform', platformFile(PLATFORM_SECTION)], off.value)).toBe(1);
+  expect(off.err.join(' ')).toMatch(/Sign-up is not switched on/);
 });

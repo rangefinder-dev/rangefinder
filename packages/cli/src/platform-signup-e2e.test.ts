@@ -90,6 +90,7 @@ let server: RunningServer;
 let platformFilePath: string;
 const env: Record<string, string> = {};
 const tokens = new Map<string, string>();
+let logged: string[] = [];
 
 async function assertion(email: string, claims: Record<string, unknown> = {}): Promise<string> {
   const key = `${email}/${JSON.stringify(claims)}`;
@@ -100,6 +101,7 @@ async function assertion(email: string, claims: Record<string, unknown> = {}): P
 async function boot(signup: string): Promise<void> {
   dir = mkdtempSync(join(tmpdir(), 'rf-signup-e2e-'));
   tokens.clear();
+  logged = [];
   Object.assign(env, {
     RANGEFINDER_PLATFORM_KEY: newKey(),
     SIGNUP_SECRET: SECRET,
@@ -122,7 +124,7 @@ async function boot(signup: string): Promise<void> {
     }),
   );
   const opened = openPlatform(platformFilePath, env, 'needed');
-  const parts = platformDeployment(opened, env, undefined, undefined, () => {});
+  const parts = platformDeployment(opened, env, undefined, undefined, (line) => logged.push(line));
   server = await startServer(
     {
       registry: opened.registry,
@@ -495,4 +497,31 @@ test('a flood of requests is limited, and a refused one makes nothing', async ()
   expect(statuses).toContain(429);
   const made = ((await onPlatform('GET', '/platform-api/tenants')).json.tenants as unknown[]).length;
   expect(made).toBe(statuses.filter((status) => status === 201).length);
+});
+
+test('behind a proxy with trustedProxyHops 0, the warning is logged once and shows on the platform health panel', async () => {
+  await boot('{"mode":"open"}');
+  expect((await onPlatform('GET', '/platform-api/health')).json).toMatchObject({ notes: [] });
+  // Every request arrives from this machine's one address and carries a forwarded-for header, as behind a proxy.
+  for (let i = 0; i < 12; i += 1) {
+    await call(server.url, JOIN_HOST, 'GET', '/signup-api/info', {
+      headers: { 'x-forwarded-for': `203.0.113.${i + 1}` },
+    });
+  }
+  const warnings = logged.filter((line) => line.includes('signup.trustedProxyHops'));
+  expect(warnings).toHaveLength(1);
+  const health = await onPlatform('GET', '/platform-api/health');
+  expect((health.json.notes as string[])[0]).toContain('signup.trustedProxyHops');
+  expect(health.text).not.toMatch(/127\.0\.0\.1|203\.0\.113/);
+});
+
+test('with trustedProxyHops set the same traffic raises no warning', async () => {
+  await boot('{"mode":"open","trustedProxyHops":1}');
+  for (let i = 0; i < 12; i += 1) {
+    await call(server.url, JOIN_HOST, 'GET', '/signup-api/info', {
+      headers: { 'x-forwarded-for': `203.0.113.${i + 1}` },
+    });
+  }
+  expect(logged.filter((line) => line.includes('signup.trustedProxyHops'))).toHaveLength(0);
+  expect((await onPlatform('GET', '/platform-api/health')).json).toMatchObject({ notes: [] });
 });

@@ -5,7 +5,7 @@ import { expect, test } from '../support/platform-fixtures.ts';
 
 /**
  * Settings, Connections: the choice of backend for each part. Only the backends that exist can be
- * chosen; the ones that are planned (Bitbucket, Azure Repos, Azure Boards, Jira Server) are
+ * chosen; the ones that are planned (Azure Repos, Azure Boards, Jira Server) are
  * listed and cannot, and the server refuses them even when the page is bypassed. Against the fakes
  * only: no real service is called.
  */
@@ -23,7 +23,7 @@ test('planned backends are listed, disabled and marked "Not available yet"; the 
 }) => {
   await openConnections(page, platform, HOST, ADA);
   const code = panel(page, 'Source control');
-  for (const name of ['Bitbucket', 'Azure Repos']) {
+  for (const name of ['Azure Repos']) {
     await expect(code.getByRole('option', { name: `${name} (Not available yet)` })).toBeDisabled();
   }
   const work = panel(page, 'Jira');
@@ -33,6 +33,7 @@ test('planned backends are listed, disabled and marked "Not available yet"; the 
   ).toBeDisabled();
   await expect(code.getByRole('option', { name: 'GitHub', exact: true })).toBeEnabled();
   await expect(code.getByRole('option', { name: 'GitLab', exact: true })).toBeEnabled();
+  await expect(code.getByRole('option', { name: 'Bitbucket Cloud', exact: true })).toBeEnabled();
   expect(summarise(await axeViolations(page, []))).toEqual([]);
 });
 
@@ -81,8 +82,7 @@ test('a planned backend named by a crafted request is refused, and nothing is sa
   const before = await platform.rawCall(HOST, 'GET', '/api/tenant-settings', { as });
   const version = before.json.version;
   for (const section of [
-    { sourceControl: { kind: 'bitbucket', repos: ['acme-org/x'] } },
-    { sourceControl: { kind: 'bitbucket' } },
+    { sourceControl: { kind: 'azure-repos', repos: ['acme-org/x'] } },
     { sourceControl: { kind: 'azure-repos' } },
     { tracker: { kind: 'azure-boards' } },
   ]) {

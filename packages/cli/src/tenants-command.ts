@@ -25,6 +25,7 @@ import {
   createPlatformApp,
   createSignupApp,
   type PlatformServing,
+  ProxyWatch,
   type SignupServing,
 } from '@rangefinder-dev/server';
 import {
@@ -173,7 +174,7 @@ function adminOf(
     audit,
     tenantsDir: join(dirname(storeConfig.path), 'tenants'),
     adminHost: admin.adminHost,
-    ...(signupConfig ? { signupHost: signupConfig.host } : {}),
+    ...(signupConfig ? { signupHost: signupConfig.host, pendingTtlDays: signupConfig.pendingTtlDays } : {}),
     env,
     platformKeyEnv: storeConfig.keyEnv,
     ownEnv: platformOwnEnv(opened.platform.file),
@@ -227,6 +228,9 @@ export function platformDeployment(
     .prune()
     .catch(() => log('The platform audit log could not be pruned. It is tried again at the next write.'));
   const stored = opened.stored;
+  // With trustedProxyHops 0 behind a proxy, every visitor shares one sign-up bucket: said once in the log, and in the health panel.
+  const proxyWatch =
+    signupConfig && signupConfig.trustedProxyHops < 1 ? new ProxyWatch({ warn: log }) : undefined;
   const platform: PlatformServing = {
     host: admin.adminHost,
     // Only a tenant kept in the platform store can change its own settings from the app: one listed in the file is changed there.
@@ -241,7 +245,7 @@ export function platformDeployment(
         signIn,
         access: admin,
         adminHost: admin.adminHost,
-        health,
+        health: proxyWatch ? { ...health, notes: () => proxyWatch.notes() } : health,
         ...(staticDir ? { staticDir } : {}),
         ...(version ? { version } : {}),
         logError: () => log('The platform admin could not do that.'),
@@ -270,11 +274,21 @@ export function platformDeployment(
     host: signupConfig.host,
     scheme: signupConfig.scheme,
     trustedProxyHops: signupConfig.trustedProxyHops,
+    ...(proxyWatch ? { proxyWatch } : {}),
     ...(staticDir ? { staticDir } : {}),
     ...(version ? { version } : {}),
     logError: () => log('Sign-up could not do that.'),
   });
-  return { platform, signup: { host: signupConfig.host, app, tenantSignIn: hand.tenantSignIn } };
+  return {
+    platform,
+    signup: {
+      host: signupConfig.host,
+      app,
+      tenantSignIn: hand.tenantSignIn,
+      // The server's hourly look removes sign-ups that waited too long for approval.
+      housekeeping: () => platformAdmin.expirePending(null),
+    },
+  };
 }
 
 export interface TenantsInput {
@@ -519,13 +533,14 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     sub !== 'resume' &&
     sub !== 'approve' &&
     sub !== 'reject' &&
+    sub !== 'expire' &&
     sub !== 'rotate-key' &&
     sub !== 'rotate-data-key'
   ) {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, rotate-key or rotate-data-key.',
+        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, expire, rotate-key or rotate-data-key.',
     );
   }
   if (!input.platformPath) {
@@ -550,6 +565,32 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     const opened = openPlatform(input.platformPath, input.env, 'if-set');
     try {
       return { out: formatTenants(opened.stored?.summaries() ?? summariesOf(opened.platform)), err: [] };
+    } finally {
+      opened.close();
+    }
+  }
+  if (sub === 'expire') {
+    if (rest.length > 0) throw new UsageError('tenants expire takes no argument.');
+    const opened = openPlatform(input.platformPath, input.env, 'needed');
+    try {
+      const { platformAdmin } = adminOf(opened, input.env);
+      try {
+        const { expired } = await platformAdmin.expirePending({
+          name: 'Command line',
+          email: 'command-line',
+        });
+        return {
+          out: [
+            expired.length === 0
+              ? 'No waiting sign-up has expired.'
+              : `${expired.length} expired sign-up${expired.length === 1 ? '' : 's'} removed: ${expired.join(', ')}. Their addresses are free again.`,
+          ],
+          err: [],
+        };
+      } catch (error) {
+        if (error instanceof PlatformAdminError) throw new ConfigError(error.message);
+        throw error;
+      }
     } finally {
       opened.close();
     }
@@ -658,6 +699,7 @@ function summariesOf(platform: LoadedPlatform): TenantSummary[] {
     storePath: one.config.store?.path ?? null,
     carryOverUntil: null,
     requestedBy: null,
+    pendingSince: null,
   }));
 }
 

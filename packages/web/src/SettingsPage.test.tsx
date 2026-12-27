@@ -1668,3 +1668,101 @@ describe('the settings page on GitLab, and on a source control that cannot help'
     expect(await screen.findByText(/"insurer\/old" is archived/)).toBeVisible();
   });
 });
+
+describe('the settings page on Bitbucket', () => {
+  const help = {
+    label: 'Bitbucket',
+    repos: true,
+    mainLine: true,
+    admins: true,
+    drift: true,
+  };
+  const repositories = setting({
+    key: 'sourceControl.repos',
+    label: 'Bitbucket repositories',
+    description: 'The repositories.',
+    hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+    value: ['insurer/claims-service'],
+    fileValue: ['insurer/claims-service'],
+  });
+  const page = (extra: Record<string, unknown> = {}) => {
+    const base = settings();
+    return adminReads({
+      '/api/settings': { ...base, sourceControl: help, settings: [...base.settings, repositories] },
+      ...extra,
+    });
+  };
+
+  it('labels the button "Suggest from Bitbucket", says the repository shape, and adds repositories without removing any', async () => {
+    const user = userEvent.setup();
+    const { sent, asked } = start(
+      page({
+        '/api/settings/suggest/repos': {
+          repos: ['insurer/claims-service', 'insurer/ios-app'],
+          cut: false,
+        },
+      }),
+    );
+    const section = await sectionOf('Bitbucket repositories');
+    expect(within(section).getByText(/workspace\/repository/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Suggest from GitHub' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Suggest from GitLab' })).toBeNull();
+    await user.click(within(section).getByRole('button', { name: 'Suggest from Bitbucket' }));
+    await waitFor(() =>
+      expect(within(section).getByRole('textbox', { name: /Bitbucket repositories/ })).toHaveValue(
+        'insurer/claims-service\ninsurer/ios-app',
+      ),
+    );
+    expect(await within(section).findByText(/from what the Bitbucket credential can see/)).toBeVisible();
+    expect(asked).toContain('/api/settings/suggest/repos');
+    expect(sent).toEqual([]);
+  });
+
+  it('shows workspace administrators by nickname and name, and says an email is not there', async () => {
+    const user = userEvent.setup();
+    start(
+      page({
+        '/api/settings/suggest/admins': {
+          emails: [],
+          hidden: [],
+          owners: [
+            {
+              org: 'insurer',
+              logins: ['boss'],
+              people: [{ login: 'boss', name: 'Bo Boss', role: 'administrator' }],
+              what: 'workspace administrators',
+            },
+          ],
+          sourceLabel: 'Bitbucket',
+          notes: ['Bitbucket shows nicknames and names here, not email addresses.'],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Who could be an admin' });
+    expect(screen.getByText(/Bitbucket's workspace administrators/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Look up who runs Jira and Bitbucket' }));
+    expect(
+      await screen.findByText(
+        /Bitbucket workspace administrators of insurer: boss \(Bo Boss, administrator\)/,
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/not email addresses/)).toBeVisible();
+  });
+
+  it('names Bitbucket in the drift check, and shows what the server found', async () => {
+    const user = userEvent.setup();
+    start(
+      page({
+        '/api/settings/drift': {
+          compared: ['Bitbucket repositories against what the credential can see'],
+          items: [{ area: 'sourceControl.repos', message: '"insurer/old" was not found.' }],
+          notes: [],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Check against Jira and Bitbucket' });
+    expect(screen.getByText(/Bitbucket repositories and/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/"insurer\/old" was not found/)).toBeVisible();
+  });
+});

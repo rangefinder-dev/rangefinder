@@ -17,6 +17,7 @@ import type { Identity, SignIn } from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
+import type { ProxyWatch } from './proxy-watch.js';
 
 /**
  * The public sign-up host's app: a person signs in with the platform's identity, picks a name and an
@@ -50,6 +51,8 @@ export interface SignupAppOptions {
   scheme: 'https' | 'http';
   /** Reverse proxies that add to X-Forwarded-For: the client is the Nth from the right. 0: the socket's address. */
   trustedProxyHops?: number;
+  /** With `trustedProxyHops` 0: told of each request, to notice a proxy the setting does not know of. Never reads or keeps an address. */
+  proxyWatch?: ProxyWatch;
   staticDir?: string;
   version?: string;
   logError?: (error: unknown) => void;
@@ -131,6 +134,17 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
       strictTransportSecurity: false,
     }),
   );
+
+  const watch = options.proxyWatch;
+  if (watch && hops < 1) {
+    app.use('*', async (c, next) => {
+      const socket =
+        (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket
+          ?.remoteAddress ?? '';
+      watch.observe(socket, c.req.header('x-forwarded-for') !== undefined);
+      await next();
+    });
+  }
 
   /** The client's address: the socket's, or, behind proxies the operator says it runs, from X-Forwarded-For. */
   const clientIp = (c: Context<Env>): string => {

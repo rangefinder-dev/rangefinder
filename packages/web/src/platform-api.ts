@@ -25,6 +25,7 @@ export class PlatformError extends Error {
 
 const TenantAnswerSchema = z.object({ tenant: PlatformTenantSchema });
 const PurgedSchema = z.object({ id: z.string(), purged: z.literal(true) });
+const ExpiredSchema = z.object({ expired: z.array(z.string()) });
 const RejectedSchema = z.object({ id: z.string(), rejected: z.literal(true) });
 
 async function call<S extends z.ZodType>(
@@ -77,8 +78,10 @@ export const platformApi = {
   me: () => call('/platform-api/me', PlatformMeSchema),
   tenants: async () => (await call('/platform-api/tenants', PlatformTenantsResponseSchema)).tenants,
   health: async () => (await call('/platform-api/health', PlatformHealthResponseSchema)).tenants,
-  /** The tenants' health and how big the audit log is (left out where the server cannot say). */
-  healthAndAudit: async () => await call('/platform-api/health', PlatformHealthResponseSchema),
+  /** The health of each tenant, the size of the audit log and the notes about the deployment as a whole. */
+  healthAll: () => call('/platform-api/health', PlatformHealthResponseSchema),
+  /** Removes the sign-ups that waited longer than the deployment allows for approval. */
+  expireSignups: () => call('/platform-api/signups/expire', ExpiredSchema, 'POST'),
   audit: async (tenant?: string, action?: string, limit?: number) =>
     (await platformApi.auditPage({ tenant, action, limit })).entries,
   /** One page of the audit log, newest first; `cursor` is the `nextCursor` of the page before. */

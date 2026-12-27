@@ -15,6 +15,7 @@ import {
   readConfigData,
   StoreConfigSchema,
 } from './config.js';
+import { firstIdentityClash, identityClashMessage } from './identity-clash.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
 import { SignupConfigSchema } from './signup-config.js';
 import {
@@ -381,6 +382,8 @@ export function loadPlatform(path: string, env: Env = process.env): LoadedPlatfo
   }
   // The registry's own refusals, said now and not at the first request.
   new InMemoryTenantRegistry(tenants);
+  const sharing = firstIdentityClash(tenants.map((one) => ({ id: one.id, identity: one.config.identity })));
+  if (sharing !== null) throw new ConfigError(identityClashMessage(sharing[0], sharing[1]));
   const adminHost = file.platform?.adminHost;
   if (adminHost !== undefined) {
     const clash = tenants.find((one) => one.hosts.includes(adminHost));

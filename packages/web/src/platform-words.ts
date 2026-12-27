@@ -59,6 +59,7 @@ const ACTION_WORDS: Record<string, string> = {
   'signup.rejected': 'Sign-up rejected',
   'tenant.settings-saved': 'Tenant settings saved by its admin',
   'tenant.settings-reverted': 'Tenant settings put back by its admin',
+  'signup.expired': 'Sign-up expired and removed',
   'platform.signed-in': 'Platform admin signed in',
   'platform.key-rotated': 'Platform key rotated',
 };

@@ -95,7 +95,32 @@ const BACKENDS = {
           },
         ],
       },
-      planned('bitbucket', 'Bitbucket'),
+      {
+        id: 'bitbucket',
+        name: 'Bitbucket Cloud',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Bitbucket API address',
+            type: 'address',
+            required: true,
+            help: 'https://api.bitbucket.org/2.0 for Bitbucket Cloud.',
+          },
+          SECRET_NAME('Name of the secret that holds the Bitbucket token or app password', 'tokenEnv'),
+          {
+            ...SECRET_NAME('Name of the secret that holds the Bitbucket username', 'usernameEnv'),
+            required: false,
+          },
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As workspace/repository.',
+          },
+        ],
+      },
       planned('azure-repos', 'Azure Repos'),
     ],
   },
@@ -609,6 +634,19 @@ describe('Settings, Connections', () => {
     expect(await within(admins).findByRole('alert')).toHaveTextContent('Someone else changed these settings');
   });
 
+  it('says in plain words when another organisation already signs in with the same provider and client id', async () => {
+    const user = userEvent.setup();
+    start(reads(), () => jsonResponse(409, { error: 'identity_clash' }));
+    const admins = await panel('Admins');
+    const box = within(admins).getByLabelText('Admin email addresses, one on each line');
+    await user.clear(box);
+    await user.type(box, 'a@acme.example');
+    await user.click(within(admins).getByRole('button', { name: 'Save' }));
+    expect(await within(admins).findByRole('alert')).toHaveTextContent(
+      'Another organisation on this server already signs in with this provider and client id',
+    );
+  });
+
   it('turns parts on and off', async () => {
     const user = userEvent.setup();
     const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));
@@ -756,15 +794,16 @@ describe('Settings, Connections: choosing a backend', () => {
     start(reads());
     const code = await panel('Source control');
     const choice = within(code).getByLabelText('Backend');
-    for (const name of ['Bitbucket', 'Azure Repos']) {
+    for (const name of ['Azure Repos']) {
       const option = within(code).getByRole('option', { name: `${name} (Not available yet)` });
       expect(option).toBeDisabled();
     }
     expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'GitLab' })).toBeEnabled();
+    expect(within(code).getByRole('option', { name: 'Bitbucket Cloud' })).toBeEnabled();
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
-    await user.selectOptions(choice, 'bitbucket');
+    await user.selectOptions(choice, 'azure-repos');
     expect(choice).toHaveValue('none');
     const work = await panel('Jira');
     expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
@@ -884,6 +923,40 @@ describe('Settings, Connections: choosing a backend', () => {
           baseUrl: 'https://gitlab.example/api/v4',
           tokenEnv: 'GL_TOKEN',
           repos: ['acme/platform/service'],
+        },
+      },
+    });
+  });
+
+  it('Bitbucket can be chosen for the code: the username is optional and left out when empty, and the repositories are sent as lines', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const code = await panel('Source control');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'bitbucket');
+    await user.type(within(code).getByLabelText('Bitbucket API address'), 'https://api.bitbucket.org/2.0');
+    await user.type(
+      within(code).getByLabelText('Name of the secret that holds the Bitbucket token or app password'),
+      'BB_TOKEN',
+    );
+    expect(
+      within(code).getByLabelText('Name of the secret that holds the Bitbucket username (optional)'),
+    ).toHaveValue('');
+    await user.type(
+      within(code).getByLabelText('Repositories, one on each line'),
+      'acme/service{enter}acme/web',
+    );
+    await user.click(within(code).getByRole('button', { name: 'Save' }));
+    expect(await within(code).findByText('Saved. Source control is now in use.')).toBeInTheDocument();
+    expect(sent[sent.length - 1]?.body).toEqual({
+      version: 1,
+      sections: {
+        sourceControl: {
+          kind: 'bitbucket',
+          baseUrl: 'https://api.bitbucket.org/2.0',
+          tokenEnv: 'BB_TOKEN',
+          repos: ['acme/service', 'acme/web'],
         },
       },
     });

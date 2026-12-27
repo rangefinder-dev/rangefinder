@@ -903,6 +903,89 @@ test('a GitLab project that is not found says so in GitLab words', async () => {
   expect(problem?.fix).toMatch(/new path/);
 });
 
+const bitbucket = (extra: Record<string, unknown> = {}) => ({
+  kind: 'bitbucket',
+  baseUrl: 'https://bitbucket.example/2.0',
+  tokenEnv: 'BB_TOKEN',
+  repos: ['insurer/claims-service'],
+  ...extra,
+});
+
+test('Bitbucket is named in the Setup check, with the address and the variable that holds the secret, and the check only reads', async () => {
+  const report = await checkSetup(parts(config({ sourceControl: bitbucket() })));
+  const text = section(report, 'source-control').lines.join('\n');
+  expect(text).toContain('Source control is Bitbucket Cloud at https://bitbucket.example/2.0.');
+  expect(text).toContain(
+    'It authenticates with an access token, read from the environment variable BB_TOKEN.',
+  );
+  expect(text).toContain('insurer/claims-service: readable');
+  expect(text).toContain('This check only read: it left no comment anywhere.');
+  expect(text).not.toContain('GitHub');
+  const basic = await checkSetup(parts(config({ sourceControl: bitbucket({ usernameEnv: 'BB_USER' }) })));
+  expect(section(basic, 'source-control').lines.join('\n')).toContain(
+    'It authenticates with an app password, read from the environment variable BB_TOKEN, and the username in BB_USER.',
+  );
+});
+
+test.each([
+  ['Bitbucket answered 401', /Bitbucket refused the credential/, /BB_TOKEN/],
+  ['Bitbucket answered 403', /permission/i, /read access/],
+  [
+    'Bitbucket is limiting how often this credential may ask; retry in 60 seconds',
+    /rate limited/,
+    /later|wait/i,
+  ],
+  ['Bitbucket could not be reached: the request timed out', /timed out/i, /timeoutMs/],
+  ['Bitbucket could not be reached: ECONNREFUSED', /address/i, /baseUrl.*\/2\.0/],
+  ['Bitbucket answered with a redirect, which is never followed', /renamed|moved/i, /new name/],
+])(
+  'a Bitbucket repository failing with "%s" is explained in words, and never as GitHub',
+  async (cause, what, fix) => {
+    const sourceControl = stubSourceControl({
+      checkRepo: async () => {
+        throw down('source-control', cause);
+      },
+    });
+    const report = await checkSetup(
+      parts(config({ sourceControl: bitbucket() }), { sourceControl: () => sourceControl }),
+    );
+    const problem = section(report, 'source-control').problems[0];
+    expect(problem?.message).toMatch(what);
+    expect(problem?.message).toContain(cause);
+    expect(problem?.fix).toMatch(fix);
+    expect(`${problem?.message} ${problem?.fix}`).not.toContain('GitHub');
+  },
+);
+
+test('a Bitbucket 401 with an app password asks about the username too', async () => {
+  const sourceControl = stubSourceControl({
+    checkRepo: async () => {
+      throw down('source-control', 'Bitbucket answered 401');
+    },
+  });
+  const report = await checkSetup(
+    parts(config({ sourceControl: bitbucket({ usernameEnv: 'BB_USER' }) }), {
+      sourceControl: () => sourceControl,
+    }),
+  );
+  expect(section(report, 'source-control').problems[0]?.fix).toMatch(/BB_USER/);
+});
+
+test('a Bitbucket repository that is not found, and a credential that will not say who it is, say so in Bitbucket words', async () => {
+  const sourceControl = stubSourceControl({ checkRepo: async () => null, whoAmI: async () => null });
+  const report = await checkSetup(
+    parts(config({ sourceControl: bitbucket() }), { sourceControl: () => sourceControl }),
+  );
+  const problems = section(report, 'source-control').problems;
+  expect(problems.map((one) => one.message).join('\n')).toMatch(
+    /Bitbucket will not say which account this token belongs to/,
+  );
+  expect(problems.map((one) => one.fix).join('\n')).toMatch(/sourceControl\.login to the nickname/);
+  expect(problems.map((one) => one.message).join('\n')).toMatch(
+    /not found\. Bitbucket says the same for a repository that does not exist/,
+  );
+});
+
 test('a token that GitHub answers 401 to gets the hint about client secrets', async () => {
   const sourceControl = stubSourceControl({
     whoAmI: async () => {

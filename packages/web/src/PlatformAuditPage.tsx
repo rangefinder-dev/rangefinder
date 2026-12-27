@@ -54,7 +54,7 @@ export function PlatformAuditPage() {
 
   useEffect(() => {
     let current = true;
-    platformApi.healthAndAudit().then(
+    platformApi.healthAll().then(
       (answer) => {
         if (current) setHealth(answer.audit);
       },

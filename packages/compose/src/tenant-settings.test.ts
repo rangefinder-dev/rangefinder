@@ -456,7 +456,7 @@ test("a connection cannot be pointed at the tenant's own sign-in secret or store
   expect(check.problems.some((one) => one.path === 'tracker.auth.tokenEnv')).toBe(true);
 });
 
-test('a second tenant on the same provider and client is refused while the other tenant accepts anyone from it', async () => {
+test('a second tenant on the same provider and client is refused, whatever the email domains, with a 409-kind error naming both', async () => {
   await makeTenant('globex');
   const one = admin.settingsFor('globex');
   const sameClient = { ...OIDC, redirectUri: 'https://globex.rf.example/auth/callback' };
@@ -469,11 +469,47 @@ test('a second tenant on the same provider and client is refused while the other
   );
   const clash = await admin.settingsFor('acme').validate(BOSS, { identity: OIDC }, SECRETS);
   expect(clash.ok).toBe(false);
-  expect(clash.problems.find((p) => p.path === 'identity.clientId')?.message).toContain('same provider');
+  const message = clash.problems.find((p) => p.path === 'identity.clientId')?.message ?? '';
+  expect(message).toContain('"acme"');
+  expect(message).toContain('"globex"');
+  // Email domains do not make two tenants one provider's: the same people could still get into both.
   const apart = await admin
     .settingsFor('acme')
     .validate(BOSS, { identity: { ...OIDC, allowedEmailDomains: ['acme.example'] } }, SECRETS);
   expect(apart.ok).toBe(false);
+  // A save is refused with its own code, which the server answers 409.
+  const error = await refused(
+    admin.settingsFor('acme').save(BOSS, { sections: { identity: OIDC }, version: 1 }, SECRETS),
+  );
+  expect(error.code).toBe('identity_clash');
+  expect(JSON.stringify(error.problems)).not.toContain('client-1');
+});
+
+test('the same provider written with another case, a trailing slash or a client id in other case is the same one', async () => {
+  await makeTenant('globex');
+  const one = admin.settingsFor('globex');
+  const sameClient = { ...OIDC, redirectUri: 'https://globex.rf.example/auth/callback' };
+  await one.validate(BOSS, { identity: sameClient }, SECRETS);
+  await one.save(
+    { name: 'G', email: 'boss@globex.example' },
+    { sections: { identity: sameClient }, version: 1 },
+    SECRETS,
+  );
+  for (const alike of [
+    { issuer: 'https://IDP.Example/' },
+    { issuer: 'https://idp.example///' },
+    { issuer: 'https://idp.example:443' },
+    { clientId: 'CLIENT-1' },
+  ]) {
+    const check = await admin
+      .settingsFor('acme')
+      .validate(BOSS, { identity: { ...OIDC, ...alike } }, SECRETS);
+    expect(check.ok, JSON.stringify(alike)).toBe(false);
+  }
+  const other = await admin
+    .settingsFor('acme')
+    .validate(BOSS, { identity: { ...OIDC, clientId: 'client-2' } }, SECRETS);
+  expect(other.ok).toBe(true);
 });
 
 test('the platform sign-in can be kept and its members list changed, but only where the server offers it', async () => {
@@ -620,16 +656,13 @@ describe('choosing a backend', () => {
     const view = admin.settingsFor('acme').read(SECRETS);
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
-    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual([
-      'bitbucket',
-      'azure-repos',
-    ]);
+    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual(['azure-repos']);
     expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
+    expect(kinds.find((one) => one.id === 'bitbucket')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
   test.each([
-    ['bitbucket', 'sourceControl'],
     ['azure-repos', 'sourceControl'],
     ['azure-boards', 'tracker'],
     ['jira-server', 'tracker'],
@@ -726,6 +759,55 @@ describe('choosing a backend', () => {
     expect(unset.problems[0]?.message).toContain('GL_OTHER');
     const saved = await editor.save(BOSS, { sections: { sourceControl: gitlab }, version: 2 }, names);
     expect(saved.sections.sourceControl).toMatchObject(gitlab);
+    expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+  });
+
+  test('Bitbucket is a kind that can be chosen: its address goes through the deny list, both secrets must be set, and repositories are workspace/repository', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'GH_TOKEN', 'BB_TOKEN', 'BB_USER'];
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, names);
+    const bitbucket = {
+      kind: 'bitbucket',
+      baseUrl: 'https://api.bitbucket.org/2.0',
+      tokenEnv: 'BB_TOKEN',
+      repos: ['acme/service'],
+    };
+    const check = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for GitHub');
+    const bad = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, baseUrl: 'https://internal.example/2.0' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, usernameEnv: 'BB_OTHER' } },
+      names,
+    );
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('BB_OTHER');
+    // GitLab's deeper paths are not Bitbucket's.
+    const deep = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, repos: ['acme/group/service'] } },
+      names,
+    );
+    expect(deep.ok).toBe(false);
+    const withUser = { ...bitbucket, usernameEnv: 'BB_USER' };
+    const saved = await editor.save(BOSS, { sections: { sourceControl: withUser }, version: 2 }, names);
+    expect(saved.sections.sourceControl).toMatchObject(withUser);
     expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
   });
 
