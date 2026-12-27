@@ -884,7 +884,11 @@ export function makeSourceControl(
   }
 }
 
-function makeDocuments(config: RangefinderConfig, env: Env, outbound?: OutboundControls): Documents | null {
+export function makeDocuments(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Documents | null {
   const documents = config.documents;
   if (!documents) return null;
   return new ConfluenceDocuments(
@@ -977,7 +981,11 @@ function secret(env: Env, name: string, setting: string): string {
   return value;
 }
 
-function makeNotifier(config: RangefinderConfig, env: Env, outbound?: OutboundControls): Notifier | null {
+export function makeNotifier(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Notifier | null {
   const options = outbound ? { fetch: outbound.fetch } : {};
   const notifier = config.notifier;
   if (notifier.kind === 'none') return null;

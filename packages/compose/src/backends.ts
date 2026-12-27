@@ -1,0 +1,496 @@
+import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
+import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
+import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
+import { z } from 'zod';
+
+/**
+ * The backends a tenant can choose from, one list for the whole server: for each category (where
+ * the work is, where the code is, where pages are read from, where posts go) the kinds that exist,
+ * whether each can be chosen today, and the settings each needs, in plain words.
+ *
+ * This is the one place a new backend is announced. The config schema (config.ts) reads the same
+ * schemas, the settings page draws its form from the descriptions here, and the server refuses any
+ * kind that is not "available", whatever a request says. Adding a backend is the steps in
+ * docs/architecture.md, "Adding a backend"; backends.test.ts fails if any step is missed.
+ *
+ * Nothing here is a tenant's own: no value, no secret, no name of one. A description says what a
+ * setting is, never what it holds.
+ */
+
+export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'notifier';
+export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
+  'tracker',
+  'sourceControl',
+  'documents',
+  'notifier',
+];
+
+/**
+ * How one setting is entered.
+ * - "secretName": the NAME of a secret, whose value is kept in the tenant's vault. Never the value.
+ * - "address": a web address. It goes through the platform's deny list before it is saved.
+ * - "text", "lines" (one on each line), "choice" (one of `choices`): plain values.
+ * - "statusMap": a list of Jira statuses and the stage each one is.
+ */
+export type BackendFieldType = 'secretName' | 'address' | 'text' | 'lines' | 'choice' | 'statusMap';
+
+export interface BackendField {
+  /** Where it is in the section, such as "baseUrl" or "auth.emailEnv". */
+  path: string;
+  label: string;
+  type: BackendFieldType;
+  required: boolean;
+  /** One plain sentence of help. */
+  help: string;
+  /** For a "choice": the values it may take. */
+  choices?: string[];
+}
+
+export type BackendStatus = 'available' | 'planned';
+
+export interface BackendKind {
+  /** The value of `kind` in the config. */
+  id: string;
+  /** What the person sees. */
+  name: string;
+  /**
+   * "available": there is an adapter and it is wired in. "planned": there is not. A planned kind
+   * can never be chosen, saved or sent.
+   */
+  status: BackendStatus;
+  /** Sample data or "nothing": offered only where it is already in use, or as the way to switch off. */
+  sample?: boolean;
+  fields: BackendField[];
+}
+
+export interface BackendCategoryInfo {
+  id: BackendCategory;
+  /** The setting's name in a config. */
+  section: BackendCategory;
+  name: string;
+  /** For "documents", where there is no "none" kind: nothing chosen means the section is left out. */
+  absentWhenNone: boolean;
+  kinds: BackendKind[];
+}
+
+/** What the server tells the settings page: no schema, no example, nothing of a tenant's. */
+export type BackendCatalog = Record<BackendCategory, BackendCategoryInfo>;
+
+/** A kind as the registry keeps it: the public description and what only the server needs. */
+interface Registered extends BackendKind {
+  /** The schema of this kind's settings. Required where "available". */
+  schema?: z.ZodType;
+  /**
+   * A complete, made-up set of settings of this kind (the secrets named, never held), which
+   * backends.test.ts makes into an adapter to prove the kind is wired in.
+   */
+  example?: Record<string, unknown>;
+}
+
+// ---- the schemas that are not an adapter's own -------------------------------------------------
+
+const NoneSchema = z.strictObject({ kind: z.literal('none') });
+
+/** The sample data, for a demo. It may be moved and authored, by the one local person, and only there. */
+export const MemoryTrackerConfigSchema = z.strictObject({
+  kind: z.literal('memory'),
+  moves: TrackerMovesConfigSchema.optional(),
+  /** The sample data may be authored too, by the one local person: for a demo. */
+  authoring: TrackerAuthoringConfigSchema.optional(),
+  /**
+   * Adds to the sample data one slice shown from several stories, one per platform, as
+   * `tracker.platformStories` shows them with a real tracker: for a demo of moving such a slice.
+   */
+  groupedSlice: z.boolean().optional(),
+  /**
+   * With `groupedSlice`: adds notes to that slice as they stand after its stories have
+   * changed (a story that left scope whose notes are still read, and two plans on two of
+   * its stories, and a plan one story holds from when it had another title), for a demo of
+   * what its page then says and offers. `retitled`: the notes as they stand after the title
+   * was edited across its stories, for a demo of taking them up.
+   */
+  groupedNotes: z.union([z.boolean(), z.literal('retitled')]).optional(),
+});
+export const MemorySourceControlConfigSchema = z.strictObject({ kind: z.literal('memory') });
+
+export { NoneSchema as NoBackendConfigSchema };
+
+// ---- the settings, described ---------------------------------------------------------------------
+
+const SECRET_HELP = 'A name, not the value itself. Set its value under Secrets first.';
+
+const NONE: Registered = {
+  id: 'none',
+  name: 'Nothing yet',
+  status: 'available',
+  sample: true,
+  fields: [],
+  schema: NoneSchema,
+};
+
+const JIRA: Registered = {
+  id: 'jira',
+  name: 'Jira Cloud',
+  status: 'available',
+  schema: JiraTrackerConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Jira address',
+      type: 'address',
+      required: true,
+      help: "The site's address and nothing more, such as https://your-site.atlassian.net.",
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The short capital letters in front of a ticket number, such as CLAIM.',
+    },
+    {
+      path: 'auth.emailEnv',
+      label: 'Name of the secret that holds the Jira email',
+      type: 'secretName',
+      required: true,
+      help: SECRET_HELP,
+    },
+    {
+      path: 'auth.tokenEnv',
+      label: 'Name of the secret that holds the Jira token',
+      type: 'secretName',
+      required: true,
+      help: SECRET_HELP,
+    },
+    {
+      path: 'statusMap',
+      label: 'Jira statuses and their stages',
+      type: 'statusMap',
+      required: true,
+      help: 'Each Jira status is matched to a stage. A status that is not listed is reported, never guessed.',
+    },
+  ],
+  example: {
+    kind: 'jira',
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'ABC',
+    auth: { emailEnv: 'EXAMPLE_JIRA_EMAIL', tokenEnv: 'EXAMPLE_JIRA_TOKEN' },
+    statusMap: { Done: 'released' },
+  },
+};
+
+const GITHUB: Registered = {
+  id: 'github',
+  name: 'GitHub',
+  status: 'available',
+  schema: GitHubConfigSchema,
+  fields: [
+    {
+      path: 'apiUrl',
+      label: 'GitHub API address',
+      type: 'address',
+      required: true,
+      help: 'https://api.github.com for github.com. For GitHub Enterprise, its API address.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitHub token',
+      type: 'secretName',
+      required: false,
+      help: `${SECRET_HELP} Not used where this organisation signs in as a GitHub App.`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As owner/name, such as acme/claims-service. Any other repository is treated as not there.',
+    },
+  ],
+  example: { kind: 'github', tokenEnv: 'EXAMPLE_GITHUB_TOKEN', repos: ['example/service'] },
+};
+
+const CONFLUENCE: Registered = {
+  id: 'confluence',
+  name: 'Confluence Cloud',
+  status: 'available',
+  schema: ConfluenceConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Confluence address',
+      type: 'address',
+      required: true,
+      help: "The site's address and nothing more, such as https://your-site.atlassian.net.",
+    },
+    {
+      path: 'emailEnv',
+      label: 'Name of the secret that holds the account email',
+      type: 'secretName',
+      required: true,
+      help: SECRET_HELP,
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the token',
+      type: 'secretName',
+      required: true,
+      help: SECRET_HELP,
+    },
+    {
+      path: 'allowedSpaces',
+      label: 'Spaces pages may be read from, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'The space keys as they stand in a page address, such as CLAIMS. The account reads for everyone, so list only spaces everyone here may read.',
+    },
+  ],
+  example: {
+    kind: 'confluence',
+    baseUrl: 'https://example.atlassian.net',
+    emailEnv: 'EXAMPLE_CONFLUENCE_EMAIL',
+    tokenEnv: 'EXAMPLE_CONFLUENCE_TOKEN',
+    allowedSpaces: ['DOCS'],
+  },
+};
+
+const URL_ENV_FIELD: BackendField = {
+  path: 'urlEnv',
+  label: 'Name of the secret that holds the webhook address',
+  type: 'secretName',
+  required: true,
+  help: 'A name, not the address itself: the address is the secret. Set its value under Secrets first.',
+};
+
+const WEBHOOK: Registered = {
+  id: 'webhook',
+  name: 'Webhook (Slack, Teams or plain JSON)',
+  status: 'available',
+  schema: WebhookNotifierConfigSchema,
+  fields: [
+    URL_ENV_FIELD,
+    {
+      path: 'format',
+      label: 'Format of the post',
+      type: 'choice',
+      required: false,
+      help: 'What the receiving end expects. Slack is the default.',
+      choices: ['slack', 'teams', 'plain-json'],
+    },
+  ],
+  example: { kind: 'webhook', urlEnv: 'EXAMPLE_WEBHOOK_URL' },
+};
+
+const TEAMS: Registered = {
+  id: 'teams',
+  name: 'Microsoft Teams',
+  status: 'available',
+  schema: TeamsNotifierConfigSchema,
+  fields: [URL_ENV_FIELD],
+  example: { kind: 'teams', urlEnv: 'EXAMPLE_TEAMS_URL' },
+};
+
+/** A kind that is on the list so that it can be seen, and has no adapter yet. */
+const planned = (id: string, name: string): Registered => ({ id, name, status: 'planned', fields: [] });
+
+const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean; kinds: Registered[] }> = {
+  tracker: {
+    name: 'Where your work is',
+    absentWhenNone: false,
+    kinds: [
+      NONE,
+      {
+        id: 'memory',
+        name: 'Sample data',
+        status: 'available',
+        sample: true,
+        fields: [],
+        schema: MemoryTrackerConfigSchema,
+        example: { kind: 'memory' },
+      },
+      JIRA,
+      planned('azure-boards', 'Azure Boards'),
+      planned('jira-server', 'Jira Server or Data Center'),
+    ],
+  },
+  sourceControl: {
+    name: 'Where your code is',
+    absentWhenNone: false,
+    kinds: [
+      NONE,
+      {
+        id: 'memory',
+        name: 'Sample data',
+        status: 'available',
+        sample: true,
+        fields: [],
+        schema: MemorySourceControlConfigSchema,
+        example: { kind: 'memory' },
+      },
+      GITHUB,
+      planned('gitlab', 'GitLab'),
+      planned('bitbucket', 'Bitbucket'),
+      planned('azure-repos', 'Azure Repos'),
+    ],
+  },
+  documents: {
+    name: 'Where pages are read from',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, CONFLUENCE],
+  },
+  notifier: {
+    name: 'Where posts go',
+    absentWhenNone: false,
+    kinds: [NONE, WEBHOOK, TEAMS],
+  },
+};
+
+// ---- reading the registry ------------------------------------------------------------------------
+
+/** One kind, or undefined if the registry has no such kind in this category. */
+export function backendKind(category: BackendCategory, id: string): BackendKind | undefined {
+  return REGISTRY[category].kinds.find((one) => one.id === id);
+}
+
+/** What the settings page is told: every category with its kinds, planned ones included. */
+export function backendCatalog(): BackendCatalog {
+  const out = {} as BackendCatalog;
+  for (const category of BACKEND_CATEGORIES) {
+    const one = REGISTRY[category];
+    out[category] = {
+      id: category,
+      section: category,
+      name: one.name,
+      absentWhenNone: one.absentWhenNone,
+      kinds: one.kinds.map(({ id, name, status, sample, fields }) => ({
+        id,
+        name,
+        status,
+        ...(sample ? { sample } : {}),
+        fields: fields.map((field) => ({
+          ...field,
+          ...(field.choices ? { choices: [...field.choices] } : {}),
+        })),
+      })),
+    };
+  }
+  return out;
+}
+
+/** For tests: the server-side side of the registry (schemas and made-up examples). */
+export function registeredBackends(): Record<BackendCategory, readonly Registered[]> {
+  return {
+    tracker: REGISTRY.tracker.kinds,
+    sourceControl: REGISTRY.sourceControl.kinds,
+    documents: REGISTRY.documents.kinds,
+    notifier: REGISTRY.notifier.kinds,
+  };
+}
+
+/** The `kind` values a schema (an object, or a union of objects) accepts. */
+export function kindsOfSchema(schema: unknown): string[] {
+  const found: string[] = [];
+  const visit = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    const one = node as {
+      shape?: { kind?: { value?: unknown } };
+      options?: unknown[];
+      def?: { innerType?: unknown; options?: unknown[] };
+    };
+    if (one.shape?.kind && typeof one.shape.kind.value === 'string') {
+      found.push(one.shape.kind.value);
+      return;
+    }
+    for (const next of one.options ?? one.def?.options ?? []) visit(next);
+    if (one.def?.innerType) visit(one.def.innerType);
+  };
+  visit(schema);
+  return found;
+}
+
+/** The top-level setting names a kind has, from its schema. Null where it has no schema. */
+function keysOf(kind: Registered): Set<string> | null {
+  const shape = (kind.schema as { shape?: Record<string, unknown> } | undefined)?.shape;
+  return shape ? new Set(Object.keys(shape)) : null;
+}
+
+export interface BackendChange {
+  /** What was sent, with what belongs to an old kind taken out of a section whose kind changed. */
+  sent: Record<string, unknown>;
+  problems: Array<{ path: string; message: string }>;
+  warnings: string[];
+}
+
+const isPlain = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Looks at the backend each sent section names, before the config schema reads it.
+ *
+ * A kind that the registry does not know, or that is only planned, is refused in plain words, even
+ * where a request names it directly. Where the kind is a different one from the one saved, the
+ * settings of the old kind are not carried over: any a request still sent are taken out, and the
+ * settings the old kind had are named in a warning, so that no secret is named by a setting that
+ * is no longer used.
+ */
+export function checkBackendChange(
+  sent: Record<string, unknown>,
+  saved: Record<string, unknown>,
+): BackendChange {
+  const out: BackendChange = { sent: { ...sent }, problems: [], warnings: [] };
+  for (const category of BACKEND_CATEGORIES) {
+    const section = sent[category];
+    const info = REGISTRY[category];
+    if (section === null && info.absentWhenNone) {
+      const was = saved[category];
+      const old = isPlain(was) ? info.kinds.find((one) => one.id === was.kind) : undefined;
+      if (old && isPlain(was) && Object.keys(was).length > 1) {
+        out.warnings.push(
+          `Turning off ${info.name.toLowerCase()} drops what was set for ${old.name}. Secrets that were named stay under Secrets until you delete them, and nothing uses them any more.`,
+        );
+      }
+      continue;
+    }
+    if (!isPlain(section) || typeof section.kind !== 'string') continue;
+    const chosen = info.kinds.find((one) => one.id === section.kind);
+    if (!chosen) {
+      out.problems.push({
+        path: `${category}.kind`,
+        message: `That is not a kind of backend this server knows for "${info.name.toLowerCase()}". Choose one from the list.`,
+      });
+      continue;
+    }
+    if (chosen.status !== 'available') {
+      out.problems.push({
+        path: `${category}.kind`,
+        message: `${chosen.name} is not available yet, so it cannot be chosen or saved. Nothing has been built for it.`,
+      });
+      continue;
+    }
+    const was = saved[category];
+    const wasKind = isPlain(was) && typeof was.kind === 'string' ? was.kind : 'none';
+    if (wasKind === section.kind) continue;
+    const old = info.kinds.find((one) => one.id === wasKind);
+    const keep = keysOf(chosen);
+    if (keep) {
+      const stale = Object.keys(section).filter((key) => !keep.has(key));
+      if (stale.length > 0) {
+        out.sent[category] = Object.fromEntries(Object.entries(section).filter(([key]) => keep.has(key)));
+      }
+    }
+    const dropped = isPlain(was) ? Object.keys(was).filter((key) => key !== 'kind') : [];
+    if (dropped.length > 0) {
+      const words = dropped.map(
+        (key) => old?.fields.find((field) => field.path.split('.')[0] === key)?.label ?? key,
+      );
+      out.warnings.push(
+        `Changing ${info.name.toLowerCase()} from ${old?.name ?? wasKind} to ${chosen.name} drops what was set for ${old?.name ?? wasKind}: ${words.join('; ')}. Secrets that were named stay under Secrets until you delete them, and nothing uses them any more.`,
+      );
+    }
+  }
+  return out;
+}

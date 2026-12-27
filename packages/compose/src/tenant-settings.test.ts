@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefinder-dev/store';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { PlatformAdmin } from './platform-admin.js';
 import { InMemoryPlatformAuditLog } from './platform-audit.js';
 import { PlatformTenantRegistry } from './tenant-registry.js';
@@ -611,4 +611,117 @@ test('GitHub and Confluence: what is required and left empty is refused at the s
     'documents.emailEnv',
     'documents.tokenEnv',
   ]);
+});
+
+describe('choosing a backend', () => {
+  const GITHUB = { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/service'] };
+
+  test('the view carries the registry: planned kinds are listed, and say they are planned', () => {
+    const view = admin.settingsFor('acme').read(SECRETS);
+    const kinds = view.backends.sourceControl.kinds;
+    expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
+    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual([
+      'gitlab',
+      'bitbucket',
+      'azure-repos',
+    ]);
+    expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+  });
+
+  test.each([
+    ['gitlab', 'sourceControl'],
+    ['bitbucket', 'sourceControl'],
+    ['azure-repos', 'sourceControl'],
+    ['azure-boards', 'tracker'],
+    ['jira-server', 'tracker'],
+  ])('%s is refused to check and to save, and nothing is kept', async (kind, section) => {
+    const editor = admin.settingsFor('acme');
+    const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
+    expect(check.ok).toBe(false);
+    expect(check.problems).toEqual([
+      { path: `${section}.kind`, message: expect.stringContaining('is not available yet') },
+    ]);
+    const error = await refused(
+      editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
+    );
+    expect(error.code).toBe('invalid_config');
+    expect(store.get('acme')?.version).toBe(1);
+  });
+
+  test('a kind the registry does not know is refused', async () => {
+    const check = await admin.settingsFor('acme').validate(BOSS, { sourceControl: { kind: 'svn' } }, []);
+    expect(check.ok).toBe(false);
+    expect(check.problems[0]?.path).toBe('sourceControl.kind');
+    expect(JSON.stringify(check)).not.toContain('"svn"');
+  });
+
+  test('a kind with a key it does not have is refused', async () => {
+    const editor = admin.settingsFor('acme');
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, ['GH_TOKEN']);
+    const check = await editor.validate(BOSS, { sourceControl: { ...GITHUB, projectKey: 'ABC' } }, [
+      'GH_TOKEN',
+    ]);
+    expect(check.ok).toBe(false);
+    expect(check.problems[0]?.message).toContain('unknown setting: projectKey');
+  });
+
+  test("switching a notifier drops the old kind's settings, in the same save, and says so", async () => {
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'HOOK_URL'];
+    await editor.save(
+      BOSS,
+      { sections: { notifier: { kind: 'webhook', urlEnv: 'HOOK_URL', format: 'teams' } }, version: 1 },
+      names,
+    );
+    // A page that still sends the old kind's "format" with the new kind: it is left out, not refused.
+    const check = await editor.validate(
+      BOSS,
+      { notifier: { kind: 'teams', urlEnv: 'HOOK_URL', format: 'teams' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for Webhook');
+    expect(check.warnings.join(' ')).not.toContain('HOOK_URL');
+    const saved = await editor.save(
+      BOSS,
+      { sections: { notifier: { kind: 'teams', urlEnv: 'HOOK_URL', format: 'teams' } }, version: 2 },
+      names,
+    );
+    expect(saved.sections.notifier).toEqual({ kind: 'teams', urlEnv: 'HOOK_URL', timeoutMs: 10000 });
+  });
+
+  test('switching the tracker to nothing leaves no secret name behind', async () => {
+    const editor = admin.settingsFor('acme');
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, SECRETS);
+    const check = await editor.validate(
+      BOSS,
+      { tracker: { kind: 'none', baseUrl: JIRA.baseUrl, auth: JIRA.auth } },
+      SECRETS,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.secrets).toEqual([]);
+    expect(check.warnings.join(' ')).toContain('Jira address');
+    const saved = await editor.save(
+      BOSS,
+      { sections: { tracker: { kind: 'none', auth: JIRA.auth } }, version: 2 },
+      SECRETS,
+    );
+    expect(saved.sections.tracker).toEqual({ kind: 'none' });
+    expect(saved.secrets.filter((one) => one.path.startsWith('tracker.'))).toEqual([]);
+  });
+
+  test('turning documents off warns what is dropped', async () => {
+    const editor = admin.settingsFor('acme');
+    const docs = {
+      kind: 'confluence',
+      baseUrl: 'https://acme.atlassian.example',
+      emailEnv: 'JIRA_EMAIL',
+      tokenEnv: 'JIRA_TOKEN',
+      allowedSpaces: ['DOCS'],
+    };
+    await editor.save(BOSS, { sections: { documents: docs }, version: 1 }, SECRETS);
+    const check = await editor.validate(BOSS, { documents: null }, SECRETS);
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('Turning off');
+  });
 });

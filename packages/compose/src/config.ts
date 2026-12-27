@@ -33,10 +33,37 @@ import {
   ModulesSchema,
   UserSchema,
 } from '@rangefinder-dev/core';
-import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
+import {
+  MemorySourceControlConfigSchema,
+  MemoryTrackerConfigSchema,
+  NoBackendConfigSchema,
+} from './backends.js';
 import { ReleaseConfigSchema } from './release.js';
+
+/**
+ * The backend of each category, as the config reads it. Each union lists the schema of every kind
+ * that is "available" in backends.ts, and backends.test.ts fails if the two disagree. A kind that is
+ * only "planned" has no schema here, so no config file can name it either.
+ */
+export const TrackerBackendSchema = z.discriminatedUnion('kind', [
+  NoBackendConfigSchema,
+  MemoryTrackerConfigSchema,
+  JiraTrackerConfigSchema,
+]);
+export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
+  NoBackendConfigSchema,
+  MemorySourceControlConfigSchema,
+  GitHubConfigSchema,
+]);
+export const NotifierBackendSchema = z.discriminatedUnion('kind', [
+  NoBackendConfigSchema,
+  WebhookNotifierConfigSchema,
+  TeamsNotifierConfigSchema,
+]);
+/** One kind today; the day there are two, this becomes a union like the others. */
+export const DocumentsBackendSchema = ConfluenceConfigSchema;
 
 /**
  * The review's settings. Only the model part has any: the rules need none.
@@ -605,30 +632,7 @@ export const RangefinderConfigSchema = z
      * Where features, slices and tasks live. "memory" is the sample data. "none" is for a team that
      * uses only the parts needing no tracker (the review): every list of slices is then empty.
      */
-    tracker: z.discriminatedUnion('kind', [
-      z.strictObject({ kind: z.literal('none') }),
-      // The sample data may be moved too (the demo): by the one local person, and only there.
-      z.strictObject({
-        kind: z.literal('memory'),
-        moves: TrackerMovesConfigSchema.optional(),
-        /** The sample data may be authored too, by the one local person: for a demo. */
-        authoring: TrackerAuthoringConfigSchema.optional(),
-        /**
-         * Adds to the sample data one slice shown from several stories, one per platform, as
-         * `tracker.platformStories` shows them with a real tracker: for a demo of moving such a slice.
-         */
-        groupedSlice: z.boolean().optional(),
-        /**
-         * With `groupedSlice`: adds notes to that slice as they stand after its stories have
-         * changed (a story that left scope whose notes are still read, and two plans on two of
-         * its stories, and a plan one story holds from when it had another title), for a demo of
-         * what its page then says and offers. `retitled`: the notes as they stand after the
-         * title was edited across its stories, for a demo of taking them up.
-         */
-        groupedNotes: z.union([z.boolean(), z.literal('retitled')]).optional(),
-      }),
-      JiraTrackerConfigSchema,
-    ]),
+    tracker: TrackerBackendSchema,
     /** Later plans add members: trusted proxy, ... */
     identity: z.discriminatedUnion('kind', [
       z.strictObject({ kind: z.literal('local'), user: UserSchema.strict() }),
@@ -648,21 +652,9 @@ export const RangefinderConfigSchema = z
     /** When `rangefinder audit` points a ticket out. Defaults are in core's audit.ts. */
     audit: AuditConfigSchema.prefault({}),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
-    notifier: z
-      .discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('none') }),
-        WebhookNotifierConfigSchema,
-        TeamsNotifierConfigSchema,
-      ])
-      .default({ kind: 'none' }),
+    notifier: NotifierBackendSchema.default({ kind: 'none' }),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
-    sourceControl: z
-      .discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('none') }),
-        z.strictObject({ kind: z.literal('memory') }),
-        GitHubConfigSchema,
-      ])
-      .default({ kind: 'none' }),
+    sourceControl: SourceControlBackendSchema.default({ kind: 'none' }),
     /** Things the server does on its own at set times. Nothing, unless configured. */
     schedule: z
       .strictObject({
@@ -728,7 +720,7 @@ export const RangefinderConfigSchema = z
      * Where pages may be read from by link, for the Specify module. Left out, no link is read.
      * Only in the file: it says where the deployment's credential may be sent and what it may read.
      */
-    documents: ConfluenceConfigSchema.optional(),
+    documents: DocumentsBackendSchema.optional(),
     /** The Specify module's limits. Left out, the defaults are in use. */
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */

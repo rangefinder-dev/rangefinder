@@ -9,7 +9,142 @@ import { jsonResponse, mockFetch } from './test/fixtures';
 
 const SECRET_VALUE = 'MARKER-s3cret-7f3a9c';
 
+const SECRET_NAME = (label: string, path: string) => ({
+  path,
+  label,
+  type: 'secretName',
+  required: true,
+  help: 'A name, not the value itself. Set its value under Secrets first.',
+});
+const planned = (id: string, name: string) => ({ id, name, status: 'planned', fields: [] });
+const none = { id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] };
+/** What the server says can be chosen: a copy of the parts of backends.ts these tests draw. */
+const BACKENDS = {
+  tracker: {
+    id: 'tracker',
+    section: 'tracker',
+    name: 'Where your work is',
+    absentWhenNone: false,
+    kinds: [
+      none,
+      { id: 'memory', name: 'Sample data', status: 'available', sample: true, fields: [] },
+      {
+        id: 'jira',
+        name: 'Jira Cloud',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Jira address',
+            type: 'address',
+            required: true,
+            help: "The site's address and nothing more.",
+          },
+          { path: 'projectKey', label: 'Project key', type: 'text', required: true, help: 'Such as CLAIM.' },
+          SECRET_NAME('Name of the secret that holds the Jira email', 'auth.emailEnv'),
+          SECRET_NAME('Name of the secret that holds the Jira token', 'auth.tokenEnv'),
+        ],
+      },
+      planned('azure-boards', 'Azure Boards'),
+      planned('jira-server', 'Jira Server or Data Center'),
+    ],
+  },
+  sourceControl: {
+    id: 'sourceControl',
+    section: 'sourceControl',
+    name: 'Where your code is',
+    absentWhenNone: false,
+    kinds: [
+      none,
+      { id: 'memory', name: 'Sample data', status: 'available', sample: true, fields: [] },
+      {
+        id: 'github',
+        name: 'GitHub',
+        status: 'available',
+        fields: [
+          { path: 'apiUrl', label: 'GitHub API address', type: 'address', required: true, help: 'The API.' },
+          { ...SECRET_NAME('Name of the secret that holds the GitHub token', 'tokenEnv'), required: false },
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As owner/name.',
+          },
+        ],
+      },
+      planned('gitlab', 'GitLab'),
+      planned('bitbucket', 'Bitbucket'),
+      planned('azure-repos', 'Azure Repos'),
+    ],
+  },
+  documents: {
+    id: 'documents',
+    section: 'documents',
+    name: 'Where pages are read from',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'confluence',
+        name: 'Confluence Cloud',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Confluence address',
+            type: 'address',
+            required: true,
+            help: 'Site only.',
+          },
+          SECRET_NAME('Name of the secret that holds the account email', 'emailEnv'),
+          SECRET_NAME('Name of the secret that holds the token', 'tokenEnv'),
+          {
+            path: 'allowedSpaces',
+            label: 'Spaces pages may be read from, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'Space keys.',
+          },
+        ],
+      },
+    ],
+  },
+  notifier: {
+    id: 'notifier',
+    section: 'notifier',
+    name: 'Where posts go',
+    absentWhenNone: false,
+    kinds: [
+      none,
+      {
+        id: 'webhook',
+        name: 'Webhook (Slack, Teams or plain JSON)',
+        status: 'available',
+        fields: [
+          SECRET_NAME('Name of the secret that holds the webhook address', 'urlEnv'),
+          {
+            path: 'format',
+            label: 'Format of the post',
+            type: 'choice',
+            required: false,
+            help: 'What the receiving end expects.',
+            choices: ['slack', 'teams', 'plain-json'],
+          },
+        ],
+      },
+      {
+        id: 'teams',
+        name: 'Microsoft Teams',
+        status: 'available',
+        fields: [SECRET_NAME('Name of the secret that holds the webhook address', 'urlEnv')],
+      },
+    ],
+  },
+};
+
 const view = (over: Record<string, unknown> = {}) => ({
+  backends: BACKENDS,
   version: 1,
   hosts: ['acme.rf.example'],
   history: [],
@@ -103,6 +238,7 @@ describe('Settings, Connections', () => {
       'Jira',
       'GitHub',
       'Confluence',
+      'Chat posts',
       'Admins',
       'Sign-in',
       'Parts that are on',
@@ -125,7 +261,7 @@ describe('Settings, Connections', () => {
       one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
     );
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
     await user.type(
@@ -179,7 +315,7 @@ describe('Settings, Connections', () => {
       ),
     );
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
     const project = await within(jira).findByLabelText('Project key');
     await waitFor(() => expect(project).toHaveAttribute('aria-invalid', 'true'));
@@ -208,7 +344,7 @@ describe('Settings, Connections', () => {
       ),
     );
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
     const map = within(jira).getByRole('group', { name: 'Jira statuses and their stages' });
     expect(await within(map).findByText(/Choose a stage for at least one Jira status/)).toBeInTheDocument();
@@ -234,7 +370,7 @@ describe('Settings, Connections', () => {
         : jsonResponse(200, view({ version: 2 }));
     });
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
     await user.type(
@@ -283,7 +419,7 @@ describe('Settings, Connections', () => {
       }),
     );
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
     await user.type(within(jira).getByLabelText('Jira status, row 1'), 'Review');
     await user.selectOptions(within(jira).getByLabelText('Stage for Review'), 'in-testing');
@@ -308,7 +444,7 @@ describe('Settings, Connections', () => {
       }),
     );
     const jira = await panel('Jira');
-    await user.selectOptions(within(jira).getByLabelText('What holds your work'), 'jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
     const alert = await within(jira).findByText(/could not be read/);
     expect(alert).toHaveTextContent('Jira did not accept the account');
@@ -377,7 +513,7 @@ describe('Settings, Connections', () => {
       ),
     );
     const github = await panel('GitHub');
-    await user.selectOptions(within(github).getByLabelText('What holds your code'), 'github');
+    await user.selectOptions(within(github).getByLabelText('Backend'), 'github');
     await user.click(within(github).getByRole('button', { name: 'Check these settings' }));
     const repos = await within(github).findByLabelText('Repositories, one on each line');
     await waitFor(() => expect(repos).toHaveAttribute('aria-invalid', 'true'));
@@ -387,7 +523,7 @@ describe('Settings, Connections', () => {
       'true',
     );
     const confluence = await panel('Confluence');
-    await user.click(within(confluence).getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }));
+    await user.selectOptions(within(confluence).getByLabelText('Backend'), 'confluence');
     await user.click(within(confluence).getByRole('button', { name: 'Check these settings' }));
     const spaces = await within(confluence).findByLabelText(
       'Spaces pages may be read from, one on each line',
@@ -590,5 +726,105 @@ describe('the Settings page, on a shared server', () => {
     await open(false);
     expect(await screen.findByText(/Everything else, such as/)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Connections' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Settings, Connections: choosing a backend', () => {
+  it('lists the planned backends disabled, marked "Not available yet", and cannot choose one', async () => {
+    const user = userEvent.setup();
+    start(reads());
+    const code = await panel('GitHub');
+    const choice = within(code).getByLabelText('Backend');
+    for (const name of ['GitLab', 'Bitbucket', 'Azure Repos']) {
+      const option = within(code).getByRole('option', { name: `${name} (Not available yet)` });
+      expect(option).toBeDisabled();
+    }
+    expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
+    // The sample data is not offered where it is not in use.
+    expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
+    await user.selectOptions(choice, 'gitlab');
+    expect(choice).toHaveValue('none');
+    const work = await panel('Jira');
+    expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
+    expect(
+      within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
+    ).toBeDisabled();
+  });
+
+  it('shows the settings of the chosen kind only, from the description the server gave', async () => {
+    const user = userEvent.setup();
+    start(reads());
+    const chat = await panel('Chat posts');
+    expect(within(chat).queryByLabelText(/Name of the secret that holds the webhook address/)).toBeNull();
+    await user.selectOptions(within(chat).getByLabelText('Backend'), 'webhook');
+    expect(
+      within(chat).getByLabelText('Name of the secret that holds the webhook address'),
+    ).toBeInTheDocument();
+    expect(within(chat).getByLabelText('Format of the post (optional)')).toBeInTheDocument();
+    await user.selectOptions(within(chat).getByLabelText('Backend'), 'teams');
+    expect(within(chat).queryByLabelText(/Format of the post/)).toBeNull();
+    expect(
+      within(chat).getByLabelText('Name of the secret that holds the webhook address'),
+    ).toBeInTheDocument();
+  });
+
+  it('sends only the chosen kind when the kind is switched, so nothing of the old one goes with it', async () => {
+    const user = userEvent.setup();
+    const sent = start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: {
+            ...view().sections,
+            notifier: { kind: 'webhook', urlEnv: 'HOOK_URL', format: 'teams' },
+          },
+        }),
+      }),
+      (one) =>
+        one.url.endsWith('/check')
+          ? jsonResponse(
+              200,
+              check({
+                changed: ['notifier'],
+                warnings: [
+                  'Changing where posts go from Webhook to Microsoft Teams drops what was set for Webhook: Format of the post.',
+                ],
+              }),
+            )
+          : jsonResponse(200, view({ version: 2 })),
+    );
+    const chat = await panel('Chat posts');
+    expect(within(chat).getByLabelText('Name of the secret that holds the webhook address')).toHaveValue(
+      'HOOK_URL',
+    );
+    await user.selectOptions(within(chat).getByLabelText('Backend'), 'teams');
+    await user.click(within(chat).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(chat).findByText(/drops what was set for Webhook/)).toBeInTheDocument();
+    await user.click(within(chat).getByRole('button', { name: 'Save' }));
+    expect(await within(chat).findByText('Saved. Chat posts is now in use.')).toBeInTheDocument();
+    expect(sent[1]?.body).toEqual({
+      version: 1,
+      sections: { notifier: { kind: 'teams', urlEnv: '' } },
+    });
+  });
+
+  it('says in words, next to the choice, what the server refused when a kind is refused', async () => {
+    const user = userEvent.setup();
+    start(reads(), () =>
+      jsonResponse(
+        200,
+        check({
+          ok: false,
+          problems: [
+            {
+              path: 'sourceControl.kind',
+              message: 'GitLab is not available yet, so it cannot be chosen or saved.',
+            },
+          ],
+        }),
+      ),
+    );
+    const code = await panel('GitHub');
+    await user.click(within(code).getByRole('button', { name: 'Check these settings' }));
+    expect(within(code).getByLabelText('Backend')).toHaveAccessibleDescription(/GitLab is not available yet/);
   });
 });

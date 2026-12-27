@@ -9,6 +9,7 @@ export {
   resolveEditCommand,
 } from '@rangefinder-dev/adapter-agent-command';
 export * from './admins.js';
+export * from './backends.js';
 export * from './compose.js';
 export * from './config.js';
 export * from './fix-version-deployments.js';

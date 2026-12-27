@@ -86,13 +86,28 @@ The server keeps nothing of its own beyond what each adapter documents (the Jira
 
 ## Adding an adapter for another system
 
-Say, Trello as a tracker or GitLab for source control.
+Say, Trello as a tracker or GitLab for source control. The adapter is steps 1 to 5 and the backend is steps 6 to 9, below.
 
 1. Create `packages/adapter-<name>/` implementing the port from `@rangefinder-dev/ports`. Take `fetch` as an option so tests can stand in for the real system.
 2. Give it a strict config schema with a `kind` literal. Name secrets by environment variable.
 3. Write a stand-in for the system's API under `src/test-support/`, and run the port's contract from `@rangefinder-dev/testing` against your adapter (`trackerContract`, `sourceControlContract`, `documentsContract`). Passing it is the definition of done.
 4. Add the config schema to the union in `packages/compose/src/config.ts` and a case to the factory in `compose.ts`. Nothing else changes: the server, CLI and web app do not know which adapter is in use.
 5. Add the package to the root `tsconfig.json` references and the alias list in `vitest.config.ts`.
+
+## Adding a backend
+
+A tenant's admin chooses the backend for each part (where the work is, where the code is, where pages are read from, where posts go) under Settings, Connections. The kinds that can be chosen are listed in one place, `packages/compose/src/backends.ts`, the backend registry. Each kind has an id (the `kind` in the config), a name, a status (`available` or `planned`) and a description of its settings: the name, the type (`secretName`, `address`, `text`, `lines`, `choice`), whether it is required and a line of help. A `secretName` is the NAME of a secret and never its value. An `address` goes through the platform's deny list before it is saved.
+
+Today `gitlab`, `bitbucket` and `azure-repos` (source control) and `azure-boards` and `jira-server` (trackers) are listed as `planned`. **They are not built.** There is no adapter behind them. A planned kind is shown in the page, disabled and marked "Not available yet", and the server refuses it in a check, a save and a revert, however the request is made. It has no schema, so a config file cannot name it either.
+
+To make a planned kind real, or to add a new one, do the steps above for the adapter (1 to 5) and then:
+
+6. In `backends.ts`, give the kind its zod `schema` (the adapter's), a made-up `example` (secrets named, never held) and its `fields`, and change its `status` to `available`. A new kind that is not yet in the list is added there with the same entries.
+7. Add the schema to the union of its part in `config.ts` (`TrackerBackendSchema`, `SourceControlBackendSchema`, `NotifierBackendSchema`, or for pages `DocumentsBackendSchema`, which is one schema until there are two and then becomes a union). Add the case to the factory in `compose.ts` (`makeTracker`, `makeSourceControl`, `makeDocuments`, `makeNotifier`).
+8. Run `npx vitest run packages/compose/src/backends.test.ts`. It fails if an available kind has no schema or no example, if the example does not become an adapter through the factory, if a kind in a config union is not in the registry (or the other way round), if a planned kind has a schema, or if a described setting is not a setting of its kind.
+9. Nothing else is needed for the page: a kind that has no form of its own is drawn from its `fields` (`DescribedPanel` and `GenericFields` in `packages/web/src/TenantSettingsPage.tsx`), and the server's check, the dropping of the old kind's settings on a switch, the deny list and the secret-name checks use the same description. Add a test in `tenant-settings.test.ts` for what is particular to the kind. The Jira and GitHub forms are written by hand (the status map, the GitHub App note) and read their labels and help from the registry. The panel titles on the page ("Jira", "GitHub") are still the names of the one kind each has; when a second kind is available for a part, retitle its panel in `TenantSettingsPage.tsx` and in the specs that find it by name.
+
+A single config file is read by the same schemas as before: nothing changes for a deployment that is not a platform.
 
 ## Working on it
 

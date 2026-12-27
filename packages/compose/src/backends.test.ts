@@ -1,0 +1,160 @@
+import { expect, test } from 'vitest';
+import {
+  BACKEND_CATEGORIES,
+  backendCatalog,
+  checkBackendChange,
+  kindsOfSchema,
+  registeredBackends,
+} from './backends.js';
+import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
+import {
+  DocumentsBackendSchema,
+  NotifierBackendSchema,
+  RangefinderConfigSchema,
+  SourceControlBackendSchema,
+  TrackerBackendSchema,
+} from './config.js';
+
+const SCHEMAS = {
+  tracker: TrackerBackendSchema,
+  sourceControl: SourceControlBackendSchema,
+  documents: DocumentsBackendSchema,
+  notifier: NotifierBackendSchema,
+} as const;
+
+// Every secret name in an example holds something that every adapter accepts.
+const ENV = new Proxy({} as Record<string, string>, { get: () => 'https://hooks.example/placeholder' });
+
+/** A minimal config around one example, with the other parts off. */
+function configWith(category: string, section: unknown) {
+  const base: Record<string, unknown> = {
+    modules: { plan: false, review: false, boardSummary: false },
+    identity: { kind: 'local', user: { id: 'a', name: 'A', email: 'a@example.test' } },
+    demo: true,
+    tracker: { kind: 'none' },
+  };
+  base[category] = section;
+  return RangefinderConfigSchema.parse(base);
+}
+
+test('every category is in the registry, and the registry lists no kind twice', () => {
+  const all = registeredBackends();
+  expect(Object.keys(all).sort()).toEqual([...BACKEND_CATEGORIES].sort());
+  for (const category of BACKEND_CATEGORIES) {
+    const ids = all[category].map((one) => one.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  }
+});
+
+test('the kinds the config schema accepts are exactly the available kinds the registry has a schema for', () => {
+  for (const category of BACKEND_CATEGORIES) {
+    const inSchema = kindsOfSchema(SCHEMAS[category]).sort();
+    const registered = registeredBackends()[category];
+    const withSchema = registered
+      .filter((one) => one.schema !== undefined)
+      .map((one) => one.id)
+      .sort();
+    expect({ category, kinds: inSchema }).toEqual({ category, kinds: withSchema });
+    // Nothing in the schema is hidden from the registry.
+    for (const kind of inSchema) expect(registered.map((one) => one.id)).toContain(kind);
+    // The schema each kind registers is the one that reads that kind.
+    for (const one of registered) {
+      if (one.schema) expect(kindsOfSchema(one.schema)).toEqual([one.id]);
+    }
+  }
+});
+
+test('an available kind has a schema (or is documents "none", which is no section) and is wired in', () => {
+  for (const category of BACKEND_CATEGORIES) {
+    for (const kind of registeredBackends()[category]) {
+      if (kind.status === 'planned') {
+        // Planned: nothing behind it, so nothing a config could say.
+        expect(kind.schema, `${category}/${kind.id}`).toBeUndefined();
+        expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
+        continue;
+      }
+      if (category === 'documents' && kind.id === 'none') continue;
+      expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
+      if (kind.id === 'none') continue;
+      expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
+      const config = configWith(category, kind.example);
+      expect((config as unknown as Record<string, { kind: string }>)[category]?.kind).toBe(kind.id);
+      // Composition: the kind is made into an adapter, with no call out.
+      const made =
+        category === 'tracker'
+          ? makeTracker(config, ENV).tracker
+          : category === 'sourceControl'
+            ? makeSourceControl(config, ENV)
+            : category === 'documents'
+              ? makeDocuments(config, ENV)
+              : makeNotifier(config, ENV);
+      expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
+    }
+  }
+});
+
+test('every field description names a setting of its kind, and says what it is in words', () => {
+  for (const category of BACKEND_CATEGORIES) {
+    for (const kind of registeredBackends()[category]) {
+      for (const field of kind.fields) {
+        const top = field.path.split('.')[0] ?? '';
+        const shape = (kind.schema as { shape?: Record<string, unknown> } | undefined)?.shape ?? {};
+        expect(Object.keys(shape), `${category}/${kind.id}/${field.path}`).toContain(top);
+        expect(field.label.length).toBeGreaterThan(3);
+        expect(field.help.length).toBeGreaterThan(10);
+        expect(field.help).not.toContain('\u2014');
+        if (field.type === 'choice') expect(field.choices?.length).toBeGreaterThan(1);
+      }
+    }
+  }
+});
+
+test('the planned kinds are the ones the owner named, and none can be chosen', () => {
+  const catalog = backendCatalog();
+  const planned = (category: keyof typeof catalog) =>
+    catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
+  expect(planned('sourceControl')).toEqual(['gitlab', 'bitbucket', 'azure-repos']);
+  expect(planned('tracker')).toEqual(['azure-boards', 'jira-server']);
+  for (const id of ['gitlab', 'bitbucket', 'azure-repos']) {
+    expect(RangefinderConfigSchema.safeParse({ sourceControl: { kind: id } }).success).toBe(false);
+  }
+});
+
+test('the catalog holds no schema, example or value: only descriptions', () => {
+  const text = JSON.stringify(backendCatalog());
+  expect(text).not.toContain('example.atlassian.net');
+  expect(text).not.toContain('EXAMPLE_');
+  expect(text).not.toContain('schema');
+});
+
+test('checkBackendChange: unknown and planned kinds are refused in plain words', () => {
+  const unknown = checkBackendChange({ sourceControl: { kind: 'svn' } }, {});
+  expect(unknown.problems).toEqual([expect.objectContaining({ path: 'sourceControl.kind' })]);
+  const gitlab = checkBackendChange({ sourceControl: { kind: 'gitlab', tokenEnv: 'X' } }, {});
+  expect(gitlab.problems[0]?.message).toBe(
+    'GitLab is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
+  );
+  expect(checkBackendChange({ tracker: { kind: 'jira' } }, {}).problems).toEqual([]);
+  expect(checkBackendChange({ tracker: 'jira', notifier: null }, {}).problems).toEqual([]);
+});
+
+test('checkBackendChange: a change of kind drops the old settings, and names them without a value', () => {
+  const saved = { notifier: { kind: 'webhook', urlEnv: 'SECRET_NAME_ONE', format: 'slack' } };
+  const change = checkBackendChange(
+    { notifier: { kind: 'teams', urlEnv: 'SECRET_NAME_ONE', format: 'slack' } },
+    saved,
+  );
+  expect(change.sent.notifier).toEqual({ kind: 'teams', urlEnv: 'SECRET_NAME_ONE' });
+  expect(change.warnings).toHaveLength(1);
+  expect(change.warnings[0]).toContain('from Webhook');
+  expect(change.warnings[0]).toContain('to Microsoft Teams');
+  expect(change.warnings[0]).toContain('Name of the secret that holds the webhook address');
+  expect(change.warnings[0]).not.toContain('SECRET_NAME_ONE');
+  // The same kind again: nothing is dropped and nothing is said, and a stray key is left for the schema to refuse.
+  const same = checkBackendChange(
+    { notifier: { kind: 'teams', stray: 1 } },
+    { notifier: { kind: 'teams', urlEnv: 'A' } },
+  );
+  expect(same.warnings).toEqual([]);
+  expect(same.sent.notifier).toEqual({ kind: 'teams', stray: 1 });
+});

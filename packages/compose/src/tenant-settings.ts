@@ -3,6 +3,7 @@ import { DiscoveryRefused, discoverIssuer } from '@rangefinder-dev/adapter-ident
 import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
 import { STAGES, stageWritten } from '@rangefinder-dev/core';
 import type { ConfigVersionSummary, PlatformStore, TenantRecord } from '@rangefinder-dev/store';
+import { type BackendCatalog, backendCatalog, checkBackendChange } from './backends.js';
 import { asciiLower, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
 import type { PlatformAuditLog } from './platform-audit.js';
 import { describePassable, refuseEnv } from './platform-config.js';
@@ -109,6 +110,11 @@ export interface TenantSettingsView {
   secrets: SecretUse[];
   /** The stages a Jira status may be mapped to, as a config file writes them. */
   statusStages: string[];
+  /**
+   * The backends that can be chosen for each category, and those that are planned and cannot yet,
+   * with the settings each needs described in plain words. The same for every tenant.
+   */
+  backends: BackendCatalog;
 }
 
 export interface TenantSettingsCheck {
@@ -363,6 +369,7 @@ export class TenantSettingsService {
       platformSignIn: this.#options.platformSignIn === true,
       secrets: this.#uses(sections, secretNames, record, config).uses,
       statusStages: STAGES.map(stageWritten),
+      backends: backendCatalog(),
     };
   }
 
@@ -438,10 +445,16 @@ export class TenantSettingsService {
       );
     }
 
-    const merged: Record<string, unknown> = { ...(JSON.parse(record.config) as Record<string, unknown>) };
+    const saved = JSON.parse(record.config) as Record<string, unknown>;
+    // Which backend each part names: a kind that does not exist or is only planned is refused here, in
+    // plain words, and a change of kind leaves the old kind's settings behind (and says which).
+    const backend = checkBackendChange(sent, saved);
+    if (backend.problems.length > 0) return fail(backend.problems);
+    warnings.push(...backend.warnings);
+    const merged: Record<string, unknown> = { ...saved };
     for (const key of keys) {
-      if (sent[key] === null) delete merged[key];
-      else merged[key] = sent[key];
+      if (backend.sent[key] === null) delete merged[key];
+      else merged[key] = backend.sent[key];
     }
     const parsed = RangefinderConfigSchema.safeParse(merged);
     if (!parsed.success) return fail(problemsOf(parsed.error));

@@ -25,7 +25,7 @@ test("sign up, connect Jira, map its statuses, and the boards load with the orga
   await addSecret(page, 'ACME_JIRA_TOKEN', 'the-jira-token-of-acme');
 
   const part = panel(page, 'Jira');
-  await part.getByLabel('What holds your work').selectOption('jira');
+  await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');
   await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
@@ -90,7 +90,7 @@ test('a status that the map leaves out is not guessed: the slices in it are not 
   await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
   await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
   const part = panel(page, 'Jira');
-  await part.getByLabel('What holds your work').selectOption('jira');
+  await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');
   await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');

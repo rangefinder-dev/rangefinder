@@ -70,7 +70,7 @@ test.describe('rotating a tenant data key', () => {
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
     const part = panel(page, 'Jira');
-    await part.getByLabel('What holds your work').selectOption('jira');
+    await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
     await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
