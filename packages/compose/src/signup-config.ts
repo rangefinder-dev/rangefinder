@@ -117,6 +117,24 @@ export type SignupMode = z.infer<typeof SignupModeSchema>;
 /** Keys of the starting config that a person's sign-up decides, and so the template may not set. */
 export const TEMPLATE_FORBIDDEN_KEYS = ['identity', 'admins', 'store', 'members'] as const;
 
+/** Providers that ignore dots in the part before the "@" (Google's consumer mail, under both its domain names). */
+export const DEFAULT_DOT_DOMAINS: readonly string[] = ['gmail.com', 'googlemail.com'];
+
+export const QuotaNormalisationSchema = z.strictObject({
+  /** `ada+one@x` and `ada+two@x` are the mailbox `ada@x`. On by default: it is the common way to make many addresses. */
+  plusAddressing: z.boolean().default(true),
+  /**
+   * Domains where dots in the part before the "@" mean nothing (`a.d.a@gmail.com` is `ada@gmail.com`).
+   * Only the domains listed: on any other provider dots do tell mailboxes apart, and folding them
+   * would put two real people into one quota. `[]` turns it off.
+   */
+  ignoreDotsAt: z
+    .array(DomainName)
+    .max(50)
+    .default([...DEFAULT_DOT_DOMAINS]),
+});
+export type QuotaNormalisation = z.infer<typeof QuotaNormalisationSchema>;
+
 export const SignupConfigSchema = z
   .strictObject({
     /** Off unless set: a platform file with no `signup` section, or `enabled: false`, offers nothing. */
@@ -138,10 +156,21 @@ export const SignupConfigSchema = z
     redirectUri: z.string().max(500).optional(),
     /** Words that may not be a tenant's address, besides the built-in ones. */
     reservedSlugs: z.array(Slug).max(1000).default([]),
-    /** The most tenants sign-up may have made (waiting ones count). */
+    /** The most tenants sign-up may have made (waiting ones count, unless they have expired). */
     maxTenants: z.number().int().min(1).max(100_000).default(100),
-    /** The most tenants one person (by verified address) may have asked for. */
+    /** The most tenants one person may have asked for. Addresses that are one mailbox written differently count as one person: see `quotaNormalisation`. */
     maxTenantsPerPerson: z.number().int().min(1).max(1000).default(1),
+    /**
+     * How long a sign-up waits for approval (mode approval). After this many days it no longer
+     * counts toward `maxTenants` or the person's quota, and is removed (audit `signup.expired`) by
+     * a platform admin's "remove expired" act, the server's hourly look, or the next sign-up.
+     */
+    pendingTtlDays: z.number().int().min(1).max(365).default(14),
+    /** How addresses are made alike before the per-person quota counts them. The default is described in docs/multi-tenancy.md. */
+    quotaNormalisation: QuotaNormalisationSchema.default({
+      plusAddressing: true,
+      ignoreDotsAt: [...DEFAULT_DOT_DOMAINS],
+    }),
     /** When set, only addresses at these domains may sign up. */
     allowedEmailDomains: z.array(DomainName).min(1).max(100).optional(),
     /** With mode invite: the NAME of a variable holding the codes, separated by commas or white space. Never the codes. */
@@ -211,6 +240,31 @@ export function reservedSlugsOf(signup: EnabledSignup, hosts: readonly string[])
     }
   }
   return reserved;
+}
+
+/**
+ * The address a person's quota is counted under: lower case, the `+tag` dropped when
+ * `plusAddressing` is on, and, at a domain in `ignoreDotsAt`, the dots dropped (and Google's two
+ * domain names made one). The real address is still the tenant's admin: this is only for counting.
+ * An address with no usable local part is returned lower-cased and unchanged.
+ */
+export function quotaKey(email: string, rules: QuotaNormalisation): string {
+  const lower = asciiLower(email.trim());
+  const at = lower.lastIndexOf('@');
+  if (at < 1) return lower;
+  let local = lower.slice(0, at);
+  let domain = lower.slice(at + 1);
+  const dots = rules.ignoreDotsAt.map(asciiLower);
+  if (rules.plusAddressing) {
+    const plus = local.indexOf('+');
+    if (plus > 0) local = local.slice(0, plus);
+  }
+  if (dots.includes(domain)) {
+    const bare = local.replaceAll('.', '');
+    if (bare !== '') local = bare;
+    if (domain === 'googlemail.com') domain = 'gmail.com';
+  }
+  return `${local}@${domain}`;
 }
 
 /** The address a tenant made as `slug` is served at. */

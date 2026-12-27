@@ -5,13 +5,14 @@ Notes for whoever runs a deployment that serves several organisations ("tenants"
 ## Status of what this page describes
 
 - Built: request limits, outbound and model budgets, the deny list for private addresses (on every outbound connection of a tenant, with the connection pinned to the address that was checked), the limiter on unknown hosts, the load check of the runtime cap, platform key rotation (`rangefinder tenants rotate-key`, tested against fakes), changing one tenant's own data key (the Platform page, the API and `rangefinder tenants rotate-data-key`, tested against fakes and with a process killed in the middle), scheduled work for every tenant served from a platform file, and `/readyz`. All below.
+- Built: waiting sign-ups expire (`signup.pendingTtlDays`) and are removed hourly by the server's look through the registry, by `rangefinder tenants expire` and by the Platform page.
 - Built: tenant settings, so that a tenant's own admins change its connections, admins, sign-in and modules from the app (below, and [multi-tenancy.md](multi-tenancy.md#a-tenants-own-settings)).
 - Not checked: any of it against a live proxy, certificate authority or site.
 
 ## Known gaps
 
 - **Per-tenant limits.** The limits below are one set for the platform file. They cannot be set for one tenant, and a tenant cannot see or change them. They are on by default for `serve --platform` (`limits: off` applies none), in memory, and per process: a restart, or a second process behind a router, counts again from nothing.
-- **Tenant settings and sign-up.** A tenant admin editing the tenant's tier 1 settings from the app, and self-service sign-up, are in progress. Until they land, the platform admin and the platform file do both.
+- **Sign-up behind a proxy.** Set `signup.trustedProxyHops` to the number of proxies you run in front. At the default 0 every visitor behind the proxy shares one sign-up rate-limit bucket. The server logs one line and the Platform page shows a note when it sees that pattern (requests all from one connection address, with `X-Forwarded-For`): see [multi-tenancy.md](multi-tenancy.md#self-service-sign-up). Not checked behind a real proxy.
 - **Usage is not reported.** There is no view of how much of a limit a tenant has used.
 - **Outbound proxies and unusual address forms** are not handled by the pinned connection: see "What remains" under the deny list.
 - **Nothing here was checked against a live proxy, certificate authority or site.**

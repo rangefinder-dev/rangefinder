@@ -609,6 +609,19 @@ describe('Settings, Connections', () => {
     expect(await within(admins).findByRole('alert')).toHaveTextContent('Someone else changed these settings');
   });
 
+  it('says in plain words when another organisation already signs in with the same provider and client id', async () => {
+    const user = userEvent.setup();
+    start(reads(), () => jsonResponse(409, { error: 'identity_clash' }));
+    const admins = await panel('Admins');
+    const box = within(admins).getByLabelText('Admin email addresses, one on each line');
+    await user.clear(box);
+    await user.type(box, 'a@acme.example');
+    await user.click(within(admins).getByRole('button', { name: 'Save' }));
+    expect(await within(admins).findByRole('alert')).toHaveTextContent(
+      'Another organisation on this server already signs in with this provider and client id',
+    );
+  });
+
   it('turns parts on and off', async () => {
     const user = userEvent.setup();
     const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));

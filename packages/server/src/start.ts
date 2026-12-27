@@ -70,6 +70,8 @@ export interface PlatformServing {
 export interface SignupServing {
   host: string;
   app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
+  /** Called now and then (about hourly) by the server's look through the registry: removes sign-ups that waited too long. */
+  housekeeping?: () => Promise<unknown> | unknown;
   /**
    * The sign-in of a tenant whose `identity.kind` is platform: through the platform's own identity,
    * with the people its admins let in. `members` is read on every request.
@@ -156,6 +158,7 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
         }
       : {}),
     ...(serving.signup ? { signup: { host: serving.signup.host, app: serving.signup.app } } : {}),
+    ...(serving.signup?.housekeeping ? { housekeeping: { run: serving.signup.housekeeping } } : {}),
     build: (tenant) => {
       assertSafeToServe(tenant.config);
       const editor = platform?.tenantSettings?.(tenant.id);

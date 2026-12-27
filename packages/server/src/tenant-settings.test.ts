@@ -610,3 +610,33 @@ test('switching a backend drops the old one in the same save, and the check says
   expect(stray.status).toBe(400);
   expect(JSON.stringify(stray.json)).toContain('unknown setting: format');
 });
+
+test('a sign-in that another tenant already has is a 409 that names both tenants and no client id', async () => {
+  const oidc = (extra: Record<string, unknown> = {}) => ({
+    kind: 'oidc',
+    issuer: 'https://idp.example',
+    clientId: 'shared-client',
+    clientSecretEnv: 'ACME_CLIENT_SECRET',
+    sessionSecretEnv: 'ACME_SESSION_SECRET',
+    redirectUri: 'https://acme.rf.example/auth/callback',
+    ...extra,
+  });
+  const beta = platformStore.get('beta');
+  if (!beta) throw new Error('no beta');
+  platformStore.update('beta', {
+    config: JSON.stringify({
+      ...JSON.parse(beta.config),
+      identity: oidc({ redirectUri: 'https://beta.rf.example/auth/callback' }),
+    }),
+  });
+  const saved = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+    sections: { identity: oidc({ issuer: 'https://IDP.example/', clientId: 'SHARED-CLIENT' }) },
+    version: 1,
+  });
+  expect(saved.status).toBe(409);
+  expect(saved.json.error).toBe('identity_clash');
+  expect(saved.text).toContain('\\"acme\\" and \\"beta\\"');
+  expect(saved.text).not.toMatch(/shared-client/i);
+  // Nothing was saved.
+  expect(JSON.parse(platformStore.get('acme')?.config ?? '{}').identity.kind).toBe('trusted-proxy');
+});

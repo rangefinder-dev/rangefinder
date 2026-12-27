@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefinder-dev/store';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { PlatformAdmin } from './platform-admin.js';
+import { PlatformAdmin, PlatformAdminError } from './platform-admin.js';
 import { InMemoryPlatformAuditLog, type PlatformAuditLog } from './platform-audit.js';
 import { personTag, SignupError, type SignupPerson, TenantSignup } from './signup.js';
 import { enabledSignup, SignupConfigSchema } from './signup-config.js';
@@ -21,6 +21,9 @@ let store: PlatformStore;
 let audit: InMemoryPlatformAuditLog;
 let registry: PlatformTenantRegistry;
 let admin: PlatformAdmin;
+/** The clock the store and the platform admin share, in milliseconds. */
+let clock = Date.parse('2026-06-01T00:00:00Z');
+const DAY = 86_400_000;
 
 function build(
   over: Record<string, unknown> = {},
@@ -48,6 +51,8 @@ function build(
     signupHost: SIGNUP_HOST,
     env,
     platformKeyEnv: 'RF_PLATFORM_KEY',
+    pendingTtlDays: config.pendingTtlDays,
+    now: () => clock,
   });
   const logged: string[] = [];
   const signup = new TenantSignup({
@@ -65,7 +70,12 @@ function build(
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'rf-signup-'));
-  store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
+  clock = Date.parse('2026-06-01T00:00:00Z');
+  store = openPlatformStore({
+    path: join(dir, 'platform.db'),
+    key: readKey(newKey(), 'K'),
+    now: () => new Date(clock),
+  });
   audit = new InMemoryPlatformAuditLog();
 });
 afterEach(() => store.close());
@@ -483,4 +493,146 @@ test('modes other than invite never look at a code', async () => {
   const { signup } = build({ mode: 'open' }, CODES);
   await expect(signup.signUp(ada, { name: 'A', slug: 'one', inviteCode: 'whatever' })).resolves.toBeTruthy();
   expect(store.inviteUsed(createHashHex('whatever'))).toBe(false);
+});
+
+// Expiry of waiting sign-ups ------------------------------------------------------------------
+
+test("a sign-up that waits longer than pendingTtlDays (default 14) stops counting toward maxTenants and the person's quota", async () => {
+  const { signup } = build({ mode: 'approval', maxTenants: 1 });
+  expect(SignupConfigSchema.parse({}).pendingTtlDays).toBe(14);
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += 13 * DAY;
+  expect(await refusal(signup.signUp(bob, { name: 'Globex', slug: 'globex' }))).toBe('quota_total');
+  clock += 1 * DAY;
+  // Fourteen days: the waiting sign-up is over, and the next request is let in.
+  const made = await signup.signUp(bob, { name: 'Globex', slug: 'globex' });
+  expect(made.status).toBe('pending');
+  expect(store.get('acme')).toBeNull();
+});
+
+test('the person whose sign-up expired may ask again, even for the same address', async () => {
+  const { signup } = build({ mode: 'approval', pendingTtlDays: 3 });
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += 3 * DAY;
+  expect(signup.mine(ada)).toEqual([]);
+  expect(signup.availability('acme')).toEqual({ available: true });
+  const again = await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  expect(again).toMatchObject({ id: 'acme', status: 'pending' });
+});
+
+test('an active tenant never expires, however old', async () => {
+  const { signup } = build({ mode: 'open', pendingTtlDays: 1 });
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += 400 * DAY;
+  expect((await admin.expirePending(PAT)).expired).toEqual([]);
+  expect(store.get('acme')?.status).toBe('active');
+});
+
+test('a platform admin removes expired sign-ups; each is one signup.expired entry with no person in it', async () => {
+  const { signup } = build({ mode: 'approval', pendingTtlDays: 5, maxTenantsPerPerson: 3 });
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += 3 * DAY;
+  await signup.signUp(ada, { name: 'Acme Two', slug: 'acme-two' });
+  clock += 3 * DAY;
+  expect((await admin.expirePending(PAT)).expired).toEqual(['acme']);
+  expect(store.get('acme')).toBeNull();
+  expect(store.get('acme-two')?.status).toBe('pending');
+  const entries = (await admin.audit({ action: 'signup.expired' })).map((entry) => entry);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({
+    action: 'signup.expired',
+    tenant: 'acme',
+    detail: { days: 5 },
+    by: PAT,
+  });
+  expect(JSON.stringify(entries)).not.toMatch(/ada|acme\.example/i);
+  // A second run finds nothing more.
+  expect((await admin.expirePending(PAT)).expired).toEqual([]);
+});
+
+test('an automatic removal is recorded under the name Sign-up, and an expired sign-up can no longer be approved', async () => {
+  const { signup } = build({ mode: 'approval', pendingTtlDays: 2 });
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += 2 * DAY;
+  let said = '';
+  try {
+    await admin.approve(PAT, 'acme');
+  } catch (error) {
+    said = (error as PlatformAdminError).message;
+  }
+  expect(said).toContain('expired');
+  expect(store.get('acme')).not.toBeNull();
+  await admin.expirePending(null);
+  const [entry] = await admin.audit({ action: 'signup.expired' });
+  expect(entry?.by.name).toBe('Sign-up');
+  expect(entry?.by.email).not.toContain('@');
+});
+
+test('expiry with no audit log still removes the sign-ups and says the entry was lost', async () => {
+  const broken: PlatformAuditLog = {
+    record: async (input) => {
+      if (input.action === 'signup.expired') throw new Error('EACCES /secret/path');
+      return audit.record(input);
+    },
+    list: (query) => audit.list(query),
+  };
+  const { signup } = build({ mode: 'approval', pendingTtlDays: 1 }, {}, broken);
+  await signup.signUp(ada, { name: 'Acme', slug: 'acme' });
+  clock += DAY;
+  const error = await admin.expirePending(PAT).catch((one: unknown) => one);
+  expect(error).toBeInstanceOf(PlatformAdminError);
+  expect((error as PlatformAdminError).code).toBe('audit_failed');
+  expect((error as PlatformAdminError).message).not.toContain('secret');
+  expect(store.get('acme')).toBeNull();
+});
+
+// One person, many ways to write one address --------------------------------------------------
+
+const alias = (email: string): SignupPerson => ({ id: email, name: 'X', email, emailVerified: true });
+
+test("plus-addressing does not multiply the quota, and the real address stays the tenant's admin", async () => {
+  const { signup } = build();
+  await signup.signUp(alias('pat@acme.example'), { name: 'One', slug: 'one' });
+  expect(await refusal(signup.signUp(alias('Pat+two@Acme.example'), { name: 'Two', slug: 'two' }))).toBe(
+    'quota_person',
+  );
+  // And the other way round: the first used a tag.
+  const second = build().signup;
+  await second.signUp(alias('sam+first@globex.example'), { name: 'Three', slug: 'three' });
+  expect(await refusal(second.signUp(alias('sam@globex.example'), { name: 'Four', slug: 'four' }))).toBe(
+    'quota_person',
+  );
+  expect(JSON.parse(store.get('three')?.config ?? '{}').admins).toEqual(['sam+first@globex.example']);
+});
+
+test('dots count as one mailbox at Gmail (and its other name) only, not at other providers', async () => {
+  const { signup } = build();
+  await signup.signUp(alias('first.last@gmail.com'), { name: 'One', slug: 'one' });
+  expect(
+    await refusal(signup.signUp(alias('f.i.r.s.t.last@googlemail.com'), { name: 'Two', slug: 'two' })),
+  ).toBe('quota_person');
+  expect(await refusal(signup.signUp(alias('firstlast+x@gmail.com'), { name: 'Two', slug: 'two' }))).toBe(
+    'quota_person',
+  );
+  // At another provider two dotted names are two people.
+  await signup.signUp(alias('first.last@corp.example'), { name: 'Three', slug: 'three' });
+  await signup.signUp(alias('firstlast@corp.example'), { name: 'Four', slug: 'four' });
+  expect(store.get('four')).not.toBeNull();
+});
+
+test('normalisation can be turned down: no plus folding, or no dot domains', async () => {
+  const off = build({ quotaNormalisation: { plusAddressing: false, ignoreDotsAt: [] } }).signup;
+  await off.signUp(alias('pat@acme.example'), { name: 'One', slug: 'one' });
+  await off.signUp(alias('pat+two@acme.example'), { name: 'Two', slug: 'two' });
+  await off.signUp(alias('a.b@gmail.com'), { name: 'Three', slug: 'three' });
+  await off.signUp(alias('ab@gmail.com'), { name: 'Four', slug: 'four' });
+  expect(store.list().filter((record) => record.createdBy !== null)).toHaveLength(4);
+});
+
+test('the audit tag is still a hash of the address given, with no address in the log', async () => {
+  const { signup } = build();
+  await signup.signUp(alias('pat+x@acme.example'), { name: 'One', slug: 'one' });
+  const entries = await audit.list();
+  expect(JSON.stringify(entries)).not.toContain('pat');
+  expect(entries.some((entry) => entry.detail.person === personTag('pat+x@acme.example'))).toBe(true);
 });

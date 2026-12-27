@@ -9,6 +9,7 @@ import {
   type EnabledSignup,
   hostOfSlug,
   nameProblem,
+  quotaKey,
   reservedSlugsOf,
   slugProblem,
 } from './signup-config.js';
@@ -112,6 +113,7 @@ export class TenantSignup {
     if (this.#reserved.has(wanted)) return { available: false, reason: 'unavailable' };
     const host = this.hostOf(wanted);
     for (const one of this.#o.registry.summaries()) {
+      if (this.#expired(one)) continue;
       if (one.id === wanted || one.hosts.includes(host)) return { available: false, reason: 'unavailable' };
     }
     return { available: true };
@@ -123,7 +125,11 @@ export class TenantSignup {
     return this.#o.registry
       .summaries()
       .filter(
-        (one) => one.source === 'platform store' && one.requestedBy === email && one.status !== 'deleted',
+        (one) =>
+          one.source === 'platform store' &&
+          one.requestedBy === email &&
+          one.status !== 'deleted' &&
+          !this.#expired(one),
       )
       .map((one) => ({
         id: one.id,
@@ -161,6 +167,7 @@ export class TenantSignup {
     const name = (input.name as string).trim();
     const slug = input.slug as string;
     const inviteHash = this.#checkInvite(input.inviteCode);
+    await this.#clearExpired();
     const pending = config.mode === 'approval';
     // The request is written down before anything is made: if the log cannot be written, nothing is.
     const tag = personTag(email);
@@ -169,13 +176,24 @@ export class TenantSignup {
     if (!this.availability(slug).available) {
       throw new SignupError('unavailable', 'That address is not available: choose another.');
     }
+    // A sign-up that waited too long no longer counts, whether or not it has been removed yet.
     const made = this.#o.store
       .list()
-      .filter((record) => record.createdBy !== null && record.deletedAt === null);
+      .filter(
+        (record) =>
+          record.createdBy !== null && record.deletedAt === null && !this.#o.admin.isExpiredPending(record),
+      );
     if (made.length >= config.maxTenants) {
       throw new SignupError('quota_total', 'Sign-up is full for now. Ask the people who run this service.');
     }
-    if (made.filter((record) => record.createdBy === email).length >= config.maxTenantsPerPerson) {
+    // One person is one mailbox, however its address is written (`ada+x@`, dots at Gmail): see `quotaNormalisation`.
+    const mine = quotaKey(email, config.quotaNormalisation);
+    if (
+      made.filter(
+        (record) =>
+          record.createdBy !== null && quotaKey(record.createdBy, config.quotaNormalisation) === mine,
+      ).length >= config.maxTenantsPerPerson
+    ) {
       throw new SignupError(
         'quota_person',
         config.maxTenantsPerPerson === 1
@@ -218,6 +236,23 @@ export class TenantSignup {
       host: view.hosts[0] ?? this.hostOf(slug),
       status: pending ? 'pending' : 'active',
     };
+  }
+
+  #expired(one: { status: string; source: string; pendingSince: string | null }): boolean {
+    return (
+      one.source === 'platform store' &&
+      this.#o.admin.isExpiredPending({ status: one.status, deletedAt: null, pendingSince: one.pendingSince })
+    );
+  }
+
+  /** Removes sign-ups that waited too long, so that their addresses are free. A failure is logged and never stops the person signing up. */
+  async #clearExpired(): Promise<void> {
+    if (!this.#o.admin.expiresPending) return;
+    try {
+      await this.#o.admin.expirePending(null);
+    } catch {
+      this.#o.logError?.('Expired sign-ups could not all be removed or written to the audit log.');
+    }
   }
 
   /** The invitation code's hash when one was needed and is right, null when none is needed. Throws when it is missing or wrong. */

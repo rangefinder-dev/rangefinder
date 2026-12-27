@@ -12,6 +12,7 @@ export function PlatformTenantsPage() {
   usePageTitle('Tenants');
   const [tenants, setTenants] = useState<PlatformTenant[] | null>(null);
   const [health, setHealth] = useState<Map<string, PlatformHealth>>(new Map());
+  const [notes, setNotes] = useState<string[]>([]);
   const [problem, setProblem] = useState('');
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,9 +20,10 @@ export function PlatformTenantsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [list, healths] = await Promise.all([platformApi.tenants(), platformApi.health()]);
+      const [list, healths] = await Promise.all([platformApi.tenants(), platformApi.healthAll()]);
       setTenants(list);
-      setHealth(new Map(healths.map((one) => [one.id, one])));
+      setHealth(new Map(healths.tenants.map((one) => [one.id, one])));
+      setNotes(healths.notes);
       setProblem('');
     } catch (error) {
       setProblem(`The tenants could not be read. ${whyFailed(error)}`);
@@ -41,6 +43,25 @@ export function PlatformTenantsPage() {
         verb === 'suspend'
           ? `${tenant.name} is suspended: it answers "unavailable" to everyone until it is resumed.`
           : `${tenant.name} is active again.`,
+      );
+      await load();
+    } catch (error) {
+      setSaid(`That was not done. ${whyFailed(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const expire = async () => {
+    if (busy) return;
+    setBusy(true);
+    setSaid('');
+    try {
+      const { expired } = await platformApi.expireSignups();
+      setSaid(
+        expired.length === 0
+          ? 'No waiting sign-up has expired.'
+          : `${expired.length} expired sign-up${expired.length === 1 ? '' : 's'} removed. Their addresses can be used again.`,
       );
       await load();
     } catch (error) {
@@ -218,9 +239,27 @@ export function PlatformTenantsPage() {
       </p>
       <div role="status">{said && <p>{said}</p>}</div>
       {waiting > 0 && (
-        <p>
-          {waiting} sign-up{waiting === 1 ? ' is' : 's are'} waiting for you to approve or reject.
-        </p>
+        <>
+          <p>
+            {waiting} sign-up{waiting === 1 ? ' is' : 's are'} waiting for you to approve or reject.
+          </p>
+          <p className="muted">
+            A sign-up that waits longer than the limit set for this deployment is removed on its own, about
+            once an hour.{' '}
+            <button type="button" aria-disabled={busy} onClick={() => void expire()}>
+              Remove expired sign-ups
+            </button>
+          </p>
+        </>
+      )}
+      {notes.length > 0 && (
+        <div role="status" aria-label="Deployment health">
+          {notes.map((note) => (
+            <p key={note} className="field-error">
+              {note}
+            </p>
+          ))}
+        </div>
       )}
       {problem && (
         <p className="field-error" role="alert">

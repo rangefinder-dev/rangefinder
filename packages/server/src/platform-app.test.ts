@@ -42,6 +42,10 @@ let built: string[];
 let clock = 0;
 let failAudit = false;
 let errors: unknown[];
+/** Milliseconds added to the clock the store stamps new records with, to age waiting sign-ups. */
+let skew = 0;
+/** Lines the health panel is given about the deployment as a whole. */
+let healthNotes: string[] = [];
 
 /** The real file log, except that a test can make a sign-in's write fail. */
 function auditLog(inner: FilePlatformAuditLog): PlatformAuditLog {
@@ -60,7 +64,13 @@ function setup(staticDir?: string) {
   clock = 1_000_000;
   failAudit = false;
   errors = [];
-  store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
+  skew = 0;
+  healthNotes = [];
+  store = openPlatformStore({
+    path: join(dir, 'platform.db'),
+    key: readKey(newKey(), 'K'),
+    now: () => new Date(Date.now() + skew),
+  });
   const registry = new PlatformTenantRegistry({ store, env: {}, reservedHosts: [ADMIN_HOST] });
   const file = PlatformConfigSchema.parse({
     store: { path: join(dir, 'platform.db'), keyEnv: 'K' },
@@ -81,6 +91,7 @@ function setup(staticDir?: string) {
     platformKeyEnv: 'K',
     ownEnv: ['RF_SESSION_SECRET'],
     passableEnv: ['TENANT_', 'ACME_'],
+    pendingTtlDays: 7,
   });
   const platformIdentity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
@@ -103,7 +114,7 @@ function setup(staticDir?: string) {
         signIn: null,
         access,
         adminHost: ADMIN_HOST,
-        health: { health: (id) => host.health(id) },
+        health: { health: (id) => host.health(id), notes: () => healthNotes },
         ...(staticDir ? { staticDir } : {}),
         logError: (error) => errors.push(error),
         now: () => clock,
@@ -523,4 +534,42 @@ test('a waiting tenant cannot be resumed or suspended from the platform page, an
     const res = await send('POST', `/platform-api/tenants/acme/${verb}`);
     expect([res.status, ((await res.json()) as { error: string }).error]).toEqual([409, 'pending']);
   }
+});
+
+test('the platform page can remove sign-ups that waited too long: only those, each audited without a person', async () => {
+  skew = -8 * 86_400_000;
+  await waiting('old', 'ada@acme.example');
+  skew = -6 * 86_400_000;
+  await waiting('newer', 'bob@globex.example');
+  skew = 0;
+  const done = await send('POST', '/platform-api/signups/expire');
+  expect(done.status).toBe(200);
+  expect(await done.json()).toEqual({ expired: ['old'] });
+  expect(store.get('old')).toBeNull();
+  expect(store.get('newer')?.status).toBe('pending');
+  const entries = (await (await send('GET', '/platform-api/audit?action=signup.expired')).json()) as {
+    entries: { by: { email: string }; tenant: string; detail: Record<string, unknown> }[];
+  };
+  expect(entries.entries).toEqual([
+    expect.objectContaining({ by: { name: 'Pat Platform', email: PAT }, tenant: 'old', detail: { days: 7 } }),
+  ]);
+  expect(JSON.stringify(entries)).not.toMatch(/ada@|acme\.example/);
+  expect(await (await send('POST', '/platform-api/signups/expire')).json()).toEqual({ expired: [] });
+});
+
+test('removing expired sign-ups needs a platform admin', async () => {
+  const res = await host.app.request(`http://${ADMIN_HOST}/platform-api/signups/expire`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+  expect(res.status).toBe(401);
+});
+
+test('the health panel carries the notes about the deployment as a whole, and none when all is well', async () => {
+  expect(await (await send('GET', '/platform-api/health')).json()).toEqual({ tenants: [], notes: [] });
+  healthNotes = ['Sign-up sees every request from one address.'];
+  expect(((await (await send('GET', '/platform-api/health')).json()) as { notes: string[] }).notes).toEqual(
+    healthNotes,
+  );
 });

@@ -8,6 +8,7 @@ import {
 } from '@rangefinder-dev/store';
 import type { Env } from './compose.js';
 import { ConfigError, RangefinderConfigSchema } from './config.js';
+import { firstIdentityClash, identityClashMessage, oidcClientKey } from './identity-clash.js';
 import { openConfiguredStore } from './live.js';
 import { envNamesOf, pickEnv, refuseEnv } from './platform-config.js';
 import {
@@ -77,6 +78,8 @@ export interface TenantSummary {
   carryOverUntil: number | null;
   /** For a tenant made by sign-up: who asked for it (lower case address). Null for any other. */
   requestedBy: string | null;
+  /** When a tenant waiting for approval began to wait (ISO 8601). Null for any other. */
+  pendingSince: string | null;
 }
 
 const DEFAULT_SESSION_HOURS = 8;
@@ -111,6 +114,54 @@ export class PlatformTenantRegistry implements TenantRegistry {
     this.#passable = options.passableEnv;
     // A stored tenant that collides with a listed one is a mistake of whoever made the file: said before serving.
     for (const record of this.#store.list()) this.refuseClash(record.id, record.hosts, record.storePath);
+    // A tenant listed in the file wins: a stored tenant that shares its OIDC client is a mistake, said before serving.
+    for (const record of this.#store.list()) {
+      const other = this.#identityClashWithFixed(record.id, this.#identityOfRecord(record));
+      if (other !== null) throw new ConfigError(identityClashMessage(other, record.id));
+    }
+    // Two stored tenants that share one cannot be told apart by age: said in the log, not refused (they were allowed once).
+    const pair = firstIdentityClash(
+      this.#store.list().map((record) => ({ id: record.id, identity: this.#identityOfRecord(record) })),
+    );
+    if (pair !== null) {
+      this.#logError(
+        `The tenants "${pair[0]}" and "${pair[1]}" share one OpenID Connect issuer and client id. Give one a client of its own.`,
+      );
+    }
+  }
+
+  #identityOfRecord(record: TenantRecord): unknown {
+    try {
+      return (JSON.parse(record.config) as { identity?: unknown }).identity;
+    } catch {
+      return undefined;
+    }
+  }
+
+  #identityClashWithFixed(id: string, identity: unknown): string | null {
+    const key = oidcClientKey(identity);
+    if (key === null) return null;
+    for (const one of this.#fixedList) {
+      if (one.id !== id && oidcClientKey(one.config.identity) === key) return one.id;
+    }
+    return null;
+  }
+
+  /**
+   * The id of another tenant (listed in the platform file, or kept in the store) that signs in with
+   * the same OpenID Connect issuer and client id as `identity`, or null. A tenant listed in the
+   * platform file is looked at first: it wins, and the one being made or changed is the one refused.
+   * `id` is the tenant being made or changed, which is never compared with itself.
+   */
+  identityClash(id: string, identity: unknown): string | null {
+    const key = oidcClientKey(identity);
+    if (key === null) return null;
+    const fixed = this.#identityClashWithFixed(id, identity);
+    if (fixed !== null) return fixed;
+    for (const record of this.#store.list()) {
+      if (record.id !== id && oidcClientKey(this.#identityOfRecord(record)) === key) return record.id;
+    }
+    return null;
   }
 
   /** Refuses an id, a host or a store file that a tenant listed in the platform file, or the platform itself, already has. */
@@ -222,6 +273,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         storePath: one.config.store?.path ?? null,
         carryOverUntil: null,
         requestedBy: null,
+        pendingSince: null,
       }),
     );
     const stored = this.#store.list().map(
@@ -234,6 +286,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         storePath: record.storePath,
         carryOverUntil: record.legacySessionsUntil,
         requestedBy: record.createdBy,
+        pendingSince: record.pendingSince,
       }),
     );
     return [...fixed, ...stored];
@@ -267,6 +320,8 @@ export class PlatformTenantRegistry implements TenantRegistry {
     if (problem) throw new ConfigError(`The tenant "${id}" cannot be served here: ${problem}`);
     const storePath = config.store?.path ?? null;
     this.refuseClash(id, hosts, storePath);
+    const sharing = this.identityClash(id, config.identity);
+    if (sharing !== null) throw new ConfigError(identityClashMessage(id, sharing));
     const passEnv = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
     const refused = refuseEnv(passEnv, { passable: this.#passable, own: this.#ownEnv });
     if (refused) throw new ConfigError(`The tenant "${id}": ${refused}`);

@@ -59,10 +59,15 @@ platform:
 #   reservedSlugs: [careers]        # addresses nobody may take, besides the built-in ones
 #   maxTenants: 100                 # in all, waiting ones included
 #   maxTenantsPerPerson: 1
+#   pendingTtlDays: 14              # a sign-up waiting for approval expires after this many days
+#   quotaNormalisation:             # aliases that count as one person for maxTenantsPerPerson
+#     plusAddressing: true          # ada+x@example.com is ada@example.com
+#     ignoreDotsAt: [gmail.com, googlemail.com]  # dots mean nothing at these domains only
 #   allowedEmailDomains: [example.com]   # optional
 #   inviteCodesEnv: SIGNUP_INVITES  # the NAME of a variable of codes; needed with mode invite
 #   inviteSingleUse: false
-#   trustedProxyHops: 0             # proxies you run in front (reads X-Forwarded-For); 0 never does
+#   trustedProxyHops: 0             # proxies you run in front (reads X-Forwarded-For); 0 never does.
+#                                   # Behind a proxy set it to 1 or more, or every visitor shares one bucket.
 #   template: {}                    # the starting config of a new tenant; default: no tracker, every module off
 
 # Tenants served exactly as written here. Tenants made on the Platform page need no entry.

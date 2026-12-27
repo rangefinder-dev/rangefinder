@@ -41,6 +41,8 @@ export interface PlatformHealthSource {
   health(id: string): TenantRuntimeHealth;
   /** Holds a tenant still while its data key is changed (the tenant host's `quiesce`). Left out: a data key is not changed from this app. */
   quiesce?: TenantQuiesce['quiesce'];
+  /** Lines about the platform as a whole for the health panel (a proxy that sign-up does not know of). Fixed words. Left out: none. */
+  notes?: () => string[];
 }
 
 export interface PlatformAppOptions {
@@ -339,6 +341,11 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     });
   });
 
+  // Removes the sign-ups that waited longer than signup.pendingTtlDays for approval. Not tied to a tenant.
+  app.post('/platform-api/signups/expire', async (c) =>
+    act(c, async () => c.json(await admin.expirePending(actorOf(c)))),
+  );
+
   app.post('/platform-api/tenants/:id/purge', async (c) => {
     const id = idOf(c);
     if (!id) return notFound(c);
@@ -349,6 +356,7 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     act(c, async () => {
       const tenants = await admin.list();
       return c.json<PlatformHealthResponse>({
+        notes: options.health.notes?.() ?? [],
         tenants: tenants.map((tenant) => ({
           id: tenant.id,
           status: tenant.status,

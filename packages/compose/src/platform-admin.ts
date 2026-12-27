@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import type { Env } from './compose.js';
 import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import { identityClashMessage } from './identity-clash.js';
 import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from './platform-audit.js';
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
@@ -156,6 +157,13 @@ export interface PlatformAdminOptions {
   adminHost: string;
   /** The public sign-up host, where there is one: no tenant may answer to it either. Its presence means sign-up is on. */
   signupHost?: string;
+  /**
+   * Days a sign-up may wait for approval (`signup.pendingTtlDays`). Left out: a waiting sign-up
+   * never expires (a deployment with no sign-up has none).
+   */
+  pendingTtlDays?: number;
+  /** For tests: the clock, in milliseconds. */
+  now?: () => number;
   /** The platform's environment, only to say which named variables are set. Values are never read out. */
   env?: Env;
   /** The name of the platform key's variable: no tenant may be passed it. */
@@ -189,6 +197,17 @@ const problemsOf = (error: z.ZodError): { path: string; message: string }[] =>
     path: issue.path.join('.') || '(root)',
     message: issue.code === 'unrecognized_keys' ? `unknown setting: ${issue.keys.join(', ')}` : issue.message,
   }));
+
+/** A sign-up that has waited longer than `days` days for approval, as of `at` (milliseconds). */
+export function isExpiredPending(
+  record: { status: string; deletedAt: string | null; pendingSince: string | null },
+  days: number | undefined,
+  at: number,
+): boolean {
+  if (days === undefined || record.status !== 'pending' || record.deletedAt !== null) return false;
+  const since = record.pendingSince === null ? Number.NaN : Date.parse(record.pendingSince);
+  return Number.isFinite(since) && since + days * 86_400_000 <= at;
+}
 
 const MISSING = (id: string): PlatformAdminError =>
   new PlatformAdminError('not_found', `There is no tenant "${id}".`);
@@ -315,6 +334,12 @@ export class PlatformAdmin {
     if (record.status !== 'pending' || record.deletedAt !== null) {
       throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
     }
+    if (this.isExpiredPending(record)) {
+      throw new PlatformAdminError(
+        'not_pending',
+        `The sign-up "${id}" waited too long and has expired: remove it, and ask the person to sign up again.`,
+      );
+    }
     if (!this.options.store.approve(id)) {
       throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
     }
@@ -330,6 +355,62 @@ export class PlatformAdmin {
     }
     await this.#record(actor, 'signup.rejected', id, {});
     return { id, rejected: true };
+  }
+
+  /** Whether waiting sign-ups expire here (`pendingTtlDays` is set). */
+  get expiresPending(): boolean {
+    return this.options.pendingTtlDays !== undefined;
+  }
+
+  /**
+   * Whether a tenant is a sign-up that waited longer than `pendingTtlDays` for approval. A deployment
+   * that sets no limit has none. A waiting sign-up with no readable start is not expired.
+   */
+  isExpiredPending(record: {
+    status: string;
+    deletedAt: string | null;
+    pendingSince: string | null;
+  }): boolean {
+    return isExpiredPending(record, this.options.pendingTtlDays, (this.options.now ?? Date.now)());
+  }
+
+  /**
+   * Removes every sign-up that waited longer than `pendingTtlDays` for approval, as a rejection does
+   * (it never ran, so nothing of it exists, and its address is free again). One audit entry
+   * `signup.expired` for each, naming the tenant id and the number of days and no person. `actor` is
+   * the platform admin who asked, or null when the server's own look does it. If an entry cannot be
+   * written the rest are still removed, and the answer is `audit_failed` after all are done.
+   */
+  async expirePending(actor: PlatformActor | null): Promise<{ expired: string[] }> {
+    const days = this.options.pendingTtlDays;
+    if (days === undefined) {
+      throw new PlatformAdminError('invalid', 'Sign-up is not switched on, so no sign-up can expire.');
+    }
+    const by = actor ?? { name: 'Sign-up', email: 'sign-up-expiry' };
+    const expired: string[] = [];
+    let unwritten = 0;
+    for (const record of this.options.store.list()) {
+      if (!this.isExpiredPending(record)) continue;
+      if (!this.options.store.discardPending(record.id)) continue;
+      expired.push(record.id);
+      try {
+        await this.options.audit.record({
+          by,
+          action: 'signup.expired',
+          tenant: record.id,
+          detail: { days },
+        });
+      } catch {
+        unwritten += 1;
+      }
+    }
+    if (unwritten > 0) {
+      throw new PlatformAdminError(
+        'audit_failed',
+        `${expired.length} expired sign-up${expired.length === 1 ? ' was' : 's were'} removed, but ${unwritten} could not be written to the audit log. Check the log file.`,
+      );
+    }
+    return { expired };
   }
 
   /** Checks and stores a new tenant. No await: the checks and the insert are one step, so two requests cannot both pass. */
@@ -367,6 +448,7 @@ export class PlatformAdmin {
     const passEnv = this.#passEnvOf(config);
     try {
       this.options.registry.refuseClash(id, hosts, storePath);
+      this.#refuseSharedSignIn(id, config.identity);
       mkdirSync(this.options.tenantsDir, { recursive: true, mode: 0o700 });
       this.options.store.insert(
         {
@@ -416,6 +498,11 @@ export class PlatformAdmin {
         ...(edit.identity !== undefined ? { identity: edit.identity } : {}),
         ...(edit.admins !== undefined ? { admins: edit.admins } : {}),
       });
+      try {
+        this.#refuseSharedSignIn(id, next.identity);
+      } catch (error) {
+        throw this.#asConflict(error);
+      }
       config = JSON.stringify(next);
     }
     const passEnv = config ? this.#passEnvOf(JSON.parse(config) as RangefinderConfig) : undefined;
@@ -660,6 +747,12 @@ export class PlatformAdmin {
     });
     if (problem) throw new PlatformAdminError('invalid_config', problem);
     return names;
+  }
+
+  /** Refuses a sign-in that another tenant already has (same OpenID Connect issuer and client id). */
+  #refuseSharedSignIn(id: string, identity: unknown): void {
+    const other = this.options.registry.identityClash(id, identity);
+    if (other !== null) throw new ConfigError(identityClashMessage(id, other));
   }
 
   #asConflict(error: unknown): unknown {
