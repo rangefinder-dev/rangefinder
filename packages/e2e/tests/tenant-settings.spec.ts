@@ -206,13 +206,13 @@ test.describe('GitHub and Confluence', () => {
   }) => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_GITHUB_TOKEN', 'ghp-token-of-acme');
-    const part = panel(page, 'GitHub');
+    const part = panel(page, 'Source control');
     await part.getByLabel('Backend').selectOption('github');
     await part.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
     await part.getByLabel('Repositories, one on each line').fill('acme-org/claims-service\nacme-org/ios-app');
-    await checkAndSave(page, 'GitHub', 'Saved. GitHub is now in use.');
+    await checkAndSave(page, 'Source control', 'Saved. Source control is now in use.');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
-    await expect(panel(page, 'GitHub').getByLabel('Repositories, one on each line')).toHaveValue(
+    await expect(panel(page, 'Source control').getByLabel('Repositories, one on each line')).toHaveValue(
       'acme-org/claims-service\nacme-org/ios-app',
     );
     await expect(page.locator('body')).not.toContainText('ghp-token-of-acme');
@@ -253,7 +253,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
 
-    const github = panel(page, 'GitHub');
+    const github = panel(page, 'Source control');
     await github.getByLabel('Backend').selectOption('github');
     await github.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
     await github.getByRole('button', { name: 'Check these settings' }).click();
@@ -262,7 +262,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await expect(repos).toHaveAttribute('aria-invalid', 'true');
     await expect(repos).toHaveAccessibleDescription(/at least one repository/);
     await repos.fill('acme-org/claims-service');
-    await checkAndSave(page, 'GitHub', 'Saved. GitHub is now in use.');
+    await checkAndSave(page, 'Source control', 'Saved. Source control is now in use.');
 
     const confluence = panel(page, 'Confluence');
     await confluence.getByLabel('Backend').selectOption('confluence');

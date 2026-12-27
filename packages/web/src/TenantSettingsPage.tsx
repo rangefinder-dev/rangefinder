@@ -38,7 +38,7 @@ const lines = (text: string): string[] =>
 
 const SECTION_WORDS: Record<string, string> = {
   tracker: 'Jira',
-  sourceControl: 'GitHub',
+  sourceControl: 'Source control',
   documents: 'Confluence',
   notifier: 'Chat posts',
   admins: 'Admins',
@@ -822,7 +822,7 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
   );
 }
 
-// --- GitHub -------------------------------------------------------------------------------------
+// --- Source control (GitHub has a form of its own; GitLab and the rest are drawn from the registry) -----
 
 function GithubPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.sourceControl);
@@ -851,7 +851,7 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
   return (
     <Panel
       id="section-sourceControl"
-      title="GitHub"
+      title="Source control"
       section="sourceControl"
       settings={settings}
       build={build}

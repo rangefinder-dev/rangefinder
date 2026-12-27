@@ -978,7 +978,9 @@ function storiesAndWrites(tracker: {
 function configuredRepos(config: RangefinderConfig): string[] {
   return [
     ...new Set([
-      ...(config.sourceControl.kind === 'github' ? config.sourceControl.repos : []),
+      ...(config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+        ? config.sourceControl.repos
+        : []),
       ...Object.keys(config.plan?.draft?.checkouts ?? {}),
     ]),
   ];
@@ -1060,6 +1062,7 @@ function sourceControlFailure(
   /** Whether the request was one the app makes as itself (minting a token, saying who it is), not one about a repository. */
   appsOwn = false,
 ): CheckProblem {
+  if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -1148,6 +1151,55 @@ function sourceControlFailure(
   };
 }
 
+/** What a GitLab outage looks like, as far as its cause says and no further. */
+function gitlabFailure(
+  source: Extract<RangefinderConfig['sourceControl'], { kind: 'gitlab' }>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  if (/limiting how often/.test(cause)) {
+    return {
+      message: `${doing}: rate limited${said}.`,
+      fix: 'Wait until the time given and run the check again later; nothing is wrong with the setup itself.',
+    };
+  }
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: GitLab refused the token${said}.`,
+      fix: `Check the token in ${source.tokenEnv}: it may be mistyped, expired or revoked.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the token does not have permission for this${said}.`,
+      fix: `Give the token in ${source.tokenEnv} the read_api scope, and a role on the project that can read merge requests and the repository (Reporter or above).`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: GitLab pointed somewhere else, which usually means the project was renamed or moved${said}.`,
+      fix: 'List the project under its new path in sourceControl.repos, and check that sourceControl.baseUrl is the address GitLab itself uses (with no redirect to another one).',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.baseUrl (it ends in /api/v4) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/gitlab.md for what the token needs.',
+  };
+}
+
 async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const kind = config.sourceControl.kind;
@@ -1168,7 +1220,9 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   lines.push(
     kind === 'memory'
       ? 'Source control is the sample data held in memory; there is no outside system to reach.'
-      : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+      : config.sourceControl.kind === 'gitlab'
+        ? `Source control is GitLab at ${config.sourceControl.baseUrl}.`
+        : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
   const app = appOf(config);
   if (app) {
@@ -1179,6 +1233,10 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (config.sourceControl.kind === 'github') {
     lines.push(
       `It authenticates with a token, read from the environment variable ${config.sourceControl.tokenEnv ?? ''}.`,
+    );
+  } else if (config.sourceControl.kind === 'gitlab') {
+    lines.push(
+      `It authenticates with a token, read from the environment variable ${config.sourceControl.tokenEnv}.`,
     );
   }
 
@@ -1195,7 +1253,11 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   }
   if (!sourceControl) return section('source-control', lines, problems);
 
-  const all = kind === 'github' ? config.sourceControl.repos : [];
+  const all =
+    config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+      ? config.sourceControl.repos
+      : [];
+  const host = kind === 'gitlab' ? 'GitLab' : 'GitHub';
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
   // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
@@ -1277,9 +1339,8 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     lines.push(`${kind === 'memory' ? 'It' : app ? 'The app' : 'The token'} acts as ${who.login}.`);
   } else if (who && 'login' in who) {
     problems.push({
-      message:
-        'GitHub will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.',
-      fix: 'Set sourceControl.login to the login the token acts as, such as my-app[bot]. Until then reviews cannot be published.',
+      message: `${host} will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.`,
+      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : 'login'} the token acts as${kind === 'gitlab' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
     });
   } else if (who) {
     fail(
@@ -1294,8 +1355,8 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       fail(one.error, one.repo, noToken.has((one.repo.split('/')[0] ?? '').toLowerCase()));
     } else if (!one.found) {
       problems.push({
-        message: `${one.repo}: not found. GitHub says the same for a repository that does not exist and for one this ${app ? 'app' : 'token'} cannot see.`,
-        fix: `Check the spelling in sourceControl.repos (a renamed repository must be listed by its new name), and that ${app ? 'the app’s installation includes' : 'the token has been given access to'} this repository.`,
+        message: `${one.repo}: not found. ${host} says the same for a ${kind === 'gitlab' ? 'project' : 'repository'} that does not exist and for one this ${app ? 'app' : 'token'} cannot see.`,
+        fix: `Check the spelling in sourceControl.repos (a renamed ${kind === 'gitlab' ? 'project' : 'repository'} must be listed by its new ${kind === 'gitlab' ? 'path' : 'name'}), and that ${app ? 'the app’s installation includes' : 'the token has been given access to'} this ${kind === 'gitlab' ? 'project' : 'repository'}.`,
       });
     } else {
       const count = one.found.more
@@ -1310,7 +1371,8 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
     );
   }
-  if (kind === 'github') lines.push('This check only read: it left no comment anywhere.');
+  if (kind === 'github' || kind === 'gitlab')
+    lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);
 }

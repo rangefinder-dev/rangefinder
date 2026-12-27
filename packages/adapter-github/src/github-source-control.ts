@@ -9,11 +9,12 @@ import {
   countAuthors,
   type Diff,
   type DirectoryEntry,
+  GitHubRepoSchema,
   hasMarker,
   inlineCommentBody,
+  isGitHubRepo,
   isPullNumber,
   isRef,
-  isRepo,
   isSafePath,
   isSameInlineComment,
   isTicketKey,
@@ -34,7 +35,6 @@ import {
   pullRequestMentions,
   type RecentAuthors,
   type RepoCheck,
-  RepoSchema,
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
@@ -563,7 +563,7 @@ export class GitHubSourceControl implements SourceControl {
         if (one === null || typeof one !== 'object') continue;
         const raw = one as { full_name?: unknown; archived?: unknown; disabled?: unknown };
         if (typeof raw.full_name !== 'string' || raw.archived === true || raw.disabled === true) continue;
-        const parsed = RepoSchema.safeParse(raw.full_name);
+        const parsed = GitHubRepoSchema.safeParse(raw.full_name);
         if (parsed.success && owners.has(ownerKey(parsed.data)))
           found.set(parsed.data.toLowerCase(), parsed.data);
       }
@@ -835,7 +835,7 @@ export class GitHubSourceControl implements SourceControl {
 
   /** The repo in its configured spelling, or null when it is malformed or not on the allow-list. */
   #repo(repo: string): string | null {
-    return isRepo(repo) ? (this.#repos.get(repo.toLowerCase()) ?? null) : null;
+    return isGitHubRepo(repo) ? (this.#repos.get(repo.toLowerCase()) ?? null) : null;
   }
 
   #pullPath(repo: string, number: number): { repo: string; path: string } | null {

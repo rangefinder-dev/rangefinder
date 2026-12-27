@@ -28,6 +28,11 @@ export interface SourceControlUnderTest {
   sourceControl: SourceControl;
   /** The kind of every review written so far, exactly as the system received it. */
   reviewEvents(): string[];
+  /**
+   * Whether commits name their author's account as well as their name. True by default; a code
+   * host that gives only a name (GitLab) says false, and `recentAuthors` is then held to names only.
+   */
+  commitLogins?: boolean;
 }
 
 const actor: User = { id: 'u-1', name: 'Ada Lovelace', email: 'ada@insurer.example' };
@@ -488,22 +493,25 @@ export function sourceControlContract(
         { path: 'docs/readme.md', author: 'Somebody Else', login: 'else' },
         ...Array.from({ length: 8 }, (_, i) => ({ path: `src/claims/part${i}.ts`, author: `Person ${i}` })),
       ];
-      const { sourceControl } = await make(mine);
+      const under = await make(mine);
+      const { sourceControl } = under;
       if (!sourceControl.recentAuthors) throw new Error('the adapter cannot say who changed a path');
+      const person = (name: string, login: string | undefined, commits: number) => ({
+        name,
+        ...(login !== undefined && under.commitLogins !== false ? { login } : {}),
+        commits,
+      });
       // A file by its path, and a directory by its path: everything under it.
       const found = await sourceControl.recentAuthors(repo, ['src/claims/handler.ts', 'db/migrations']);
       expect(RecentAuthorsSchema.parse(found)).toEqual({
-        authors: [
-          { name: 'Sam Reyes', login: 'sreyes', commits: 3 },
-          { name: 'Lee Wong', commits: 1 },
-        ],
+        authors: [person('Sam Reyes', 'sreyes', 3), person('Lee Wong', undefined, 1)],
         commitsRead: 4,
         truncated: false,
       });
       // At most five names, however many people there are, and it says that more were left out.
       const many = await sourceControl.recentAuthors(repo, ['src/claims']);
       expect(many?.authors).toHaveLength(MAX_RECENT_AUTHORS);
-      expect(many?.authors[0]).toEqual({ name: 'Sam Reyes', login: 'sreyes', commits: 2 });
+      expect(many?.authors[0]).toEqual(person('Sam Reyes', 'sreyes', 2));
       expect(many?.truncated).toBe(true);
       // Nobody has changed the path: nobody is named.
       expect(await sourceControl.recentAuthors(repo, ['nothing/here.ts'])).toEqual({

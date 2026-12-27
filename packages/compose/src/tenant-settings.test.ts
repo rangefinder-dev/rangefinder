@@ -621,15 +621,14 @@ describe('choosing a backend', () => {
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
     expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual([
-      'gitlab',
       'bitbucket',
       'azure-repos',
     ]);
+    expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
   test.each([
-    ['gitlab', 'sourceControl'],
     ['bitbucket', 'sourceControl'],
     ['azure-repos', 'sourceControl'],
     ['azure-boards', 'tracker'],
@@ -688,6 +687,46 @@ describe('choosing a backend', () => {
       names,
     );
     expect(saved.sections.notifier).toEqual({ kind: 'teams', urlEnv: 'HOOK_URL', timeoutMs: 10000 });
+  });
+
+  test('GitLab is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from GitHub drops what GitHub had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'GH_TOKEN', 'GL_TOKEN'];
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, names);
+    const gitlab = {
+      kind: 'gitlab',
+      baseUrl: 'https://gitlab.example/api/v4',
+      tokenEnv: 'GL_TOKEN',
+      repos: ['acme/platform/service'],
+    };
+    // A page that still sends GitHub's own settings with the new kind: they are left out, and said so.
+    const check = await editor.validate(
+      BOSS,
+      { sourceControl: { ...gitlab, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for GitHub');
+    expect(check.warnings.join(' ')).not.toContain('GH_TOKEN');
+    // The address is one the platform would refuse to reach, and the secret is not one that is set.
+    const bad = await editor.validate(
+      BOSS,
+      { sourceControl: { ...gitlab, baseUrl: 'https://internal.example/api/v4' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { sourceControl: { ...gitlab, tokenEnv: 'GL_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('GL_OTHER');
+    const saved = await editor.save(BOSS, { sections: { sourceControl: gitlab }, version: 2 }, names);
+    expect(saved.sections.sourceControl).toMatchObject(gitlab);
+    expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

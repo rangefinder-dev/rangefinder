@@ -542,21 +542,21 @@ test('GET returns the backends of every category, planned ones marked, to an adm
   >;
   expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
-  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['gitlab', 'bitbucket', 'azure-repos']);
+  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['bitbucket', 'azure-repos']);
   expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards', 'jira-server']);
   expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
   // Nothing of any tenant is in it, and a person who is not an admin is not told it.
   expect(read.text).not.toContain('acme.atlassian');
   const stranger = await call('acme', 'someone@acme.example', 'GET', '/api/tenant-settings');
   expect(stranger.status).toBe(403);
-  expect(stranger.text).not.toContain('gitlab');
+  expect(stranger.text).not.toContain('bitbucket');
 });
 
 test('a planned or unknown backend is refused by check and by save, however the request is made', async () => {
   const before = platformStore.get('acme');
   let checked = 0;
   for (const section of [
-    { sourceControl: { kind: 'gitlab', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
+    { sourceControl: { kind: 'bitbucket', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
     { sourceControl: { kind: 'bitbucket' } },
     { sourceControl: { kind: 'azure-repos' } },
     { tracker: { kind: 'azure-boards' } },
@@ -577,9 +577,9 @@ test('a planned or unknown backend is refused by check and by save, however the 
     expect(save.json.error).toBe('invalid_settings');
   }
   const named = await call('acme', ACME, 'POST', '/api/tenant-settings/check', {
-    sections: { sourceControl: { kind: 'gitlab' } },
+    sections: { sourceControl: { kind: 'bitbucket' } },
   });
-  expect(JSON.stringify(named.json.problems)).toContain('GitLab is not available yet');
+  expect(JSON.stringify(named.json.problems)).toContain('Bitbucket is not available yet');
   expect(platformStore.get('acme')).toEqual(before);
 });
 

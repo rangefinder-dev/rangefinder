@@ -113,9 +113,9 @@ test('the planned kinds are the ones the owner named, and none can be chosen', (
   const catalog = backendCatalog();
   const planned = (category: keyof typeof catalog) =>
     catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
-  expect(planned('sourceControl')).toEqual(['gitlab', 'bitbucket', 'azure-repos']);
+  expect(planned('sourceControl')).toEqual(['bitbucket', 'azure-repos']);
   expect(planned('tracker')).toEqual(['azure-boards', 'jira-server']);
-  for (const id of ['gitlab', 'bitbucket', 'azure-repos']) {
+  for (const id of ['bitbucket', 'azure-repos']) {
     expect(RangefinderConfigSchema.safeParse({ sourceControl: { kind: id } }).success).toBe(false);
   }
 });
@@ -130,10 +130,12 @@ test('the catalog holds no schema, example or value: only descriptions', () => {
 test('checkBackendChange: unknown and planned kinds are refused in plain words', () => {
   const unknown = checkBackendChange({ sourceControl: { kind: 'svn' } }, {});
   expect(unknown.problems).toEqual([expect.objectContaining({ path: 'sourceControl.kind' })]);
-  const gitlab = checkBackendChange({ sourceControl: { kind: 'gitlab', tokenEnv: 'X' } }, {});
-  expect(gitlab.problems[0]?.message).toBe(
-    'GitLab is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
+  const bitbucket = checkBackendChange({ sourceControl: { kind: 'bitbucket', tokenEnv: 'X' } }, {});
+  expect(bitbucket.problems[0]?.message).toBe(
+    'Bitbucket is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
   );
+  // GitLab has an adapter now, so it is not refused.
+  expect(checkBackendChange({ sourceControl: { kind: 'gitlab', tokenEnv: 'X' } }, {}).problems).toEqual([]);
   expect(checkBackendChange({ tracker: { kind: 'jira' } }, {}).problems).toEqual([]);
   expect(checkBackendChange({ tracker: 'jira', notifier: null }, {}).problems).toEqual([]);
 });
