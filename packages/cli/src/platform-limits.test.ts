@@ -40,7 +40,9 @@ tenants:
 ${extra}`,
   );
   const opened = openPlatform(join(dir, 'platform.yaml'), {}, 'needed');
-  const limits = platformLimitsFromFile(opened.platform.file.limits);
+  // A clock that stands still: buckets refill with time, and on a slow machine a few seconds pass
+  // between the first request and the last, which would hand back tokens the test counts on being spent.
+  const limits = platformLimitsFromFile(opened.platform.file.limits, () => 1_000_000);
   server = await startServer({
     registry: opened.registry,
     server: { ...opened.platform.file.server, port: 0 },
@@ -80,7 +82,7 @@ const many = async (base: string, host: string, count: number) => {
 test('with no limits section a platform deployment still gets the defaults: a tenant over its limit is told 429', async () => {
   const base = await serve('');
   // Default burst for one tenant is 200: the first ones are answered by the app (not 429), then 429.
-  // (A few tokens refill while the requests are made, so the first 429 comes just after 200.)
+  // (The limiter's clock is fixed, so nothing refills while the requests are made.)
   const codes = await many(base, 'acme.rf.example', 240);
   expect(codes.slice(0, 200).every((code) => code !== 429)).toBe(true);
   expect(codes.slice(200).includes(429)).toBe(true);
