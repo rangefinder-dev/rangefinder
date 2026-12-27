@@ -114,6 +114,24 @@ test('a new deployment with nothing connected lists every step, with what is not
   for (const one of answer.steps) expect(one.link.to).toMatch(/^\/(check|settings)/);
 });
 
+test('with GitLab for the code, the code step is done and says GitLab, and links to the Setup check', async () => {
+  const h = harness(
+    config({
+      tracker: jiraTracker,
+      sourceControl: { kind: 'gitlab', tokenEnv: 'GL_TOKEN', repos: ['example/group/web'] },
+    }),
+    memoryStore(),
+    { JIRA_EMAIL: 'a@example.com', JIRA_TOKEN: 'x', GL_TOKEN: 'x' },
+  );
+  const answer = (await h.ada('/api/onboarding')).body as OnboardingResponse;
+  expect(step(answer, 'github')).toMatchObject({
+    state: 'done',
+    title: 'Connect GitLab',
+    note: 'GitLab is connected.',
+    link: { to: '/check' },
+  });
+});
+
 test('with Jira, GitHub, Confluence and two admins set, the steps read as done, from the settings now in use', async () => {
   const h = harness(
     config({

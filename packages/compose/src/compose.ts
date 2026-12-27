@@ -9,6 +9,7 @@ import {
   GithubUserAuthClient,
   readGitHubCredentials,
 } from '@rangefinder-dev/adapter-github';
+import { GitLabSourceControl } from '@rangefinder-dev/adapter-gitlab';
 import {
   AwsAlbIdentity,
   OidcConfigError,
@@ -881,6 +882,13 @@ export function makeSourceControl(
         }
         throw error;
       }
+    case 'gitlab':
+      // The token is sent as PRIVATE-TOKEN, through the tenant's guarded fetch where there is one.
+      return new GitLabSourceControl(
+        sourceControl,
+        { token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv') },
+        outbound ? { fetch: outbound.fetch } : {},
+      );
   }
 }
 

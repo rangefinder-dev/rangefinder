@@ -6,6 +6,7 @@ import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
+import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import {
   AwsAlbIdentityConfigSchema,
   OidcIdentityConfigSchema,
@@ -56,6 +57,7 @@ export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,
   MemorySourceControlConfigSchema,
   GitHubConfigSchema,
+  GitLabConfigSchema,
 ]);
 export const NotifierBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,

@@ -1,0 +1,48 @@
+# GitLab for the code, Jira for the work. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md, docs/jira.md and docs/gitlab.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# GitLab's API shapes were written from memory and have not been run against a real GitLab:
+# read docs/gitlab.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+# Source control: GitLab, gitlab.com or a self-managed one (docs/gitlab.md).
+sourceControl:
+  kind: gitlab
+  # The API address. Left out, it is https://gitlab.com/api/v4. A self-managed GitLab's own ends in
+  # /api/v4 as well, and may have a path of its own before that.
+  baseUrl: https://gitlab.example.com/api/v4
+  # The NAME of the variable that holds a personal, project or group access token with the read_api
+  # scope (add "api" where comments are to be written). It is sent as the PRIVATE-TOKEN header.
+  tokenEnv: RANGEFINDER_GITLAB_TOKEN
+  # Projects by path: group/project or group/subgroup/project. Any other project is never requested.
+  repos:
+    - your-group/claims-service
+    - your-group/mobile/ios-app
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

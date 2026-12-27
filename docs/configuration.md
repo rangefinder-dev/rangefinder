@@ -230,6 +230,7 @@ The first eight can only be set in this file. The last three are settings an adm
 - `{ "kind": "none" }`: the default. Pull request sections are hidden and `review` is unavailable.
 - `{ "kind": "memory" }`: sample pull requests, to go with the sample tracker.
 - `{ "kind": "github", ... }`: see [github.md](github.md).
+- `{ "kind": "gitlab", ... }`: GitLab (gitlab.com or self-managed), by token: `baseUrl`, `tokenEnv`, `repos` (as `group/project` or `group/subgroup/project`). See [gitlab.md](gitlab.md). Its API shapes were written from memory and are not verified against a real GitLab.
 
 ## `agent`
 

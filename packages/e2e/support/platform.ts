@@ -12,6 +12,11 @@ import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
 // The same stand-ins the unit tests use; see stack.ts.
 import { fakeGitHub, TOKEN as GITHUB_TOKEN } from '../../adapter-github/src/test-support/fake-github.ts';
+import {
+  type FakeGitLab,
+  fakeGitLab,
+  TOKEN as GITLAB_TOKEN,
+} from '../../adapter-gitlab/src/test-support/fake-gitlab.ts';
 import { fakeProxy } from '../../adapter-identity-proxy/src/test-support/fake-proxy.ts';
 import { fakeJira, STAGE_TO_STATUS, TEAM_FIELD } from '../../adapter-jira/src/test-support/fake-jira.ts';
 import { openPlatform, platformDeployment } from '../../cli/src/tenants-command.ts';
@@ -161,6 +166,9 @@ export interface PlatformStack {
   /** The fakes behind a tenant's connections (null where it was not made connected). */
   jiraOf(id: string): ReturnType<typeof fakeJira> | null;
   githubOf(id: string): ReturnType<typeof fakeGitHub> | null;
+  /** A fake GitLab for a tenant (https://gitlab.example), with the sample projects and merge requests, and its token. */
+  fakeGitLabFor(id: string): { gitlab: FakeGitLab; token: string };
+  gitlabOf(id: string): FakeGitLab | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -241,6 +249,7 @@ export async function startPlatformStack(
   // A fake Jira and GitHub for each connected tenant, found by who is asking: its own account.
   const jiras = new Map<string, ReturnType<typeof fakeJira>>();
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
+  const gitlabs = new Map<string, FakeGitLab>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -254,6 +263,14 @@ export async function startPlatformStack(
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       for (const [, github] of githubs)
         return auth === `Bearer ${GITHUB_TOKEN}` ? github.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's GitLab, at its own made-up address, with the token the fake expects in PRIVATE-TOKEN.
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://gitlab.example') return null;
+      const token = new Headers(init?.headers).get('private-token') ?? '';
+      for (const [, gitlab] of gitlabs)
+        return token === GITLAB_TOKEN ? gitlab.fetch(target.href, init) : null;
       return null;
     }),
     // The provider a tenant admin may point sign-in at from the Settings page.
@@ -478,6 +495,12 @@ export async function startPlatformStack(
         headers: { 'x-csrf-token': String(me.json.csrf) },
       });
     },
+    fakeGitLabFor(id) {
+      const gitlab = fakeGitLab(sampleSourceControl());
+      gitlabs.set(id, gitlab);
+      return { gitlab, token: GITLAB_TOKEN };
+    },
+    gitlabOf: (id) => gitlabs.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
     prepare,

@@ -1,5 +1,6 @@
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
+import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
@@ -213,6 +214,37 @@ const GITHUB: Registered = {
   example: { kind: 'github', tokenEnv: 'EXAMPLE_GITHUB_TOKEN', repos: ['example/service'] },
 };
 
+const GITLAB: Registered = {
+  id: 'gitlab',
+  name: 'GitLab',
+  status: 'available',
+  schema: GitLabConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'GitLab API address',
+      type: 'address',
+      required: true,
+      help: 'https://gitlab.com/api/v4 for gitlab.com. For a self-managed GitLab, its own address ending in /api/v4.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitLab token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal, project or group access token with the read_api scope.`,
+    },
+    {
+      path: 'repos',
+      label: 'Projects, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As group/project or group/subgroup/project, such as acme/platform/claims-service. Any other project is treated as not there.',
+    },
+  ],
+  example: { kind: 'gitlab', tokenEnv: 'EXAMPLE_GITLAB_TOKEN', repos: ['example/group/service'] },
+};
+
 const CONFLUENCE: Registered = {
   id: 'confluence',
   name: 'Confluence Cloud',
@@ -331,7 +363,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
         example: { kind: 'memory' },
       },
       GITHUB,
-      planned('gitlab', 'GitLab'),
+      GITLAB,
       planned('bitbucket', 'Bitbucket'),
       planned('azure-repos', 'Azure Repos'),
     ],

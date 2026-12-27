@@ -17,6 +17,9 @@
       "path": "packages/adapter-github"
     },
     {
+      "path": "packages/adapter-gitlab"
+    },
+    {
       "path": "packages/adapter-agent-command"
     },
     {

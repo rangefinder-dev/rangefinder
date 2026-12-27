@@ -73,7 +73,28 @@ const BACKENDS = {
           },
         ],
       },
-      planned('gitlab', 'GitLab'),
+      {
+        id: 'gitlab',
+        name: 'GitLab',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'GitLab API address',
+            type: 'address',
+            required: true,
+            help: 'https://gitlab.com/api/v4 for gitlab.com.',
+          },
+          SECRET_NAME('Name of the secret that holds the GitLab token', 'tokenEnv'),
+          {
+            path: 'repos',
+            label: 'Projects, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As group/project or group/subgroup/project.',
+          },
+        ],
+      },
       planned('bitbucket', 'Bitbucket'),
       planned('azure-repos', 'Azure Repos'),
     ],
@@ -236,7 +257,7 @@ describe('Settings, Connections', () => {
     );
     for (const name of [
       'Jira',
-      'GitHub',
+      'Source control',
       'Confluence',
       'Chat posts',
       'Admins',
@@ -512,7 +533,7 @@ describe('Settings, Connections', () => {
         ),
       ),
     );
-    const github = await panel('GitHub');
+    const github = await panel('Source control');
     await user.selectOptions(within(github).getByLabelText('Backend'), 'github');
     await user.click(within(github).getByRole('button', { name: 'Check these settings' }));
     const repos = await within(github).findByLabelText('Repositories, one on each line');
@@ -733,16 +754,17 @@ describe('Settings, Connections: choosing a backend', () => {
   it('lists the planned backends disabled, marked "Not available yet", and cannot choose one', async () => {
     const user = userEvent.setup();
     start(reads());
-    const code = await panel('GitHub');
+    const code = await panel('Source control');
     const choice = within(code).getByLabelText('Backend');
-    for (const name of ['GitLab', 'Bitbucket', 'Azure Repos']) {
+    for (const name of ['Bitbucket', 'Azure Repos']) {
       const option = within(code).getByRole('option', { name: `${name} (Not available yet)` });
       expect(option).toBeDisabled();
     }
     expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
+    expect(within(code).getByRole('option', { name: 'GitLab' })).toBeEnabled();
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
-    await user.selectOptions(choice, 'gitlab');
+    await user.selectOptions(choice, 'bitbucket');
     expect(choice).toHaveValue('none');
     const work = await panel('Jira');
     expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
@@ -807,6 +829,66 @@ describe('Settings, Connections: choosing a backend', () => {
     });
   });
 
+  it('GitLab can be chosen for the code: its own settings appear, and a switch from GitHub starts empty and sends nothing of GitHub', async () => {
+    const user = userEvent.setup();
+    const sent = start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: {
+            ...view().sections,
+            sourceControl: {
+              kind: 'github',
+              apiUrl: 'https://api.github.com',
+              tokenEnv: 'GH_TOKEN',
+              repos: ['acme/service'],
+            },
+          },
+        }),
+      }),
+      (one) =>
+        one.url.endsWith('/check')
+          ? jsonResponse(
+              200,
+              check({
+                changed: ['sourceControl'],
+                warnings: [
+                  'Changing where your code is from GitHub to GitLab drops what was set for GitHub: GitHub API address; Name of the secret that holds the GitHub token; Repositories, one on each line. Secrets that were named stay under Secrets until you delete them, and nothing uses them any more.',
+                ],
+              }),
+            )
+          : jsonResponse(200, view({ version: 2 })),
+    );
+    const code = await panel('Source control');
+    expect(within(code).getByLabelText('Repositories, one on each line')).toHaveValue('acme/service');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'gitlab');
+    // GitHub's own settings are gone from the page, and GitLab's start empty.
+    expect(within(code).queryByLabelText('Repositories, one on each line')).toBeNull();
+    expect(within(code).queryByLabelText('GitHub API address')).toBeNull();
+    expect(within(code).getByLabelText('GitLab API address')).toHaveValue('');
+    expect(within(code).getByLabelText('Name of the secret that holds the GitLab token')).toHaveValue('');
+    await user.type(within(code).getByLabelText('GitLab API address'), 'https://gitlab.example/api/v4');
+    await user.type(
+      within(code).getByLabelText('Name of the secret that holds the GitLab token'),
+      'GL_TOKEN',
+    );
+    await user.type(within(code).getByLabelText('Projects, one on each line'), 'acme/platform/service');
+    await user.click(within(code).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(code).findByText(/drops what was set for GitHub/)).toBeInTheDocument();
+    await user.click(within(code).getByRole('button', { name: 'Save' }));
+    expect(await within(code).findByText('Saved. Source control is now in use.')).toBeInTheDocument();
+    expect(sent[1]?.body).toEqual({
+      version: 1,
+      sections: {
+        sourceControl: {
+          kind: 'gitlab',
+          baseUrl: 'https://gitlab.example/api/v4',
+          tokenEnv: 'GL_TOKEN',
+          repos: ['acme/platform/service'],
+        },
+      },
+    });
+  });
+
   it('says in words, next to the choice, what the server refused when a kind is refused', async () => {
     const user = userEvent.setup();
     start(reads(), () =>
@@ -817,14 +899,16 @@ describe('Settings, Connections: choosing a backend', () => {
           problems: [
             {
               path: 'sourceControl.kind',
-              message: 'GitLab is not available yet, so it cannot be chosen or saved.',
+              message: 'Bitbucket is not available yet, so it cannot be chosen or saved.',
             },
           ],
         }),
       ),
     );
-    const code = await panel('GitHub');
+    const code = await panel('Source control');
     await user.click(within(code).getByRole('button', { name: 'Check these settings' }));
-    expect(within(code).getByLabelText('Backend')).toHaveAccessibleDescription(/GitLab is not available yet/);
+    expect(within(code).getByLabelText('Backend')).toHaveAccessibleDescription(
+      /Bitbucket is not available yet/,
+    );
   });
 });

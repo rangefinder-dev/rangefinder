@@ -101,6 +101,25 @@ importers:
         specifier: workspace:*
         version: link:../testing
 
+  packages/adapter-gitlab:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/adapter-identity-proxy:
     dependencies:
       '@rangefinder-dev/core':
@@ -240,6 +259,9 @@ importers:
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
+      '@rangefinder-dev/adapter-gitlab':
+        specifier: workspace:*
+        version: link:../adapter-gitlab
       '@rangefinder-dev/adapter-identity-proxy':
         specifier: workspace:*
         version: link:../adapter-identity-proxy
@@ -316,6 +338,9 @@ importers:
       '@rangefinder-dev/adapter-github':
         specifier: workspace:*
         version: link:../adapter-github
+      '@rangefinder-dev/adapter-gitlab':
+        specifier: workspace:*
+        version: link:../adapter-gitlab
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
@@ -549,10 +574,6 @@ packages:
 
   '@babel/helper-validator-identifier@7.29.20':
     resolution: {integrity: sha512-k1kpe/n+l8pQW3pgxjRZQbnesfk1DSQpVV7pQ98VEe0EtK4LD79cFg576z6epzA/5WsKv5Gm866TD2tkH2+kvA==}
-    engines: {node: '>=6.9.0'}
-
-  '@babel/helper-validator-identifier@7.29.7':
-    resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
 
   '@babel/parser@7.29.21':
@@ -1521,15 +1542,13 @@ snapshots:
 
   '@babel/code-frame@7.29.7':
     dependencies:
-      '@babel/helper-validator-identifier': 7.29.7
+      '@babel/helper-validator-identifier': 7.29.20
       js-tokens: 4.0.0
       picocolors: 1.1.1
 
   '@babel/helper-string-parser@7.29.20': {}
 
   '@babel/helper-validator-identifier@7.29.20': {}
-
-  '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/parser@7.29.21':
     dependencies:

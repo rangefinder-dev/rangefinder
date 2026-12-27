@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { assertSafeToServe } from './compose.js';
+import { assertSafeToServe, makeSourceControl } from './compose.js';
 import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -62,6 +62,17 @@ test('the example Jira config in the repo is valid', () => {
   const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url)));
   expect(c.tracker.kind).toBe('jira');
   expect(c.demo).toBe(false);
+});
+
+test('the example GitLab config in the repo is valid, and builds a source control that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.gitlab.yaml', import.meta.url)));
+  expect(c.sourceControl.kind).toBe('gitlab');
+  if (c.sourceControl.kind !== 'gitlab') return;
+  expect(c.sourceControl.repos).toEqual(['your-group/claims-service', 'your-group/mobile/ios-app']);
+  expect(makeSourceControl(c, { RANGEFINDER_GITLAB_TOKEN: 'a-token' })?.listRepos?.()).toEqual(
+    c.sourceControl.repos,
+  );
+  expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_GITLAB_TOKEN/);
 });
 
 test('a mistake inside the Jira settings is named by its full path', () => {

@@ -850,6 +850,59 @@ test.each([
   expect(problem?.fix).toMatch(fix);
 });
 
+const gitlab = (repos: string[] = ['insurer/claims-service']) => ({
+  kind: 'gitlab',
+  baseUrl: 'https://gitlab.example/api/v4',
+  tokenEnv: 'GL_TOKEN',
+  repos,
+});
+
+test('GitLab is named in the Setup check, with the address and the variable that holds the token, and the check only reads', async () => {
+  const report = await checkSetup(parts(config({ sourceControl: gitlab() })));
+  const text = section(report, 'source-control').lines.join('\n');
+  expect(text).toContain('Source control is GitLab at https://gitlab.example/api/v4.');
+  expect(text).toContain('It authenticates with a token, read from the environment variable GL_TOKEN.');
+  expect(text).toContain('insurer/claims-service: readable');
+  expect(text).toContain('This check only read: it left no comment anywhere.');
+  expect(text).not.toContain('GitHub');
+});
+
+test.each([
+  ['GitLab answered 401', /GitLab refused the token/, /GL_TOKEN/],
+  ['GitLab answered 403', /permission/i, /read_api/],
+  ['GitLab is limiting how often this token may ask; retry in 60 seconds', /rate limited/, /later|wait/i],
+  ['GitLab could not be reached: the request timed out', /timed out/i, /timeoutMs/],
+  ['GitLab could not be reached: ECONNREFUSED', /address/i, /baseUrl.*\/api\/v4/],
+  ['GitLab answered with a redirect, which is never followed', /renamed|moved/i, /new path/],
+])(
+  'a GitLab project failing with "%s" is explained in words, and never as GitHub',
+  async (cause, what, fix) => {
+    const sourceControl = stubSourceControl({
+      checkRepo: async () => {
+        throw down('source-control', cause);
+      },
+    });
+    const report = await checkSetup(
+      parts(config({ sourceControl: gitlab() }), { sourceControl: () => sourceControl }),
+    );
+    const problem = section(report, 'source-control').problems[0];
+    expect(problem?.message).toMatch(what);
+    expect(problem?.message).toContain(cause);
+    expect(problem?.fix).toMatch(fix);
+    expect(`${problem?.message} ${problem?.fix}`).not.toContain('GitHub');
+  },
+);
+
+test('a GitLab project that is not found says so in GitLab words', async () => {
+  const sourceControl = stubSourceControl({ checkRepo: async () => null });
+  const report = await checkSetup(
+    parts(config({ sourceControl: gitlab() }), { sourceControl: () => sourceControl }),
+  );
+  const problem = section(report, 'source-control').problems[0];
+  expect(problem?.message).toMatch(/not found\. GitLab says the same for a project that does not exist/);
+  expect(problem?.fix).toMatch(/new path/);
+});
+
 test('a token that GitHub answers 401 to gets the hint about client secrets', async () => {
   const sourceControl = stubSourceControl({
     whoAmI: async () => {

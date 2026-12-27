@@ -9,11 +9,23 @@ export const MAX_MENTION_KEYS = 200;
 const MAX_PATH = 1024;
 
 /**
- * `owner/name`. Checked before a repo is ever placed in a URL: the owner as GitHub allows logins,
- * the name without anything that could climb out of its path segment.
+ * `owner/name`, as GitHub names a repository. Checked before a repo is ever placed in a URL: the
+ * owner as GitHub allows logins, the name without anything that could climb out of its path segment.
  */
-const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
-export const RepoSchema = z.string().regex(REPO, 'must be a repository such as owner/name');
+const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+export const GitHubRepoSchema = z.string().regex(GITHUB_REPO, 'must be a repository such as owner/name');
+export const isGitHubRepo = (value: string): boolean => GITHUB_REPO.test(value);
+
+/**
+ * A repository as the port names it: `owner/name`, or for a code host that nests its projects in
+ * groups (GitLab), `group/subgroup/name`. At most 20 segments and 255 characters. No segment is
+ * empty, `.` or `..`, and none has anything that could climb out of its path segment or break a URL.
+ */
+const SEGMENT = '[A-Za-z0-9_][A-Za-z0-9._-]{0,99}';
+const REPO = new RegExp(`^(?=.{3,255}$)${SEGMENT}(?:/${SEGMENT}){0,18}/(?!\\.{1,2}$)[A-Za-z0-9._-]{1,100}$`);
+export const RepoSchema = z
+  .string()
+  .regex(REPO, 'must be a repository such as owner/name (or group/subgroup/name)');
 export const isRepo = (value: string): boolean => REPO.test(value);
 
 /**

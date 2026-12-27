@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
-import { RepoSchema } from '@rangefinder-dev/ports';
+import { GitHubRepoSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
 const ApiUrlSchema = z.string().transform((value, ctx) => {
@@ -24,7 +24,7 @@ const EnvNameSchema = z
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be the name of an environment variable, not the secret itself');
 
 export const ReposSchema = z
-  .array(RepoSchema)
+  .array(GitHubRepoSchema)
   .min(1, 'must list at least one repository')
   .max(500)
   .superRefine((repos, ctx) => {

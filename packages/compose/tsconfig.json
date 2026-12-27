@@ -26,6 +26,9 @@
       "path": "../adapter-github"
     },
     {
+      "path": "../adapter-gitlab"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

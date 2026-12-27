@@ -55,7 +55,9 @@ export function onboardingFor(
   if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');
   const config = live.deps().config;
   const jira = config.tracker.kind === 'jira' ? config.tracker : null;
-  const github = config.sourceControl.kind === 'github';
+  const gitlab = config.sourceControl.kind === 'gitlab';
+  const github = config.sourceControl.kind === 'github' || gitlab;
+  const host = gitlab ? 'GitLab' : 'GitHub';
   const connected = jira !== null || github;
 
   const shared = options.tenantSettings === true;
@@ -72,15 +74,16 @@ export function onboardingFor(
     },
     {
       id: 'github',
-      title: 'Connect GitHub',
+      title: `Connect ${host}`,
       state: github ? 'done' : 'todo',
       optional: false,
-      why: 'GitHub holds the code and the pull requests that the boards and the review read.',
-      note: github ? 'GitHub is connected.' : `GitHub is not connected yet. ${FILE_WHO}`,
+      why: `${host} holds the code and the ${gitlab ? 'merge' : 'pull'} requests that the boards and the review read.`,
+      note: github ? `${host} is connected.` : `${host} is not connected yet. ${FILE_WHO}`,
       where: 'file',
-      link: github
-        ? { to: '/settings#setting-sourceControl-repos', label: 'Open the GitHub repos setting' }
-        : { to: '/check', label: 'Open the Setup check' },
+      link:
+        github && !gitlab
+          ? { to: '/settings#setting-sourceControl-repos', label: 'Open the GitHub repos setting' }
+          : { to: '/check', label: 'Open the Setup check' },
     },
     {
       id: 'confluence',

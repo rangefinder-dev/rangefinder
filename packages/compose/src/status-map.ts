@@ -1,4 +1,5 @@
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
+import { GitLabSourceControl } from '@rangefinder-dev/adapter-gitlab';
 import {
   cloudflareAccess,
   type DiscoveryDeps,
@@ -121,9 +122,10 @@ export interface MainLineSuggestion {
   branches: string[];
 }
 
-/** Null where source control is not GitHub. Reads only. */
+/** Null where source control is neither GitHub nor GitLab. Reads only. */
 export async function suggestMainLineFrom(sourceControl: unknown): Promise<MainLineSuggestion | null> {
-  if (!(sourceControl instanceof GitHubSourceControl)) return null;
+  if (!(sourceControl instanceof GitHubSourceControl) && !(sourceControl instanceof GitLabSourceControl))
+    return null;
   const repos = await sourceControl.defaultBranches();
   const branches = [...new Set(repos.map((one) => one.branch))].sort((a, b) => a.localeCompare(b, 'en'));
   return { repos, branches: branches.slice(0, 10) };
