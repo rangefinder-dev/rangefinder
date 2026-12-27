@@ -10,3 +10,15 @@ config/local
 **/.env*
 **/*.pem
 **/*.key
+# Other places a credential or a data file is kept.
+**/.npmrc
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/*.jsonl
+coverage
+packages/e2e/test-results
+packages/e2e/playwright-report

@@ -8,9 +8,8 @@ on:
     branches: [main]
     tags: ["v*.*.*"]
 
-permissions:
-  contents: read
-  packages: write
+# Nothing is granted to the workflow as a whole: the one job asks for what it needs.
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -22,8 +21,15 @@ env:
 jobs:
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The job pushes an image with a token: it keeps no git credential on disk beside it.
+          persist-credentials: false
 
       - name: Work out the version and tags
         id: meta
@@ -31,6 +37,12 @@ jobs:
           short="${GITHUB_SHA::7}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             version="${GITHUB_REF_NAME#v}"
+            # A tag name is typed by whoever pushes it and can hold shell characters. Only a plain
+            # version goes on: later steps put this value in commands.
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "The tag $GITHUB_REF_NAME is not a plain version (1.2.3 or 1.2.3-rc.1)" >&2
+              exit 1
+            fi
             tags="$IMAGE:$version $IMAGE:sha-$short"
           else
             version="0.0.0-main+$short"
@@ -40,35 +52,47 @@ jobs:
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
 
       - name: Build
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           docker build \
-            --build-arg "RANGEFINDER_VERSION=${{ steps.meta.outputs.version }}" \
-            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=${{ github.sha }}" \
-            --label "org.opencontainers.image.version=${{ steps.meta.outputs.version }}" \
+            --build-arg "RANGEFINDER_VERSION=$VERSION" \
+            --label "org.opencontainers.image.source=$SOURCE" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
             --tag rangefinder:candidate .
 
       - name: Smoke test the exact image that will be pushed
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           docker run -d --name candidate -p 127.0.0.1:4400:4400 rangefinder:candidate
-          EXPECT_VERSION="${{ steps.meta.outputs.version }}" scripts/smoke.sh http://127.0.0.1:4400
+          EXPECT_VERSION="$VERSION" scripts/smoke.sh http://127.0.0.1:4400
           scripts/smoke-platform-image.sh rangefinder:candidate
 
       - if: failure()
         run: docker logs candidate || true
 
       - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          for tag in ${{ steps.meta.outputs.tags }}; do
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          for tag in $TAGS; do
             docker tag rangefinder:candidate "$tag"
             docker push "$tag"
           done
 
       - name: Summary
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           {
             echo "### Image published"
-            echo "Version \`${{ steps.meta.outputs.version }}\`"
-            for tag in ${{ steps.meta.outputs.tags }}; do echo "- \`$tag\`"; done
+            echo "Version \`$VERSION\`"
+            for tag in $TAGS; do echo "- \`$tag\`"; done
           } >> "$GITHUB_STEP_SUMMARY"

@@ -6,6 +6,7 @@ import {
   PortUnavailableError,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
+import { readBounded } from './http.js';
 
 /** The hosts, fixed. A code, a token or the client secret is never sent anywhere else. */
 export const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -122,10 +123,11 @@ export class GithubUserAuthClient implements GithubUserAuth {
     }
     if ([400, 401, 403].includes(response.status)) throw new OAuthRefusedError();
     if (!response.ok) throw unavailable(`GitHub answered ${response.status}`);
-    const text = await response.text().catch(() => '');
-    if (text.length > MAX_BYTES) throw unavailable('GitHub answered with more than expected');
+    // Read no further than the limit: a body is never held whole before its size is known.
+    const { bytes, cut } = await readBounded(response, MAX_BYTES);
+    if (cut) throw unavailable('GitHub answered with more than expected');
     try {
-      return JSON.parse(text);
+      return JSON.parse(bytes.toString('utf8'));
     } catch {
       throw unavailable('GitHub answered in a shape this adapter does not understand');
     }

@@ -1,0 +1,23 @@
+# Pinned versions go stale: these open a pull request for each new release of an action, of an npm
+# package and of the base image, so that each is read before it is taken. CI runs on each one.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # A release has to be a few days old before it is offered: most malicious releases are found and pulled early.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

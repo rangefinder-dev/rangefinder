@@ -188,7 +188,12 @@ const MAX_SUGGESTED_REPOS = 500;
 const GITLAB_OWNER = 50;
 const GITLAB_MAINTAINER = 40;
 
-const ENTRY_TYPE: Record<string, DirectoryEntry['type']> = { tree: 'dir', blob: 'file', commit: 'submodule' };
+// A Map, not an object: a host that names a kind "constructor" must not get a function back.
+const ENTRY_TYPE = new Map<string, DirectoryEntry['type']>([
+  ['tree', 'dir'],
+  ['blob', 'file'],
+  ['commit', 'submodule'],
+]);
 
 interface Reply {
   value: unknown;
@@ -350,7 +355,7 @@ export class GitLabSourceControl implements SourceControl {
     return listed.items
       .flatMap((entry): DirectoryEntry[] => {
         if (entry.type === 'blob' && entry.mode === '120000') return [{ name: entry.name, type: 'symlink' }];
-        const type = ENTRY_TYPE[entry.type];
+        const type = ENTRY_TYPE.get(entry.type);
         return type ? [{ name: entry.name, type }] : [];
       })
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
