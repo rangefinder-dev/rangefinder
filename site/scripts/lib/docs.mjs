@@ -1,0 +1,157 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { posix } from 'node:path';
+import { createMarkdown } from './markdown.mjs';
+import { escapeHtml } from './util.mjs';
+
+/** The groups of the Docs navigation, in order, and which doc is in which. A doc nobody lists is put under "More". */
+export const DOC_GROUPS = [
+  {
+    title: 'Start here',
+    docs: ['guide', 'getting-started', 'deploy', 'deploy-coolify', 'configuration', 'testing'],
+  },
+  {
+    title: 'Connect your systems',
+    docs: [
+      'setup-walkthrough',
+      'settings',
+      'jira',
+      'jira-setup',
+      'jira-bootstrap',
+      'github',
+      'gitlab',
+      'bitbucket',
+      'sign-in',
+      'oauth',
+      'roles',
+    ],
+  },
+  {
+    title: 'Plan and build',
+    docs: ['shape', 'specify', 'slicing', 'plan-check', 'handoff', 'agents', 'review', 'gate-log'],
+  },
+  {
+    title: 'See the work',
+    docs: ['board', 'roadmap', 'reporting', 'audit', 'moves', 'moves-oauth', 'teams', 'pulse-survey'],
+  },
+  {
+    title: 'Release, learn and operate',
+    docs: ['release', 'learn', 'operate', 'diagnosis', 'systems', 'documentation'],
+  },
+  {
+    title: 'Many organisations',
+    docs: [
+      'multi-tenancy',
+      'multi-tenant-quickstart',
+      'deploy-multi-tenant',
+      'operations-multi-tenant',
+      'design/multi-tenancy',
+    ],
+  },
+  { title: 'How it is built', docs: ['architecture', 'design/design', 'design/roadmap'] },
+];
+
+const walk = (dir, base = '') =>
+  readdirSync(dir).flatMap((name) => {
+    const full = posix.join(dir, name);
+    const rel = base ? `${base}/${name}` : name;
+    return statSync(full).isDirectory() ? walk(full, rel) : name.endsWith('.md') ? [rel] : [];
+  });
+
+/**
+ * Reads docs/ of the repository and renders each file. Returns the docs, in navigation order,
+ * and the groups. repoRoot is the repository's root; config gives the repository's address.
+ */
+export function buildDocs({ repoRoot, config, base, version }) {
+  const docsDir = posix.join(repoRoot, 'docs');
+  const files = walk(docsDir).sort();
+  const slugs = new Set(files.map((f) => f.replace(/\.md$/, '')));
+  const blob = (path, dir) =>
+    `https://github.com/${config.repo.owner}/${config.repo.name}/${dir ? 'tree' : 'blob'}/${config.repo.branch}/${path}`;
+  const docUrl = (slug) => `${base}docs/${version}/${slug}/`;
+  const warnings = [];
+
+  const rewriteFor = (fromFile) => (href) => {
+    if (!href || href.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(href)) return href;
+    const [pathPart, frag] = href.split('#');
+    const target = posix.normalize(posix.join(posix.dirname(`docs/${fromFile}`), pathPart));
+    const hash = frag ? `#${frag}` : '';
+    if (target.startsWith('docs/') && target.endsWith('.md')) {
+      const slug = target.slice('docs/'.length, -'.md'.length);
+      if (slugs.has(slug)) return `${docUrl(slug)}${hash}`;
+      warnings.push(`docs/${fromFile}: link to a doc that is not there: ${href}`);
+    }
+    if (target.startsWith('..')) return href;
+    const full = posix.join(repoRoot, target);
+    if (!existsSync(full)) warnings.push(`docs/${fromFile}: link to a file that is not there: ${href}`);
+    return blob(target.replace(/\/$/, ''), existsSync(full) && statSync(full).isDirectory()) + hash;
+  };
+
+  const docs = files.map((file) => {
+    const slug = file.replace(/\.md$/, '');
+    const source = readFileSync(posix.join(docsDir, file), 'utf8');
+    const md = createMarkdown();
+    const env = { rewrite: rewriteFor(file) };
+    const tokens = md.parse(source, env);
+    const html = md.renderer.render(tokens, md.options, env);
+    const h1 = env.headings.find((h) => h.level === 1);
+    const title = h1?.text ?? slug;
+    // The page has one h1, in the template; the doc's own is dropped from the body.
+    const body = html.replace(/<h1 id="[^"]*">[\s\S]*?<\/h1>\n?/, '');
+    // The summary is the first paragraph that is not a list, a table or a code block.
+    const firstPara = tokens.findIndex(
+      (t, i) => t.type === 'paragraph_open' && tokens[i - 1]?.type !== 'list_item_open',
+    );
+    const summary = firstPara >= 0 ? tokens[firstPara + 1].children.map((c) => c.content).join('') : '';
+    return {
+      slug,
+      file: `docs/${file}`,
+      title,
+      summary,
+      html: body,
+      headings: env.headings.filter((h) => h.level === 2 || h.level === 3),
+      tokens,
+      url: docUrl(slug),
+      editUrl: `https://github.com/${config.repo.owner}/${config.repo.name}/edit/${config.repo.branch}/docs/${file}`,
+      sourceUrl: blob(`docs/${file}`, false),
+    };
+  });
+
+  const bySlug = new Map(docs.map((d) => [d.slug, d]));
+  const listed = new Set();
+  const groups = DOC_GROUPS.map((g) => ({
+    title: g.title,
+    docs: g.docs.flatMap((slug) => {
+      const d = bySlug.get(slug);
+      if (!d) {
+        warnings.push(`site docs navigation lists ${slug}, which is not in docs/`);
+        return [];
+      }
+      listed.add(slug);
+      return [d];
+    }),
+  }));
+  const more = docs.filter((d) => !listed.has(d.slug));
+  if (more.length > 0) {
+    groups.push({ title: 'More', docs: more });
+    warnings.push(
+      `not placed in the docs navigation (shown under More): ${more.map((d) => d.slug).join(', ')}`,
+    );
+  }
+  const ordered = groups.flatMap((g) => g.docs);
+  return { docs: ordered, groups, warnings, bySlug, docUrl };
+}
+
+export const navHtml = (groups, currentSlug) =>
+  groups
+    .map(
+      (g) =>
+        `<section class="docnav-group" aria-labelledby="dn-${escapeHtml(g.title.replace(/\W+/g, '-'))}"><h2 id="dn-${escapeHtml(g.title.replace(/\W+/g, '-'))}">${escapeHtml(g.title)}</h2><ul>` +
+        g.docs
+          .map(
+            (d) =>
+              `<li><a href="${d.url}"${d.slug === currentSlug ? ' aria-current="page"' : ''}>${escapeHtml(d.title)}</a></li>`,
+          )
+          .join('') +
+        '</ul></section>',
+    )
+    .join('');

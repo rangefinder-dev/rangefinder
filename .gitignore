@@ -11,3 +11,7 @@ config/local/
 # Playwright output
 packages/e2e/test-results/
 packages/e2e/playwright-report/
+
+# The site: build output and test output
+site/dist/
+site/.cache/

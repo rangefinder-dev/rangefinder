@@ -24,6 +24,9 @@ jobs:
       # Line coverage per package in the job summary; fails if it drops more than 2 points below coverage-baseline.json.
       - run: pnpm coverage --check
       - run: pnpm build
+      # The website (site/): static files from the docs and the committed screenshots. Its link and build
+      # tests run with the rest of the suite above; its accessibility check runs in the e2e job.
+      - run: pnpm --filter site build
 
   # The web app in a real browser, against fakes only (docs/testing.md).
   e2e:
@@ -53,6 +56,8 @@ jobs:
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: pnpm --filter @rangefinder-dev/e2e exec playwright install-deps chromium
       - run: pnpm e2e
+      # The website in a real browser: axe on its pages, the keyboard, the search, a phone width.
+      - run: pnpm --filter site a11y
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

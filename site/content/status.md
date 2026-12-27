@@ -1,0 +1,50 @@
+---
+
+title: Status and limits
+summary: What has been tested, what has not, and what {{name}} cannot do. Read this before you plan around it.
+---
+
+{{name}} is pre-release software. This page says plainly what is known and what is not.
+
+## Everything so far was tested against stand-ins
+
+Each part that talks to another system was built and tested against a stand-in written by the same people: a fake Jira, a fake GitHub, a fake GitLab, a fake Bitbucket, a fake Confluence, a fake sign-in provider. The tests are many, and the pages you see here were captured from the app running on sample data held in memory.
+
+That is not the same as working against the real thing.
+
+| Part                                 | What was checked                                                                                  | What was not                                                                                                                                                                                            |
+| :----------------------------------- | :------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Jira Cloud                           | The requests and answers the adapter uses, against a stand-in built from Jira's documented shapes | A real Jira site. Several answer shapes were written from memory of the REST API and are marked as unverified in [the Jira doc](doc:jira). Rank reading and the Jira bootstrap script are in this group |
+| GitHub                               | Reads of pull requests, checks and comments, and writing a review, against a stand-in             | The real GitHub API, including acting as a GitHub App                                                                                                                                                   |
+| GitLab and Bitbucket Cloud           | Everything, against a stand-in                                                                    | A real GitLab or Bitbucket. Both docs open with a warning that every API shape was written from memory                                                                                                  |
+| Confluence                           | Reading linked pages, against a stand-in                                                          | A real Confluence                                                                                                                                                                                       |
+| Sign-in                              | OpenID Connect and proxy assertions, against a fake provider                                      | A real identity provider, a real identity-aware proxy                                                                                                                                                   |
+| Many organisations on one deployment | The whole flow through a listening server with fakes, and in a browser                            | A live multi-host deployment, a real certificate authority, DNS, or Docker. The compose file and the proxy configuration were not run                                                                   |
+| Hand to agent                        | The worktree, the pack, the branch, the refusals                                                  | The agent presets were not run against a real agent. The Claude Code preset's restrictions follow its documentation and have not been exercised                                                         |
+| Models                               | The prompts and the handling of answers, with a stand-in                                          | A real model. No model was called in building or testing the site's pages                                                                                                                               |
+
+The way to find out is to run the Setup check against your own systems, and read what it says. It tries each connection, reads only, and reports what it could not do. The first real run is the real test, and it may find differences. If it does, those are bugs to report.
+
+## What it cannot do
+
+- **It holds no work.** Tickets, pull requests and documents live in your systems. If a system is down, the pages say so. There is no copy to fall back on.
+- **Its notes are a record of convenience.** The release decisions, the proof, the flag steps and the plan are kept as comments on tickets. Anyone who may edit comments in Jira can change them. The tracker's history shows that a comment was edited and by whom, and that is all. A signed note, which would let {{name}} tell its own writing from an edit, is a possible later step and is not built.
+- **It is one process.** Rate limits and caches are per process. There is no clustered or high-availability mode.
+- **It sends no email.** Sign-up does not email anyone.
+- **Some backends are listed and not built:** Azure Repos, Azure Boards, and Jira Server and Data Center. The settings page lists them as "Not available yet" and the server refuses them.
+- **It reads no logs, metrics or alerts.** The Operate part works from what people record on tickets and what the tracker and source control hold.
+- **It does not read your linked documents.** It keeps the link and a line a person recorded, and reminds people when the line is old.
+- **It has no pricing, plans or hosted service.** There is nothing to buy. You run it.
+
+## What it will never do, by design
+
+These are not gaps. They are the product.
+
+- It never moves a ticket on its own.
+- It never approves or merges a pull request.
+- Its gates ask for a comment and never block.
+- It writes to your systems only as a signed-in person, with that person's own credential, after an explicit act.
+
+## How to find out more
+
+The [security model](/features/security/) says where trust sits. The [docs](doc:guide) are written from the same repository as the code and say what is and is not verified, page by page.

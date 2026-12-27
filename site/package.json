@@ -1,0 +1,25 @@
+{
+  "name": "site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "screenshots": "playwright test -c screenshots/playwright.config.ts",
+    "a11y": "playwright test -c a11y/playwright.config.ts",
+    "preview": "node scripts/preview.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@fontsource-variable/schibsted-grotesk": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
+    "@playwright/test": "^1.55.0",
+    "@rangefinder-dev/adapter-memory": "workspace:*",
+    "@rangefinder-dev/compose": "workspace:*",
+    "@rangefinder-dev/server": "workspace:*",
+    "@rangefinder-dev/store": "workspace:*",
+    "@types/markdown-it": "^14.1.2",
+    "markdown-it": "^14.1.0"
+  }
+}
