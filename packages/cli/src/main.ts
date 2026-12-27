@@ -24,7 +24,7 @@ import {
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
-import { newKey } from '@rangefinder-dev/store';
+import { acquireStoreLock, newKey, type StoreLock, StoreLockedError } from '@rangefinder-dev/store';
 import { auditCommand } from './audit-command.js';
 import {
   type CheckReport,
@@ -563,22 +563,48 @@ export async function run(argv: string[], io: Io): Promise<number> {
         }
         const opened = openPlatform(platformPath, io.env, 'needed');
         let server: Awaited<ReturnType<typeof startWithStatic>>;
+        let lock: StoreLock | null = null;
+        let counts: { stop(): void } | null = null;
         try {
+          // One server to a platform store: a second would count its own budgets and run every schedule again.
+          const storePath = opened.platform.file.store?.path;
+          if (storePath && opened.store) {
+            try {
+              lock = acquireStoreLock(storePath);
+            } catch (error) {
+              if (error instanceof StoreLockedError) throw new StartupError(error.message);
+              throw error;
+            }
+          }
+          // One set of limits, shared by the tenant host and the platform admin's own checks.
+          const { limits } = limitsPart(opened.platform.file.limits);
+          // What was spent of the outbound and model budgets survives a restart.
+          if (limits && opened.store) {
+            counts = limits.persistTo(opened.store, {
+              onError: () => io.err('The budget counts could not be saved or read. They are tried again.'),
+            });
+          }
           server = await startWithStatic(
             {
               registry: opened.registry,
               server: opened.platform.file.server,
               maxHeld: opened.platform.file.maxHeld,
-              ...limitsPart(opened.platform.file.limits),
-              ...platformPart(opened, io, limitsPart(opened.platform.file.limits).limits),
-              onClose: opened.close,
+              ...(limits ? { limits } : {}),
+              ...platformPart(opened, io, limits),
+              onClose: () => {
+                counts?.stop();
+                opened.close();
+                lock?.release();
+              },
             },
             io.env.RANGEFINDER_STATIC_DIR,
             io.env,
             (line) => io.err(line),
           );
         } catch (error) {
+          counts?.stop();
           opened.close();
+          lock?.release();
           throw error;
         }
         io.out(`Rangefinder is listening on ${server.url}`);

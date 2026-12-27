@@ -1,6 +1,6 @@
 import type { AgentRuntime } from '@rangefinder-dev/ports';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
-import { expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { compose } from './compose.js';
 import { RangefinderConfigSchema } from './config.js';
 import {
@@ -265,4 +265,166 @@ test('a tenant admin address is checked against the same deny list, and nothing 
   await expect(limits.assertReachable('inside.example')).rejects.toBeInstanceOf(OutboundRefused);
   await expect(limits.assertReachable('localhost')).rejects.toBeInstanceOf(OutboundRefused);
   await expect(new PlatformLimits({}).assertReachable('inside.example')).resolves.toBeUndefined();
+});
+
+const stubAgent: AgentRuntime = { run: async () => ({ text: 'ok' }) };
+
+/** Spends `times` of a tenant's outbound or model budget through the real wrappers; true when all were allowed. */
+async function spend(limits: PlatformLimits, tenant: string, what: 'outbound' | 'models', times: number) {
+  const controls = limits.outboundFor(tenant);
+  if (!controls) throw new Error('no controls');
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response('ok')) as typeof fetch;
+  try {
+    for (let i = 0; i < times; i += 1) {
+      try {
+        if (what === 'outbound') await controls.fetch('https://93.184.216.34/x');
+        else await controls.wrapAgent(stubAgent).run({ prompt: 'x' });
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+describe('keeping budgets across a restart', () => {
+  const DAYMS = 86_400_000;
+  type Row = { key: string; windowStart: number; used: number };
+  const memorySink = () => {
+    const saved = new Map<string, Row[]>();
+    let writes = 0;
+    return {
+      saved,
+      writes: () => writes,
+      saveBudgetCounters: (name: string, rows: readonly Row[]) => {
+        writes += 1;
+        saved.set(name, [...rows]);
+      },
+      loadBudgetCounters: (name: string) => [...(saved.get(name) ?? [])],
+    };
+  };
+  const fakeTimer = () => {
+    const ticks: (() => void)[] = [];
+    const setTimer = ((fn: () => void) => {
+      ticks.push(fn);
+      return { unref: () => undefined };
+    }) as unknown as typeof setInterval;
+    return { ticks, setTimer };
+  };
+
+  test('a restart does not give a tenant its budget back', async () => {
+    let at = 1_000_000;
+    const config = {
+      tenantOutbound: { limit: 3, windowMs: 3_600_000 },
+      tenantModelCalls: { limit: 2, windowMs: DAYMS },
+      pinConnections: false,
+    };
+    const sink = memorySink();
+    const first = new PlatformLimits(config, () => at);
+    const timer = fakeTimer();
+    const kept = first.persistTo(sink, { setTimer: timer.setTimer });
+    // Spend outbound twice and one model call through the budgets themselves.
+    expect(await spend(first, 'acme', 'outbound', 2)).toBe(true);
+    expect(await spend(first, 'acme', 'models', 1)).toBe(true);
+    kept.stop();
+    expect(sink.saved.get('outbound')).toEqual([{ key: 'acme', windowStart: 1_000_000, used: 2 }]);
+
+    at += 60_000;
+    const second = new PlatformLimits(config, () => at);
+    second.persistTo(sink, { setTimer: timer.setTimer });
+    expect(await spend(second, 'acme', 'outbound', 1)).toBe(true); // the third
+    expect(await spend(second, 'acme', 'outbound', 1)).toBe(false); // over: it did not start from zero
+    expect(await spend(second, 'acme', 'models', 1)).toBe(true);
+    expect(await spend(second, 'acme', 'models', 1)).toBe(false);
+  });
+
+  test('a window that ended while the server was down is not carried over', async () => {
+    const config = { tenantOutbound: { limit: 1, windowMs: 3_600_000 }, pinConnections: false };
+    const sink = memorySink();
+    sink.saved.set('outbound', [{ key: 'acme', windowStart: 0, used: 1 }]);
+    const limits = new PlatformLimits(config, () => 2 * 3_600_000);
+    limits.persistTo(sink, { setTimer: fakeTimer().setTimer });
+    expect(await spend(limits, 'acme', 'outbound', 1)).toBe(true);
+  });
+
+  test('damaged saved rows cannot take budget that was not spent', async () => {
+    const config = { tenantOutbound: { limit: 5, windowMs: 3_600_000 }, pinConnections: false };
+    const sink = memorySink();
+    sink.saved.set('outbound', [
+      { key: 'a', windowStart: 900_000, used: -4 },
+      { key: 'b', windowStart: 9_999_999_999, used: 3 }, // starts in the future
+      { key: 'c', windowStart: 900_000.5, used: 3 },
+      { key: 'd', windowStart: 900_000, used: 1_000_000 }, // more than the limit: held to it
+    ]);
+    const limits = new PlatformLimits(config, () => 1_000_000);
+    limits.persistTo(sink, { setTimer: fakeTimer().setTimer });
+    for (const key of ['a', 'b', 'c']) expect(await spend(limits, key, 'outbound', 5)).toBe(true);
+    expect(await spend(limits, 'd', 'outbound', 1)).toBe(false);
+  });
+
+  test('writes only when something was spent, and only on the timer: the write rate is bounded', async () => {
+    const sink = memorySink();
+    const limits = new PlatformLimits({
+      tenantOutbound: { limit: 1000, windowMs: 3_600_000 },
+      pinConnections: false,
+    });
+    const timer = fakeTimer();
+    limits.persistTo(sink, { setTimer: timer.setTimer });
+    for (let i = 0; i < 500; i += 1) await spend(limits, 'acme', 'outbound', 1);
+    expect(sink.writes()).toBe(0); // nothing is written per spend
+    timer.ticks[0]?.();
+    expect(sink.writes()).toBe(1);
+    timer.ticks[0]?.();
+    timer.ticks[0]?.();
+    expect(sink.writes()).toBe(1); // nothing changed: nothing written
+    await spend(limits, 'acme', 'outbound', 1);
+    timer.ticks[0]?.();
+    expect(sink.writes()).toBe(2);
+    expect(sink.saved.get('outbound')?.[0]?.used).toBe(501);
+  });
+
+  test('a failed save is reported and tried again, and does not break spending', async () => {
+    const sink = memorySink();
+    let fail = true;
+    const original = sink.saveBudgetCounters;
+    sink.saveBudgetCounters = (name, rows) => {
+      if (fail) throw new Error('disk full: /secret/path');
+      original(name, rows);
+    };
+    const errors: unknown[] = [];
+    const limits = new PlatformLimits({
+      tenantOutbound: { limit: 10, windowMs: 3_600_000 },
+      pinConnections: false,
+    });
+    const timer = fakeTimer();
+    limits.persistTo(sink, { setTimer: timer.setTimer, onError: (error) => errors.push(error) });
+    await spend(limits, 'acme', 'outbound', 1);
+    timer.ticks[0]?.();
+    expect(errors).toHaveLength(1);
+    fail = false;
+    timer.ticks[0]?.();
+    expect(sink.saved.get('outbound')).toEqual([expect.objectContaining({ key: 'acme', used: 1 })]);
+  });
+
+  test('a store that cannot be read at start is reported, and the limits still work', async () => {
+    const errors: unknown[] = [];
+    const limits = new PlatformLimits({
+      tenantOutbound: { limit: 1, windowMs: 3_600_000 },
+      pinConnections: false,
+    });
+    limits.persistTo(
+      {
+        saveBudgetCounters: () => undefined,
+        loadBudgetCounters: () => {
+          throw new Error('broken');
+        },
+      },
+      { setTimer: fakeTimer().setTimer, onError: (error) => errors.push(error) },
+    );
+    expect(errors).toHaveLength(1);
+    expect(await spend(limits, 'acme', 'outbound', 1)).toBe(true);
+  });
 });

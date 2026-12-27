@@ -49,10 +49,47 @@ test.describe('the Platform page', () => {
     await asPlatformAdmin(page, platform, '/tenants/acme');
     const keys = page.getByRole('region', { name: 'Keys' });
     await keys.getByRole('button', { name: "Rotate this tenant's data key" }).click();
-    await expect(keys.getByRole('region', { name: /Rotate the data key of/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /Rotate the data key of/ })).toBeVisible();
     await clean(page);
-    await keys.getByRole('button', { name: 'Rotate the data key now' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Rotate the data key now' }).click();
     await expect(keys.getByRole('status').filter({ hasText: 'The data key was changed.' })).toBeVisible();
+    await clean(page);
+  });
+
+  test('the delete and purge dialogs, open and with the id typed, have no violations', async ({
+    page,
+    platform,
+  }) => {
+    await asPlatformAdmin(page, platform, '/tenants/acme');
+    await page.getByRole('button', { name: 'Delete this tenant' }).click();
+    await expect(page.getByRole('dialog', { name: /^Delete / })).toBeVisible();
+    await clean(page);
+    await page.getByLabel('Type acme to confirm').fill('acme');
+    await clean(page);
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete the tenant' }).click();
+    await expect(page.getByRole('region', { name: 'Facts' })).toContainText('Deleted, kept until purged');
+    await page.getByRole('button', { name: 'Purge this tenant' }).click();
+    await expect(page.getByRole('dialog', { name: /^Purge / })).toBeVisible();
+    await clean(page);
+  });
+
+  test('the dialog in the dark theme has no violations', async ({ page, platform }) => {
+    await asPlatformAdmin(page, platform, '/tenants/acme');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.getByRole('button', { name: 'Delete this tenant' }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await clean(page);
+  });
+
+  test('the audit log with its filters, download links, Health line and older entries has no violations', async ({
+    page,
+    platform,
+  }) => {
+    await asPlatformAdmin(page, platform);
+    await expect(page.getByRole('region', { name: 'Health' })).toBeVisible();
+    await clean(page);
+    await page.goto(`${platform.origin(platform.hosts.platform)}/audit`);
+    await expect(page.getByRole('link', { name: 'CSV file' })).toBeVisible();
     await clean(page);
   });
 

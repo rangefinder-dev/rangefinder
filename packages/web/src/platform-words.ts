@@ -1,4 +1,4 @@
-import type { PlatformHealth, PlatformTenant } from '@rangefinder-dev/core/model';
+import type { PlatformAuditHealth, PlatformHealth, PlatformTenant } from '@rangefinder-dev/core/model';
 
 /** Plain words for what the platform API says, shared by the Platform pages. */
 
@@ -57,7 +57,34 @@ const ACTION_WORDS: Record<string, string> = {
   'signup.created': 'Sign-up made a tenant',
   'signup.approved': 'Sign-up approved',
   'signup.rejected': 'Sign-up rejected',
+  'tenant.settings-saved': 'Tenant settings saved by its admin',
+  'tenant.settings-reverted': 'Tenant settings put back by its admin',
   'platform.signed-in': 'Platform admin signed in',
   'platform.key-rotated': 'Platform key rotated',
 };
 export const actionWords = (action: string): string => ACTION_WORDS[action] ?? action;
+
+/** The kinds of act the log records, with their words, for the filter. */
+export const AUDIT_ACTION_CHOICES: { value: string; words: string }[] = Object.entries(ACTION_WORDS).map(
+  ([value, words]) => ({ value, words }),
+);
+
+const size = (bytes: number): string =>
+  bytes < 1024
+    ? `${bytes} bytes`
+    : bytes < 1024 * 1024
+      ? `${(bytes / 1024).toFixed(1)} KB`
+      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+/** One line on how big the platform audit log is and how long it is kept. */
+export function auditHealthWords(audit: PlatformAuditHealth | undefined): string {
+  if (!audit) return 'The size of the audit log is not known.';
+  const entries = `${audit.entries.toLocaleString('en-AU')} ${audit.entries === 1 ? 'entry' : 'entries'}`;
+  const bytes = audit.bytes === null ? 'kept in memory only' : size(audit.bytes);
+  const oldest = audit.oldestAt ? `oldest ${audit.oldestAt.slice(0, 10)}` : 'nothing recorded yet';
+  const kept =
+    audit.retentionDays === 0
+      ? 'kept for ever (platform.auditRetentionDays is 0)'
+      : `entries older than ${audit.retentionDays} ${audit.retentionDays === 1 ? 'day are' : 'days are'} removed`;
+  return `${entries}, ${bytes}, ${oldest}; ${kept}.`;
+}

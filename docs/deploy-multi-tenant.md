@@ -27,16 +27,17 @@ For a deployment that serves several organisations ("tenants") from one containe
 
 ## Volumes and files
 
-| Path in the container        | What is there                                                                                                   | Back it up? |
-| :--------------------------- | :-------------------------------------------------------------------------------------------------------------- | :---------- |
-| `/data` (a volume)           | Everything below. Made for the user `node` in the image, so a named volume is writable at once.                 | Yes         |
-| `/data/platform.db`          | The platform store: tenant records and each tenant's sealed data key. Set by `store.path` in the platform file. | Yes         |
-| `/data/platform-audit.jsonl` | The platform audit log, beside the platform store, appended to. Made by the first platform admin act.           | Yes         |
-| `/data/tenants/<id>.db`      | The settings store of each tenant made on the Platform page. Made by the server beside the platform store.      | Yes         |
-| `/data/<name>.db`            | The store of a tenant listed in the platform file: whatever its own config says in `store.path`.                | Yes         |
-| `/config/platform.yaml`      | The platform file (a read-only mount).                                                                          | In git      |
-| `/config/tenants/*.yaml`     | Listed tenants' config files, found relative to the platform file (a read-only mount).                          | In git      |
-| `/clones` (a volume)         | Only for `plan.serverDraft`; a tenant may not use it. Leave it out.                                             | No          |
+| Path in the container        | What is there                                                                                                                                         | Back it up? |
+| :--------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- | :---------- |
+| `/data` (a volume)           | Everything below. Made for the user `node` in the image, so a named volume is writable at once.                                                       | Yes         |
+| `/data/platform.db`          | The platform store: tenant records and each tenant's sealed data key. Set by `store.path` in the platform file.                                       | Yes         |
+| `/data/platform-audit.jsonl` | The platform audit log, beside the platform store, appended to and kept to `platform.auditRetentionDays` (365). Made by the first platform admin act. | Yes         |
+| `/data/platform.db.lock`     | A lock file the server takes at start, so that a second server on the same store refuses to start. Safe to remove when no server runs.                | No          |
+| `/data/tenants/<id>.db`      | The settings store of each tenant made on the Platform page. Made by the server beside the platform store.                                            | Yes         |
+| `/data/<name>.db`            | The store of a tenant listed in the platform file: whatever its own config says in `store.path`.                                                      | Yes         |
+| `/config/platform.yaml`      | The platform file (a read-only mount).                                                                                                                | In git      |
+| `/config/tenants/*.yaml`     | Listed tenants' config files, found relative to the platform file (a read-only mount).                                                                | In git      |
+| `/clones` (a volume)         | Only for `plan.serverDraft`; a tenant may not use it. Leave it out.                                                                                   | No          |
 
 The tenants made on the Platform page keep their stores under the directory of `store.path`, so keep `store.path` on `/data` and every store file is on the one volume. A bind mount instead of a named volume must be writable by uid 1000 (`chown 1000:1000 <dir>`), and mode 700 is right. Keep the platform key apart from the volume: a backup of the volume without it cannot be opened.
 

@@ -77,18 +77,32 @@ export const platformApi = {
   me: () => call('/platform-api/me', PlatformMeSchema),
   tenants: async () => (await call('/platform-api/tenants', PlatformTenantsResponseSchema)).tenants,
   health: async () => (await call('/platform-api/health', PlatformHealthResponseSchema)).tenants,
-  audit: async (tenant?: string, action?: string, limit?: number) => {
+  /** The tenants' health and how big the audit log is (left out where the server cannot say). */
+  healthAndAudit: async () => await call('/platform-api/health', PlatformHealthResponseSchema),
+  audit: async (tenant?: string, action?: string, limit?: number) =>
+    (await platformApi.auditPage({ tenant, action, limit })).entries,
+  /** One page of the audit log, newest first; `cursor` is the `nextCursor` of the page before. */
+  auditPage: async (filter: { tenant?: string; action?: string; limit?: number; cursor?: number } = {}) => {
     const query = [
-      tenant ? `tenant=${encodeURIComponent(tenant)}` : '',
-      action ? `action=${encodeURIComponent(action)}` : '',
-      limit ? `limit=${limit}` : '',
+      filter.tenant ? `tenant=${encodeURIComponent(filter.tenant)}` : '',
+      filter.action ? `action=${encodeURIComponent(filter.action)}` : '',
+      filter.limit ? `limit=${filter.limit}` : '',
+      filter.cursor ? `cursor=${filter.cursor}` : '',
     ].filter(Boolean);
-    return (
-      await call(
-        `/platform-api/audit${query.length > 0 ? `?${query.join('&')}` : ''}`,
-        PlatformAuditResponseSchema,
-      )
-    ).entries;
+    const page = await call(
+      `/platform-api/audit${query.length > 0 ? `?${query.join('&')}` : ''}`,
+      PlatformAuditResponseSchema,
+    );
+    return { entries: page.entries, nextCursor: page.nextCursor ?? null };
+  },
+  /** Where the whole log (or the part a filter picks) is downloaded from. A link, not a fetch: the browser saves it as it arrives. */
+  auditExportUrl: (format: 'csv' | 'json', filter: { tenant?: string; action?: string } = {}) => {
+    const query = [
+      `format=${format}`,
+      filter.tenant ? `tenant=${encodeURIComponent(filter.tenant)}` : '',
+      filter.action ? `action=${encodeURIComponent(filter.action)}` : '',
+    ].filter(Boolean);
+    return `/platform-api/audit/export?${query.join('&')}`;
   },
   tenant: async (id: string) => (await call(tenantPath(id), TenantAnswerSchema)).tenant,
   create: async (body: unknown) =>

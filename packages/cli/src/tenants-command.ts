@@ -164,7 +164,9 @@ function adminOf(
     );
   }
   const signupConfig = enabledSignup(opened.platform.file.signup);
-  const audit = new FilePlatformAuditLog(platformAuditPath(storeConfig.path));
+  const audit = new FilePlatformAuditLog(platformAuditPath(storeConfig.path), {
+    retentionDays: admin.auditRetentionDays,
+  });
   const platformAdmin = new PlatformAdmin({
     store: opened.store,
     registry: opened.stored,
@@ -220,6 +222,10 @@ export function platformDeployment(
   const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
   const { platformAdmin, audit } = adminOf(opened, env, limits);
+  // Entries past the retention go at start as well as on writes, so that a quiet platform is kept to it too.
+  audit
+    .prune()
+    .catch(() => log('The platform audit log could not be pruned. It is tried again at the next write.'));
   const stored = opened.stored;
   const platform: PlatformServing = {
     host: admin.adminHost,

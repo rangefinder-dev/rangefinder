@@ -13,7 +13,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 5;
+export const PLATFORM_SCHEMA_VERSION = 6;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -86,6 +86,21 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     // when no rotation is under way.
     version: 5,
     sql: 'ALTER TABLE tenants ADD COLUMN pending_key BLOB;',
+  },
+  {
+    // How much of each budget window a tenant has used (outbound calls an hour, model calls a day),
+    // so that a restart does not give every tenant a fresh budget. Counts and times only; `name` is
+    // the budget ("outbound", "models") and `key` the tenant id. A row is dropped when its window ends.
+    version: 6,
+    sql: `
+      CREATE TABLE budget_counters (
+        name TEXT NOT NULL,
+        key TEXT NOT NULL,
+        window_start INTEGER NOT NULL,
+        used INTEGER NOT NULL,
+        PRIMARY KEY (name, key)
+      );
+    `,
   },
 ];
 
@@ -238,8 +253,24 @@ export interface PlatformStore {
    * store object uses the new key.
    */
   rotateKey(newKey: Buffer, options?: { dryRun?: boolean }): KeyRotation;
+  /**
+   * Replaces the saved use of one budget (`name`) with `rows`, in one transaction: a key not in
+   * `rows` is forgotten. At most `MAX_BUDGET_ROWS` rows are kept (the newest windows).
+   */
+  saveBudgetCounters(name: string, rows: readonly BudgetCounterRow[]): void;
+  /** What `saveBudgetCounters` last saved for `name`. */
+  loadBudgetCounters(name: string): BudgetCounterRow[];
   close(): void;
 }
+
+/** One key's use of a budget: when its window began (milliseconds since the epoch) and what it spent. */
+export interface BudgetCounterRow {
+  key: string;
+  windowStart: number;
+  used: number;
+}
+/** More than any deployment has tenants; a file that holds more is read no further. */
+export const MAX_BUDGET_ROWS = 20_000;
 
 /** What a rotation did (or, for a dry run, would do). Ids only: never a key. */
 export interface KeyRotation {
@@ -743,6 +774,7 @@ class SqlitePlatformStore implements PlatformStore {
       }
       db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM config_versions WHERE tenant_id = ?').run(id);
+      db.prepare('DELETE FROM budget_counters WHERE key = ?').run(id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
       db.exec('COMMIT');
       return true;
@@ -996,6 +1028,45 @@ class SqlitePlatformStore implements PlatformStore {
     }
     if (!dryRun) this.#key = newKey;
     return { dryRun, rotated, withoutKey };
+  }
+
+  saveBudgetCounters(name: string, rows: readonly BudgetCounterRow[]): void {
+    const db = this.#open();
+    const kept = [...rows].sort((a, b) => b.windowStart - a.windowStart).slice(0, MAX_BUDGET_ROWS);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM budget_counters WHERE name = ?').run(name);
+      const insert = db.prepare(
+        'INSERT INTO budget_counters (name, key, window_start, used) VALUES (?, ?, ?, ?)',
+      );
+      for (const row of kept) {
+        if (!Number.isSafeInteger(row.windowStart) || !Number.isSafeInteger(row.used) || row.used < 0)
+          continue;
+        insert.run(name, row.key, row.windowStart, row.used);
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Already ended.
+      }
+      throw error;
+    }
+  }
+
+  loadBudgetCounters(name: string): BudgetCounterRow[] {
+    const db = this.#open();
+    return db
+      .prepare(
+        'SELECT key, window_start, used FROM budget_counters WHERE name = ? ORDER BY window_start DESC LIMIT ?',
+      )
+      .all(name, MAX_BUDGET_ROWS)
+      .map((row) => ({
+        key: String(row.key),
+        windowStart: Number(row.window_start),
+        used: Number(row.used),
+      }));
   }
 
   close(): void {

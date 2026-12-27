@@ -11,7 +11,14 @@ import {
 import { z } from 'zod';
 import type { Env } from './compose.js';
 import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
-import type { PlatformAuditEntry, PlatformAuditLog, PlatformAuditQuery } from './platform-audit.js';
+import {
+  isAuditStore,
+  type PlatformAuditEntry,
+  type PlatformAuditLog,
+  type PlatformAuditPage,
+  type PlatformAuditQuery,
+  type PlatformAuditStats,
+} from './platform-audit.js';
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import { type DataKeyRotation, type RotationStep, rotateTenantDataKey } from './tenant-key-rotation.js';
@@ -240,6 +247,39 @@ export class PlatformAdmin {
 
   audit(query: PlatformAuditQuery = {}): Promise<PlatformAuditEntry[]> {
     return this.options.audit.list(query);
+  }
+
+  /** A page of the log, newest first, after the cursor of an earlier page. */
+  async auditPage(query: PlatformAuditQuery = {}): Promise<PlatformAuditPage> {
+    const log = this.options.audit;
+    if (isAuditStore(log)) return log.page(query);
+    const limit = Math.min(200, Math.max(1, Math.floor(query.limit ?? 50)));
+    const found = await log.list({ ...query, limit: 500 });
+    const after = found.filter((entry) => query.before === undefined || entry.id < query.before);
+    const entries = after.slice(0, limit);
+    const last = entries[entries.length - 1];
+    return { entries, nextCursor: after.length > limit && last ? last.id : null };
+  }
+
+  /** Every matching entry, oldest first, one at a time. Empty for a log that cannot be streamed. */
+  auditExport(query: Pick<PlatformAuditQuery, 'tenant' | 'action'> = {}): AsyncGenerator<PlatformAuditEntry> {
+    const log = this.options.audit;
+    if (isAuditStore(log)) return log.export(query);
+    return (async function* () {
+      yield* (await log.list({ ...query, limit: 500 })).reverse();
+    })();
+  }
+
+  /** How big the log is and how long it is kept, for the Health line. Null for a log that cannot say. */
+  async auditStats(): Promise<PlatformAuditStats | null> {
+    const log = this.options.audit;
+    return isAuditStore(log) ? log.stats() : null;
+  }
+
+  /** Removes entries past the retention now (a write does it at most once an hour by itself). */
+  async pruneAudit(): Promise<{ removed: number }> {
+    const log = this.options.audit;
+    return isAuditStore(log) ? log.prune() : { removed: 0 };
   }
 
   /** A platform admin signed in. Recorded as an act on the platform itself, with no tenant. Throws `audit_failed`. */

@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import {
+  AUDIT_CSV_HEADER,
+  auditCsvRow,
   ConfigError,
   isAdmin,
   PLATFORM_AUDIT_ACTIONS,
@@ -348,7 +350,10 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
   app.get('/platform-api/health', (c) =>
     act(c, async () => {
       const tenants = await admin.list();
+      // A log that cannot be measured leaves the line out; it never fails the health view.
+      const audit = await admin.auditStats().catch(() => null);
       return c.json<PlatformHealthResponse>({
+        ...(audit ? { audit } : {}),
         tenants: tenants.map((tenant) => ({
           id: tenant.id,
           status: tenant.status,
@@ -359,19 +364,95 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     }),
   );
 
+  /** The filters of the audit routes. A filter that is not valid is refused, never dropped: dropping it would show everything. */
+  const auditFilter = (
+    c: Context<Env>,
+  ): { tenant?: string; action?: PlatformAuditAction } | { bad: string } => {
+    const tenant = c.req.query('tenant');
+    const action = c.req.query('action');
+    if (tenant !== undefined && tenant !== '' && !TENANT_ID.test(tenant))
+      return { bad: 'That is not a tenant id.' };
+    if (
+      action !== undefined &&
+      action !== '' &&
+      !(PLATFORM_AUDIT_ACTIONS as readonly string[]).includes(action)
+    ) {
+      return { bad: 'That is not a kind of act the log records.' };
+    }
+    return {
+      ...(tenant ? { tenant } : {}),
+      ...(action ? { action: action as PlatformAuditAction } : {}),
+    };
+  };
+
   app.get('/platform-api/audit', (c) =>
     act(c, async () => {
-      const tenant = c.req.query('tenant');
-      const action = c.req.query('action');
-      const limit = Number(c.req.query('limit') ?? '100');
-      const entries = await admin.audit({
-        ...(tenant !== undefined && TENANT_ID.test(tenant) ? { tenant } : {}),
-        ...(action !== undefined && (PLATFORM_AUDIT_ACTIONS as readonly string[]).includes(action)
-          ? { action: action as PlatformAuditAction }
-          : {}),
-        ...(Number.isFinite(limit) ? { limit } : {}),
+      const filter = auditFilter(c);
+      if ('bad' in filter) return c.json<ErrorBody>({ error: 'invalid', reason: filter.bad }, 400);
+      const cursor = c.req.query('cursor');
+      if (cursor !== undefined && cursor !== '' && !/^[0-9]{1,15}$/.test(cursor)) {
+        return c.json<ErrorBody>({ error: 'invalid', reason: 'That is not a place in the log.' }, 400);
+      }
+      const limitText = c.req.query('limit');
+      if (limitText !== undefined && !/^[0-9]{1,4}$/.test(limitText)) {
+        return c.json<ErrorBody>({ error: 'invalid', reason: 'The page size must be a number.' }, 400);
+      }
+      const page = await admin.auditPage({
+        ...filter,
+        ...(limitText !== undefined ? { limit: Number(limitText) } : {}),
+        ...(cursor ? { before: Number(cursor) } : {}),
       });
-      return c.json<PlatformAuditResponse>({ entries });
+      return c.json<PlatformAuditResponse>(page);
+    }),
+  );
+
+  // The whole log (or the part a filter picks) as a file, written as it is read: the server holds one entry at a time.
+  app.get('/platform-api/audit/export', (c) =>
+    act(c, async () => {
+      const filter = auditFilter(c);
+      if ('bad' in filter) return c.json<ErrorBody>({ error: 'invalid', reason: filter.bad }, 400);
+      const format = c.req.query('format') ?? 'csv';
+      if (format !== 'csv' && format !== 'json') {
+        return c.json<ErrorBody>({ error: 'invalid', reason: 'The format is csv or json.' }, 400);
+      }
+      const entries = admin.auditExport(filter);
+      const encoder = new TextEncoder();
+      let first = true;
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const next = await entries.next();
+            if (next.done) {
+              if (first) controller.enqueue(encoder.encode(format === 'csv' ? AUDIT_CSV_HEADER : '['));
+              if (format === 'json') controller.enqueue(encoder.encode(']\n'));
+              controller.close();
+              return;
+            }
+            let text: string;
+            if (format === 'csv') text = (first ? AUDIT_CSV_HEADER : '') + auditCsvRow(next.value);
+            else text = `${first ? '[\n' : ',\n'}${JSON.stringify(next.value)}`;
+            first = false;
+            controller.enqueue(encoder.encode(text));
+          } catch (error) {
+            // Headers are gone: all that can be done is to end the file short and say nothing of why.
+            logError(error instanceof ConfigError ? error : new Error('The audit export failed.'));
+            controller.error(new Error('The audit export failed.'));
+          }
+        },
+        async cancel() {
+          await entries.return(undefined);
+        },
+      });
+      const day = new Date(now()).toISOString().slice(0, 10);
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="platform-audit-${day}.${format}"`,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
     }),
   );
 
