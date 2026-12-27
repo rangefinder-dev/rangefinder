@@ -156,7 +156,7 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
     const part = panel(page, 'Jira');
-    await part.getByLabel('What holds your work').selectOption('jira');
+    await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
     await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
@@ -177,7 +177,7 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     const jira = platform.fakeJiraFor('acme');
     await openConnections(page, platform, HOST, ADA);
     const part = panel(page, 'Jira');
-    await part.getByLabel('What holds your work').selectOption('jira');
+    await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
     await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
@@ -207,7 +207,7 @@ test.describe('GitHub and Confluence', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_GITHUB_TOKEN', 'ghp-token-of-acme');
     const part = panel(page, 'GitHub');
-    await part.getByLabel('What holds your code').selectOption('github');
+    await part.getByLabel('Backend').selectOption('github');
     await part.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
     await part.getByLabel('Repositories, one on each line').fill('acme-org/claims-service\nacme-org/ios-app');
     await checkAndSave(page, 'GitHub', 'Saved. GitHub is now in use.');
@@ -224,7 +224,7 @@ test.describe('GitHub and Confluence', () => {
   }) => {
     await openConnections(page, platform, HOST, ADA);
     const part = panel(page, 'Confluence');
-    await part.getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }).check();
+    await part.getByLabel('Backend').selectOption('confluence');
     await part.getByLabel('Confluence address').fill('https://acme.atlassian.net');
     await part.getByLabel('Name of the secret that holds the account email').fill('ACME_WIKI_EMAIL');
     await part.getByLabel('Name of the secret that holds the token').fill('ACME_WIKI_TOKEN');
@@ -254,7 +254,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
 
     const github = panel(page, 'GitHub');
-    await github.getByLabel('What holds your code').selectOption('github');
+    await github.getByLabel('Backend').selectOption('github');
     await github.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
     await github.getByRole('button', { name: 'Check these settings' }).click();
     await expect(github.getByRole('alert')).toContainText('These settings cannot be saved yet.');
@@ -265,7 +265,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await checkAndSave(page, 'GitHub', 'Saved. GitHub is now in use.');
 
     const confluence = panel(page, 'Confluence');
-    await confluence.getByRole('checkbox', { name: 'Read pages from Confluence Cloud' }).check();
+    await confluence.getByLabel('Backend').selectOption('confluence');
     await confluence.getByLabel('Confluence address').fill('https://acme.atlassian.net');
     await confluence.getByLabel('Name of the secret that holds the account email').fill('ACME_WIKI_EMAIL');
     await confluence.getByLabel('Name of the secret that holds the token').fill('ACME_WIKI_TOKEN');

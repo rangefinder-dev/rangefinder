@@ -15,6 +15,35 @@ export type SecretUse = z.infer<typeof SecretUseSchema>;
 export const ProblemSchema = z.object({ path: z.string(), message: z.string() });
 export type Problem = z.infer<typeof ProblemSchema>;
 
+/** One setting of a backend, described. A secret is only ever named here: the value is never in any answer. */
+export const BackendFieldSchema = z.object({
+  path: z.string(),
+  label: z.string(),
+  type: z.enum(['secretName', 'address', 'text', 'lines', 'choice', 'statusMap']),
+  required: z.boolean(),
+  help: z.string(),
+  choices: z.array(z.string()).optional(),
+});
+export type BackendField = z.infer<typeof BackendFieldSchema>;
+
+export const BackendKindSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.enum(['available', 'planned']),
+  sample: z.boolean().optional(),
+  fields: z.array(BackendFieldSchema),
+});
+export type BackendKind = z.infer<typeof BackendKindSchema>;
+
+export const BackendCategorySchema = z.object({
+  id: z.string(),
+  section: z.string(),
+  name: z.string(),
+  absentWhenNone: z.boolean(),
+  kinds: z.array(BackendKindSchema),
+});
+export type BackendCategory = z.infer<typeof BackendCategorySchema>;
+
 export const TenantSettingsSchema = z.object({
   version: z.number().int().nonnegative(),
   sections: z.record(z.string(), z.unknown()),
@@ -31,6 +60,8 @@ export const TenantSettingsSchema = z.object({
   platformSignIn: z.boolean().default(false),
   secrets: z.array(SecretUseSchema),
   statusStages: z.array(z.string()).default([]),
+  /** What can be chosen for each of tracker, sourceControl, documents and notifier. */
+  backends: z.record(z.string(), BackendCategorySchema).default({}),
   vault: z.boolean(),
 });
 export type TenantSettings = z.infer<typeof TenantSettingsSchema>;

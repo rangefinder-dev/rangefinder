@@ -316,7 +316,7 @@ test('an admin of one tenant can read nothing of another, and cannot change it',
   // Beta's own admin sees beta's settings and beta's (empty) vault.
   const own = await call('beta', BETA, 'GET', '/api/tenant-settings');
   expect((own.json.sections as Record<string, unknown>).tracker).toEqual({ kind: 'none' });
-  expect(own.text).not.toContain('atlassian');
+  expect(own.text).not.toContain('acme.atlassian');
   expect((await call('beta', BETA, 'GET', '/api/secrets')).json.secrets).toEqual([]);
   // Beta's admin saves beta only.
   await call('beta', BETA, 'PUT', '/api/tenant-settings', {
@@ -532,4 +532,81 @@ test('the lookup, which makes the server reach out to an address an admin typed,
     statuses.push((await call('acme', ACME, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status);
   }
   expect(statuses).toContain(429);
+});
+
+test('GET returns the backends of every category, planned ones marked, to an admin only', async () => {
+  const read = await call('acme', ACME, 'GET', '/api/tenant-settings');
+  const backends = read.json.backends as Record<
+    string,
+    { kinds: Array<{ id: string; status: string; fields: unknown[] }> }
+  >;
+  expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+  const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
+  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['gitlab', 'bitbucket', 'azure-repos']);
+  expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards', 'jira-server']);
+  expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
+  // Nothing of any tenant is in it, and a person who is not an admin is not told it.
+  expect(read.text).not.toContain('acme.atlassian');
+  const stranger = await call('acme', 'someone@acme.example', 'GET', '/api/tenant-settings');
+  expect(stranger.status).toBe(403);
+  expect(stranger.text).not.toContain('gitlab');
+});
+
+test('a planned or unknown backend is refused by check and by save, however the request is made', async () => {
+  const before = platformStore.get('acme');
+  let checked = 0;
+  for (const section of [
+    { sourceControl: { kind: 'gitlab', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
+    { sourceControl: { kind: 'bitbucket' } },
+    { sourceControl: { kind: 'azure-repos' } },
+    { tracker: { kind: 'azure-boards' } },
+    { tracker: { kind: 'jira-server' } },
+    { sourceControl: { kind: 'svn' } },
+    { sourceControl: { kind: ['github'] } },
+    { sourceControl: { kind: 'GitHub ' } },
+  ]) {
+    // The check routes are rate limited, so only the first few are checked as well as saved.
+    if (checked < 4) {
+      checked += 1;
+      const check = await call('acme', ACME, 'POST', '/api/tenant-settings/check', { sections: section });
+      expect(check.status, JSON.stringify(section)).toBe(200);
+      expect(check.json.ok).toBe(false);
+    }
+    const save = await call('acme', ACME, 'PUT', '/api/tenant-settings', { sections: section, version: 1 });
+    expect(save.status, JSON.stringify(section)).toBe(400);
+    expect(save.json.error).toBe('invalid_settings');
+  }
+  const named = await call('acme', ACME, 'POST', '/api/tenant-settings/check', {
+    sections: { sourceControl: { kind: 'gitlab' } },
+  });
+  expect(JSON.stringify(named.json.problems)).toContain('GitLab is not available yet');
+  expect(platformStore.get('acme')).toEqual(before);
+});
+
+test('switching a backend drops the old one in the same save, and the check says what', async () => {
+  await call('acme', ACME, 'PUT', '/api/secrets/HOOK_URL', { value: 'https://hooks.example/abc' });
+  const first = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+    sections: { notifier: { kind: 'webhook', urlEnv: 'HOOK_URL', format: 'slack' } },
+    version: 1,
+  });
+  expect(first.status).toBe(200);
+  const sections = { notifier: { kind: 'teams', urlEnv: 'HOOK_URL', format: 'slack' } };
+  const check = await call('acme', ACME, 'POST', '/api/tenant-settings/check', { sections });
+  expect(check.json.ok).toBe(true);
+  expect(JSON.stringify(check.json.warnings)).toContain('drops what was set for Webhook');
+  const saved = await call('acme', ACME, 'PUT', '/api/tenant-settings', { sections, version: 2 });
+  expect(saved.status).toBe(200);
+  expect((saved.json.sections as Record<string, unknown>).notifier).toEqual({
+    kind: 'teams',
+    urlEnv: 'HOOK_URL',
+    timeoutMs: 10000,
+  });
+  expect(saved.text).not.toContain('hooks.example');
+  // A key the kind does not have, sent with the kind it is already: refused, not dropped.
+  const stray = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+    sections: { notifier: { kind: 'teams', urlEnv: 'HOOK_URL', format: 'slack' } },
+    version: 3,
+  });
+  expect(stray.status).toBe(400);
+  expect(JSON.stringify(stray.json)).toContain('unknown setting: format');
 });

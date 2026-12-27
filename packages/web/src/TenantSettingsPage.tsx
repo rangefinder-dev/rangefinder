@@ -4,6 +4,7 @@ import { ApiError } from './api';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { ChangeError, call, SecretsSection, whyRefused } from './SettingsPage';
 import {
+  type BackendField,
   JiraStatusesSchema,
   type Problem,
   type SecretUse,
@@ -352,6 +353,193 @@ function Panel({
   );
 }
 
+// --- The backend choice --------------------------------------------------------------------------
+
+/**
+ * Each category (tracker, source control, documents, chat posts) says which backends it can use and
+ * what each one needs: the server's list (backends.ts) is what is drawn here. A kind that is only
+ * planned is shown and cannot be chosen; the server refuses it as well, whatever a request says.
+ */
+
+type Describe = (path: string) => { label: string; hint?: string };
+
+const kindsOf = (settings: TenantSettings, category: string) => settings.backends[category]?.kinds ?? [];
+const fieldsOf = (settings: TenantSettings, category: string, kind: string): BackendField[] =>
+  kindsOf(settings, category).find((one) => one.id === kind)?.fields ?? [];
+
+/** The label and help of one setting of a kind, as the server describes it. */
+function describer(settings: TenantSettings, category: string, kind: string): Describe {
+  const fields = fieldsOf(settings, category, kind);
+  return (path) => {
+    const one = fields.find((field) => field.path === path);
+    return { label: one?.label ?? path, ...(one?.help ? { hint: one.help } : {}) };
+  };
+}
+
+function BackendPicker({
+  settings,
+  category,
+  kind,
+  onKind,
+  currentKind,
+  problems,
+}: {
+  settings: TenantSettings;
+  category: string;
+  kind: string;
+  onKind: (kind: string) => void;
+  /** The kind that is saved now: sample data is offered only where it already is. */
+  currentKind: string;
+  problems: readonly Problem[];
+}) {
+  const kinds = kindsOf(settings, category);
+  const offered = kinds.filter(
+    (one) => one.status === 'planned' || !one.sample || one.id === 'none' || one.id === currentKind,
+  );
+  const anyPlanned = offered.some((one) => one.status === 'planned');
+  return (
+    <Field
+      label="Backend"
+      {...(anyPlanned
+        ? { hint: 'A choice marked "Not available yet" has not been built, and cannot be chosen.' }
+        : {})}
+      path={`${category}.kind`}
+      problems={problems}
+    >
+      {(props) => (
+        <select {...props} value={kind} onChange={(event) => onKind(event.target.value)}>
+          {offered.map((one) =>
+            one.status === 'planned' ? (
+              <option key={one.id} value={one.id} disabled>
+                {one.name} (Not available yet)
+              </option>
+            ) : (
+              <option key={one.id} value={one.id}>
+                {one.id === 'none' ? 'Nothing yet' : one.name}
+              </option>
+            ),
+          )}
+        </select>
+      )}
+    </Field>
+  );
+}
+
+const valueAt = (from: unknown, path: string): unknown =>
+  path.split('.').reduce<unknown>((one, key) => asObject(one)[key], from);
+const textOf = (value: unknown): string =>
+  Array.isArray(value) ? asLines(value) : typeof value === 'number' ? String(value) : asText(value);
+
+/** A copy of `target` with `value` put at a dotted path, or taken out where `value` is undefined. */
+function withAt(target: Section, path: string, value: unknown): Section {
+  const [head, ...rest] = path.split('.');
+  if (head === undefined) return target;
+  const out: Section = { ...target };
+  if (rest.length === 0) {
+    if (value === undefined) delete out[head];
+    else out[head] = value;
+  } else {
+    out[head] = withAt(asObject(target[head]), rest.join('.'), value);
+  }
+  return out;
+}
+
+/**
+ * What is typed into the fields of a kind that has no form of its own, as the settings of that kind.
+ * What the tenant has set that these fields do not show is kept, when the kind is not changing.
+ */
+function useGenericFields(current: Section, kind: string, fields: readonly BackendField[]) {
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const shown = (path: string) =>
+    typed[path] ?? (current.kind === kind ? textOf(valueAt(current, path)) : '');
+  return {
+    shown,
+    set: (path: string, value: string) => setTyped((now) => ({ ...now, [path]: value })),
+    reset: () => setTyped({}),
+    build: (): Section => {
+      let out: Section = current.kind === kind ? { ...current } : {};
+      out.kind = kind;
+      for (const field of fields) {
+        if (field.type === 'statusMap') continue;
+        const raw = shown(field.path);
+        if (field.type === 'lines') {
+          const list = lines(raw);
+          out = withAt(out, field.path, list.length === 0 && !field.required ? undefined : list);
+        } else {
+          const text = raw.trim();
+          out = withAt(out, field.path, text === '' && !field.required ? undefined : text);
+        }
+      }
+      return out;
+    },
+  };
+}
+
+function GenericFields({
+  category,
+  fields,
+  state,
+  problems,
+}: {
+  category: string;
+  fields: readonly BackendField[];
+  state: ReturnType<typeof useGenericFields>;
+  problems: readonly Problem[];
+}) {
+  return (
+    <>
+      {fields.map((field) => {
+        const path = `${category}.${field.path}`;
+        const common = {
+          label: field.label + (field.required ? '' : ' (optional)'),
+          hint: field.help,
+          path,
+          problems,
+        };
+        if (field.type === 'lines') {
+          return (
+            <Lines
+              key={field.path}
+              {...common}
+              value={state.shown(field.path)}
+              onChange={(value) => state.set(field.path, value)}
+            />
+          );
+        }
+        if (field.type === 'choice') {
+          return (
+            <Field key={field.path} label={common.label} hint={field.help} path={path} problems={problems}>
+              {(props) => (
+                <select
+                  {...props}
+                  value={state.shown(field.path)}
+                  onChange={(event) => state.set(field.path, event.target.value)}
+                >
+                  <option value="">Use the default</option>
+                  {(field.choices ?? []).map((choice) => (
+                    <option key={choice} value={choice}>
+                      {choice}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          );
+        }
+        return (
+          <Text
+            key={field.path}
+            {...common}
+            value={state.shown(field.path)}
+            onChange={(value) => state.set(field.path, value)}
+            type={field.type === 'address' ? 'url' : 'text'}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 // --- Jira ---------------------------------------------------------------------------------------
 
 interface StatusRow {
@@ -496,7 +684,9 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
   const [emailEnv, setEmailEnv] = useState(asText(auth.emailEnv));
   const [tokenEnv, setTokenEnv] = useState(asText(auth.tokenEnv));
   const [rows, setRows] = useState<StatusRow[]>(() => rowsOf(current.statusMap));
-  const kindId = useId();
+  const wording = describer(settings, 'tracker', 'jira');
+  const other = fieldsOf(settings, 'tracker', kind);
+  const generic = useGenericFields(current, kind, other);
   const statusMap = () =>
     Object.fromEntries(
       rows
@@ -516,7 +706,9 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
         }
       : kind === 'memory'
         ? current
-        : { kind: 'none' };
+        : kind === 'none'
+          ? { kind: 'none' }
+          : generic.build();
   // Reads the project's workflow with what is typed (not saved), and puts what it says in the list:
   // the statuses it found are set to the stage their names suggest, and a row the person added by hand stays.
   const lookup = async (): Promise<string> => {
@@ -552,7 +744,14 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
       settings={settings}
       build={build}
       onSaved={onSaved}
-      known={['tracker.kind', 'tracker.baseUrl', 'tracker.projectKey', 'tracker.auth', 'tracker.statusMap']}
+      known={[
+        'tracker.kind',
+        'tracker.baseUrl',
+        'tracker.projectKey',
+        'tracker.auth',
+        'tracker.statusMap',
+        ...other.map((field) => `tracker.${field.path}`),
+      ]}
       intro={
         <p>
           Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched to
@@ -563,19 +762,24 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
     >
       {(problems) => (
         <>
-          <div className="setting-field">
-            <label htmlFor={kindId}>What holds your work</label>
-            <select id={kindId} value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="none">Nothing yet</option>
-              <option value="jira">Jira Cloud</option>
-              {current.kind === 'memory' && <option value="memory">Sample data</option>}
-            </select>
-          </div>
+          <BackendPicker
+            settings={settings}
+            category="tracker"
+            kind={kind}
+            currentKind={asText(current.kind) || 'none'}
+            problems={problems}
+            onKind={(next) => {
+              setKind(next);
+              generic.reset();
+            }}
+          />
+          {kind !== 'jira' && kind !== 'none' && kind !== 'memory' && (
+            <GenericFields category="tracker" fields={other} state={generic} problems={problems} />
+          )}
           {kind === 'jira' && (
             <>
               <Text
-                label="Jira address"
-                hint="The site's address and nothing more, such as https://your-site.atlassian.net."
+                {...wording('baseUrl')}
                 path="tracker.baseUrl"
                 problems={problems}
                 value={baseUrl}
@@ -583,24 +787,21 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
                 type="url"
               />
               <Text
-                label="Project key"
-                hint="The short capital letters in front of a ticket number, such as CLAIM."
+                {...wording('projectKey')}
                 path="tracker.projectKey"
                 problems={problems}
                 value={projectKey}
                 onChange={setProjectKey}
               />
               <Text
-                label="Name of the secret that holds the Jira email"
-                hint="A name, not the email itself. Set its value under Secrets, below, first."
+                {...wording('auth.emailEnv')}
                 path="tracker.auth.emailEnv"
                 problems={problems}
                 value={emailEnv}
                 onChange={setEmailEnv}
               />
               <Text
-                label="Name of the secret that holds the Jira token"
-                hint="A name, not the token itself. Set its value under Secrets, below, first."
+                {...wording('auth.tokenEnv')}
                 path="tracker.auth.tokenEnv"
                 problems={problems}
                 value={tokenEnv}
@@ -630,7 +831,9 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
   const [apiUrl, setApiUrl] = useState(asText(current.apiUrl) || 'https://api.github.com');
   const [tokenEnv, setTokenEnv] = useState(asText(current.tokenEnv));
   const [repos, setRepos] = useState(asLines(current.repos));
-  const kindId = useId();
+  const wording = describer(settings, 'sourceControl', 'github');
+  const other = fieldsOf(settings, 'sourceControl', kind);
+  const generic = useGenericFields(current, kind, other);
   const build = () =>
     kind === 'github'
       ? {
@@ -642,7 +845,9 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
         }
       : kind === 'memory'
         ? current
-        : { kind: 'none' };
+        : kind === 'none'
+          ? { kind: 'none' }
+          : generic.build();
   return (
     <Panel
       id="section-sourceControl"
@@ -661,19 +866,24 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
     >
       {(problems) => (
         <>
-          <div className="setting-field">
-            <label htmlFor={kindId}>What holds your code</label>
-            <select id={kindId} value={kind} onChange={(event) => setKind(event.target.value)}>
-              <option value="none">Nothing yet</option>
-              <option value="github">GitHub</option>
-              {current.kind === 'memory' && <option value="memory">Sample data</option>}
-            </select>
-          </div>
+          <BackendPicker
+            settings={settings}
+            category="sourceControl"
+            kind={kind}
+            currentKind={asText(current.kind) || 'none'}
+            problems={problems}
+            onKind={(next) => {
+              setKind(next);
+              generic.reset();
+            }}
+          />
+          {kind !== 'github' && kind !== 'none' && kind !== 'memory' && (
+            <GenericFields category="sourceControl" fields={other} state={generic} problems={problems} />
+          )}
           {kind === 'github' && (
             <>
               <Text
-                label="GitHub API address"
-                hint="https://api.github.com for github.com. For GitHub Enterprise, its API address."
+                {...wording('apiUrl')}
                 path="sourceControl.apiUrl"
                 problems={problems}
                 value={apiUrl}
@@ -687,8 +897,7 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
                 </p>
               ) : (
                 <Text
-                  label="Name of the secret that holds the GitHub token"
-                  hint="A name, not the token itself. Set its value under Secrets, below, first."
+                  {...wording('tokenEnv')}
                   path="sourceControl.tokenEnv"
                   problems={problems}
                   value={tokenEnv}
@@ -696,8 +905,7 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
                 />
               )}
               <Lines
-                label="Repositories, one on each line"
-                hint="As owner/name, such as acme/claims-service."
+                {...wording('repos')}
                 path="sourceControl.repos"
                 problems={problems}
                 value={repos}
@@ -713,92 +921,89 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
 
 // --- Confluence ---------------------------------------------------------------------------------
 
-function ConfluencePanel({ settings, onSaved }: PanelProps) {
-  const current = asObject(settings.sections.documents);
-  const [on, setOn] = useState(current.kind === 'confluence');
-  const [baseUrl, setBaseUrl] = useState(asText(current.baseUrl));
-  const [emailEnv, setEmailEnv] = useState(asText(current.emailEnv));
-  const [tokenEnv, setTokenEnv] = useState(asText(current.tokenEnv));
-  const [spaces, setSpaces] = useState(asLines(current.allowedSpaces));
-  const onId = useId();
-  const build = () =>
-    on
-      ? {
-          ...(current.kind === 'confluence' ? current : {}),
-          kind: 'confluence',
-          baseUrl: baseUrl.trim(),
-          emailEnv: emailEnv.trim(),
-          tokenEnv: tokenEnv.trim(),
-          allowedSpaces: lines(spaces),
-        }
-      : null;
+/**
+ * A part whose settings are drawn entirely from the server's description of them: the one for
+ * pages (Confluence) and the one for chat posts. A backend added later gets a working form here
+ * with no change to this file.
+ */
+function DescribedPanel({
+  settings,
+  onSaved,
+  category,
+  id,
+  title,
+  intro,
+}: PanelProps & { category: 'documents' | 'notifier'; id: string; title: string; intro: ReactNode }) {
+  const current = asObject(settings.sections[category]);
+  const absentWhenNone = settings.backends[category]?.absentWhenNone === true;
+  const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
+  const fields = fieldsOf(settings, category, kind);
+  const generic = useGenericFields(current, kind, fields);
+  const build = () => (kind === 'none' ? (absentWhenNone ? null : { kind: 'none' }) : generic.build());
   return (
     <Panel
-      id="section-documents"
-      title="Confluence"
-      section="documents"
+      id={id}
+      title={title}
+      section={category}
       settings={settings}
       build={build}
       onSaved={onSaved}
-      known={['documents']}
+      known={[`${category}.kind`, ...fields.map((field) => `${category}.${field.path}`)]}
+      intro={intro}
+    >
+      {(problems) => (
+        <>
+          <BackendPicker
+            settings={settings}
+            category={category}
+            kind={kind}
+            currentKind={asText(current.kind) || 'none'}
+            problems={problems}
+            onKind={(next) => {
+              setKind(next);
+              generic.reset();
+            }}
+          />
+          {kind !== 'none' && (
+            <GenericFields category={category} fields={fields} state={generic} problems={problems} />
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function ConfluencePanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="documents"
+      id="section-documents"
+      title="Confluence"
       intro={
         <p>
           Where linked pages are read from, for specifying work. You can leave it out. The account used reads
           for everyone, so list only spaces that everyone here may read.
         </p>
       }
-    >
-      {(problems) => (
-        <>
-          <div className="setting-field">
-            <label htmlFor={onId}>
-              <input
-                id={onId}
-                type="checkbox"
-                checked={on}
-                onChange={(event) => setOn(event.target.checked)}
-              />{' '}
-              Read pages from Confluence Cloud
-            </label>
-          </div>
-          {on && (
-            <>
-              <Text
-                label="Confluence address"
-                hint="The site's address and nothing more, such as https://your-site.atlassian.net."
-                path="documents.baseUrl"
-                problems={problems}
-                value={baseUrl}
-                onChange={setBaseUrl}
-                type="url"
-              />
-              <Text
-                label="Name of the secret that holds the account email"
-                path="documents.emailEnv"
-                problems={problems}
-                value={emailEnv}
-                onChange={setEmailEnv}
-              />
-              <Text
-                label="Name of the secret that holds the token"
-                path="documents.tokenEnv"
-                problems={problems}
-                value={tokenEnv}
-                onChange={setTokenEnv}
-              />
-              <Lines
-                label="Spaces pages may be read from, one on each line"
-                hint="The space keys as they stand in a page address, such as CLAIMS."
-                path="documents.allowedSpaces"
-                problems={problems}
-                value={spaces}
-                onChange={setSpaces}
-              />
-            </>
-          )}
-        </>
-      )}
-    </Panel>
+    />
+  );
+}
+
+function NotifierPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="notifier"
+      id="section-notifier"
+      title="Chat posts"
+      intro={
+        <p>
+          Where the morning summary is posted, if you want it posted. Left as nothing, it is only shown in the
+          app. The address of the chat channel is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
   );
 }
 
@@ -1286,6 +1491,7 @@ export function TenantSettingsPage() {
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
+      <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (
