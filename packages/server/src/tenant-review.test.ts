@@ -1,6 +1,7 @@
 import { RangefinderConfigSchema, type Tenant } from '@rangefinder-dev/compose';
 import { expect, test } from 'vitest';
 import { buildTenantRuntime } from './tenants.js';
+import { waitUntil } from './wait-until-test-support.js';
 
 const config = (over: Record<string, unknown> = {}) =>
   RangefinderConfigSchema.parse({
@@ -37,6 +38,7 @@ test('a runtime let go while a request is still being answered is closed only af
   const { createTenantHost } = await import('./tenants.js');
   let current: Tenant = tenant('acme', {});
   let closed = 0;
+  let entered = false;
   let open: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
     open = resolve;
@@ -46,6 +48,7 @@ test('a runtime let go while a request is still being answered is closed only af
     build: () => ({
       app: {
         fetch: async () => {
+          entered = true;
           await gate;
           return new Response(closed === 0 ? 'whole' : 'closed under it');
         },
@@ -58,7 +61,7 @@ test('a runtime let go while a request is still being answered is closed only af
     }),
   } as never);
   const slow = host.app.request('http://acme.example/slow');
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitUntil(() => entered, 'the slow request to reach the runtime');
   // Suspended while the slow request is running.
   current = { ...current, status: 'suspended' };
   expect((await host.app.request('http://acme.example/other')).status).toBe(503);
@@ -66,7 +69,7 @@ test('a runtime let go while a request is still being answered is closed only af
   expect(closed).toBe(0);
   open();
   expect(await (await slow).text()).toBe('whole');
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitUntil(() => closed === 1, 'the runtime to be closed once the request ended');
   expect(closed).toBe(1);
   await host.close();
 });

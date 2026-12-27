@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { parseUnifiedDiff } from './diff.js';
 import {
   FindingSchema,
@@ -372,23 +372,35 @@ test('hostile output does not throw or hang', () => {
     result: JSON.stringify({ result: JSON.stringify({ result: '{"x":{' }) }),
   });
   const fences = '```json\n{\n'.repeat(20_000);
-  const started = performance.now();
-  for (const text of [
-    deep,
-    braces,
-    nestedStrings,
-    fences,
-    '[[[[[[[[[[',
-    '\u0000�{"findings":[',
-    'null',
-    '[]',
-    '0',
-  ]) {
-    expect(() => parseReviewAnswer(text, context)).not.toThrow();
-    expect(parseReviewAnswer(text, context).ok).toBe(false);
+  // "Does not hang" is the work being bounded, not a stopwatch: how long the same work takes
+  // depends on the machine. The reader may try JSON.parse 2,000 times on one output (MAX_PARSES
+  // in findings.ts) and no more, however hostile the text is.
+  const MOST_PARSES = 2_000;
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    for (const text of [
+      deep,
+      braces,
+      nestedStrings,
+      fences,
+      '[[[[[[[[[[',
+      '\u0000�{"findings":[',
+      'null',
+      '[]',
+      '0',
+    ]) {
+      parse.mockClear();
+      let result: ReturnType<typeof parseReviewAnswer> | undefined;
+      expect(() => {
+        result = parseReviewAnswer(text, context);
+      }).not.toThrow();
+      expect(result?.ok).toBe(false);
+      expect(parse.mock.calls.length).toBeLessThanOrEqual(MOST_PARSES);
+    }
+  } finally {
+    parse.mockRestore();
   }
-  expect(performance.now() - started).toBeLessThan(10_000);
-});
+}, 60_000);
 
 test('an object without the run marker, or with another one, is not the answer', () => {
   for (const text of ['{"findings":[]}', '{"marker":"other","findings":[]}', '{"marker":"","findings":[]}']) {

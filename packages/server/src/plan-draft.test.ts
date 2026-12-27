@@ -572,25 +572,38 @@ test('closing the connection stops a stand-in agent started by a real server, an
     await pending;
     for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
     expect(count()).toBe('0');
-    // And the slice can be drafted again: its place was given back.
-    const again = new AbortController();
-    // What the second request was answered with, if it was answered while the agent should be running.
+    // And the slice can be drafted again: its place was given back. The stand-in is gone (the
+    // process table says so) a moment before the server has finished clearing up after it and
+    // freed the place, so a request in that moment is told "still running", and asks again. What
+    // is asserted is that a draft is accepted and starts an agent. That agent never answers, so
+    // any answer at all is a refusal.
+    let running = '0';
     let answered = 'not answered';
-    const second = fetch(`${server.url}/api/slices/CLAIM-2/plan/draft`, {
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: '{}',
-      signal: again.signal,
-    })
-      .then(async (res) => {
-        answered = `${res.status} ${await res.text()}`;
-        return res;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const again = new AbortController();
+      let refusal: string | undefined;
+      const second = fetch(`${server.url}/api/slices/CLAIM-2/plan/draft`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: '{}',
+        signal: again.signal,
       })
-      .catch((error: unknown) => error);
-    for (let i = 0; i < 100 && count() === '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
-    expect({ running: count(), answered }).toEqual({ running: '1', answered: 'not answered' });
-    again.abort();
-    await second;
+        .then(async (res) => {
+          refusal = `${res.status} ${await res.text()}`;
+        })
+        .catch(() => {});
+      for (let i = 0; i < 100 && refusal === undefined && count() === '0'; i += 1)
+        await new Promise((r) => setTimeout(r, 50));
+      running = count();
+      answered = refusal ?? 'not answered';
+      again.abort();
+      await second;
+      if (!answered.includes('draft_running')) break;
+      // Wait for the place to be freed, then ask again.
+      for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect({ running, answered }).toEqual({ running: '1', answered: 'not answered' });
     for (let i = 0; i < 100 && count() !== '0'; i += 1) await new Promise((r) => setTimeout(r, 50));
   } finally {
     await server.close();

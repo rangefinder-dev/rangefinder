@@ -6,6 +6,7 @@ import {
 } from '@rangefinder-dev/compose';
 import { expect, test } from 'vitest';
 import { createTenantHost, type TenantRuntime } from './tenants.js';
+import { waitUntil } from './wait-until-test-support.js';
 
 /**
  * A load check of the runtime cap (docs/operations-multi-tenant.md). Many more tenants than the
@@ -79,7 +80,7 @@ test('many tenants through a small cap never hold more than the cap and close wh
 test('when every held runtime is busy a new tenant is told to wait, and busy ones are kept', async () => {
   const { host, get, gates } = setup();
   const slow = Array.from({ length: CAP }, (_, i) => get(`t${i}`, '/slow'));
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await waitUntil(() => gates.length === CAP, 'every slow request to reach its runtime');
   expect(host.held().sort()).toEqual(Array.from({ length: CAP }, (_, i) => `t${i}`).sort());
   const refused = await get('t100');
   expect(refused.status).toBe(503);

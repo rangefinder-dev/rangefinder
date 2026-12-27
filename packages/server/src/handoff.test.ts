@@ -18,6 +18,7 @@ import { type HandoffView, HandoffViewSchema } from '@rangefinder-dev/core';
 import { afterAll, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { readGateLog } from './gate-log.js';
+import { waitUntil } from './wait-until-test-support.js';
 
 // Never a real agent: every harness here is a small script written to a temp directory.
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -47,7 +48,10 @@ process.stdout.write('Added NOTES.md and committed it. Nothing else is done.');
 process.stderr.write('boom ' + (process.env.MY_SECRET ?? '') + '\\n');
 process.exit(3);
 `,
+  // Says it is running (the marker file) before it hangs, so a test can wait for that, not guess.
   hang: `
+import { writeFileSync } from 'node:fs';
+if (process.env.RF_MARKER) writeFileSync(process.env.RF_MARKER, 'running');
 setInterval(() => {}, 1000);
 `,
   secret: `
@@ -557,8 +561,8 @@ test('a hand-off start or discard sent from another site is refused with nothing
 test('when a hand-off is already running for the ticket, the refusal says a hand-off is running, not a plan', async () => {
   const w = world({ script: 'hang' });
   const first = w.post(SLICE, {});
-  // Let the first take its place before the second asks.
-  await new Promise((done) => setTimeout(done, 300));
+  // Let the first take its place before the second asks: the agent is running when it has said so.
+  await waitUntil(() => existsSync(join(w.root, 'marker.txt')), 'the first hand-off to start its agent');
   const second = await w.post(SLICE, { startAnother: true });
   expect(second.status).toBe(409);
   const refusal = (await second.json()) as { error: string; reason?: string };

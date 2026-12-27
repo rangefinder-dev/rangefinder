@@ -48,6 +48,38 @@ Coverage says what ran, not what was asserted. The risky code is read for behavi
 GitHub and Confluence, tenant isolation, settings validation, config parsing, and the board, slice and gate
 state machines.
 
+## Writing timing-safe tests
+
+CI machines are slower and busier than a laptop, and a test that guesses how long something takes goes red
+there now and then. The rule: wait for the thing itself, never for a length of time. What the flaky tests
+found and fixed so far shows each pattern.
+
+- **Wait for a signal, with a generous deadline.** Poll a condition that is only true once the thing has
+  happened (a handler was entered, a process is running, a line was written) and give up at a long deadline
+  (20 seconds or more). `waitUntil` in `packages/server/src/wait-until-test-support.ts` does this. A fixed
+  `setTimeout(..., 20)` before an assertion is a guess. A sleep is fine only to show that something does
+  not happen, because a slow machine only makes the check longer, never wrong.
+- **Make the test say when the thing has begun.** If the code under test gives no signal, let the stand-in
+  give one: a fake handler that records it was entered, or a stand-in agent that writes a marker file as it
+  starts (`handoff.test.ts`).
+- **Hold a slow thing open until the test lets it go.** To test "the wait ran out", block the slow part on a
+  promise the test resolves, rather than making it take 60 ms against a 100 ms limit. Both numbers then drift
+  together with the machine, and the margin is gone (`gate-log.test.ts`).
+- **Stop the clock, or give the code a clock.** Rate limits, expiry and budgets that count real time hand
+  tokens back during a slow run. Pass the `now` the code already takes (`platform-limits.test.ts`).
+- **Bound the work, not the stopwatch.** "Does not hang" is the code's limits being kept (a cap on parse
+  attempts), so count the work and assert the cap. A wall-clock bound (`toBeLessThan(10_000)`) measures the
+  machine as much as the code (`findings.test.ts`).
+- **A process that is gone is not a place that is free.** After a process is killed, the server still clears
+  up after it (removes its temporary directory) before it gives its place back. A test that saw the process
+  vanish and then asked at once for the same place was sometimes refused with "already being drafted". It
+  asks again while the answer is that refusal, and only that one (`plan-draft.test.ts`).
+- **Poll with a count of tries only if each try is short.** A loop of 100 tries that each call `execSync`
+  runs for as long as the machine takes, not for the time it looks like. Prefer a deadline.
+- **Reproduce before fixing.** Run the file in a loop on one core with busy loops beside it
+  (`taskset -c 0`, a few `while :; do :; done`), or add a delay to the slow step (the temporary directory
+  removal) and see the test fail for the reason you think.
+
 ## Known gaps
 
 - `packages/server/src/moves.ts`, `handoff.ts`, `release-pack.ts`, `gates.ts`: error branches (a writer that

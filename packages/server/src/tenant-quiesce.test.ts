@@ -7,6 +7,7 @@ import {
 } from '@rangefinder-dev/compose';
 import { expect, test } from 'vitest';
 import { createTenantHost, type TenantBackground, TenantBusyError, type TenantRuntime } from './tenants.js';
+import { waitUntil } from './wait-until-test-support.js';
 
 /**
  * Holding a tenant still (`quiesce`): its new requests are refused 503 tenant_busy, its scheduled
@@ -102,17 +103,22 @@ test('a held tenant answers 503 tenant_busy with a Retry-After, another tenant i
 test('it waits for the requests the tenant is answering before it lets the runtime go, and holds new ones off meanwhile', async () => {
   const { host, get, gates, closes } = setup();
   const slow = get('a', '/slow');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitUntil(() => gates.length === 1, 'the slow request to reach the runtime');
   let held = false;
   const holding = host.quiesce('a').then((hold) => {
     held = true;
     return hold;
   });
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  // Still waiting; the runtime is open; a new request is already turned away.
+  // A new request is turned away once the hold has begun: that, not a pause, says it has.
+  let refused: Response | undefined;
+  await waitUntil(async () => {
+    refused = await get('a');
+    return refused.status === 503;
+  }, 'new requests to be turned away');
+  // Still waiting; the runtime is open.
   expect(held).toBe(false);
   expect(closes.get('a') ?? 0).toBe(0);
-  expect((await get('a')).status).toBe(503);
+  expect(refused?.status).toBe(503);
   gates[0]?.();
   expect((await slow).status).toBe(200);
   const hold = await holding;
@@ -123,7 +129,7 @@ test('it waits for the requests the tenant is answering before it lets the runti
 test('when the requests do not end in time it throws, changes nothing, and the tenant carries on with the same runtime', async () => {
   const { host, get, gates, builds, closes } = setup({ quiesceMs: 30 });
   const slow = get('a', '/slow');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitUntil(() => gates.length === 1, 'the slow request to reach the runtime');
   await expect(host.quiesce('a')).rejects.toBeInstanceOf(TenantBusyError);
   expect(closes.get('a') ?? 0).toBe(0);
   // Served again, by the runtime it had.
