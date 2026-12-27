@@ -125,3 +125,20 @@ describe('GithubUserAuthClient', () => {
     expect(seen).toEqual({ url: 'https://api.github.com/user', auth: 'Bearer ghu_a' });
   });
 });
+
+describe('GithubUserAuthClient: an answer that is too large', () => {
+  test('is refused before it is read in full', async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1_000_000).fill(32));
+        if (pulled > 200) controller.close();
+      },
+    });
+    const client = new GithubUserAuthClient(options(async () => new Response(body, { status: 200 })));
+    await expect(client.exchange('c')).rejects.toBeInstanceOf(PortUnavailableError);
+    // Stopped soon after the limit, not after 200 MB.
+    expect(pulled).toBeLessThan(20);
+  });
+});
