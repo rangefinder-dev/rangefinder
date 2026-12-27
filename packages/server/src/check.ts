@@ -51,6 +51,7 @@ import {
   freshReadingsPerMinute,
   type Notifier,
   PortUnavailableError,
+  type Probeable,
   platformRepoProblems,
   platformReposOf,
   type RankSource,
@@ -61,6 +62,7 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { adoptionItems, adoptionLines } from './adoption.js';
+import { canProbe, commonFailure, probeReport } from './check-failures.js';
 import { describeSettings, type SettingsCheck } from './check-settings.js';
 import { diagnosisRestrictions } from './diagnosis.js';
 import { handoffRestrictions } from './handoff.js';
@@ -80,6 +82,7 @@ export type CheckSectionName =
   | 'config'
   | 'tracker'
   | 'source-control'
+  | 'documents'
   | 'agent'
   | 'notifier'
   | 'identity'
@@ -156,6 +159,8 @@ export interface CheckParts {
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
+  /** What can read the OpenID Connect provider, with nothing sent to it. Left out, the provider is not asked. */
+  identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
   /**
@@ -199,6 +204,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   config: 'Config',
   tracker: 'Tracker',
   'source-control': 'Source control',
+  documents: 'Documents (Confluence)',
   agent: 'Agent',
   notifier: 'Notifier',
   identity: 'Identity',
@@ -247,6 +253,14 @@ function causeOf(error: unknown): string {
     return error.cause.message.replace(/\s+/g, ' ').slice(0, MAX_CAUSE_CHARS);
   }
   return '';
+}
+
+/** The line for a probe that could not be asked: not a problem, since what it probes is only extra to what was read. */
+function probeUnavailable(error: unknown): string {
+  const cause = causeOf(error);
+  return error instanceof GaveUp
+    ? 'Permissions: not checked: the service gave no answer in time.'
+    : `Permissions: not checked${cause ? ` (${cause})` : ''}; reading is not affected.`;
 }
 
 /** A problem with building or calling an integration that is not an outage with a cause. */
@@ -313,7 +327,7 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
     try {
       parts.documents?.();
       lines.push(
-        `Specify: pages are read from Confluence at ${documents.baseUrl}, ${documents.allowedSpaces.length === 1 ? 'space' : 'spaces'} ${documents.allowedSpaces.join(', ')}, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. Not contacted by this check.`,
+        `Specify: pages are read from Confluence at ${documents.baseUrl}, ${documents.allowedSpaces.length === 1 ? 'space' : 'spaces'} ${documents.allowedSpaces.join(', ')}, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. The Documents section of this check asks which of them the account can see.`,
       );
     } catch (error) {
       const problem = otherFailure(error, 'Documents', 0);
@@ -449,6 +463,24 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       : 'the credentials';
   const tokenEnv = tracker.kind === 'jira' ? tracker.auth.tokenEnv : 'the token';
   const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Jira',
+      urlSetting: 'tracker.baseUrl',
+      credential: tracker.kind === 'jira' ? tracker.auth.tokenEnv : 'the credentials',
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  // The sprint board has words of its own below, which say what to set.
+  if (common && !/tracker\.scope\.sprints\.board/.test(cause)) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker's address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Jira itself uses, with no redirect to another one (a renamed site, a http address, or a sign-in page in front of it). Open the address in a browser: where it ends up is what to put there.',
+    };
+  }
   if (/answered 401\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker refused the credentials${said}.`,
@@ -930,6 +962,17 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
 
   lines.push(...(await automationLines(tracker, deadline)));
 
+  // What the account may do, feature by feature: reading can work where commenting will not.
+  if (canProbe(tracker) && problems.length === 0) {
+    try {
+      const found = probeReport('Permissions', await before(deadline, tracker.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(probeUnavailable(error));
+    }
+  }
+
   if (config.tracker.kind === 'jira') {
     lines.push(
       config.tracker.writes.enabled
@@ -1064,6 +1107,23 @@ function sourceControlFailure(
   /** Whether the request was one the app makes as itself (minting a token, saying who it is), not one about a repository. */
   appsOwn = false,
 ): CheckProblem {
+  const kindNow = config.sourceControl.kind;
+  const common = commonFailure(
+    {
+      system: kindNow === 'gitlab' ? 'GitLab' : kindNow === 'bitbucket' ? 'Bitbucket' : 'GitHub',
+      urlSetting: kindNow === 'github' ? 'sourceControl.apiUrl' : 'sourceControl.baseUrl',
+      credential:
+        kindNow === 'gitlab' || kindNow === 'bitbucket'
+          ? (config.sourceControl as { tokenEnv: string }).tokenEnv
+          : (appOf(config)?.keyEnv ??
+            (config.sourceControl as { tokenEnv?: string }).tokenEnv ??
+            'the token'),
+      timeoutSetting: 'sourceControl.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
   if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
   if (config.sourceControl.kind === 'bitbucket') return bitbucketFailure(config.sourceControl, cause, doing);
   const tokenEnv =
@@ -1436,6 +1496,17 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       lines.push(`${one.found.repo}: readable, ${count}.`);
     }
   }
+  // What the credential may do, feature by feature: reading can work where commenting will not.
+  // Only where everything above worked: a refused credential would only be told again.
+  if (canProbe(reader) && problems.length === 0) {
+    try {
+      const found = probeReport('Permissions', await before(deadline, reader.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(probeUnavailable(error));
+    }
+  }
   if (all.length > repos.length) {
     lines.push(
       `${plural(all.length - repos.length, 'more repository', 'more repositories')} in sourceControl.repos ` +
@@ -1446,6 +1517,105 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
     lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);
+}
+
+/** What a Confluence outage looks like, as far as its cause says and no further. */
+function documentsFailure(
+  documents: NonNullable<RangefinderConfig['documents']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const common = commonFailure(
+    {
+      system: 'Confluence',
+      urlSetting: 'documents.baseUrl',
+      credential: documents.tokenEnv,
+      timeoutSetting: 'documents.timeoutSeconds',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing}: Confluence has nothing at that address${said}.`,
+      fix: 'Check documents.baseUrl: it must be the site address only, such as https://your-site.atlassian.net, with no /wiki.',
+    };
+  }
+  if (/refused the credentials|status 40[13]\b/.test(cause)) {
+    return {
+      message: `${doing}: Confluence refused the credentials, or they may not read this${said}.`,
+      fix: `Check the email in ${documents.emailEnv} and the API token in ${documents.tokenEnv}: the token must belong to that email, and not be expired or revoked. The account must be allowed to view the spaces in documents.allowedSpaces.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: Confluence took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise documents.timeoutSeconds.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set documents.baseUrl to the address Confluence itself uses, with no path and no redirect to another one. Open it in a browser: where it ends up is what to put there.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check documents.baseUrl (the site address only, such as https://your-site.atlassian.net) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/specify.md for what the Confluence account needs.',
+  };
+}
+
+/** The Confluence site, tried with one read-only question: which of the allowed spaces the account can see. Never writes. */
+async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const documents = config.documents;
+  if (!documents) {
+    return section(
+      'documents',
+      ['No documents are configured (documents), so links to pages are not read.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    `Pages are read from Confluence at ${documents.baseUrl}, with the account named by ${documents.emailEnv} and ${documents.tokenEnv}.`,
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Documents | null;
+  try {
+    adapter = parts.documents?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up documents', seconds) ??
+        documentsFailure(documents, causeOf(error), 'Setting up documents'),
+    );
+    return section('documents', lines, problems);
+  }
+  if (!adapter) return section('documents', lines, problems);
+  if (!canProbe(adapter)) {
+    lines.push('This reading has no read-only probe, so nothing was contacted.');
+    return section('documents', lines, problems);
+  }
+  try {
+    const found = probeReport('Spaces', await before(deadline, adapter.probe()));
+    lines.push(...found.lines);
+    problems.push(...found.problems);
+  } catch (error) {
+    const doing = 'Asking which spaces the account can see';
+    problems.push(otherFailure(error, doing, seconds) ?? documentsFailure(documents, causeOf(error), doing));
+  }
+  lines.push('This check only read: it changed nothing in Confluence.');
+  return section('documents', lines, problems);
 }
 
 type AgentConfig = RangefinderConfig['agent'];
@@ -1968,7 +2138,8 @@ function checkNotifier(parts: CheckParts): CheckSection {
   return section('notifier', lines, []);
 }
 
-function checkIdentity({ config }: CheckParts): CheckSection {
+async function checkIdentity(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
   const lines =
     config.identity.kind === 'local'
       ? [
@@ -1977,7 +2148,7 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       : config.identity.kind === 'oidc'
         ? [
             `Identity is oidc: Rangefinder signs people in itself, with ${config.identity.issuer}.`,
-            'Not tested: signing in needs a browser. Open /auth/login to try it; docs/sign-in.md says what to register with the provider.',
+            'Signing in itself needs a browser: open /auth/login to try it; docs/sign-in.md says what to register with the provider. The provider’s discovery document and keys are read below.',
           ]
         : config.identity.kind === 'aws-alb'
           ? [
@@ -2005,7 +2176,22 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       );
     }
   }
-  return section('identity', lines, []);
+  const problems: CheckProblem[] = [];
+  const probe = config.identity.kind === 'oidc' ? parts.identity?.() : null;
+  if (probe) {
+    try {
+      const found = probeReport('Provider', await before(Date.now() + timeoutMs, probe.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(
+        error instanceof GaveUp
+          ? 'Provider: not checked: it gave no answer in time.'
+          : 'Provider: not checked, and the check could not say why.',
+      );
+    }
+  }
+  return section('identity', lines, problems);
 }
 
 function checkSettings(parts: CheckParts): CheckSection {
@@ -2302,6 +2488,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'config',
     'tracker',
     'source-control',
+    // Only where the config names a Confluence site: without one the report is what it was.
+    ...(config.documents ? (['documents'] as const) : []),
     'agent',
     'notifier',
     'identity',
@@ -2329,12 +2517,14 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkTracker(parts, timeoutMs));
     case 'source-control':
       return guarded(name, () => checkSourceControl(parts, timeoutMs));
+    case 'documents':
+      return guarded(name, () => checkDocuments(parts, timeoutMs));
     case 'agent':
       return guarded(name, () => checkAgent(parts));
     case 'notifier':
       return guarded(name, () => checkNotifier(parts));
     case 'identity':
-      return guarded(name, () => checkIdentity(parts));
+      return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':
       return guarded(name, () => checkSettings(parts));
     case 'release':

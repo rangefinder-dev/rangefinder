@@ -36,7 +36,7 @@ test('a body past the limit is an outage, and reading stops there', async () => 
 
 test('a body that is not JSON is an outage that quotes none of it', async () => {
   const reason = await why(readJson(new Response('<html>secret-token</html>')));
-  expect(reason).toMatch(/not JSON/);
+  expect(reason).toMatch(/web page instead of data/);
   expect(reason).not.toMatch(/secret/);
 });
 

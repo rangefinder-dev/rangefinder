@@ -5,6 +5,7 @@ export * from './config.js';
 export * from './discover.js';
 export * from './key-set.js';
 export * from './oidc-config.js';
+export * from './oidc-probe.js';
 export * from './oidc-sign-in.js';
 export * from './platform-sign-in.js';
 export * from './proxy-identity.js';

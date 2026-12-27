@@ -1,0 +1,133 @@
+# First contact with real services
+
+Everything in Rangefinder was built and tested against stand-ins for Jira, GitHub, GitLab, Bitbucket, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+
+> **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
+
+Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket or Confluence, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
+
+## Before you start
+
+1. A config file with the connection you are about to try and nothing else. Secrets are named by environment variable and set in the shell you run from, never written in the file. Use the `docs/` page for each service for the keys.
+2. Run each step from a terminal first (`rangefinder check`), then again from the app's **Setup check** page (an admin sees it in the menu). They run the same code, so a difference between them is itself worth sending back.
+3. Try one service at a time, in the order below. A problem in an earlier one often explains a later one.
+
+If you run it from the container image, the same commands are `docker compose exec rangefinder node /app/packages/cli/dist/bin.js check` and so on ([deploy.md](deploy.md)). Running the image against real services has not been done by the author.
+
+## Step 1. The config alone
+
+```bash
+rangefinder check --config rangefinder.yaml
+```
+
+Expect the "Config" section to say which modules are on and every other section either "not configured" or a problem naming a variable that is not set. A config that will not load says which setting and why.
+
+## Step 2. Jira
+
+Set the two variables your config names (`tracker.auth.emailEnv` and `tracker.auth.tokenEnv`), then:
+
+```bash
+rangefinder check --config rangefinder.yaml
+```
+
+Expect in the "Tracker" section:
+
+- "Read N slices in flight", and a line for the released ones.
+- "The account can read comments".
+- A **Permissions** line for each of: read issues, comment on issues, edit issues, move issues, create issues. Only reading, and commenting where `tracker.writes.enabled` is on, are used with this account (moves and authoring use each person's own sign-in). A permission that is missing but not used is told, not made a problem.
+- Probably a problem about statuses with no stage: that is expected on a first run. Paste the lines it gives into `tracker.statusMap`, or use the Settings page's "Suggest from Jira".
+
+If it fails, the problem says which setting to look at:
+
+| What the check says                                         | What it usually is                                                                           | Setting                                       |
+| :---------------------------------------------------------- | :------------------------------------------------------------------------------------------- | :-------------------------------------------- |
+| The tracker refused the credentials (401)                   | Wrong email, or a token that is expired, revoked or for another account                      | `tracker.auth.emailEnv`, `tokenEnv`           |
+| Jira answered with a web page, not data                     | A single sign-on page or a proxy is in front of the site, or the address is a portal address | `tracker.baseUrl`                             |
+| Jira wants a CAPTCHA solved                                 | Several wrong sign-ins in a row: sign in once in a browser as that account                   | the credential                                |
+| Rate limited, with a time                                   | Wait; nothing is wrong                                                                       | none                                          |
+| Jira had a fault of its own (5xx)                           | Try later; check Jira's status page                                                          | none                                          |
+| The address answered with a redirect                        | A renamed site or an `http` address: open it in a browser and use where it ends up           | `tracker.baseUrl`                             |
+| A field was not as expected, so this feature is unavailable | A different Jira product or version from the one this was written against                    | send the diagnostics                          |
+| The tracker rejected the query (400)                        | Your own clause, or a status name the site does not have                                     | `tracker.scope.jql`, `tracker.ignoreStatuses` |
+
+Jira Data Center and Server are not what this was written for: they have a different address scheme and API versions. If you try one, expect the web-page and shape rows above.
+
+## Step 3. A source host: GitHub, GitLab or Bitbucket
+
+Use the one you have ([github.md](github.md), [gitlab.md](gitlab.md), [bitbucket.md](bitbucket.md)). Set the token variable, list one repository in `sourceControl.repos`, and run the check. Expect in "Source control":
+
+- Which account the credential acts as.
+- For the repository: "readable, N open pull requests" (or merge requests).
+- **Permissions**: "Read" allowed, and "Comment" allowed, denied or not known:
+  - **GitHub** reads the scopes a classic token reports. A fine-grained token or an app does not report what it may write, so "Comment on pull requests" says **not known** with what to grant if publishing fails ("Pull requests" read and write). That is normal, not a failure.
+  - **GitLab** reads the token's own scopes. `read_api` reads but cannot comment: the check says so and names `api`.
+  - **Bitbucket** reads the scopes it lists with an answer. If it lists none, "not known".
+
+| What the check says                                  | What it usually is                                                                                                 | Setting                                      |
+| :--------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------- |
+| The host refused the token (401)                     | Mistyped, expired or revoked. For GitHub, an app's client secret is not a token                                    | `sourceControl.tokenEnv`                     |
+| The organisation requires single sign-on             | A GitHub token that has not been authorised for the organisation: use "Configure SSO" on the token                 | the token                                    |
+| The token needs: `pull_requests=write` (and similar) | The host named the permission a refused request needed                                                             | the token's permissions                      |
+| Not found                                            | Misspelt repository, or the token cannot see it (the host says the same for both)                                  | `sourceControl.repos`                        |
+| Pointed somewhere else (redirect)                    | A repository that was renamed or moved: use its new name. A self-managed address that redirects: use the final one | `sourceControl.repos`, `apiUrl` or `baseUrl` |
+| A web page, not data                                 | A sign-in page or proxy is in front of a self-managed host                                                         | `sourceControl.apiUrl` or `baseUrl`          |
+| Rate limited, with a time                            | Wait. For GitHub the time comes from the rate limit headers                                                        | none                                         |
+
+## Step 4. Confluence (only if you use Specify)
+
+With `documents` set, a "Documents (Confluence)" section appears. It asks the site which of `documents.allowedSpaces` the account can see, and reads no page. Expect "all N spaces are visible". A space that is not visible is named, with the setting. A web page where data should be, or a 404 with a web page, means `documents.baseUrl` is wrong (it is the site address only, with no `/wiki`) or a sign-in page is in front.
+
+## Step 5. The OpenID Connect provider (only if `identity.kind` is `oidc`)
+
+The "Identity" section reads the provider's discovery document (`<issuer>/.well-known/openid-configuration`) and its key list, with no secret and no sign-in. Expect "the provider's discovery document and keys were read and the issuer matches".
+
+It cannot say whether the client id, client secret and redirect address are right: that is only found out by signing in once, in a browser, at `/auth/login`. If the provider refuses, the page shows a fixed phrase and the server's log has a short reason ([sign-in.md](sign-in.md)).
+
+| What the check says                             | What it usually is                                                                                                      | Setting           |
+| :---------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- | :---------------- |
+| The discovery address answered 404              | The issuer is not the provider's issuer address                                                                         | `identity.issuer` |
+| A trailing slash differs, or a different issuer | The issuer must match what the provider itself writes, character for character (Entra ID, Auth0 and others differ here) | `identity.issuer` |
+| An endpoint is not https                        | Rangefinder refuses it                                                                                                  | the provider      |
+| No S256 among the code challenge methods        | PKCE is required                                                                                                        | the provider      |
+
+## Step 6. Sign in and look at a board
+
+Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached", an admin reads why on the Setup check page.
+
+## When it does not match
+
+Send the diagnostics, and one or two lines about what you did:
+
+```bash
+rangefinder diagnostics --config rangefinder.yaml > diagnostics.json
+```
+
+or, in the app, **Setup check, Download diagnostics** (admin only). The app's bundle also holds the last ten errors for each backend (Jira, source control, documents), which a command line has not seen.
+
+The bundle holds:
+
+- Versions: Rangefinder, Node and the platform.
+- The shape of the config: which settings are present, flags and numbers as they are, environment variable **names**, and fixed words such as `kind`. Any other text is `<text>` and any address is `<address>`.
+- What the Setup check said, section by section, with secrets removed and each address replaced by the setting that holds it (`<tracker.baseUrl>`).
+- The last errors for each backend, in the adapters' own short words, with the same removals.
+
+It does not hold a secret, an address, an email address, or anything a service said (the adapters never quote an answer). It can still name a **project key, a repository, a space key or a status name**, because the check does and they are often what is wrong. Read it before you send it.
+
+Also say in words, because the bundle cannot:
+
+- Which step you were on, and whether the terminal and the Setup check page agreed.
+- What you see in a browser at the address in question, for a "web page" or "redirect" row: where it ends up, and whether it asks you to sign in. Leave the address itself out if it is private; "a company sign-in page" is enough.
+- The kind of service: Cloud or self-managed, and its version if you know it.
+
+## What is not verified
+
+These probes and wordings are from memory of each service and have only been run against stand-ins:
+
+- Jira: `GET /rest/api/3/mypermissions` and its answer shape; the CAPTCHA header (`X-Authentication-Denied-Reason`).
+- GitHub: the `X-OAuth-Scopes`, `X-GitHub-SSO` and `X-Accepted-GitHub-Permissions` headers, and the `permissions` object on a repository.
+- GitLab: `GET /personal_access_tokens/self` and its `scopes`.
+- Bitbucket: the `X-OAuth-Scopes` header.
+- Confluence: `GET /wiki/api/v2/spaces?keys=...` and its `results`.
+- OpenID Connect: the discovery fields, which are those of the OpenID Connect Discovery standard.
+
+Where one is wrong, the check says "not known" or "not checked" and reading carries on. It never fails a setup that otherwise works. That difference is what to send back.

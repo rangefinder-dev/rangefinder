@@ -1,4 +1,4 @@
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { PortUnavailableError, retryAfterWords, shapeCause } from '@rangefinder-dev/ports';
 import type { z } from 'zod';
 
 /** What every request to GitLab shares. Written from memory of GitLab's REST API: unverified against a real GitLab. */
@@ -18,15 +18,15 @@ export class RedirectRefusedError extends PortUnavailableError {
 
 export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
-  if (!result.success) throw unavailable('GitLab answered in a shape this adapter does not understand');
+  if (!result.success) throw unavailable(shapeCause('GitLab', result.error.issues));
   return result.data;
 }
 
 /** When GitLab says to come back, or null when this is not rate limiting. GitLab limits with 429. */
 export function rateLimit(response: Response): string | null {
   if (response.status !== 429) return null;
-  const retryAfter = response.headers.get('retry-after') ?? '';
-  if (/^\d{1,6}$/.test(retryAfter)) return `retry in ${Number(retryAfter)} seconds`;
+  const waited = retryAfterWords(response.headers.get('retry-after'));
+  if (waited) return waited;
   const reset = response.headers.get('ratelimit-reset') ?? '';
   if (/^\d{9,11}$/.test(reset)) return `retry after ${new Date(Number(reset) * 1000).toISOString()}`;
   return 'retry later';

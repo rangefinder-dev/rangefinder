@@ -39,7 +39,7 @@ import {
   type JiraTrackerConfig,
   recognisedAs,
 } from './config.js';
-import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
 import { StoryLocks } from './story-locks.js';
@@ -780,7 +780,7 @@ export class JiraTrackerWriter implements TrackerWriter {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError(
         'tracker',
-        new Error(this.#withoutCredential(`Jira answered ${response.status}${why}`)),
+        new Error(this.#withoutCredential(`${failureWords(response)}${why}`)),
       );
     }
     return await readJson(response);

@@ -120,6 +120,10 @@ export interface FakeChange {
 
 export interface FakeJiraOptions {
   pageSize?: number;
+  /** Which of the permissions the account lacks, for GET /rest/api/3/mypermissions (default: it has all). */
+  deniedPermissions?: string[];
+  /** What mypermissions answers with instead, whatever its shape. */
+  permissionsAnswer?: unknown;
   /** Each issue's changelog, by key, for POST /rest/api/3/changelog/bulkfetch. */
   changelogs?: Record<string, FakeChange[]>;
   /** How many changes one page of the bulk fetch holds. Default: 1000. */
@@ -1070,6 +1074,18 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
             active: true,
           },
         ],
+      });
+    }
+    if (method === 'GET' && url.pathname === '/rest/api/3/mypermissions') {
+      if (options.permissionsAnswer !== undefined) return json(200, options.permissionsAnswer);
+      const asked = (url.searchParams.get('permissions') ?? '').split(',').filter(Boolean);
+      return json(200, {
+        permissions: Object.fromEntries(
+          asked.map((key) => [
+            key,
+            { key, havePermission: !(options.deniedPermissions ?? []).includes(key) },
+          ]),
+        ),
       });
     }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {

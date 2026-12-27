@@ -965,7 +965,7 @@ describe('a sprint deleted while the answer is held', () => {
     const { tracker, jira, agile, queries } = make({ sprints: { board: BOARD } });
     await tracker.listSlices({});
     jira.failNext(503);
-    expect(await causeOf(tracker.listSlices({}))).toBe('Jira answered 503');
+    expect(await causeOf(tracker.listSlices({}))).toMatch(/^Jira answered 503(,|$)/);
     expect(agile()).toHaveLength(2);
     expect(queries()).toHaveLength(2);
   });

@@ -20,7 +20,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { isSliceIssueType, type JiraCredentials, type JiraTrackerConfig } from './config.js';
-import { describeFailure, parseAnswer, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer, readJson } from './http.js';
 import { refineSliceStage } from './stage-labels.js';
 
 /** Jira's own id for a version: a number. Anything else is never put in an address or a query. */
@@ -346,7 +346,7 @@ export class JiraReleases implements Releases {
       throw unavailable(`Jira could not be reached: ${describeFailure(error)}`);
     }
     // Nothing Jira says is quoted: only the status.
-    if (!response.ok) throw unavailable(`Jira answered ${response.status}`);
+    if (!response.ok) throw unavailable(failureWords(response));
     return await readJson(response);
   }
 }

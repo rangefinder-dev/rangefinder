@@ -717,7 +717,7 @@ describe('when GitLab says no, or misbehaves', () => {
   test('an answer that is not JSON, and one in the wrong shape, are outages, not data', async () => {
     const { sourceControl, gitlab } = setup();
     gitlab.failNext('not-json');
-    expect(await failure(read(sourceControl))).toMatch(/not JSON/);
+    expect(await failure(read(sourceControl))).toMatch(/not JSON|web page|cut off|empty body/);
     gitlab.failNext({ status: 200, body: { iid: 'forty-two' } });
     expect(await failure(read(sourceControl))).toMatch(/shape this adapter does not understand/);
     gitlab.failNext({ status: 200, body: [] });

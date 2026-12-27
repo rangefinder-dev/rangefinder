@@ -516,7 +516,11 @@ describe('when Jira fails', () => {
           if (status === 404 && !(outcome instanceof Error)) continue;
           expect(outcome).toBeInstanceOf(PortUnavailableError);
           expect(outcome.port).toBe('tracker');
-          expect((outcome.cause as Error).message).toBe(`Jira answered ${status}`);
+          expect((outcome.cause as Error).message).toMatch(
+            status === 429
+              ? /^Jira is limiting how often this token may ask \(answered 429\)/
+              : new RegExp(`^Jira answered ${status}(,|$)`),
+          );
         }
       }
     },

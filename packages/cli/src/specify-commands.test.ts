@@ -265,7 +265,7 @@ describe('rangefinder check, of Specify', () => {
     );
     expect(problems).toEqual([]);
     expect(lines).toContain(
-      'Specify: pages are read from Confluence at https://docs.example.test, spaces CLAIMS, ARCH, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. Not contacted by this check.',
+      'Specify: pages are read from Confluence at https://docs.example.test, spaces CLAIMS, ARCH, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. The Documents section of this check asks which of them the account can see.',
     );
     expect(lines).toContain(
       'Specify: gathering is limited to 5 a day for one person and 40 a day for everyone (specify.limits), counted in the store.',

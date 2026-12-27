@@ -10,6 +10,7 @@ import {
   type PlatformLimits,
   platformLimitsFromFile,
   type RangefinderConfig,
+  RangefinderConfigSchema,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
 import { type Clock, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
@@ -17,7 +18,10 @@ import {
   boardLearn,
   boardMessage,
   buildBoard,
+  buildDiagnostics,
   DEV_VERSION,
+  type Diagnostics,
+  ErrorJournal,
   listSliceSummaries,
   type PlatformServing,
   type SignupServing,
@@ -78,6 +82,8 @@ const USAGE = `Usage: rangefinder <command> [options]
 Commands:
   slices                       List the slices in flight
   check                        Try each configured integration, reading only, and say what works
+  diagnostics                  Print what to send when something differs from the fakes: versions, the
+                               shape of the config, the check's results. Secrets and addresses are taken out
   context <slice>              Print what to give your agent to get a plan for the slice
   plan draft <slice>           Have the configured agent read the checked-out repos and print a plan.
                                Needs plan.draft in the config (with plan.serverDraft, drafting is
@@ -205,6 +211,13 @@ const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5 
 const DEMO_CONFIG = 'config/demo.yaml';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
+/** What stands in for a config that would not load: it names nothing, so the bundle holds nothing of it. */
+const NOTHING_CONFIGURED = RangefinderConfigSchema.parse({
+  modules: { plan: false, review: false, boardSummary: false },
+  tracker: { kind: 'none' },
+  identity: { kind: 'local', user: { id: 'none', name: 'none', email: 'none@example.invalid' } },
+});
+
 export async function run(argv: string[], io: Io): Promise<number> {
   let parsed: ReturnType<typeof parse>;
   try {
@@ -477,6 +490,45 @@ export async function run(argv: string[], io: Io): Promise<number> {
         for (const line of formatCheck(report, { colour })) io.out(line);
       }
       return report.ok ? EXIT.ok : EXIT.config;
+    }
+    if (command === 'diagnostics') {
+      if (rest.length > 0) return usage('diagnostics takes no arguments.');
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      const path = given ?? DEMO_CONFIG;
+      let bundle: Diagnostics;
+      try {
+        const config = loadConfig(path);
+        const inUseConfig = inUse(config, io.env);
+        const report = withoutSecrets(
+          await checkSetup({
+            ...checkParts(inUseConfig, path, io.env),
+            settings: () => describeSettings(config, io.env),
+          }),
+          secretsOf(config, io.env),
+        );
+        bundle = buildDiagnostics({
+          config: inUseConfig,
+          file: config,
+          env: io.env,
+          report,
+          // A command line has no running server, so there are no errors to give: the app's download has them.
+          journal: new ErrorJournal(),
+          version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
+        });
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+        // A config that will not load is itself what to send: its message names a setting, never a value.
+        bundle = buildDiagnostics({
+          config: NOTHING_CONFIGURED,
+          file: NOTHING_CONFIGURED,
+          env: io.env,
+          report: configFailure(error.message),
+          journal: new ErrorJournal(),
+          version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
+        });
+      }
+      io.out(JSON.stringify(bundle, null, 2));
+      return EXIT.ok;
     }
     if (command === 'board') {
       if (rest.length > 0) return usage('board takes no arguments.');

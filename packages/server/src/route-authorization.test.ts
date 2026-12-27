@@ -23,6 +23,7 @@ const ADMIN_ONLY = [
   'GET /api/check/section/:name',
   'GET /api/check/sections',
   'GET /api/check/symptoms',
+  'GET /api/diagnostics',
   'GET /api/onboarding',
   'GET /api/settings/drift',
   'GET /api/settings/suggest/admins',
