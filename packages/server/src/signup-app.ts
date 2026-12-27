@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import {
@@ -108,6 +109,31 @@ const REFUSAL_STATUS: Record<SignupRefusalCode, 400 | 403 | 409 | 503> = {
   audit_failed: 503,
 };
 
+/**
+ * The rate-limit key for a client address: an IPv4-mapped IPv6 address is the IPv4 address, and an
+ * IPv6 address is its /64 (one subscriber is given a whole /64, so a limit on single addresses can
+ * be walked round for free). Null when the text is not an address.
+ */
+export function limitKey(address: string | undefined): string | null {
+  if (address === undefined) return null;
+  const text = address.trim().replace(/^\[|\]$/g, '');
+  const kind = isIP(text);
+  if (kind === 4) return text;
+  if (kind !== 6) return null;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(text);
+  if (mapped?.[1] && isIP(mapped[1]) === 4) return mapped[1];
+  const [head = '', tail = ''] = text.split('::');
+  const first = head === '' ? [] : head.split(':');
+  const last = !text.includes('::') || tail === '' ? [] : tail.split(':');
+  const groups = text.includes('::')
+    ? [...first, ...Array<string>(Math.max(0, 8 - first.length - last.length)).fill('0'), ...last]
+    : first;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group || '0', 16).toString(16))
+    .join(':')}::/64`;
+}
+
 const CSRF_HOURS = 2;
 const STATE = /^[A-Za-z0-9_-]{20,100}$/;
 
@@ -151,12 +177,13 @@ export function createSignupApp(options: SignupAppOptions): Hono<Env> {
     const socket =
       (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming?.socket
         ?.remoteAddress ?? '';
-    if (hops < 1) return socket || 'unknown';
+    if (hops < 1) return limitKey(socket) ?? (socket || 'unknown');
     const parts = (c.req.header('x-forwarded-for') ?? '')
       .split(',')
       .map((part) => part.trim())
       .filter((part) => part !== '');
-    return parts[parts.length - hops] ?? (socket || 'unknown');
+    // A value that is not an address is not trusted as a key of its own: the connection's is used.
+    return limitKey(parts[parts.length - hops]) ?? limitKey(socket) ?? (socket || 'unknown');
   };
   const tooMany = (c: Context<Env>, retryAfterMs: number) => {
     c.header('Retry-After', String(Math.max(1, Math.ceil(retryAfterMs / 1000))));

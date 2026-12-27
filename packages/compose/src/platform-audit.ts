@@ -484,7 +484,14 @@ export class FilePlatformAuditLog implements PlatformAuditStore {
     let floor = 1;
     let fd: number | null = null;
     try {
-      fd = openSync(temp, 'w', 0o600);
+      // Whatever is at the temporary name (a file a crash left, or a link someone put there) is
+      // removed, and the new file is made exclusively: a link is never written through.
+      try {
+        unlinkSync(temp);
+      } catch {
+        // Nothing there.
+      }
+      fd = openSync(temp, 'wx', 0o600);
       const kept: string[] = [];
       let keptBytes = 0;
       const flush = () => {

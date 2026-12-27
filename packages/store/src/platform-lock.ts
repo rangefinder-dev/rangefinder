@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { hostname as osHostname } from 'node:os';
 
 /**
@@ -39,6 +39,8 @@ export interface StoreLockOptions {
 }
 
 const UNREADABLE_GRACE_MS = 10_000;
+/** The most a process number can be on any system we run on (Linux's own ceiling, 2^22). */
+const MAX_PID = 4_194_304;
 
 const defaultAlive = (pid: number): boolean => {
   try {
@@ -61,7 +63,16 @@ function readHeld(path: string): Held | 'unreadable' | null {
   }
   try {
     const found = JSON.parse(text) as Partial<Held>;
-    if (typeof found.pid === 'number' && typeof found.host === 'string' && typeof found.token === 'string') {
+    // A process number is a positive whole number: 0 and -1 mean "every process" to kill(), so a
+    // lock naming one would always look alive.
+    if (
+      typeof found.pid === 'number' &&
+      Number.isSafeInteger(found.pid) &&
+      found.pid > 0 &&
+      found.pid <= MAX_PID &&
+      typeof found.host === 'string' &&
+      typeof found.token === 'string'
+    ) {
       return { pid: found.pid, host: found.host, token: found.token };
     }
   } catch {
@@ -101,13 +112,21 @@ export function acquireStoreLock(storePath: string, options: StoreLockOptions = 
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (tryCreate()) break;
-    const held = readHeld(path);
+    // Something that is not a plain file (a link) is never a lock, and is not read through.
+    let notAFile = false;
+    try {
+      notAFile = !lstatSync(path).isFile();
+    } catch {
+      // Gone since we looked: read below says so.
+    }
+    const held = notAFile ? 'unreadable' : readHeld(path);
     let stale: boolean;
-    if (held === null)
+    if (notAFile) stale = true;
+    else if (held === null)
       stale = true; // gone since we looked: try again
     else if (held === 'unreadable') {
       try {
-        stale = now() - statSync(path).mtimeMs > UNREADABLE_GRACE_MS;
+        stale = now() - lstatSync(path).mtimeMs > UNREADABLE_GRACE_MS;
       } catch {
         stale = true;
       }
