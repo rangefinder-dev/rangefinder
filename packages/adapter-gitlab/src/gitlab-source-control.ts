@@ -26,6 +26,7 @@ import {
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
   type MainLineBuild,
+  type OwnerGroup,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -34,6 +35,9 @@ import {
   pullRequestMentions,
   type RecentAuthors,
   type RepoCheck,
+  RepoSchema,
+  type RepoStanding,
+  type RepoSuggestionList,
   type ReviewInput,
   ReviewInputSchema,
   type ReviewResult,
@@ -54,6 +58,7 @@ import {
   isRefusedRedirect,
   JSON_TYPE,
   parse,
+  RedirectRefusedError,
   rateLimit,
   readBounded,
   unavailable,
@@ -165,7 +170,23 @@ const GlApprovals = z.object({
 const GlUser = z.object({ username: z.string().min(1) });
 const GlCreated = z.object({ id: z.union([z.number().int().min(1), z.string().min(1)]) });
 const GlCreatedDiscussion = z.object({ id: z.union([z.string().min(1), z.number().int().min(1)]) });
-const GlProject = z.object({ default_branch: z.string().nullish() });
+const GlProject = z.object({
+  default_branch: z.string().nullish(),
+  archived: z.boolean().nullish(),
+  path_with_namespace: z.string().nullish(),
+});
+/** What a member of a group says of themselves. Read leniently: the rest of the row is not used. */
+const GlMember = z.object({
+  username: z.string().nullish(),
+  name: z.string().nullish(),
+  state: z.string().nullish(),
+  access_level: z.number().int().nullish(),
+});
+/** The most owners and maintainers named for one group, and the most projects a suggestion keeps. */
+const MAX_OWNERS_PER_GROUP = 100;
+const MAX_SUGGESTED_REPOS = 500;
+const GITLAB_OWNER = 50;
+const GITLAB_MAINTAINER = 40;
 
 const ENTRY_TYPE: Record<string, DirectoryEntry['type']> = { tree: 'dir', blob: 'file', commit: 'submodule' };
 
@@ -657,6 +678,141 @@ export class GitLabSourceControl implements SourceControl {
   }
 
   /**
+   * The projects the token can see in the top-level groups the config names, and no others: what an
+   * admin may choose from. For each group, its projects with those of its subgroups
+   * (GET /groups/:id/projects, archived left out); a namespace that is a person's and not a group
+   * is read from GET /users/:id/projects. Written from memory of GitLab's REST API, unverified.
+   */
+  async suggestRepos(): Promise<RepoSuggestionList> {
+    const namespaces = this.#namespaces();
+    const found = new Map<string, string>();
+    let cut = false;
+    for (const [lower, namespace] of namespaces) {
+      const id = encodeURIComponent(namespace);
+      let listed = await this.#pages(
+        `/groups/${id}/projects`,
+        'include_subgroups=true&archived=false',
+        z.unknown(),
+        MAX_SUGGESTED_REPOS,
+      );
+      listed ??= await this.#pages(
+        `/users/${id}/projects`,
+        'archived=false',
+        z.unknown(),
+        MAX_SUGGESTED_REPOS,
+      );
+      if (!listed) continue;
+      if (listed.truncated) cut = true;
+      for (const one of listed.items) {
+        const raw = GlProject.safeParse(one).data;
+        const path = raw?.path_with_namespace;
+        if (typeof path !== 'string' || raw?.archived === true) continue;
+        const parsed = RepoSchema.safeParse(path);
+        if (parsed.success && parsed.data.split('/')[0]?.toLowerCase() === lower) {
+          found.set(parsed.data.toLowerCase(), parsed.data);
+        }
+      }
+    }
+    const repos = [...found.values()].sort((a, b) => a.localeCompare(b, 'en'));
+    return { repos: repos.slice(0, MAX_SUGGESTED_REPOS), cut: cut || repos.length > MAX_SUGGESTED_REPOS };
+  }
+
+  /**
+   * The owners and maintainers of each top-level group the config names (GET /groups/:id/members),
+   * by username and name, at most 100 each. GitLab shows no email address here, and none is asked
+   * for. A namespace that is a person's, or a group that cannot be read, is left out.
+   */
+  async orgOwners(): Promise<OwnerGroup[]> {
+    const found: OwnerGroup[] = [];
+    for (const namespace of this.#namespaces().values()) {
+      let listed: { items: unknown[] } | null;
+      try {
+        listed = await this.#members(namespace);
+      } catch {
+        continue;
+      }
+      if (!listed) continue;
+      const people: NonNullable<OwnerGroup['people']> = [];
+      for (const one of listed.items) {
+        const member = GlMember.safeParse(one).data;
+        const login = member?.username;
+        const level = member?.access_level ?? 0;
+        if (
+          typeof login !== 'string' ||
+          !/^[A-Za-z0-9_][A-Za-z0-9._-]{0,254}$/.test(login) ||
+          level < GITLAB_MAINTAINER ||
+          (member?.state != null && member.state !== 'active') ||
+          /(?:_bot|\[bot\])$|^project_\d+_bot/i.test(login)
+        )
+          continue;
+        people.push({
+          login,
+          name: oneLine(member?.name ?? '', 100),
+          role: level >= GITLAB_OWNER ? 'owner' : 'maintainer',
+        });
+      }
+      people.sort((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner'));
+      const kept = people.slice(0, MAX_OWNERS_PER_GROUP);
+      found.push({
+        org: namespace,
+        logins: kept.map((one) => one.login),
+        people: kept,
+        what: 'owners and maintainers',
+      });
+    }
+    return found;
+  }
+
+  /** One group's members, or null when it is not a group the token can see. */
+  async #members(namespace: string) {
+    return this.#pages(`/groups/${encodeURIComponent(namespace)}/members`, '', z.unknown(), 500);
+  }
+
+  /**
+   * How each project the config lists stands (GET /projects/:id): archived; moved or renamed, where
+   * GitLab answers with a redirect (never followed) or with another path; or not found, which GitLab
+   * says alike of a deleted project and one the token cannot see. Also its default branch.
+   */
+  async inspectRepos(): Promise<RepoStanding[]> {
+    const found: RepoStanding[] = [];
+    for (const repo of this.#config.repos) {
+      let reply: Reply | null;
+      try {
+        reply = await this.#json('GET', `/projects/${projectId(repo)}`);
+      } catch (error) {
+        if (error instanceof RedirectRefusedError) {
+          found.push({ repo, state: 'moved' });
+          continue;
+        }
+        throw error;
+      }
+      if (!reply) {
+        found.push({ repo, state: 'missing' });
+        continue;
+      }
+      const project = GlProject.safeParse(reply.value).data;
+      const branch = project?.default_branch;
+      const defaultBranch = typeof branch === 'string' && isRef(branch) ? { defaultBranch: branch } : {};
+      const now = project?.path_with_namespace;
+      if (typeof now === 'string' && now.toLowerCase() !== repo.toLowerCase()) {
+        found.push({ repo, state: 'moved', ...(isRepo(now) ? { movedTo: now } : {}), ...defaultBranch });
+      } else if (project?.archived === true) found.push({ repo, state: 'archived', ...defaultBranch });
+      else found.push({ repo, state: 'ok', ...defaultBranch });
+    }
+    return found;
+  }
+
+  /** The top-level namespaces of the listed projects, by lower-cased name, in the configured spelling. */
+  #namespaces(): Map<string, string> {
+    const found = new Map<string, string>();
+    for (const repo of this.#config.repos) {
+      const namespace = repo.split('/')[0] ?? '';
+      if (namespace && !found.has(namespace.toLowerCase())) found.set(namespace.toLowerCase(), namespace);
+    }
+    return found;
+  }
+
+  /**
    * The state of a branch's latest build, from the newest pipeline of each of its newest commits
    * (at most MAX_MAIN_LINE_COMMITS): one list of commits, then one request for each commit asked.
    */
@@ -855,13 +1011,14 @@ export class GitLabSourceControl implements SourceControl {
       });
     } catch (error) {
       if (isRefusedRedirect(error)) {
-        throw unavailable('GitLab answered with a redirect, which is never followed');
+        throw new RedirectRefusedError();
       }
       throw unavailable(`GitLab could not be reached: ${describe(error)}`);
     }
     // In case the fetch we were given does not honour `redirect: 'error'`: still never followed.
     if (response.status >= 300 && response.status < 400) {
-      throw unavailable('GitLab answered with a redirect, which is never followed');
+      await response.body?.cancel().catch(() => undefined);
+      throw new RedirectRefusedError();
     }
     const retry = rateLimit(response);
     if (retry) throw unavailable(`GitLab is limiting how often this token may ask; ${retry}`);

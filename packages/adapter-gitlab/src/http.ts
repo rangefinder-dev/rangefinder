@@ -9,6 +9,13 @@ export const JSON_TYPE = 'application/json';
 export const unavailable = (cause: string): PortUnavailableError =>
   new PortUnavailableError('source-control', new Error(cause));
 
+/** A redirect was answered and (as always) not followed. For a project it usually means it was renamed or moved. */
+export class RedirectRefusedError extends PortUnavailableError {
+  constructor() {
+    super('source-control', new Error('GitLab answered with a redirect, which is never followed'));
+  }
+}
+
 export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
   if (!result.success) throw unavailable('GitLab answered in a shape this adapter does not understand');

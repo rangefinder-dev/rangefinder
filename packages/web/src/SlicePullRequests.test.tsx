@@ -270,3 +270,31 @@ describe('where each review stands', () => {
     expect(screen.queryByText(/findings/)).not.toBeInTheDocument();
   });
 });
+
+describe('the way to the review screen from a project in a subgroup', () => {
+  it('names the whole project path, one part at a time, and the number last', async () => {
+    const nested = {
+      ...pulls,
+      pullRequests: pulls.pullRequests.map((one: { repo: string }) => ({
+        ...one,
+        repo: 'insurer/mobile/ios-app',
+      })),
+    };
+    mockFetch().mockImplementation(async (url) =>
+      String(url).endsWith('/pull-requests') ? jsonResponse(200, nested) : jsonResponse(200, sliceDetail),
+    );
+    render(
+      <ModulesContext.Provider value={{ plan: false, review: true, boardSummary: false }}>
+        <MemoryRouter initialEntries={['/slices/CLAIM-1']}>
+          <Routes>
+            <Route path="/slices/:key" element={<SlicePage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    expect(await screen.findByRole('link', { name: 'Review insurer/mobile/ios-app #41' })).toHaveAttribute(
+      'href',
+      '/reviews/insurer/mobile/ios-app/41',
+    );
+  });
+});

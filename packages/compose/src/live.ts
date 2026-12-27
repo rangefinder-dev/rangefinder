@@ -24,6 +24,7 @@ import {
   checkDriftFrom,
   driftInputOf,
   type StatusMapSuggestion,
+  sourceHelpOf,
   suggestAdminsFrom,
   suggestBoardLimitsFrom,
   suggestFieldsFrom,
@@ -185,6 +186,8 @@ export interface Live {
   storeProblem(): string | null;
   /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
+  /** What the source control in use can help with on the Settings page, by what the adapter declares. */
+  sourceHelp(): ReturnType<typeof sourceHelpOf>;
   /**
    * The statuses of a Jira project that is not connected yet, read with the secrets the candidate names and
    * the tenant's guarded fetch. For a tenant's admin setting Jira up from the app. Changes nothing.
@@ -192,9 +195,9 @@ export interface Live {
   suggestStatusMapOf(config: JiraTrackerConfig): Promise<StatusMapSuggestion>;
   /** The teams on recent tickets with the ids Jira gave them, or null where the tracker is not Jira. Changes nothing. */
   suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
-  /** The GitHub repos the credential can see, of the owners listed, or null where source control is not GitHub. Changes nothing. */
+  /** The repos the credential can see, of the owners or groups listed, or null where the source control cannot say. Changes nothing. */
   suggestRepos(): ReturnType<typeof suggestReposFrom>;
-  /** The default branch of each GitHub repo, or null where source control is not GitHub. Changes nothing. */
+  /** The default branch of each repo, or null where the source control cannot say. Changes nothing. */
   suggestMainLine(): ReturnType<typeof suggestMainLineFrom>;
   /** Who Jira and GitHub say are its admins, for a person to copy into the file. Changes nothing, and nothing here ever makes an admin. */
   suggestAdmins(): ReturnType<typeof suggestAdminsFrom>;
@@ -315,8 +318,11 @@ export function composeLive(
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
-      // Only GitHub has settings here; the sample is never rebuilt.
-      if (effective.config.sourceControl.kind === 'github') {
+      // Only GitHub and GitLab have settings here; the sample is never rebuilt.
+      if (
+        effective.config.sourceControl.kind === 'github' ||
+        effective.config.sourceControl.kind === 'gitlab'
+      ) {
         sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
       }
       sourceBuiltFrom = sourceConfig;
@@ -335,6 +341,7 @@ export function composeLive(
       return problem;
     },
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
+    sourceHelp: () => sourceHelpOf(current().deps.sourceControl),
     suggestStatusMapOf: (candidate) =>
       suggestStatusMapOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
@@ -366,6 +373,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     settings: () => effective,
     storeProblem: () => null,
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
+    sourceHelp: () => sourceHelpOf(deps.sourceControl),
     suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),

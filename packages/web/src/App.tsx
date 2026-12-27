@@ -437,6 +437,8 @@ export function App() {
                         {/* The environment map, as the config file gives it. Read-only. */}
                         <Route path="/systems" element={<SystemsPage />} />
                         <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+                        {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
+                        <Route path="/reviews/*" element={<ReviewPage />} />
                         <Route path="/connections" element={<ConnectionsPage />} />
                         <Route path="/settings" element={<SettingsPage />} />
                         {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}

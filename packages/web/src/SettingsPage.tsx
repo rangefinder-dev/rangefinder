@@ -1,4 +1,5 @@
 import {
+  createContext,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -104,6 +105,51 @@ const SECRET_NAME_RULE =
   'A name is upper-case letters, digits and underscores, starting with a letter, such as MODEL_API_KEY.';
 
 /** Why a change was refused, in words. */
+/** What the code host in use can help with. Until the page has read it: GitHub, as it was. */
+type SourceHelp = SettingsResponse['sourceControl'];
+const GITHUB_HELP: SourceHelp = { label: 'GitHub', repos: true, mainLine: true, admins: true, drift: true };
+const SourceHelpContext = createContext<SourceHelp>(GITHUB_HELP);
+/** What is said, beside a button that is off, of a code host that cannot do what it asks. */
+const NOT_AVAILABLE = 'Not available for this source control.';
+
+/** A button that suggests from the code host, or says plainly that this one cannot. */
+function SuggestButton({
+  can,
+  busy,
+  onClick,
+  name,
+  children,
+}: {
+  can: boolean;
+  busy: boolean;
+  onClick: () => void;
+  name?: string;
+  children?: ReactNode;
+}) {
+  const reason = useId();
+  const help = useContext(SourceHelpContext);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        disabled={!can}
+        aria-disabled={busy || !can}
+        aria-describedby={can ? undefined : reason}
+        onClick={onClick}
+      >
+        {children ?? `Suggest from ${name ?? help.label ?? 'source control'}`}
+      </button>
+      {!can && (
+        <span id={reason} className="muted">
+          {' '}
+          {NOT_AVAILABLE}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function whyRefused(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong in the page';
   switch (error.code) {
@@ -614,6 +660,7 @@ function SettingForm({
   secretsVersion: number;
 }) {
   const { hint, key, label } = setting;
+  const sourceHelp = useContext(SourceHelpContext);
   // The boxes follow the server: after a save or a return they show what is now in use.
   const held = useMemo(
     () => JSON.stringify([setting.source, setting.value]),
@@ -786,7 +833,9 @@ function SettingForm({
           label={label}
           hint={
             hint.kind === 'repo-list'
-              ? `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
+              ? sourceHelp.label === 'GitLab'
+                ? `One on each line as group/project or group/subgroup/project, ${hint.maxItems} at most, and at least one. Only top-level groups the config file lists can be used.`
+                : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
               : hint.kind === 'branch-list'
                 ? `One branch name on each line, ${hint.maxItems} at most, and at least one.`
                 : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
@@ -827,7 +876,7 @@ function SettingForm({
             setDraft((before) => ({ ...before, one: [...now, ...added].join('\n') }));
             setErrors({});
             setSaid(
-              `${added.length} ${added.length === 1 ? 'repo' : 'repos'} added from what the GitHub credential can see${cut ? ' (more exist than were read)' : ''}. Nothing is removed. Check it, then save.`,
+              `${added.length} ${added.length === 1 ? 'repo' : 'repos'} added from what the ${sourceHelp.label ?? 'source control'} ${sourceHelp.label === 'GitLab' ? 'token' : 'credential'} can see${cut ? ' (more exist than were read)' : ''}. Nothing is removed. Check it, then save.`,
             );
           }}
         />
@@ -1372,6 +1421,8 @@ function PlatformStoriesSection() {
 
 /** The configured values set against what Jira and GitHub hold now. Only shown: nothing is changed. */
 function DriftSection() {
+  const help = useContext(SourceHelpContext);
+  const host = help.label ?? 'the code host';
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [found, setFound] = useState<z.infer<typeof DriftReportSchema> | null>(null);
@@ -1390,13 +1441,14 @@ function DriftSection() {
   return (
     <section id="section-drift" className="panel setting" aria-labelledby="drift-heading">
       <h2 id="drift-heading" className="setting-heading">
-        Check against Jira and GitHub
+        {help.label ? `Check against Jira and ${help.label}` : 'Check against Jira'}
       </h2>
       <p className="muted">
-        Sets the status map, field ids, GitHub repos and main-line branches you have configured against what
-        Jira and GitHub show now, so a renamed status or a lost repo is found before it breaks a page. Nothing
-        is changed.
+        Sets the status map, field ids, {help.label === 'GitLab' ? 'GitLab projects' : 'GitHub repos'} and
+        main-line branches you have configured against what Jira and {host} show now, so a renamed status or a
+        lost repo is found before it breaks a page. Nothing is changed.
       </p>
+      {!help.drift && <p className="muted">{NOT_AVAILABLE} Only the Jira half of the check can be made.</p>}
       <p>
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
           Check now
@@ -1557,6 +1609,7 @@ function SettingsIndex({ items }: { items: Array<{ id: string; label: string }> 
 
 /** Who Jira and GitHub say run the place. Only shown, to copy into the config file: the app never adds an admin. */
 function AdminsSection() {
+  const help = useContext(SourceHelpContext);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [found, setFound] = useState<z.infer<typeof AdminSuggestionSchema> | null>(null);
@@ -1579,12 +1632,17 @@ function AdminsSection() {
       </h2>
       <p className="muted">
         Who may change settings is set only in the config file, as <code>admins</code>: the app cannot add to
-        its own admins. This reads Jira's site admins and GitHub's organisation owners to help you fill that
-        list in. Nothing is changed.
+        its own admins. This reads Jira's site admins{' '}
+        {help.admins
+          ? help.label === 'GitLab'
+            ? "and GitLab's group owners and maintainers"
+            : "and GitHub's organisation owners"
+          : ''}{' '}
+        to help you fill that list in. Nothing is changed.
       </p>
       <p>
         <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
-          Look up who runs Jira and GitHub
+          {help.admins && help.label ? `Look up who runs Jira and ${help.label}` : 'Look up who runs Jira'}
         </button>
         {problem && (
           <span role="alert" className="field-error">
@@ -1606,7 +1664,17 @@ function AdminsSection() {
           )}
           {found.owners.map((one) => (
             <p key={one.org}>
-              GitHub owners of {one.org}: {one.logins.length === 0 ? 'none shown' : one.logins.join(', ')}.
+              {found.sourceLabel ?? 'Code host'} {one.what ?? 'owners'} of {one.org}:{' '}
+              {one.logins.length === 0
+                ? 'none shown'
+                : one.people && one.people.length > 0
+                  ? one.people
+                      .map(
+                        (who) => `${who.login}${who.name ? ` (${who.name}, ${who.role})` : ` (${who.role})`}`,
+                      )
+                      .join(', ')
+                  : one.logins.join(', ')}
+              .
             </p>
           ))}
           {found.notes.map((note) => (
@@ -1719,17 +1787,19 @@ function SuggestBoardLimits({
   );
 }
 
-/** "Suggest from GitHub" for the main line: the default branch of each repo. Nothing is saved. */
+/** "Suggest from GitHub" (or GitLab) for the main line: the default branch of each repo. Nothing is saved. */
 function SuggestMainLine({ onSuggest }: { onSuggest: (branches: string[], repos: number) => void }) {
+  const help = useContext(SourceHelpContext);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const run = async () => {
-    if (busy) return;
+    if (busy || !help.mainLine) return;
     setBusy(true);
     setProblem('');
     try {
       const got = await call('GET', '/api/settings/suggest/main-line', MainLineSuggestionSchema);
-      if (got.branches.length === 0) setProblem('GitHub gave no default branch for any repo.');
+      if (got.branches.length === 0)
+        setProblem(`${help.label ?? 'The source control'} gave no default branch for any repo.`);
       else onSuggest(got.branches, got.repos.length);
     } catch (error) {
       setProblem(`The default branches could not be read. ${whyRefused(error)}`);
@@ -1739,9 +1809,7 @@ function SuggestMainLine({ onSuggest }: { onSuggest: (branches: string[], repos:
   };
   return (
     <p>
-      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
-        Suggest from GitHub
-      </button>
+      <SuggestButton can={help.mainLine} busy={busy} onClick={() => void run()} />
       {problem && (
         <span role="alert" className="field-error">
           {' '}
@@ -1752,28 +1820,27 @@ function SuggestMainLine({ onSuggest }: { onSuggest: (branches: string[], repos:
   );
 }
 
-/** "Suggest from GitHub" for the repo list: adds what the credential can see. Nothing is saved. */
+/** "Suggest from GitHub" (or GitLab) for the repo list: adds what the credential can see. Nothing is saved. */
 function SuggestRepos({ onSuggest }: { onSuggest: (repos: string[], cut: boolean) => void }) {
+  const help = useContext(SourceHelpContext);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const run = async () => {
-    if (busy) return;
+    if (busy || !help.repos) return;
     setBusy(true);
     setProblem('');
     try {
       const got = await call('GET', '/api/settings/suggest/repos', RepoSuggestionSchema);
       onSuggest(got.repos, got.cut);
     } catch (error) {
-      setProblem(`GitHub's repos could not be read. ${whyRefused(error)}`);
+      setProblem(`${help.label ?? 'The source control'}'s repos could not be read. ${whyRefused(error)}`);
     } finally {
       setBusy(false);
     }
   };
   return (
     <p>
-      <button type="button" className="button" aria-disabled={busy} onClick={() => void run()}>
-        Suggest from GitHub
-      </button>
+      <SuggestButton can={help.repos} busy={busy} onClick={() => void run()} />
       {problem && (
         <span role="alert" className="field-error">
           {' '}
@@ -2483,18 +2550,20 @@ export function SettingsPage() {
         </section>
       )}
       {sections.length > 3 && <SettingsIndex items={sections} />}
-      {data.settings.map((setting) => (
-        <SettingSection
-          key={setting.key}
-          setting={setting}
-          canEdit={canEdit}
-          onChanged={changed}
-          bounds={data.serverDraft}
-          secretsVersion={version}
-        />
-      ))}
-      {canEdit && <DriftSection />}
-      {canEdit && <AdminsSection />}
+      <SourceHelpContext.Provider value={data.sourceControl}>
+        {data.settings.map((setting) => (
+          <SettingSection
+            key={setting.key}
+            setting={setting}
+            canEdit={canEdit}
+            onChanged={changed}
+            bounds={data.serverDraft}
+            secretsVersion={version}
+          />
+        ))}
+        {canEdit && <DriftSection />}
+        {canEdit && <AdminsSection />}
+      </SourceHelpContext.Provider>
       {canEdit && <IdentitySection />}
       {canEdit && <PlatformStoriesSection />}
       {canEdit && <UnlinkedSlicesSection />}

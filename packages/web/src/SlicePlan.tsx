@@ -670,6 +670,19 @@ export function reviewersToSend(
  * offered where source control is connected, and the page says so where it is not. A high task
  * left with nobody asks for a line saying why; the approval is never blocked.
  */
+
+/**
+ * A person's name from commit history where there is no account to name: as it is, but with no
+ * brackets or "@" that a reader of the reviewer's name would take for an account.
+ */
+export function plainName(name: string): string {
+  return name
+    .replace(/\(([^()]*)\)/g, '[$1]')
+    .replace(/(^|\s)@+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function ReviewersAsk({
   routes,
   suggestions,
@@ -735,7 +748,9 @@ function ReviewersAsk({
               <span>
                 {' '}
                 {found.suggestions.map((person) => {
-                  const name = person.login ? `${person.name} (${person.login})` : person.name;
+                  // A name from a code host that gives no account (GitLab) is shown and filled in as the
+                  // name it is: a trailing "(Ops)" or an "@" in it must not be read back as somebody's login.
+                  const name = person.login ? `${person.name} (${person.login})` : plainName(person.name);
                   return (
                     <button
                       key={name}

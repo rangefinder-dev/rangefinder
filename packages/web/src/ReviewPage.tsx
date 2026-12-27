@@ -454,9 +454,21 @@ function Counts({ findings }: { findings: Finding[] }) {
   );
 }
 
+/**
+ * What follows "reviews/" in the address, each part encoded: the repository as the code host names
+ * it (owner/name on GitHub; on GitLab a group, subgroups and the project) and the number, last.
+ * A page address of three parts arrives named; a longer one arrives whole in the splat.
+ */
+export function reviewAddress(params: Readonly<Record<string, string | undefined>>): string {
+  const parts =
+    params['*'] !== undefined
+      ? params['*'].split('/')
+      : [params.owner ?? '', params.repo ?? '', params.number ?? ''];
+  return parts.map(encodeURIComponent).join('/');
+}
+
 export function ReviewPage() {
-  const { owner = '', repo = '', number = '' } = useParams();
-  const base = `/api/reviews/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(number)}`;
+  const base = `/api/reviews/${reviewAddress(useParams())}`;
   const load = useCallback(() => call(base), [base]);
   const { state, retry } = useLoad(load);
   const [fresh, setFresh] = useState<ReviewPageData | null>(null);

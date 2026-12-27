@@ -77,7 +77,12 @@ const withBody = routes.filter((route) => /^(POST|PUT|PATCH) /.test(route));
 const withParams = routes.filter((route) => route.includes(':'));
 
 const fill = (path: string, value: string) =>
-  path.replace(':owner', 'o').replace(':repo', 'r').replace(':number', '1').replace(/:\w+/g, value);
+  path
+    .replace(/\{[^}]*\}/g, '')
+    .replace(':owner', 'o')
+    .replace(':repo', 'r')
+    .replace(':number', '1')
+    .replace(/:\w+/g, value);
 
 async function send(method: string, path: string, init: { body?: string; contentType?: string } = {}) {
   const res = await app.request(path, {

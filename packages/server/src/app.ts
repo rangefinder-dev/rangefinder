@@ -1033,14 +1033,22 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     await next();
   });
 
-  app.get('/api/reviews/:owner/:repo/:number', async (c) => {
-    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+  // The repository is as the code host names it: owner/name on GitHub, and on GitLab a group, any
+  // subgroups and the project (group/subgroup/project). The number is always the last part of the
+  // address and the repository is everything between "reviews/" and it, so owner/name keeps the
+  // address it always had and a deeper path cannot be mistaken for anything else.
+  const targetOf = (c: { req: { param(name: string): string | undefined } }) =>
+    reviewTarget(c.req.param('owner') ?? '', c.req.param('rest') ?? '', c.req.param('number') ?? '');
+  const REVIEW = '/api/reviews/:owner/:rest{.+}/:number';
+
+  app.get(REVIEW, async (c) => {
+    const target = targetOf(c);
     if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     return c.json<ReviewPageResponse>(await readReviewPage(c.get('deps'), target));
   });
 
-  app.post('/api/reviews/:owner/:repo/:number/run', async (c) => {
-    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+  app.post(`${REVIEW}/run`, async (c) => {
+    const target = targetOf(c);
     if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     const sent = await jsonBody(c);
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
@@ -1057,8 +1065,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     );
   });
 
-  app.post('/api/reviews/:owner/:repo/:number/decisions', async (c) => {
-    const target = reviewTarget(c.req.param('owner'), c.req.param('repo'), c.req.param('number'));
+  app.post(`${REVIEW}/decisions`, async (c) => {
+    const target = targetOf(c);
     if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
     const sent = await jsonBody(c);
     if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);

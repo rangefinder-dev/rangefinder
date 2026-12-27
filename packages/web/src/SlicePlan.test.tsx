@@ -192,6 +192,38 @@ describe('the plan on a slice', () => {
     ).toBeVisible();
   });
 
+  it('shows people from commit history by name when the code host gives no account, and never reads a bracket in a name as one', async () => {
+    const suggestions = {
+      connected: true,
+      note: null,
+      tasks: [
+        {
+          taskId: 'T1',
+          tier: 'high',
+          suggestions: [
+            { name: 'Priya Nair (Ops)', commits: 2 },
+            { name: 'Sam @ Platform', commits: 1 },
+          ],
+          commitsRead: 3,
+          note: null,
+        },
+      ],
+    };
+    start((url) =>
+      url.endsWith('/reviewers') ? jsonResponse(200, suggestions) : jsonResponse(200, stored()),
+    );
+    await screen.findByText('One endpoint and one screen.');
+    await userEvent.click(screen.getByRole('button', { name: 'Approve this plan' }));
+    const who = await screen.findByRole('group', { name: 'Who reviews each task' });
+    const name = within(who).getByRole('textbox', { name: 'Reviewer for T1 (high risk)' });
+    await userEvent.click(
+      await within(who).findByRole('button', { name: 'Priya Nair [Ops], 2 of 3 commits read' }),
+    );
+    expect(name).toHaveValue('Priya Nair [Ops]');
+    await userEvent.click(within(who).getByRole('button', { name: 'Sam Platform, 1 of 3 commits read' }));
+    expect(name).toHaveValue('Sam Platform');
+  });
+
   it('a high task left with nobody asks for a line saying why, keeps what was typed, and with the line goes ahead', async () => {
     const approved = stored({
       approval: { hash: HASH, by: 'Demo User', current: true },

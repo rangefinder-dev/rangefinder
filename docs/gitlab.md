@@ -79,15 +79,16 @@ A project path is sent as one URL-encoded segment (`group%2Fsubgroup%2Fproject`)
 
 Nothing is made up. Where GitLab does not say, the answer says it does not know.
 
-- **Commit authors have no account.** GitLab's commits name their author, not their username, so "who changed this lately" gives names only and no login. An author whose name ends in `_bot` or `[bot]` is left out.
+- **Commit authors have no account.** GitLab's commits name their author, not their username, so "who changed this lately" gives names only and no login. An author whose name ends in `_bot` or `[bot]` is left out. The reviewer page can then only show both names, since a bare name cannot be matched to an account.
 - **A link is read as the text it holds.** GitLab's raw-file address does not say what kind of entry a path is, so a symbolic link in a file path is returned as the short text it contains (it is never followed). In a directory listing a link is shown as a link.
 - **A file GitLab will not show a diff of** (too large, or collapsed) is listed with no hunks, so its line counts are zero, and both the changed-file list and the diff are marked as cut.
 - **Reviewers who only commented are not listed.** "Reviewed" means approved, as GitLab shows approvals only. A token or plan that cannot read approvals adds nobody.
 - **A merge request with no commits** has no head commit to name, so it is not found and is left out of searches.
 - **Checks come from the newest pipeline of the commit.** A commit with no pipeline has no checks (an empty list); a commit that does not exist is not found. A job that failed but is allowed to fail is shown as passed. A status set from outside GitLab CI is not listed.
 - **A comparison** has no total beside its commits, so the count is what GitLab listed, and it is marked as cut only where GitLab says it gave up part way.
-- **No suggestions yet.** The Settings page's "Suggest from GitHub" buttons (repos a token can see, who owns an organisation, and the drift check) are GitHub's only. Only the main line's default-branch suggestion also works for GitLab.
-- **The review page and a project in a subgroup.** The review page's address holds the repository as two parts (`/reviews/<owner>/<repo>/<number>`), so a merge request in a project with a subgroup in its path (`group/sub/project`) cannot be opened in the review page yet. Everything that reads through the port (boards, the slice's pull requests, release packs, the Setup check) works with such a project.
+- **The Settings page's help works for GitLab** (see [settings.md](settings.md)): **Suggest from GitLab** for the projects and the main line, who could be an admin, and the check against GitLab. Read the notes there for what each reads. Two things differ from GitHub: GitLab shows no email address for a group's owners and maintainers, so they are listed by username and name and the page says an email is not available; and a project that was renamed or moved is found only where GitLab answers with a redirect (never followed) or with another path, and GitLab says "not found" alike of a deleted project and one the token cannot see.
+- **The review page and a project in a subgroup** work: the page's address is `/reviews/<project path>/<number>`, with the number last, so `/reviews/group/sub/project/42` opens that merge request. GitHub's `/reviews/owner/name/42` is the same shape and is unchanged. Each part of the path is encoded.
+- **Commit authors have no account**, so wherever people are shown from commits (who to suggest as a reviewer, the commits between two releases) they are shown by name, plainly: a bracket or an "@" in a name is not read as an account, and nobody is shown as an empty name.
 - **Not built:** Bitbucket and Azure Repos (listed as "Not available yet" on the Settings page).
 
 ## The Setup check
@@ -102,6 +103,7 @@ All of it was written from memory and tested against a stand-in: nothing here ha
 - The order of a comparison's commits (the adapter sorts them oldest first by date, whichever order GitLab uses).
 - That a discussion with a `position` is posted with the fields `position_type`, `base_sha`, `start_sha`, `head_sha`, `old_path`, `new_path`, `new_line` in a JSON body, and that a position GitLab cannot place is a `400`.
 - The pipelines and jobs endpoints for a commit, and the statuses a job or pipeline can have.
+- The Settings page's reads: `GET /groups/:id/projects` (with `include_subgroups` and `archived=false`) and `GET /users/:id/projects`, `GET /groups/:id/members` (`access_level` 40 and 50, `state`), and on `GET /projects/:id` the fields `archived` and `path_with_namespace`, and whether a renamed or moved project answers with a redirect or with its new path.
 - The `x-next-page` header as the only sign of another page (a `Link` header with `rel="next"` is also taken as one).
 - That the `approvals` endpoint answers as described, and what it says to a token on a plan without approvals.
 - That `GET /user` answers for project and group access tokens (their user is a bot) as it does for a personal token.
