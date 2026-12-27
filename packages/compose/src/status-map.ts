@@ -15,6 +15,7 @@ import {
   suggestStatusMap,
 } from '@rangefinder-dev/adapter-jira';
 import { stageWritten } from '@rangefinder-dev/core';
+import type { OwnerGroup, RepoStanding, RepoSuggestionList, SourceControl } from '@rangefinder-dev/ports';
 import type { RangefinderConfig } from './config.js';
 
 /** What Jira's workflow suggests for `tracker.statusMap`: every status with its stage or none, and the map. */
@@ -103,17 +104,40 @@ export async function suggestTeamIdsFrom(tracker: unknown): Promise<TeamIdSugges
   return { teams, map };
 }
 
-/** What an admin may choose the GitHub repos from: those the credential can see, of the listed owners. */
-export interface RepoSuggestion {
-  repos: string[];
-  /** True where more were found than were read or kept. */
-  cut: boolean;
+/** What an admin may choose the repos from: those the credential can see, of the listed owners or groups. */
+export type RepoSuggestion = RepoSuggestionList;
+
+/**
+ * What a source control can help with on the Settings page, by what it declares: an adapter that
+ * leaves a capability out is not asked, and the page says that it is not available.
+ */
+export function sourceHelpOf(sourceControl: unknown): {
+  label: string | null;
+  repos: boolean;
+  mainLine: boolean;
+  admins: boolean;
+  drift: boolean;
+} {
+  const sc = sourceControl as Partial<SourceControl> | null | undefined;
+  const has = (name: keyof SourceControl) => typeof sc?.[name] === 'function';
+  return {
+    label:
+      sourceControl instanceof GitHubSourceControl
+        ? 'GitHub'
+        : sourceControl instanceof GitLabSourceControl
+          ? 'GitLab'
+          : null,
+    repos: has('suggestRepos'),
+    mainLine: has('defaultBranches'),
+    admins: has('orgOwners'),
+    drift: has('inspectRepos') || has('suggestRepos'),
+  };
 }
 
-/** Null where source control is not GitHub. Reads only. */
+/** Null where the source control cannot say which repos the credential sees. Reads only. */
 export async function suggestReposFrom(sourceControl: unknown): Promise<RepoSuggestion | null> {
-  if (!(sourceControl instanceof GitHubSourceControl)) return null;
-  return sourceControl.suggestRepos();
+  if (!sourceHelpOf(sourceControl).repos) return null;
+  return (sourceControl as SourceControl).suggestRepos?.() ?? null;
 }
 
 /** The default branch of each repo, and the branch names that would be the main line from them. */
@@ -122,11 +146,10 @@ export interface MainLineSuggestion {
   branches: string[];
 }
 
-/** Null where source control is neither GitHub nor GitLab. Reads only. */
+/** Null where the source control cannot say what a repo's default branch is. Reads only. */
 export async function suggestMainLineFrom(sourceControl: unknown): Promise<MainLineSuggestion | null> {
-  if (!(sourceControl instanceof GitHubSourceControl) && !(sourceControl instanceof GitLabSourceControl))
-    return null;
-  const repos = await sourceControl.defaultBranches();
+  if (!sourceHelpOf(sourceControl).mainLine) return null;
+  const repos = (await (sourceControl as SourceControl).defaultBranches?.()) ?? [];
   const branches = [...new Set(repos.map((one) => one.branch))].sort((a, b) => a.localeCompare(b, 'en'));
   return { repos, branches: branches.slice(0, 10) };
 }
@@ -188,8 +211,10 @@ export interface AdminSuggestion {
   emails: string[];
   /** Jira site admins whose address is hidden, by name, for a person to look up. */
   hidden: string[];
-  /** GitHub organisation owners, by login. */
-  owners: Array<{ org: string; logins: string[] }>;
+  /** The people who run each organisation or group of repos, by login (and name where the host gives one). */
+  owners: OwnerGroup[];
+  /** The code host, as it is called ("GitHub"), or null where it is not one that can say. */
+  sourceLabel: string | null;
   notes: string[];
 }
 
@@ -209,17 +234,28 @@ export async function suggestAdminsFrom(tracker: unknown, sourceControl: unknown
       notes.push('Jira did not say who its site admins are.');
     }
   } else notes.push('The tracker is not Jira, so there are no site admins to read.');
-  if (sourceControl instanceof GitHubSourceControl) {
+  const help = sourceHelpOf(sourceControl);
+  if (help.admins) {
+    const named = help.label ?? 'The code host';
     try {
-      owners.push(...(await sourceControl.orgOwners()));
+      owners.push(...((await (sourceControl as SourceControl).orgOwners?.()) ?? []));
     } catch {
-      notes.push('GitHub did not say who its organisation owners are.');
+      notes.push(
+        `${named} did not say who its ${help.label === 'GitLab' ? 'group' : 'organisation'} owners are.`,
+      );
     }
-  } else notes.push('Source control is not GitHub, so there are no organisation owners to read.');
-  notes.push(
-    'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
-  );
-  return { emails: [...new Set(emails)].sort(), hidden, owners, notes };
+    notes.push(
+      help.label === 'GitLab'
+        ? 'GitLab shows usernames and names here, not email addresses: ask each person which address they sign in with, then put that address under admins. An empty list can also mean the token may not read a group, or that the projects are in a personal namespace.'
+        : 'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
+    );
+  } else {
+    notes.push('Source control is not GitHub or GitLab, so there are no organisation owners to read.');
+    notes.push(
+      'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
+    );
+  }
+  return { emails: [...new Set(emails)].sort(), hidden, owners, sourceLabel: help.label, notes };
 }
 
 /** Stories that look like one piece of work done once per platform, told apart by a "[Prefix]" in the title. */
@@ -321,8 +357,12 @@ export function driftFrom(
     statuses?: string[];
     fieldIds?: string[];
     visibleRepos?: string[];
+    /** How each listed repo stands, where the code host can say (GitLab); used in place of `visibleRepos`. */
+    repoStandings?: RepoStanding[];
     defaultBranches?: string[];
     cut?: boolean;
+    /** The code host, as it is called; GitHub when not said. */
+    label?: string;
   },
 ): DriftReport {
   const compared: string[] = [];
@@ -361,6 +401,27 @@ export function driftFrom(
       if (!repo.endsWith('/*') && !known.has(repo.toLowerCase()))
         items.push({ area: 'sourceControl.repos', message: `The credential cannot see "${repo}".` });
   }
+  if (seen.repoStandings) {
+    const named = seen.label ?? 'GitLab';
+    compared.push(`${named} projects against what the token can see`);
+    for (const one of seen.repoStandings) {
+      const area = 'sourceControl.repos';
+      if (one.state === 'archived')
+        items.push({ area, message: `"${one.repo}" is archived: it can be read but takes no new work.` });
+      else if (one.state === 'moved')
+        items.push({
+          area,
+          message: one.movedTo
+            ? `"${one.repo}" was renamed or moved to "${one.movedTo}": change the listed name.`
+            : `"${one.repo}" was renamed or moved (${named} redirected it): find its new name and change the listed one.`,
+        });
+      else if (one.state === 'missing')
+        items.push({
+          area,
+          message: `"${one.repo}" was not found: it was deleted, or the token cannot see it (${named} says the same of both).`,
+        });
+    }
+  }
   if (seen.defaultBranches) {
     compared.push('Main-line branches against the default branches');
     const known = lower(seen.defaultBranches);
@@ -372,7 +433,9 @@ export function driftFrom(
         });
   }
   if (compared.length === 0)
-    notes.push('Nothing could be compared: the tracker is not Jira and source control is not GitHub.');
+    notes.push(
+      'Nothing could be compared: the tracker is not Jira and source control is not GitHub or GitLab.',
+    );
   return { compared, items, notes };
 }
 
@@ -404,19 +467,35 @@ export async function checkDriftFrom(
       }
     }
   }
-  if (sourceControl instanceof GitHubSourceControl) {
+  const help = sourceHelpOf(sourceControl);
+  const sc = sourceControl as SourceControl;
+  const named = help.label ?? 'The code host';
+  if (help.drift && typeof sc.inspectRepos === 'function') {
     try {
-      const got = await sourceControl.suggestRepos();
+      const standings = await sc.inspectRepos();
+      seen.repoStandings = standings;
+      seen.label = named;
+      if (input.mainLine.length > 0) {
+        seen.defaultBranches = standings.flatMap((one) =>
+          one.state === 'ok' && one.defaultBranch ? [one.defaultBranch] : [],
+        );
+      }
+    } catch {
+      failed.push(`${named} did not say how the listed projects stand.`);
+    }
+  } else if (help.drift && typeof sc.suggestRepos === 'function') {
+    try {
+      const got = await sc.suggestRepos();
       seen.visibleRepos = got.repos;
       seen.cut = got.cut;
     } catch {
-      failed.push('GitHub did not say which repos it shows.');
+      failed.push(`${named} did not say which repos it shows.`);
     }
-    if (input.mainLine.length > 0) {
+    if (input.mainLine.length > 0 && typeof sc.defaultBranches === 'function') {
       try {
-        seen.defaultBranches = (await sourceControl.defaultBranches()).map((one) => one.branch);
+        seen.defaultBranches = (await sc.defaultBranches()).map((one) => one.branch);
       } catch {
-        failed.push('GitHub did not say what the default branches are.');
+        failed.push(`${named} did not say what the default branches are.`);
       }
     }
   }
@@ -441,7 +520,10 @@ export function driftInputOf(config: RangefinderConfig): DriftInput {
   return {
     statusMap: jira ? Object.keys(jira.statusMap) : [],
     fields,
-    repos: config.sourceControl.kind === 'github' ? [...config.sourceControl.repos] : [],
+    repos:
+      config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+        ? [...config.sourceControl.repos]
+        : [],
     mainLine: [...(config.operate?.mainLine ?? [])],
   };
 }

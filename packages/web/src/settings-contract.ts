@@ -61,6 +61,19 @@ export const SettingsResponseSchema = z.object({
   demo: z.boolean(),
   store: z.object({ configured: z.boolean(), problem: z.string().nullable() }),
   settings: z.array(SettingSchema),
+  /**
+   * What the code host in use can help with here: its name (null when it is not one that can) and
+   * which suggestions it can make. An older server says nothing, and is taken to be GitHub, as it was.
+   */
+  sourceControl: z
+    .object({
+      label: z.string().nullable(),
+      repos: z.boolean(),
+      mainLine: z.boolean(),
+      admins: z.boolean(),
+      drift: z.boolean(),
+    })
+    .default({ label: 'GitHub', repos: true, mainLine: true, admins: true, drift: true }),
   problems: z.array(z.object({ key: z.string(), message: z.string() })),
   /** What the config file lets drafting on the server reach. Null when it is not set up; absent from an older server. */
   serverDraft: z
@@ -144,7 +157,18 @@ export const PlatformStoriesSuggestionSchema = z.object({
 export const AdminSuggestionSchema = z.object({
   emails: z.array(z.string()),
   hidden: z.array(z.string()),
-  owners: z.array(z.object({ org: z.string(), logins: z.array(z.string()) })),
+  owners: z.array(
+    z.object({
+      org: z.string(),
+      logins: z.array(z.string()),
+      /** Names and roles beside the logins, where the code host gives them (GitLab does). */
+      people: z.array(z.object({ login: z.string(), name: z.string(), role: z.string() })).optional(),
+      /** What these people are, in the code host's words. Absent: "owners". */
+      what: z.string().optional(),
+    }),
+  ),
+  /** The code host's name. Absent from an older server: GitHub. */
+  sourceLabel: z.string().nullable().default('GitHub'),
   notes: z.array(z.string()),
 });
 
@@ -177,13 +201,13 @@ export const BoardLimitSuggestionSchema = z.object({
   notes: z.array(z.string()),
 });
 
-/** The default branch of each GitHub repo, and the branch names they come to. */
+/** The default branch of each repo, and the branch names they come to. */
 export const MainLineSuggestionSchema = z.object({
   repos: z.array(z.object({ repo: z.string(), branch: z.string() })),
   branches: z.array(z.string()),
 });
 
-/** The repos the GitHub credential can see, of the owners the file lists. */
+/** The repos the credential can see, of the owners or groups the file lists. */
 export const RepoSuggestionSchema = z.object({ repos: z.array(z.string()), cut: z.boolean() });
 
 /** The teams on recent tickets, with the ids Jira gave them. */

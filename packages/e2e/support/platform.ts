@@ -14,6 +14,7 @@ import { newKey } from '@rangefinder-dev/store';
 import { fakeGitHub, TOKEN as GITHUB_TOKEN } from '../../adapter-github/src/test-support/fake-github.ts';
 import {
   type FakeGitLab,
+  type FakeGitLabOptions,
   fakeGitLab,
   TOKEN as GITLAB_TOKEN,
 } from '../../adapter-gitlab/src/test-support/fake-gitlab.ts';
@@ -166,8 +167,18 @@ export interface PlatformStack {
   /** The fakes behind a tenant's connections (null where it was not made connected). */
   jiraOf(id: string): ReturnType<typeof fakeJira> | null;
   githubOf(id: string): ReturnType<typeof fakeGitHub> | null;
-  /** A fake GitLab for a tenant (https://gitlab.example), with the sample projects and merge requests, and its token. */
-  fakeGitLabFor(id: string): { gitlab: FakeGitLab; token: string };
+  /**
+   * A fake GitLab for a tenant (https://gitlab.example), with the sample projects and merge requests, and its token.
+   * `more` adds projects (copies of the first sample one) by path, and `fake` is the fake's own options
+   * (archived, renamed or redirected projects, group members).
+   */
+  fakeGitLabFor(
+    id: string,
+    options?: { more?: string[]; fake?: FakeGitLabOptions },
+  ): {
+    gitlab: FakeGitLab;
+    token: string;
+  };
   gitlabOf(id: string): FakeGitLab | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
@@ -495,8 +506,11 @@ export async function startPlatformStack(
         headers: { 'x-csrf-token': String(me.json.csrf) },
       });
     },
-    fakeGitLabFor(id) {
-      const gitlab = fakeGitLab(sampleSourceControl());
+    fakeGitLabFor(id, options = {}) {
+      const seed = sampleSourceControl();
+      const first = seed.repos[0];
+      if (first) for (const repo of options.more ?? []) seed.repos.push({ ...structuredClone(first), repo });
+      const gitlab = fakeGitLab(seed, options.fake);
       gitlabs.set(id, gitlab);
       return { gitlab, token: GITLAB_TOKEN };
     },

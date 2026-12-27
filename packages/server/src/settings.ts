@@ -53,6 +53,12 @@ export interface SettingsResponse {
     problem: string | null;
   };
   settings: EffectiveSetting[];
+  /**
+   * What the source control in use can help with on this page: the code host's name (null when it
+   * is not one that can help) and which suggestions it can make. A button for what it cannot do is
+   * shown disabled, with the reason.
+   */
+  sourceControl: { label: string | null; repos: boolean; mainLine: boolean; admins: boolean; drift: boolean };
   /** Stored values that were left out because they no longer fit. */
   problems: StoreProblem[];
   /**
@@ -154,6 +160,7 @@ export function readSettings(live: Live, user: User): SettingsResponse {
     demo: live.file.demo === true,
     store: { configured: live.store !== null, problem: live.storeProblem() },
     settings,
+    sourceControl: live.sourceHelp(),
     problems,
     serverDraft: live.file.plan.serverDraft
       ? {
@@ -205,7 +212,7 @@ export async function suggestTeamIdsFor(live: Live, user: User): Promise<TeamIdS
   return got;
 }
 
-/** The repos the GitHub credential can see, of the owners the file lists. Admin only; reads and changes nothing. */
+/** The repos the credential can see, of the owners or groups the file lists. Admin only; reads and changes nothing. */
 export async function suggestReposFor(live: Live, user: User): Promise<RepoSuggestion> {
   mustBeAdmin(live, user);
   const got = await live.suggestRepos();
@@ -247,7 +254,7 @@ export async function unlinkedSlicesFor(live: Live, deps: Deps, user: User): Pro
   return { checked: chosen.length, unlinked, notes };
 }
 
-/** The default branch of each GitHub repo. Admin only; reads and changes nothing. */
+/** The default branch of each repo. Admin only; reads and changes nothing. */
 export async function suggestMainLineFor(live: Live, user: User): Promise<MainLineSuggestion> {
   mustBeAdmin(live, user);
   const got = await live.suggestMainLine();
@@ -280,7 +287,7 @@ export async function suggestBoardLimitsFor(
   return got;
 }
 
-/** The configured values set against what Jira and GitHub hold now. Admin only; reads and changes nothing. */
+/** The configured values set against what Jira and the code host hold now. Admin only; reads and changes nothing. */
 export async function checkDriftFor(live: Live, user: User): Promise<DriftReport> {
   mustBeAdmin(live, user);
   return live.checkDrift();
@@ -300,7 +307,7 @@ export async function suggestIdentityFor(
   });
 }
 
-/** Who Jira and GitHub say are admins. Admin only; reads and changes nothing, and never adds an admin. */
+/** Who Jira and the code host say run the place. Admin only; reads and changes nothing, and never adds an admin. */
 export async function suggestAdminsRoute(live: Live, user: User): Promise<AdminSuggestion> {
   mustBeAdmin(live, user);
   return live.suggestAdmins();

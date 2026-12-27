@@ -92,7 +92,7 @@ const SIGNED_IN = [
   'GET /api/reporting/gates',
   'GET /api/reporting/report',
   'GET /api/reporting/rituals',
-  'GET /api/reviews/:owner/:repo/:number',
+  'GET /api/reviews/:owner/:rest{.+}/:number',
   'GET /api/roadmap',
   'GET /api/roadmap.md',
   'GET /api/settings',
@@ -150,8 +150,8 @@ const SIGNED_IN = [
   'POST /api/releases/:id/decision',
   'POST /api/requests/overlap',
   'POST /api/requests/summary',
-  'POST /api/reviews/:owner/:repo/:number/decisions',
-  'POST /api/reviews/:owner/:repo/:number/run',
+  'POST /api/reviews/:owner/:rest{.+}/:number/decisions',
+  'POST /api/reviews/:owner/:rest{.+}/:number/run',
   'POST /api/slices/:key/authority',
   'POST /api/slices/:key/card',
   'POST /api/slices/:key/claim',
@@ -246,7 +246,12 @@ const registered = [
 ].sort();
 
 const concrete = (path: string) =>
-  path.replace(':owner', 'o').replace(':repo', 'r').replace(':number', '1').replace(/:\w+/g, 'X-1');
+  path
+    .replace(/\{[^}]*\}/g, '')
+    .replace(':owner', 'o')
+    .replace(':repo', 'r')
+    .replace(':number', '1')
+    .replace(/:\w+/g, 'X-1');
 
 async function call(route: string, email: string | null) {
   const [method = 'GET', path = ''] = route.split(' ');

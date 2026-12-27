@@ -1,4 +1,5 @@
 import { ReposSchema as GitHubReposSchema } from '@rangefinder-dev/adapter-github';
+import { GitLabReposSchema } from '@rangefinder-dev/adapter-gitlab';
 import {
   FieldIdSchema,
   StageLabelsFileSchema,
@@ -58,6 +59,8 @@ export interface SettingDefinition {
   check?(file: RangefinderConfig, value: unknown): SettingProblem[];
   /** The form that suits it, for a setting whose shape alone does not say. */
   hint?: SettingHint;
+  /** The words for a deployment whose code host is not the one the fixed words name. Left out: the fixed ones. */
+  words?(config: RangefinderConfig): { label: string; description: string } | null;
   /**
    * The secrets a value names, each with the one purpose it must have been set for. Whoever saves
    * the value checks that each is in the vault for that purpose; whoever uses it checks again.
@@ -88,6 +91,7 @@ function define<S extends z.ZodType>(entry: {
   write(config: RangefinderConfig, value: z.output<S>): RangefinderConfig;
   check?(file: RangefinderConfig, value: z.output<S>): SettingProblem[];
   hint?: SettingHint;
+  words?(config: RangefinderConfig): { label: string; description: string } | null;
   secrets?(value: z.output<S>): NamedSecret[];
   suggested?(config: RangefinderConfig): string[];
   stored?: z.ZodType<z.output<S>>;
@@ -131,7 +135,8 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
   }.`;
 }
 
-const NOT_GITHUB = 'It is a setting of the GitHub connection, and source control here is not GitHub.';
+const NOT_GITHUB =
+  'It is a setting of the GitHub or GitLab connection, and source control here is not GitHub or GitLab.';
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
@@ -312,29 +317,55 @@ export const SETTINGS: readonly SettingDefinition[] = [
     label: 'GitHub repos',
     description:
       'The repos Rangefinder may read and comment on, as owner/name. Only owners the config file already lists can be used; any other repo is never requested.',
-    schema: GitHubReposSchema,
+    schema: z.union([GitHubReposSchema, GitLabReposSchema]),
     hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+    words: (config) =>
+      config.sourceControl.kind === 'gitlab'
+        ? {
+            label: 'GitLab projects',
+            description:
+              'The projects Rangefinder may read and comment on, as group/project or group/subgroup/project. Only top-level groups the config file already lists can be used; any other project is never requested.',
+          }
+        : null,
     read: (config) =>
-      config.sourceControl.kind === 'github' ? { value: config.sourceControl.repos } : { whyNot: NOT_GITHUB },
+      config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+        ? { value: config.sourceControl.repos }
+        : { whyNot: NOT_GITHUB },
     write: (config, repos) =>
-      config.sourceControl.kind === 'github'
+      config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
         ? { ...config, sourceControl: { ...config.sourceControl, repos: repos as string[] } }
         : config,
     check: (file, repos) => {
-      if (file.sourceControl.kind !== 'github' || !Array.isArray(repos)) return [];
+      if (
+        (file.sourceControl.kind !== 'github' && file.sourceControl.kind !== 'gitlab') ||
+        !Array.isArray(repos)
+      )
+        return [];
+      // The union takes either spelling; the code host in use decides which one is right.
+      const kindSchema = file.sourceControl.kind === 'github' ? GitHubReposSchema : GitLabReposSchema;
+      const spelled = kindSchema.safeParse(repos);
+      const wrong = spelled.success
+        ? []
+        : spelled.error.issues.map((issue) => ({
+            path: issue.path.length > 0 ? issue.path.map(String).join('.') : '',
+            message: issue.message,
+          }));
       const owners = new Set(
         file.sourceControl.repos.map((repo) => (repo.split('/')[0] ?? '').toLowerCase()),
       );
-      return repos.flatMap((repo, row) =>
-        owners.has(String(repo).split('/')[0]?.toLowerCase() ?? '')
-          ? []
-          : [
-              {
-                path: String(row),
-                message: 'is not of an owner the config file lists in sourceControl.repos',
-              },
-            ],
-      );
+      return [
+        ...wrong,
+        ...repos.flatMap((repo, row) =>
+          owners.has(String(repo).split('/')[0]?.toLowerCase() ?? '')
+            ? []
+            : [
+                {
+                  path: String(row),
+                  message: 'is not of an owner the config file lists in sourceControl.repos',
+                },
+              ],
+        ),
+      ];
     },
   }),
   define({
@@ -592,8 +623,8 @@ export function effectiveConfig(
   const settings = SETTINGS.map((setting): EffectiveSetting => {
     const common = {
       key: setting.key,
-      label: setting.label,
-      description: setting.description,
+      label: setting.words?.(file)?.label ?? setting.label,
+      description: setting.words?.(file)?.description ?? setting.description,
       hint: setting.hint ?? hintOf(setting.schema),
     };
     const fromFile = setting.read(file);

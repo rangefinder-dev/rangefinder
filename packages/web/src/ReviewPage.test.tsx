@@ -455,3 +455,40 @@ describe('addresses in a review', () => {
     expect(document.querySelector('a a, button a')).toBeNull();
   });
 });
+
+describe('the review screen for a project in a subgroup (GitLab)', () => {
+  const open = (address: string) => {
+    const asked: string[] = [];
+    mockFetch().mockImplementation(async (input) => {
+      asked.push(String(input));
+      return jsonResponse(200, page());
+    });
+    render(
+      <MemoryRouter initialEntries={[address]}>
+        <Routes>
+          <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+          <Route path="/reviews/*" element={<ReviewPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    return asked;
+  };
+
+  it('asks for the project whole, with the number last, whatever the depth', async () => {
+    const asked = open('/reviews/insurer/mobile/apps/ios-app/17');
+    await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ });
+    expect(asked[0]).toBe('/api/reviews/insurer/mobile/apps/ios-app/17');
+  });
+
+  it('keeps the address of a GitHub repository exactly as it was', async () => {
+    const asked = open('/reviews/insurer/claims-service/42');
+    await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ });
+    expect(asked[0]).toBe(BASE);
+  });
+
+  it('encodes each part, so a hostile one cannot smuggle in a query or a fragment', async () => {
+    const asked = open('/reviews/insurer/mobile/ios-app%3Fx%23y/17');
+    await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ });
+    expect(asked[0]).toBe('/api/reviews/insurer/mobile/ios-app%3Fx%23y/17');
+  });
+});

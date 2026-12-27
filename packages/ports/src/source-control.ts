@@ -401,6 +401,53 @@ export interface SourceControl {
    * without this cannot say, and a caller then says that it is not known.
    */
   listChecks?(repo: string, sha: string): Promise<CheckList | null>;
+  /**
+   * For the Settings page's help (never used by a board or a report): the repos the credential can
+   * see, of the top-level owners or groups the config already names and no others, archived ones
+   * left out. Reads only. An adapter that cannot say leaves this out, and the page then says that
+   * it is not available for this source control.
+   */
+  suggestRepos?(): Promise<RepoSuggestionList>;
+  /** The default branch of each repo the config lists; one that cannot be read is left out. Reads only. */
+  defaultBranches?(): Promise<Array<{ repo: string; branch: string }>>;
+  /**
+   * Who runs each owner or group the config names, by login (and name where the host gives one).
+   * The host's own words for the role are in `what`. Reads only. Never an email address.
+   */
+  orgOwners?(): Promise<OwnerGroup[]>;
+  /**
+   * How each repo the config lists stands now: fine, archived, moved or renamed, or not there. For
+   * the drift check. Reads only; a repo that cannot be read for a lasting reason is `missing`.
+   */
+  inspectRepos?(): Promise<RepoStanding[]>;
+}
+
+/** The repos a credential can see, as an admin may choose from. */
+export interface RepoSuggestionList {
+  repos: string[];
+  /** True where more were found than were read or kept. */
+  cut: boolean;
+}
+
+/** The people who run one owner or group of repos, as the code host names them. */
+export interface OwnerGroup {
+  org: string;
+  logins: string[];
+  /** Names and roles beside the logins, where the host gives them. Untrusted text. */
+  people?: Array<{ login: string; name: string; role: string }>;
+  /** What these people are, in the host's words ("owners", "owners and maintainers"). Default "owners". */
+  what?: string;
+}
+
+/** How one configured repo stands at the code host. */
+export interface RepoStanding {
+  /** As the config spells it. */
+  repo: string;
+  state: 'ok' | 'archived' | 'moved' | 'missing';
+  /** Where it is now, when it moved or was renamed and the host says. */
+  movedTo?: string;
+  /** Its default branch, when it is there and says one. */
+  defaultBranch?: string;
 }
 
 /** The most checks read for one commit. Past it, `truncated` is set and a caller says so. */

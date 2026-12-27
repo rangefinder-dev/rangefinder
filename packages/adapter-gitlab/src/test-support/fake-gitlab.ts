@@ -39,6 +39,18 @@ export interface FakeGitLabOptions {
   noSystemNotes?: boolean;
   /** Approvals are not shown to this token (as on a plan that has none): 403. */
   approvalsForbidden?: boolean;
+  /** Projects (by seeded path) that are archived: shown as such, and left out of a listing that asks for archived=false. */
+  archived?: string[];
+  /** A project that was renamed: the old path answers 200 with the project's present path. Old path to seeded path. */
+  renamed?: Record<string, string>;
+  /** Old paths that answer with a redirect, as a moved project may. */
+  redirected?: string[];
+  /** Top-level names that are people and not groups: /groups/:id is not found for them, /users/:id/projects is read. */
+  userNamespaces?: string[];
+  /** The members of each group (by name), as /groups/:id/members shows them. No email is ever given. */
+  members?: Record<string, Array<{ username: string; name: string; accessLevel: number; state?: string }>>;
+  /** Raw rows added to the end of every project listing: for input GitLab should never send, to be refused. */
+  extraListed?: unknown[];
 }
 
 export type Failure =
@@ -205,20 +217,72 @@ export function fakeGitLab(given: SourceControlSeed, options: FakeGitLabOptions 
     return out;
   }
 
-  function route(method: string, url: URL, body: unknown): Response {
+  function route(method: string, url: URL, body: unknown, init: RequestInit | undefined): Response {
     const path = url.pathname.slice(prefix.length);
     if (method === 'GET' && path === '/user') {
       if (url.search) throw new Error(`fake GitLab: unsupported query ${url.search}`);
       return json(200, { id: 7, username: seed.account });
     }
+    const listing = path.match(/^\/(groups|users)\/([^/]+)\/(projects|members)$/);
+    if (listing && method === 'GET') {
+      const name = decodeURIComponent(listing[2] ?? '');
+      const isUser = (options.userNamespaces ?? []).some((u) => u.toLowerCase() === name.toLowerCase());
+      if ((listing[1] === 'users') !== isUser) return notFound();
+      const mine = seed.repos.filter((r) => r.repo.split('/')[0]?.toLowerCase() === name.toLowerCase());
+      if (mine.length === 0 && !(options.members?.[name] ?? null)) return notFound();
+      if (listing[3] === 'members') {
+        return page(
+          url,
+          (options.members?.[name] ?? []).map((m) => ({
+            id: 1,
+            username: m.username,
+            name: m.name,
+            state: m.state ?? 'active',
+            access_level: m.accessLevel,
+          })),
+          {},
+        );
+      }
+      const hidden = url.searchParams.get('archived') === 'false';
+      const archived = new Set((options.archived ?? []).map((a) => a.toLowerCase()));
+      const rows = mine
+        .filter((r) => !(hidden && archived.has(r.repo.toLowerCase())))
+        .map((r) => ({
+          id: 1,
+          path_with_namespace: r.repo,
+          archived: archived.has(r.repo.toLowerCase()),
+          default_branch: r.defaultBranch,
+        }));
+      return page(
+        url,
+        [...rows, ...(options.extraListed ?? [])],
+        listing[1] === 'groups' ? { include_subgroups: 'true', archived: 'false' } : { archived: 'false' },
+      );
+    }
     const projectMatch = path.match(/^\/projects\/([^/]+)(?:\/(.*))?$/);
     if (!projectMatch) throw new Error(`fake GitLab: unsupported ${method} ${path}`);
-    const repo = repoOf(decodeURIComponent(projectMatch[1] ?? ''));
+    const asked = decodeURIComponent(projectMatch[1] ?? '');
     const rest = projectMatch[2] ?? '';
+    if (rest === '' && (options.redirected ?? []).some((old) => old.toLowerCase() === asked.toLowerCase())) {
+      if (init?.redirect === 'error')
+        throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+      return new Response(null, { status: 301, headers: { location: `${ELSEWHERE}/moved` } });
+    }
+    const renamedTo = Object.entries(options.renamed ?? {}).find(
+      ([old]) => old.toLowerCase() === asked.toLowerCase(),
+    );
+    const repo = repoOf(renamedTo ? renamedTo[1] : asked);
     if (!repo) return notFound();
     const pull = (n: string) => repo.pullRequests.find((pr) => pr.number === Number(n));
 
-    if (rest === '' && method === 'GET') return json(200, { id: 1, default_branch: repo.defaultBranch });
+    if (rest === '' && method === 'GET') {
+      return json(200, {
+        id: 1,
+        default_branch: repo.defaultBranch,
+        path_with_namespace: repo.repo,
+        archived: (options.archived ?? []).some((a) => a.toLowerCase() === repo.repo.toLowerCase()),
+      });
+    }
 
     let m = rest.match(/^merge_requests$/);
     if (m && method === 'GET') {
@@ -575,7 +639,7 @@ export function fakeGitLab(given: SourceControlSeed, options: FakeGitLabOptions 
     if (!headers['user-agent']) return json(403, { message: '403 Forbidden' });
     if (body !== undefined && headers['content-type'] !== 'application/json')
       return json(415, { message: 'Unsupported Media Type' });
-    return route(method, url, body);
+    return route(method, url, body, init);
   };
 
   return {
