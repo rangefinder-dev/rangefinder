@@ -6,3 +6,12 @@ services:
     ports:
       # Published on loopback only: the demo signs everyone in as the same user.
       - "127.0.0.1:4400:4400"
+    # The recommended run flags (docs/deploy.md, "Hardening the container"): the demo needs nothing
+    # written outside /tmp, and nothing that root, a capability or a setuid file would give.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

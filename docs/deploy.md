@@ -43,6 +43,26 @@ Start-up fails, with the name of the setting, if the config is wrong. Secrets ar
 
 Keep your own config out of the Rangefinder repo: make a small private repo that holds only `rangefinder.yaml` and a compose file that pulls the published image (`ghcr.io/<owner>/rangefinder:<tag>`, with a version tag such as `0.1.0`, or `sha-<7 characters>` of a main build), mounts the config at `/config/rangefinder.yaml` and sets `RANGEFINDER_CONFIG` to it. Secrets stay in the host's environment variables, named in the config. Deploy that repo as a Docker Compose application on Coolify ([deploy-coolify.md](deploy-coolify.md)); a push to it redeploys, and an upgrade is a change of the tag. If the image package is private, the host needs a registry login that can read packages. The repo's own README should say how its config is changed and checked (`rangefinder check --config rangefinder.yaml`).
 
+## Hardening the container
+
+The image already runs as the unprivileged user `node`, holds no secret and no config of yours. These flags take away what it still need not have:
+
+```bash
+docker run -d -p 127.0.0.1:4400:4400 \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  -v rangefinder-data:/data -v rangefinder-clones:/clones \
+  ghcr.io/rangefinder-dev/rangefinder:main
+```
+
+- `--read-only` and `--tmpfs /tmp`: the server writes only to `/data` (the store, and with several organisations the platform files) and `/clones` (copies of repos for plan drafting), both volumes, and to `/tmp`. Nothing in the image can then be changed while it runs.
+- `--cap-drop ALL`: it binds a port above 1024 and needs no capability.
+- `no-new-privileges`: a program started inside cannot gain privilege through a setuid file.
+
+`compose.yaml` and `compose.coolify.yaml` set all of these. The demo `compose.yaml` is built and smoke-tested with them in CI. The Coolify file has not been run on Coolify (see [deploy-coolify.md](deploy-coolify.md)). If a feature you turn on writes somewhere else, the server says so in its log with the path: add a volume or a `tmpfs` for that path rather than dropping `--read-only`.
+
+Also worth doing: run a version tag or a `sha-` tag, not `main`, and let your own scanner look at the image (it is `node:26-slim` plus `git`, so the base image's own advisories are the likely findings). The base image is a tag, not a digest: pin the digest in a fork if your policy asks for one.
+
 ## Health
 
 `GET /healthz` answers without signing in, on any host, once the process listens. The image has a built-in health check that calls it: it means "restart if this fails". `GET /readyz` answers 200 once the server is ready to take traffic (with several tenants: once the scheduled ones are built) and 503 before that and while closing: use it where a proxy or orchestrator routes by readiness.

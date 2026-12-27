@@ -113,7 +113,8 @@ function decode(text: string): string {
         if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '';
         return String.fromCodePoint(code);
       }
-      return NAMED[name] ?? whole;
+      // Own names only: "&constructor;" is not an entity, and must not come back as a function's text.
+      return Object.hasOwn(NAMED, name) ? (NAMED[name] as string) : whole;
     },
   );
 }

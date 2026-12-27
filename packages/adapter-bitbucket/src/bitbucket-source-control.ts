@@ -175,7 +175,11 @@ const BbSelf = z.object({
 /** One page of any list: the values and, where there is more, the address of the next page. */
 const BbPage = z.object({ values: z.array(z.unknown()).max(100), next: z.string().nullish() });
 
-const ENTRY_TYPE: Record<string, DirectoryEntry['type']> = { commit_directory: 'dir', commit_file: 'file' };
+// A Map, not an object: a host that names a kind "constructor" must not get a function back.
+const ENTRY_TYPE = new Map<string, DirectoryEntry['type']>([
+  ['commit_directory', 'dir'],
+  ['commit_file', 'file'],
+]);
 
 interface Reply {
   value: unknown;
@@ -339,7 +343,7 @@ export class BitbucketSourceControl implements SourceControl {
     return listed.items
       .flatMap((entry): DirectoryEntry[] => {
         const name = entry.path.split('/').pop() ?? '';
-        const type = ENTRY_TYPE[entry.type];
+        const type = ENTRY_TYPE.get(entry.type);
         if (name === '' || !type) return [];
         if (type === 'file' && entry.attributes?.includes('link')) return [{ name, type: 'symlink' }];
         if (type === 'file' && entry.attributes?.includes('subrepository'))
