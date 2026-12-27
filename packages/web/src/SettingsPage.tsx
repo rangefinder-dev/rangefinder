@@ -835,7 +835,9 @@ function SettingForm({
             hint.kind === 'repo-list'
               ? sourceHelp.label === 'GitLab'
                 ? `One on each line as group/project or group/subgroup/project, ${hint.maxItems} at most, and at least one. Only top-level groups the config file lists can be used.`
-                : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
+                : sourceHelp.label === 'Bitbucket'
+                  ? `One on each line as workspace/repository, ${hint.maxItems} at most, and at least one. Only workspaces the config file lists can be used.`
+                  : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
               : hint.kind === 'branch-list'
                 ? `One branch name on each line, ${hint.maxItems} at most, and at least one.`
                 : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
@@ -1444,9 +1446,14 @@ function DriftSection() {
         {help.label ? `Check against Jira and ${help.label}` : 'Check against Jira'}
       </h2>
       <p className="muted">
-        Sets the status map, field ids, {help.label === 'GitLab' ? 'GitLab projects' : 'GitHub repos'} and
-        main-line branches you have configured against what Jira and {host} show now, so a renamed status or a
-        lost repo is found before it breaks a page. Nothing is changed.
+        Sets the status map, field ids,{' '}
+        {help.label === 'GitLab'
+          ? 'GitLab projects'
+          : help.label === 'Bitbucket'
+            ? 'Bitbucket repositories'
+            : 'GitHub repos'}{' '}
+        and main-line branches you have configured against what Jira and {host} show now, so a renamed status
+        or a lost repo is found before it breaks a page. Nothing is changed.
       </p>
       {!help.drift && <p className="muted">{NOT_AVAILABLE} Only the Jira half of the check can be made.</p>}
       <p>
@@ -1636,7 +1643,9 @@ function AdminsSection() {
         {help.admins
           ? help.label === 'GitLab'
             ? "and GitLab's group owners and maintainers"
-            : "and GitHub's organisation owners"
+            : help.label === 'Bitbucket'
+              ? "and Bitbucket's workspace administrators"
+              : "and GitHub's organisation owners"
           : ''}{' '}
         to help you fill that list in. Nothing is changed.
       </p>

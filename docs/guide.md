@@ -233,7 +233,7 @@ The exit code is 0 when no section is a problem and 1 otherwise. `--json` prints
 1. **Try it** with sample data: `docker compose up --build`, then open http://127.0.0.1:4400.
 2. **Write a config file** outside this repository. Start from `config/example.jira.yaml`. Every setting is in [configuration.md](configuration.md).
 3. **Connect the tracker:** [jira.md](jira.md). Run `rangefinder slices` until the list looks like your board.
-4. **Connect source control:** [github.md](github.md), or [gitlab.md](gitlab.md) for GitLab. Run `rangefinder check` to see that each connection works.
+4. **Connect source control:** [github.md](github.md), [gitlab.md](gitlab.md) for GitLab, or [bitbucket.md](bitbucket.md) for Bitbucket Cloud. Run `rangefinder check` to see that each connection works.
 5. **Choose the modules** your team wants. Each works without the others:
    - walk the board: [board.md](board.md)
    - plan check: [plan-check.md](plan-check.md)

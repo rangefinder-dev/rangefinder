@@ -1,0 +1,54 @@
+# Bitbucket Cloud for the code, Jira for the work. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md, docs/jira.md and docs/bitbucket.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# Bitbucket's API shapes were written from memory and have not been run against a real Bitbucket:
+# read docs/bitbucket.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+# Source control: Bitbucket Cloud (docs/bitbucket.md).
+sourceControl:
+  kind: bitbucket
+  # The API address. Left out, it is https://api.bitbucket.org/2.0.
+  baseUrl: https://api.bitbucket.org/2.0
+  # The NAME of the variable that holds a repository, project or workspace access token. It is sent as a
+  # bearer token. (An app password is given the same way, with usernameEnv below.)
+  tokenEnv: RANGEFINDER_BITBUCKET_TOKEN
+  # Only for an app password: the NAME of the variable that holds the username of the account that made
+  # it. The two are then sent as HTTP basic authentication. Leave this out for an access token.
+  # usernameEnv: RANGEFINDER_BITBUCKET_USERNAME
+  # The nickname comments are written as. Needed where the credential may not ask who it is (an access
+  # token often may not). Left out, Bitbucket is asked once.
+  # login: rangefinder-bot
+  # Repositories as workspace/repository: the two parts of the repository's web address. Any other
+  # repository is never requested.
+  repos:
+    - your-workspace/claims-service
+    - your-workspace/ios-app
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

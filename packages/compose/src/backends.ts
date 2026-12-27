@@ -1,3 +1,4 @@
+import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
@@ -245,6 +246,44 @@ const GITLAB: Registered = {
   example: { kind: 'gitlab', tokenEnv: 'EXAMPLE_GITLAB_TOKEN', repos: ['example/group/service'] },
 };
 
+const BITBUCKET: Registered = {
+  id: 'bitbucket',
+  name: 'Bitbucket Cloud',
+  status: 'available',
+  schema: BitbucketConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Bitbucket API address',
+      type: 'address',
+      required: true,
+      help: 'https://api.bitbucket.org/2.0 for Bitbucket Cloud.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the Bitbucket token or app password',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A repository, project or workspace access token with read access to repositories and pull requests (and write access to pull requests where Rangefinder is to comment), or an app password.`,
+    },
+    {
+      path: 'usernameEnv',
+      label: 'Name of the secret that holds the Bitbucket username',
+      type: 'secretName',
+      required: false,
+      help: `${SECRET_HELP} Needed only where the secret above is an app password, which goes with the username of the account that made it. Leave it empty for an access token.`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As workspace/repository, such as acme/claims-service (the two parts of the repository address). Any other repository is treated as not there.',
+    },
+  ],
+  example: { kind: 'bitbucket', tokenEnv: 'EXAMPLE_BITBUCKET_TOKEN', repos: ['example/service'] },
+};
+
 const CONFLUENCE: Registered = {
   id: 'confluence',
   name: 'Confluence Cloud',
@@ -364,7 +403,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
       },
       GITHUB,
       GITLAB,
-      planned('bitbucket', 'Bitbucket'),
+      BITBUCKET,
       planned('azure-repos', 'Azure Repos'),
     ],
   },
