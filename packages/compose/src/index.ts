@@ -13,6 +13,7 @@ export * from './backends.js';
 export * from './compose.js';
 export * from './config.js';
 export * from './fix-version-deployments.js';
+export * from './identity-probe.js';
 export * from './limits.js';
 export * from './live.js';
 export * from './local-identity.js';

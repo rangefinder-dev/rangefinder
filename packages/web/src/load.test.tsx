@@ -20,3 +20,14 @@ describe('errorMessage on a server that serves several organisations', () => {
     expect(errorMessage(new ApiError(500, 'boom'))).toBe('Something went wrong');
   });
 });
+
+describe('errorMessage when a backend is down', () => {
+  it.each(['tracker_unavailable', 'source-control_unavailable', 'documents_unavailable'])(
+    'sends %s to the Setup check, where an admin can see why',
+    (code) => {
+      expect(errorMessage(new ApiError(502, code))).toMatch(
+        /An admin can find out why on the Setup check page/,
+      );
+    },
+  );
+});

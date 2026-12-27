@@ -85,8 +85,16 @@ export function errorMessage(error: ApiError): string {
     return 'This organisation is suspended. Ask whoever runs the platform';
   if (error.code === 'tenant_pending')
     return 'This organisation is waiting for a platform administrator to approve it';
-  if (error.code === 'tracker_unavailable') return 'The tracker could not be reached';
-  if (error.code === 'source-control_unavailable') return 'Source control could not be reached';
+  // Said where an admin can act: the Setup check names the setting to change; the person reading this cannot.
+  if (error.code === 'tracker_unavailable') {
+    return 'The tracker could not be reached, or answered in a way Rangefinder could not use. An admin can find out why on the Setup check page';
+  }
+  if (error.code === 'source-control_unavailable') {
+    return 'Source control could not be reached, or answered in a way Rangefinder could not use. An admin can find out why on the Setup check page';
+  }
+  if (error.code === 'documents_unavailable') {
+    return 'Confluence could not be reached, or answered in a way Rangefinder could not use. An admin can find out why on the Setup check page';
+  }
   if (error.code === 'agent_unavailable') return 'The agent that runs the model could not be reached';
   if (error.code === 'record_full') {
     return 'There is no room on the pull request for another decision with a note this long: shorten it';

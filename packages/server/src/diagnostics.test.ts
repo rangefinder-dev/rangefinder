@@ -255,7 +255,10 @@ describe('redactor', () => {
 
 describe('configShape', () => {
   test('keeps flags, numbers, variable names and fixed words, and nothing else', () => {
-    const shape = configShape(JSON.parse(JSON.stringify(file()))) as Record<string, any>;
+    const shape = configShape(JSON.parse(JSON.stringify(file()))) as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >;
     expect(shape.modules.boardSummary).toBe(true);
     expect(shape.tracker.kind).toBe('jira');
     expect(shape.tracker.auth).toEqual({ emailEnv: 'JIRA_EMAIL', tokenEnv: 'JIRA_TOKEN' });

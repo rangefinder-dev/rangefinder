@@ -53,7 +53,7 @@ export class ErrorJournal {
           : 'an unexpected fault was raised';
     const list = this.#byBackend.get(backend) ?? [];
     list.push({
-      at: new Date(this.#now()).toISOString().slice(0, 19) + 'Z',
+      at: `${new Date(this.#now()).toISOString().slice(0, 19)}Z`,
       message: raw.replace(/\s+/g, ' ').slice(0, MAX_ERROR_CHARS),
     });
     while (list.length > MAX_ERRORS_PER_BACKEND) list.shift();
@@ -79,7 +79,7 @@ function addressesOf(value: unknown, path: string, found: Map<string, string>): 
     return;
   }
   if (Array.isArray(value)) {
-    value.forEach((one, index) => addressesOf(one, `${path}[${index}]`, found));
+    for (const [index, one] of value.entries()) addressesOf(one, `${path}[${index}]`, found);
     return;
   }
   if (value && typeof value === 'object') {

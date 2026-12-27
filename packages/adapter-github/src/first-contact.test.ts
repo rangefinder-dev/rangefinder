@@ -16,7 +16,7 @@ const config = GitHubConfigSchema.parse({
   kind: 'github',
   tokenEnv: 'GH_TOKEN',
   repos: [REPO],
-  apiUrl: 'https://tenant-host.example/api/v3',
+  apiUrl: 'https://tenant-host.example',
 });
 
 const answering = (make: () => Response): typeof fetch => (async () => make()) as unknown as typeof fetch;

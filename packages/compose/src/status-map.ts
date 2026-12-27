@@ -16,10 +16,26 @@ import {
   suggestStatusMap,
 } from '@rangefinder-dev/adapter-jira';
 import { stageWritten } from '@rangefinder-dev/core';
-import type { OwnerGroup, RepoStanding, RepoSuggestionList, SourceControl } from '@rangefinder-dev/ports';
+import {
+  type OwnerGroup,
+  PortUnavailableError,
+  type RepoStanding,
+  type RepoSuggestionList,
+  type SourceControl,
+} from '@rangefinder-dev/ports';
 import type { RangefinderConfig } from './config.js';
 
 /** What Jira's workflow suggests for `tracker.statusMap`: every status with its stage or none, and the map. */
+/**
+ * The adapter's own short cause for an outage, in brackets, for a message that would otherwise only
+ * say "did not say". Adapters write these themselves and hold no secret; anything else gives nothing.
+ */
+function why(error: unknown): string {
+  if (!(error instanceof PortUnavailableError) || !(error.cause instanceof Error)) return '';
+  const said = error.cause.message.replace(/\s+/g, ' ').trim().slice(0, 300);
+  return said ? ` (${said})` : '';
+}
+
 export interface StatusMapSuggestion {
   statuses: Array<{ status: string; stage: string | null; category: string | null }>;
   /** The suggested map, as the file writes it. */
@@ -461,8 +477,8 @@ export async function checkDriftFrom(
   if (tracker instanceof JiraTracker) {
     try {
       seen.statuses = suggestStatusMap(await tracker.names()).statuses.map((one) => one.status);
-    } catch {
-      failed.push('Jira did not say what its statuses are.');
+    } catch (error) {
+      failed.push(`Jira did not say what its statuses are${why(error)}.`);
     }
     if (input.fields.length > 0) {
       try {
@@ -473,8 +489,8 @@ export async function checkDriftFrom(
               return typeof id === 'string' ? [id] : [];
             })
           : [];
-      } catch {
-        failed.push('Jira did not say what its fields are.');
+      } catch (error) {
+        failed.push(`Jira did not say what its fields are${why(error)}.`);
       }
     }
   }
@@ -491,9 +507,9 @@ export async function checkDriftFrom(
           one.state === 'ok' && one.defaultBranch ? [one.defaultBranch] : [],
         );
       }
-    } catch {
+    } catch (error) {
       failed.push(
-        `${named} did not say how the listed ${named === 'Bitbucket' ? 'repositories' : 'projects'} stand.`,
+        `${named} did not say how the listed ${named === 'Bitbucket' ? 'repositories' : 'projects'} stand${why(error)}.`,
       );
     }
   } else if (help.drift && typeof sc.suggestRepos === 'function') {
@@ -501,14 +517,14 @@ export async function checkDriftFrom(
       const got = await sc.suggestRepos();
       seen.visibleRepos = got.repos;
       seen.cut = got.cut;
-    } catch {
-      failed.push(`${named} did not say which repos it shows.`);
+    } catch (error) {
+      failed.push(`${named} did not say which repos it shows${why(error)}.`);
     }
     if (input.mainLine.length > 0 && typeof sc.defaultBranches === 'function') {
       try {
         seen.defaultBranches = (await sc.defaultBranches()).map((one) => one.branch);
-      } catch {
-        failed.push(`${named} did not say what the default branches are.`);
+      } catch (error) {
+        failed.push(`${named} did not say what the default branches are${why(error)}.`);
       }
     }
   }

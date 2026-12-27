@@ -414,3 +414,79 @@ describe('documents', () => {
     expect(section(report, 'documents').problems).toHaveLength(1);
   });
 });
+
+describe('the OpenID Connect provider', () => {
+  const oidc = {
+    kind: 'oidc',
+    issuer: 'https://login.tenant-host.example/t1',
+    clientId: 'rangefinder',
+    clientSecretEnv: 'OIDC_SECRET',
+    sessionSecretEnv: 'OIDC_SESSION',
+    allowedEmailDomains: ['example.com'],
+  };
+  const withProvider = (probe: () => Promise<ProbeFinding[]>): Partial<CheckParts> => ({
+    identity: () => ({ probe }),
+  });
+
+  test('a provider that is wrong is a problem naming identity.issuer, and the other lines stay', async () => {
+    const report = await checkSetup(
+      parts(
+        config({ identity: oidc, server: { publicUrl: 'https://rangefinder.example' } }),
+        withProvider(async () => [
+          {
+            feature: 'Sign in with the provider',
+            verdict: 'denied',
+            needed: true,
+            words: 'the provider names a different issuer from identity.issuer',
+            fix: 'Set identity.issuer to the provider’s issuer address exactly as the provider writes it.',
+          },
+        ]),
+      ),
+    );
+    const found = section(report, 'identity');
+    expect(found.status).toBe('problem');
+    expect(found.problems[0]?.fix).toContain('identity.issuer');
+    expect(found.lines.join('\n')).toContain('/auth/login');
+  });
+
+  test('a probe that throws is a line, not a stack and not a problem', async () => {
+    const report = await checkSetup(
+      parts(
+        config({ identity: oidc, server: { publicUrl: 'https://rangefinder.example' } }),
+        withProvider(async () => Promise.reject(new Error(SECRET))),
+      ),
+    );
+    const found = section(report, 'identity');
+    expect(found.problems).toEqual([]);
+    expect(found.lines.join('\n')).toMatch(/Provider: not checked/);
+    expect(JSON.stringify(found)).not.toContain(SECRET);
+  });
+
+  test('a provider that is fine adds one line', async () => {
+    const report = await checkSetup(
+      parts(
+        config({ identity: oidc, server: { publicUrl: 'https://rangefinder.example' } }),
+        withProvider(async () => [
+          { feature: 'Sign in with the provider', verdict: 'allowed', needed: true, words: 'read.' },
+        ]),
+      ),
+    );
+    expect(section(report, 'identity').lines.join('\n')).toContain(
+      'Provider: Sign in with the provider: read.',
+    );
+  });
+
+  test('a local identity has no provider to ask', async () => {
+    let asked = false;
+    const report = await checkSetup(
+      parts(config(), {
+        identity: () => {
+          asked = true;
+          return null;
+        },
+      }),
+    );
+    expect(section(report, 'identity').status).toBe('ok');
+    expect(asked).toBe(false);
+  });
+});

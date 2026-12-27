@@ -1,5 +1,6 @@
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { JiraTracker } from '@rangefinder-dev/adapter-jira';
+import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { describe, expect, test } from 'vitest';
 import {
   checkDriftFrom,
@@ -232,6 +233,31 @@ describe('drift against the sites', () => {
     repos: ['acme/web'],
     mainLine: ['main'],
   };
+
+  test("an outage says why in the adapter's own words, and a stray error says nothing of itself", async () => {
+    const outage = () =>
+      new PortUnavailableError(
+        'tracker',
+        new Error('Jira answered 401, a web page, not data: a sign-in page is in front'),
+      );
+    const report = await checkDriftFrom(
+      input,
+      jira({
+        names: async () => {
+          throw outage();
+        },
+        fieldList: async () => {
+          throw new TypeError('secret-token-in-a-stray-message');
+        },
+      }),
+      github({}),
+    );
+    expect(report.notes).toContain(
+      'Jira did not say what its statuses are (Jira answered 401, a web page, not data: a sign-in page is in front).',
+    );
+    expect(report.notes).toContain('Jira did not say what its fields are.');
+    expect(JSON.stringify(report)).not.toContain('secret-token');
+  });
 
   test('what each site cannot say is a note, and the other site is still compared', async () => {
     const report = await checkDriftFrom(

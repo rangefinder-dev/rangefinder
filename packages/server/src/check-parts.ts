@@ -1,6 +1,7 @@
 import {
   compose,
   effectiveConfig,
+  identityProbe,
   openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
@@ -43,6 +44,7 @@ export function checkParts(config: RangefinderConfig, configPath: string, env: E
   return {
     config,
     configPath,
+    identity: () => identityProbe(config),
     documents: () => compose({ ...bare, documents: config.documents }, env).documents ?? null,
     tracker: () => compose({ ...bare, tracker: config.tracker }, env),
     sourceControl: () => compose({ ...bare, sourceControl: config.sourceControl }, env).sourceControl,

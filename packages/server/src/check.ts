@@ -51,6 +51,7 @@ import {
   freshReadingsPerMinute,
   type Notifier,
   PortUnavailableError,
+  type Probeable,
   platformRepoProblems,
   platformReposOf,
   type RankSource,
@@ -158,6 +159,8 @@ export interface CheckParts {
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
+  /** What can read the OpenID Connect provider, with nothing sent to it. Left out, the provider is not asked. */
+  identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
   /**
@@ -2135,7 +2138,8 @@ function checkNotifier(parts: CheckParts): CheckSection {
   return section('notifier', lines, []);
 }
 
-function checkIdentity({ config }: CheckParts): CheckSection {
+async function checkIdentity(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
   const lines =
     config.identity.kind === 'local'
       ? [
@@ -2144,7 +2148,7 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       : config.identity.kind === 'oidc'
         ? [
             `Identity is oidc: Rangefinder signs people in itself, with ${config.identity.issuer}.`,
-            'Not tested: signing in needs a browser. Open /auth/login to try it; docs/sign-in.md says what to register with the provider.',
+            'Signing in itself needs a browser: open /auth/login to try it; docs/sign-in.md says what to register with the provider. The provider’s discovery document and keys are read below.',
           ]
         : config.identity.kind === 'aws-alb'
           ? [
@@ -2172,7 +2176,22 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       );
     }
   }
-  return section('identity', lines, []);
+  const problems: CheckProblem[] = [];
+  const probe = config.identity.kind === 'oidc' ? parts.identity?.() : null;
+  if (probe) {
+    try {
+      const found = probeReport('Provider', await before(Date.now() + timeoutMs, probe.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(
+        error instanceof GaveUp
+          ? 'Provider: not checked: it gave no answer in time.'
+          : 'Provider: not checked, and the check could not say why.',
+      );
+    }
+  }
+  return section('identity', lines, problems);
 }
 
 function checkSettings(parts: CheckParts): CheckSection {
@@ -2505,7 +2524,7 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
     case 'notifier':
       return guarded(name, () => checkNotifier(parts));
     case 'identity':
-      return guarded(name, () => checkIdentity(parts));
+      return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':
       return guarded(name, () => checkSettings(parts));
     case 'release':
