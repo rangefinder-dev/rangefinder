@@ -1,3 +1,4 @@
+import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { GitLabSourceControl } from '@rangefinder-dev/adapter-gitlab';
 import { expect, test } from 'vitest';
@@ -182,5 +183,95 @@ test('GitHub keeps its own words and its own rule: owner/name only', () => {
   expect(repos.check?.(gh, ['acme/group/api'])?.length).toBeGreaterThan(0);
   expect(repos.read(config({ kind: 'memory' }))).toMatchObject({
     whyNot: expect.stringContaining('not GitHub'),
+  });
+});
+
+const bitbucket = (reads: Record<string, unknown>): BitbucketSourceControl =>
+  Object.assign(Object.create(BitbucketSourceControl.prototype), reads) as BitbucketSourceControl;
+const BB = { kind: 'bitbucket', tokenEnv: 'BB', repos: ['insurer/claims-service', 'insurer/ios-app'] };
+
+test('Bitbucket says what it can do, and its workspace administrators are passed on by name with a failure put in words', async () => {
+  expect(
+    sourceHelpOf(
+      bitbucket({
+        suggestRepos: async () => ({ repos: [], cut: false }),
+        defaultBranches: async () => [],
+        orgOwners: async () => [],
+        inspectRepos: async () => [],
+      }),
+    ),
+  ).toEqual({ label: 'Bitbucket', repos: true, mainLine: true, admins: true, drift: true });
+  const owners = [
+    {
+      org: 'insurer',
+      logins: ['boss'],
+      people: [{ login: 'boss', name: 'Bo Boss', role: 'administrator' }],
+      what: 'workspace administrators',
+    },
+  ];
+  const got = await suggestAdminsFrom({}, bitbucket({ orgOwners: async () => owners }));
+  expect(got.owners).toEqual(owners);
+  expect(got.sourceLabel).toBe('Bitbucket');
+  expect(got.notes.join(' ')).toContain('not email addresses');
+  const failed = await suggestAdminsFrom(
+    {},
+    bitbucket({
+      orgOwners: async () => {
+        throw new Error('boom');
+      },
+    }),
+  );
+  expect(failed.notes).toContain('Bitbucket did not say who its workspace administrators are.');
+});
+
+test('the drift check names Bitbucket, and says a repository that moved or is gone; there is no archived state to report', async () => {
+  const cfg = config(BB);
+  const input = driftInputOf(cfg);
+  expect(input.repos).toEqual(['insurer/claims-service', 'insurer/ios-app']);
+  const ok = await checkDriftFrom(
+    input,
+    null,
+    bitbucket({
+      inspectRepos: async () => [
+        { repo: 'insurer/claims-service', state: 'ok', defaultBranch: 'main' },
+        { repo: 'insurer/ios-app', state: 'missing' },
+      ],
+    }),
+  );
+  expect(ok.compared).toContain('Bitbucket repositories against what the credential can see');
+  expect(ok.items.map((one) => one.message)).toEqual([
+    expect.stringContaining(
+      '"insurer/ios-app" was not found: it was deleted, or the credential cannot see it (Bitbucket says the same of both)',
+    ),
+  ]);
+  const broken = await checkDriftFrom(
+    input,
+    null,
+    bitbucket({
+      inspectRepos: async () => {
+        throw new Error('boom');
+      },
+    }),
+  );
+  expect(broken.notes).toContain('Bitbucket did not say how the listed repositories stand.');
+});
+
+test('the repositories setting applies to Bitbucket, in Bitbucket’s words: workspace/repository only, in listed workspaces only', () => {
+  if (!repos) throw new Error('missing');
+  const bb = config(BB);
+  expect(repos.read(bb)).toEqual({ value: BB.repos });
+  expect(repos.check?.(bb, ['insurer/claims-service', 'insurer/new-one'])).toEqual([]);
+  expect(repos.check?.(bb, ['intruder/x'])).toEqual([
+    { path: '0', message: 'is not of an owner the config file lists in sourceControl.repos' },
+  ]);
+  // GitLab's deeper paths are not Bitbucket's.
+  expect(repos.check?.(bb, ['insurer/deep/er/project'])?.length).toBeGreaterThan(0);
+  expect(repos.check?.(bb, ['insurer/a', 'insurer/A'])?.length).toBeGreaterThan(0);
+  const named = effectiveConfig(bb, { overrides: [], problems: [] }).settings.find(
+    (one) => one.key === 'sourceControl.repos',
+  );
+  expect(named).toMatchObject({ label: 'Bitbucket repositories', applies: true });
+  expect(repos.write(bb, ['insurer/claims-service'])).toMatchObject({
+    sourceControl: { kind: 'bitbucket', repos: ['insurer/claims-service'] },
   });
 });

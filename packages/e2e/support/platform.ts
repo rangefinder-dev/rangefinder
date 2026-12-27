@@ -10,6 +10,12 @@ import type { PlatformLimitsConfig } from '@rangefinder-dev/compose';
 import { PlatformLimits } from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
+import {
+  TOKEN as BITBUCKET_TOKEN,
+  type FakeBitbucket,
+  type FakeBitbucketOptions,
+  fakeBitbucket,
+} from '../../adapter-bitbucket/src/test-support/fake-bitbucket.ts';
 // The same stand-ins the unit tests use; see stack.ts.
 import { fakeGitHub, TOKEN as GITHUB_TOKEN } from '../../adapter-github/src/test-support/fake-github.ts';
 import {
@@ -180,6 +186,19 @@ export interface PlatformStack {
     token: string;
   };
   gitlabOf(id: string): FakeGitLab | null;
+  /**
+   * A fake Bitbucket Cloud for a tenant (https://bitbucket.example/2.0), with the sample repositories and pull
+   * requests, and its token. `more` adds repositories (copies of the first sample one) by workspace/name, and
+   * `fake` is the fake's own options (renamed or redirected repositories, workspace members).
+   */
+  fakeBitbucketFor(
+    id: string,
+    options?: { more?: string[]; fake?: FakeBitbucketOptions },
+  ): {
+    bitbucket: FakeBitbucket;
+    token: string;
+  };
+  bitbucketOf(id: string): FakeBitbucket | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -261,6 +280,7 @@ export async function startPlatformStack(
   const jiras = new Map<string, ReturnType<typeof fakeJira>>();
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
   const gitlabs = new Map<string, FakeGitLab>();
+  const bitbuckets = new Map<string, FakeBitbucket>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -282,6 +302,14 @@ export async function startPlatformStack(
       const token = new Headers(init?.headers).get('private-token') ?? '';
       for (const [, gitlab] of gitlabs)
         return token === GITLAB_TOKEN ? gitlab.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Bitbucket Cloud, at its own made-up address, with the token the fake expects as a bearer token.
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://bitbucket.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, bitbucket] of bitbuckets)
+        return auth === `Bearer ${BITBUCKET_TOKEN}` ? bitbucket.fetch(target.href, init) : null;
       return null;
     }),
     // The provider a tenant admin may point sign-in at from the Settings page.
@@ -515,6 +543,15 @@ export async function startPlatformStack(
       return { gitlab, token: GITLAB_TOKEN };
     },
     gitlabOf: (id) => gitlabs.get(id) ?? null,
+    fakeBitbucketFor(id, options = {}) {
+      const seed = sampleSourceControl();
+      const first = seed.repos[0];
+      if (first) for (const repo of options.more ?? []) seed.repos.push({ ...structuredClone(first), repo });
+      const bitbucket = fakeBitbucket(seed, options.fake);
+      bitbuckets.set(id, bitbucket);
+      return { bitbucket, token: BITBUCKET_TOKEN };
+    },
+    bitbucketOf: (id) => bitbuckets.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
     prepare,

@@ -56,8 +56,9 @@ export function onboardingFor(
   const config = live.deps().config;
   const jira = config.tracker.kind === 'jira' ? config.tracker : null;
   const gitlab = config.sourceControl.kind === 'gitlab';
-  const github = config.sourceControl.kind === 'github' || gitlab;
-  const host = gitlab ? 'GitLab' : 'GitHub';
+  const bitbucket = config.sourceControl.kind === 'bitbucket';
+  const github = config.sourceControl.kind === 'github' || gitlab || bitbucket;
+  const host = gitlab ? 'GitLab' : bitbucket ? 'Bitbucket' : 'GitHub';
   const connected = jira !== null || github;
 
   const shared = options.tenantSettings === true;
@@ -81,7 +82,7 @@ export function onboardingFor(
       note: github ? `${host} is connected.` : `${host} is not connected yet. ${FILE_WHO}`,
       where: 'file',
       link:
-        github && !gitlab
+        github && !gitlab && !bitbucket
           ? { to: '/settings#setting-sourceControl-repos', label: 'Open the GitHub repos setting' }
           : { to: '/check', label: 'Open the Setup check' },
     },

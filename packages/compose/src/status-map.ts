@@ -1,3 +1,4 @@
+import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { GitLabSourceControl } from '@rangefinder-dev/adapter-gitlab';
 import {
@@ -126,7 +127,9 @@ export function sourceHelpOf(sourceControl: unknown): {
         ? 'GitHub'
         : sourceControl instanceof GitLabSourceControl
           ? 'GitLab'
-          : null,
+          : sourceControl instanceof BitbucketSourceControl
+            ? 'Bitbucket'
+            : null,
     repos: has('suggestRepos'),
     mainLine: has('defaultBranches'),
     admins: has('orgOwners'),
@@ -241,16 +244,20 @@ export async function suggestAdminsFrom(tracker: unknown, sourceControl: unknown
       owners.push(...((await (sourceControl as SourceControl).orgOwners?.()) ?? []));
     } catch {
       notes.push(
-        `${named} did not say who its ${help.label === 'GitLab' ? 'group' : 'organisation'} owners are.`,
+        `${named} did not say who its ${help.label === 'GitLab' ? 'group' : help.label === 'Bitbucket' ? 'workspace' : 'organisation'} ${help.label === 'Bitbucket' ? 'administrators' : 'owners'} are.`,
       );
     }
     notes.push(
       help.label === 'GitLab'
         ? 'GitLab shows usernames and names here, not email addresses: ask each person which address they sign in with, then put that address under admins. An empty list can also mean the token may not read a group, or that the projects are in a personal namespace.'
-        : 'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
+        : help.label === 'Bitbucket'
+          ? 'Bitbucket shows nicknames and names here, not email addresses: ask each person which address they sign in with, then put that address under admins. An empty list can also mean the credential is not allowed to read who administers a workspace (that takes an administrator).'
+          : 'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
     );
   } else {
-    notes.push('Source control is not GitHub or GitLab, so there are no organisation owners to read.');
+    notes.push(
+      'Source control is not GitHub, GitLab or Bitbucket, so there are no organisation owners to read.',
+    );
     notes.push(
       'GitHub gives logins, not email addresses; match them to the address each person signs in with.',
     );
@@ -357,7 +364,7 @@ export function driftFrom(
     statuses?: string[];
     fieldIds?: string[];
     visibleRepos?: string[];
-    /** How each listed repo stands, where the code host can say (GitLab); used in place of `visibleRepos`. */
+    /** How each listed repo stands, where the code host can say (GitLab, Bitbucket); used in place of `visibleRepos`. */
     repoStandings?: RepoStanding[];
     defaultBranches?: string[];
     cut?: boolean;
@@ -403,7 +410,11 @@ export function driftFrom(
   }
   if (seen.repoStandings) {
     const named = seen.label ?? 'GitLab';
-    compared.push(`${named} projects against what the token can see`);
+    compared.push(
+      named === 'Bitbucket'
+        ? 'Bitbucket repositories against what the credential can see'
+        : `${named} projects against what the token can see`,
+    );
     for (const one of seen.repoStandings) {
       const area = 'sourceControl.repos';
       if (one.state === 'archived')
@@ -418,7 +429,7 @@ export function driftFrom(
       else if (one.state === 'missing')
         items.push({
           area,
-          message: `"${one.repo}" was not found: it was deleted, or the token cannot see it (${named} says the same of both).`,
+          message: `"${one.repo}" was not found: it was deleted, or the ${named === 'Bitbucket' ? 'credential' : 'token'} cannot see it (${named} says the same of both).`,
         });
     }
   }
@@ -434,7 +445,7 @@ export function driftFrom(
   }
   if (compared.length === 0)
     notes.push(
-      'Nothing could be compared: the tracker is not Jira and source control is not GitHub or GitLab.',
+      'Nothing could be compared: the tracker is not Jira and source control is not GitHub, GitLab or Bitbucket.',
     );
   return { compared, items, notes };
 }
@@ -481,7 +492,9 @@ export async function checkDriftFrom(
         );
       }
     } catch {
-      failed.push(`${named} did not say how the listed projects stand.`);
+      failed.push(
+        `${named} did not say how the listed ${named === 'Bitbucket' ? 'repositories' : 'projects'} stand.`,
+      );
     }
   } else if (help.drift && typeof sc.suggestRepos === 'function') {
     try {
@@ -521,7 +534,9 @@ export function driftInputOf(config: RangefinderConfig): DriftInput {
     statusMap: jira ? Object.keys(jira.statusMap) : [],
     fields,
     repos:
-      config.sourceControl.kind === 'github' || config.sourceControl.kind === 'gitlab'
+      config.sourceControl.kind === 'github' ||
+      config.sourceControl.kind === 'gitlab' ||
+      config.sourceControl.kind === 'bitbucket'
         ? [...config.sourceControl.repos]
         : [],
     mainLine: [...(config.operate?.mainLine ?? [])],

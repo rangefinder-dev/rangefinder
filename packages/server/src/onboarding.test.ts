@@ -114,6 +114,24 @@ test('a new deployment with nothing connected lists every step, with what is not
   for (const one of answer.steps) expect(one.link.to).toMatch(/^\/(check|settings)/);
 });
 
+test('with Bitbucket for the code, the code step is done and says Bitbucket, and links to the Setup check', async () => {
+  const h = harness(
+    config({
+      tracker: jiraTracker,
+      sourceControl: { kind: 'bitbucket', tokenEnv: 'BB_TOKEN', repos: ['example/web'] },
+    }),
+    memoryStore(),
+    { JIRA_EMAIL: 'a@example.com', JIRA_TOKEN: 'x', BB_TOKEN: 'x' },
+  );
+  const answer = (await h.ada('/api/onboarding')).body as OnboardingResponse;
+  expect(step(answer, 'github')).toMatchObject({
+    state: 'done',
+    title: 'Connect Bitbucket',
+    note: 'Bitbucket is connected.',
+    link: { to: '/check' },
+  });
+});
+
 test('with GitLab for the code, the code step is done and says GitLab, and links to the Setup check', async () => {
   const h = harness(
     config({

@@ -42,6 +42,25 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/adapter-bitbucket:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/adapter-confluence:
     dependencies:
       '@rangefinder-dev/core':
@@ -247,6 +266,9 @@ importers:
       '@rangefinder-dev/adapter-agent-command':
         specifier: workspace:*
         version: link:../adapter-agent-command
+      '@rangefinder-dev/adapter-bitbucket':
+        specifier: workspace:*
+        version: link:../adapter-bitbucket
       '@rangefinder-dev/adapter-confluence':
         specifier: workspace:*
         version: link:../adapter-confluence
@@ -332,6 +354,9 @@ importers:
       '@playwright/test':
         specifier: ^1.55.0
         version: 1.66.1
+      '@rangefinder-dev/adapter-bitbucket':
+        specifier: workspace:*
+        version: link:../adapter-bitbucket
       '@rangefinder-dev/adapter-confluence':
         specifier: workspace:*
         version: link:../adapter-confluence

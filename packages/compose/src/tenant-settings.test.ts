@@ -620,16 +620,13 @@ describe('choosing a backend', () => {
     const view = admin.settingsFor('acme').read(SECRETS);
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
-    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual([
-      'bitbucket',
-      'azure-repos',
-    ]);
+    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual(['azure-repos']);
     expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
+    expect(kinds.find((one) => one.id === 'bitbucket')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
   test.each([
-    ['bitbucket', 'sourceControl'],
     ['azure-repos', 'sourceControl'],
     ['azure-boards', 'tracker'],
     ['jira-server', 'tracker'],
@@ -726,6 +723,55 @@ describe('choosing a backend', () => {
     expect(unset.problems[0]?.message).toContain('GL_OTHER');
     const saved = await editor.save(BOSS, { sections: { sourceControl: gitlab }, version: 2 }, names);
     expect(saved.sections.sourceControl).toMatchObject(gitlab);
+    expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+  });
+
+  test('Bitbucket is a kind that can be chosen: its address goes through the deny list, both secrets must be set, and repositories are workspace/repository', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'GH_TOKEN', 'BB_TOKEN', 'BB_USER'];
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, names);
+    const bitbucket = {
+      kind: 'bitbucket',
+      baseUrl: 'https://api.bitbucket.org/2.0',
+      tokenEnv: 'BB_TOKEN',
+      repos: ['acme/service'],
+    };
+    const check = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for GitHub');
+    const bad = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, baseUrl: 'https://internal.example/2.0' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, usernameEnv: 'BB_OTHER' } },
+      names,
+    );
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('BB_OTHER');
+    // GitLab's deeper paths are not Bitbucket's.
+    const deep = await editor.validate(
+      BOSS,
+      { sourceControl: { ...bitbucket, repos: ['acme/group/service'] } },
+      names,
+    );
+    expect(deep.ok).toBe(false);
+    const withUser = { ...bitbucket, usernameEnv: 'BB_USER' };
+    const saved = await editor.save(BOSS, { sections: { sourceControl: withUser }, version: 2 }, names);
+    expect(saved.sections.sourceControl).toMatchObject(withUser);
     expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
   });
 
