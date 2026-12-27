@@ -27,6 +27,7 @@ const PLATFORM_ADMIN_ONLY = [
   'GET /platform-api/tenants',
   'GET /platform-api/tenants/:id',
   'PATCH /platform-api/tenants/:id',
+  'POST /platform-api/signups/expire',
   'POST /platform-api/tenants',
   'POST /platform-api/tenants/:id/approve',
   'POST /platform-api/tenants/:id/purge',

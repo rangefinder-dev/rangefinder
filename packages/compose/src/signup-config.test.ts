@@ -5,6 +5,7 @@ import {
   enabledSignup,
   hostOfSlug,
   nameProblem,
+  quotaKey,
   reservedSlugsOf,
   SignupConfigSchema,
   slugProblem,
@@ -213,4 +214,41 @@ test("the reserved words are the built-in ones, the operator's, and the platform
 
 test('a tenant is served at <slug>.<base domain>', () => {
   expect(hostOfSlug('acme', 'rf.example')).toBe('acme.rf.example');
+});
+
+test('pendingTtlDays defaults to 14 and is a whole number of days from 1 to 365', () => {
+  expect(SignupConfigSchema.parse({}).pendingTtlDays).toBe(14);
+  expect(SignupConfigSchema.parse({ pendingTtlDays: 30 }).pendingTtlDays).toBe(30);
+  for (const bad of [0, -1, 1.5, 366, '7']) {
+    expect(SignupConfigSchema.safeParse({ pendingTtlDays: bad }).success, String(bad)).toBe(false);
+  }
+});
+
+test('quota normalisation defaults to plus-addressing on and dots ignored at the two Gmail domains only', () => {
+  const rules = SignupConfigSchema.parse({}).quotaNormalisation;
+  expect(rules).toEqual({ plusAddressing: true, ignoreDotsAt: ['gmail.com', 'googlemail.com'] });
+  expect(SignupConfigSchema.parse({ quotaNormalisation: {} }).quotaNormalisation).toEqual(rules);
+  expect(SignupConfigSchema.safeParse({ quotaNormalisation: { dots: true } }).success).toBe(false);
+  expect(
+    SignupConfigSchema.safeParse({ quotaNormalisation: { ignoreDotsAt: ['not a domain'] } }).success,
+  ).toBe(false);
+});
+
+test('quotaKey: case, +tag, and dots at the listed domains', () => {
+  const rules = SignupConfigSchema.parse({}).quotaNormalisation;
+  expect(quotaKey('Ada@Acme.Example', rules)).toBe('ada@acme.example');
+  expect(quotaKey('ada+one@acme.example', rules)).toBe('ada@acme.example');
+  expect(quotaKey('ada+one+two@acme.example', rules)).toBe('ada@acme.example');
+  // Dots matter at other providers.
+  expect(quotaKey('a.da@acme.example', rules)).toBe('a.da@acme.example');
+  expect(quotaKey('A.d.a+x@Gmail.com', rules)).toBe('ada@gmail.com');
+  expect(quotaKey('a.da@googlemail.com', rules)).toBe('ada@gmail.com');
+  // Only a leading "+" is not a tag (the local part would be empty), and what has no "@" is left alone.
+  expect(quotaKey('+tag@acme.example', rules)).toBe('+tag@acme.example');
+  expect(quotaKey('nobody', rules)).toBe('nobody');
+  expect(quotaKey('x@acme.example', { plusAddressing: false, ignoreDotsAt: [] })).toBe('x@acme.example');
+  expect(quotaKey('a.b+c@gmail.com', { plusAddressing: false, ignoreDotsAt: [] })).toBe('a.b+c@gmail.com');
+  expect(quotaKey('a.b+c@gmail.com', { plusAddressing: false, ignoreDotsAt: ['gmail.com'] })).toBe(
+    'ab+c@gmail.com',
+  );
 });

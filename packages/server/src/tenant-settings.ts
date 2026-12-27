@@ -92,6 +92,8 @@ async function asRequest<T>(work: () => Promise<T> | T): Promise<T> {
       case 'stale':
       case 'sign_in_not_validated':
         throw new SettingsRequestError(409, error.code);
+      case 'identity_clash':
+        throw new SettingsRequestError(409, error.code, issues);
       case 'audit_failed':
         throw new SettingsRequestError(503, 'audit_failed');
     }

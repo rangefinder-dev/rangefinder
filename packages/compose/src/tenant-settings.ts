@@ -5,6 +5,7 @@ import { STAGES, stageWritten } from '@rangefinder-dev/core';
 import type { ConfigVersionSummary, PlatformStore, TenantRecord } from '@rangefinder-dev/store';
 import { type BackendCatalog, backendCatalog, checkBackendChange } from './backends.js';
 import { asciiLower, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
+import { identityClashMessage } from './identity-clash.js';
 import type { PlatformAuditLog } from './platform-audit.js';
 import { describePassable, refuseEnv } from './platform-config.js';
 import { notForSharedHosting } from './tenant.js';
@@ -55,6 +56,7 @@ export type TenantSettingsErrorCode =
   | 'listed_in_file'
   | 'deleted'
   | 'stale'
+  | 'identity_clash'
   | 'sign_in_not_validated'
   | 'no_such_version'
   | 'audit_failed';
@@ -78,6 +80,8 @@ export class TenantSettingsError extends Error {
 export interface TenantSettingsProblem {
   path: string;
   message: string;
+  /** Set when the problem is a clash with another tenant, which is a 409 and not a mistake in the settings. */
+  code?: 'identity_clash';
 }
 
 export interface TenantSettingsActor {
@@ -301,34 +305,6 @@ export class TenantSettingsService {
   }
 
   /**
-   * A message if another tenant already signs people in with this provider and client and the two
-   * could both accept the same person (no email domains, or domains in common).
-   */
-  #sharedProvider(id: string, identity: unknown): string | null {
-    const mine = identity as { issuer: string; clientId: string; allowedEmailDomains?: string[] };
-    const norm = (url: string) => url.replace(/\/+$/, '').toLowerCase();
-    const domains = (list: string[] | undefined) => (list ?? []).map(asciiLower);
-    for (const other of this.#options.store.list()) {
-      if (other.id === id || other.deletedAt !== null) continue;
-      let theirs:
-        | { issuer?: string; clientId?: string; kind?: string; allowedEmailDomains?: string[] }
-        | undefined;
-      try {
-        theirs = (JSON.parse(other.config) as { identity?: typeof theirs }).identity;
-      } catch {
-        continue;
-      }
-      if (theirs?.kind !== 'oidc' || theirs.clientId !== mine.clientId) continue;
-      if (norm(theirs.issuer ?? '') !== norm(mine.issuer)) continue;
-      const a = domains(mine.allowedEmailDomains);
-      const b = domains(theirs.allowedEmailDomains);
-      if (a.length > 0 && b.length > 0 && !a.some((one) => b.includes(one))) continue;
-      return 'Another tenant on this server signs in with the same provider and client, and the same people could get into both. Use a client of your own, or limit each tenant to its own email domains.';
-    }
-    return null;
-  }
-
-  /**
    * What this tenant is told of `platform.passableEnv`: only what it could use, never another
    * tenant's names or prefixes (they would give its neighbours away).
    */
@@ -530,8 +506,14 @@ export class TenantSettingsService {
             });
           }
         }
-        const overlap = this.#sharedProvider(id, identity);
-        if (overlap) problems.push({ path: 'identity.clientId', message: overlap });
+        const other = this.#options.registry.identityClash(id, identity);
+        if (other !== null) {
+          problems.push({
+            path: 'identity.clientId',
+            message: identityClashMessage(id, other),
+            code: 'identity_clash',
+          });
+        }
         if (options.tryProvider && problems.length === 0) {
           try {
             const fetchWith = this.#options.fetchFor?.(id);
@@ -705,6 +687,12 @@ export class TenantSettingsService {
   }
 }
 
+/** A sign-in that another tenant already has is a conflict (409), not a mistake in what was typed. */
+function refuseClash(problems: readonly TenantSettingsProblem[]): void {
+  const clash = problems.find((one) => one.code === 'identity_clash');
+  if (clash) throw new TenantSettingsError('identity_clash', clash.message, problems);
+}
+
 /** What one tenant's admins can do about their own tenant's settings. Bound to that tenant. */
 export class TenantSettingsEditor {
   readonly #service: TenantSettingsService;
@@ -783,6 +771,7 @@ export class TenantSettingsEditor {
       signInMustBeChecked: true,
       tryProvider: false,
     });
+    refuseClash(done.check.problems);
     if (!done.check.ok) {
       throw new TenantSettingsError('invalid_config', 'These settings cannot be saved.', done.check.problems);
     }
@@ -816,6 +805,7 @@ export class TenantSettingsEditor {
       signInMustBeChecked: false,
       tryProvider: false,
     });
+    refuseClash(done.check.problems);
     if (!done.check.ok) {
       throw new TenantSettingsError(
         'invalid_config',

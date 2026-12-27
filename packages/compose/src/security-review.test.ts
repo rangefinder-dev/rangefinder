@@ -17,7 +17,8 @@ afterEach(() => {
 const oidc = (secretEnv: string) => ({
   kind: 'oidc',
   issuer: 'https://idp.example',
-  clientId: 'c',
+  // One client per tenant: the same one is refused on its own, before the secrets are compared.
+  clientId: `client-${secretEnv}`,
   clientSecretEnv: 'CS',
   sessionSecretEnv: secretEnv,
   sessionHours: 2,

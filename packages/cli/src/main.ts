@@ -128,6 +128,7 @@ Commands:
   tenants list                 Print the tenants: id, status, hosts, where each is kept
   tenants approve <id>         Approve a tenant that someone asked for through sign-up and that waits (needs --platform)
   tenants reject <id>          Turn it down: it is removed and its address is free again (needs --platform)
+  tenants expire               Remove sign-ups that waited longer than signup.pendingTtlDays for approval (needs --platform)
   tenants suspend <id>         Make a tenant answer 503 until it is resumed. Keeps all its data
   tenants resume <id>          Let a suspended tenant answer again
   tenants rotate-key           Seal every tenant's data key again under a new platform key, in one transaction,

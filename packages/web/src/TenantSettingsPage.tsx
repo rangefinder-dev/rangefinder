@@ -73,6 +73,8 @@ function why(error: unknown): string {
       return 'That earlier version is no longer kept.';
     case 'audit_failed':
       return 'It was saved, but the audit log could not be written. Tell whoever runs the platform.';
+    case 'identity_clash':
+      return 'Another organisation on this server already signs in with this provider and client id, so this was not saved. Use a client of your own.';
     case 'invalid_settings':
       return 'These settings cannot be saved yet. What to fix is shown with each setting.';
     case 'jira_unreachable':
