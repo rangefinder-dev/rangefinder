@@ -32,14 +32,29 @@ services:
     volumes:
       - rangefinder-data:/data
       - rangefinder-clones:/clones
+    # Nothing is written outside the two volumes and /tmp, and the process needs no privilege
+    # (docs/deploy.md, "Hardening the container").
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # Reachable by the other service only. Do not give this service a domain in Coolify, and do
     # not publish a port: the tunnel is the only way in.
     expose:
       - "4400"
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    # Set CLOUDFLARED_VERSION to a release you have read the notes of (a tag from Cloudflare's
+    # releases, such as 2025.1.0), so that a new one is taken when you choose, not when it appears.
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     command: tunnel --no-autoupdate run
     environment:
       # The tunnel's token, from Cloudflare Zero Trust. Its public hostname points at http://rangefinder:4400.

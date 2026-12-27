@@ -1,3 +1,12 @@
 packages:
   - "packages/*"
   - "site"
+
+# A dependency's install script is code that runs on every machine that installs it, so none may.
+# None needs one today (the lockfile has no package that requires a build), and a new one that does
+# fails the install until a person has read it and listed it here.
+onlyBuiltDependencies: []
+strictDepBuilds: true
+# A new release has to be a day old before it can be chosen. A lockfile that is installed as it
+# stands (--frozen-lockfile) is not affected.
+minimumReleaseAge: 1440

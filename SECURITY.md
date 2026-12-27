@@ -10,6 +10,10 @@ Please report it privately, using GitHub's "Report a vulnerability" on this repo
 
 Real tokens, passwords, keys, hostnames, project keys or repository names from a system you work with. Real settings belong outside the repository, or in `config/local/`, which is ignored by git.
 
+## What has been reviewed
+
+The adapters, the supply chain and the container image: [docs/security-adapters.md](docs/security-adapters.md). Several organisations in one server: [docs/design/multi-tenancy.md](docs/design/multi-tenancy.md).
+
 ## Status
 
 Rangefinder's adapters for Jira, GitHub, Confluence, chat and identity proxies have been tested against stand-ins only, not against the real systems. Treat it as pre-release software.
