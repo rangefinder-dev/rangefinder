@@ -1,11 +1,12 @@
 import type { PlatformDataKeyRotation, PlatformMe, PlatformTenant } from '@rangefinder-dev/core/model';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { usePageTitle } from './load';
 import { PlatformError, platformApi, whyFailed } from './platform-api';
 import { identityWords, STATUS_WORDS } from './platform-words';
 import { ConfirmByTyping } from './ui/ConfirmByTyping';
 import { FormField } from './ui/FormField';
+import { ModalDialog } from './ui/ModalDialog';
 import { PageHeader } from './ui/PageHeader';
 import { Panel } from './ui/Panel';
 
@@ -305,9 +306,13 @@ function KeysPanel({ tenant }: { tenant: PlatformTenant }) {
         </button>
       </p>
       {confirming && (
-        <section aria-labelledby="rotate-heading" className="confirm-by-typing">
-          <h4 id="rotate-heading">Rotate the data key of {tenant.name}?</h4>
-          <ul>
+        <ModalDialog
+          title={`Rotate the data key of ${tenant.name}?`}
+          busy={working}
+          describedBy="rotate-effects"
+          onClose={() => setConfirming(false)}
+        >
+          <ul id="rotate-effects">
             <li>
               The tenant stops answering for a moment (usually a second or two) and answers "busy" to anyone
               who asks. Its settings stay as they are, and it carries on as{' '}
@@ -326,25 +331,25 @@ function KeysPanel({ tenant }: { tenant: PlatformTenant }) {
               The change is written to the platform audit log. No key and no secret is ever shown or logged.
             </li>
           </ul>
-          <p>
+          {failed !== null && (
+            <p role="alert" className="field-error">
+              {failed} Nothing was left half done: the tenant still opens. You can press the button again.
+            </p>
+          )}
+          {working && (
+            <p role="status">Rotating the data key. The tenant is busy for a moment. Please wait.</p>
+          )}
+          <div className="modal-actions">
             <button type="button" className="button" aria-disabled={working} onClick={() => void rotate()}>
               {working ? 'Rotating the data key' : 'Rotate the data key now'}
-            </button>{' '}
-            <button
-              type="button"
-              className="button"
-              disabled={working}
-              onClick={() => {
-                setConfirming(false);
-              }}
-            >
+            </button>
+            <button type="button" className="button" disabled={working} onClick={() => setConfirming(false)}>
               Cancel
             </button>
-          </p>
-        </section>
+          </div>
+        </ModalDialog>
       )}
       <div role="status">
-        {working && <p>Rotating the data key. The tenant is busy for a moment. Please wait.</p>}
         {done && (
           <p>
             The data key was changed.{' '}
@@ -361,11 +366,6 @@ function KeysPanel({ tenant }: { tenant: PlatformTenant }) {
           </p>
         )}
       </div>
-      {failed !== null && (
-        <p role="alert" className="field-error">
-          {failed} Nothing was left half done: the tenant still opens. You can press the button again.
-        </p>
-      )}
       <p role="status" className="muted">
         {when(
           lastTenant,
@@ -395,6 +395,55 @@ function KeysPanel({ tenant }: { tenant: PlatformTenant }) {
               : `The platform key was last rotated at ${last.at} UTC, by ${last.by}.`}
       </p>
     </Panel>
+  );
+}
+
+/**
+ * A destructive act asked in a modal dialog: a button opens it, the dialog says what happens and asks
+ * for the id to be typed, and only then can the act be confirmed. Escape or Cancel sends nothing.
+ * The dialog closes before the act runs, so that its result is read on the page and not behind it.
+ */
+function DestructiveAction({
+  buttonLabel,
+  title,
+  expected,
+  confirmLabel,
+  children,
+  onConfirm,
+}: {
+  buttonLabel: string;
+  title: string;
+  expected: string;
+  confirmLabel: string;
+  children: ReactNode;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const why = useId();
+  return (
+    <>
+      <button type="button" className="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        {buttonLabel}
+      </button>
+      {open && (
+        <ModalDialog title={title} describedBy={why} onClose={() => setOpen(false)}>
+          <div id={why}>{children}</div>
+          <ConfirmByTyping
+            expected={expected}
+            action={confirmLabel}
+            onConfirm={() => {
+              setOpen(false);
+              onConfirm();
+            }}
+          />
+          <div className="modal-actions">
+            <button type="button" className="button" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </ModalDialog>
+      )}
+    </>
   );
 }
 
@@ -618,9 +667,11 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
                     Purging is permanent. It removes the tenant and its key, so its settings file can never be
                     opened again. The file itself is left on the server for an operator to remove.
                   </p>
-                  <ConfirmByTyping
+                  <DestructiveAction
+                    buttonLabel="Purge this tenant"
+                    title={`Purge ${tenant.name} for good?`}
                     expected={tenant.id}
-                    action="Purge the tenant for good"
+                    confirmLabel="Purge the tenant for good"
                     onConfirm={() =>
                       void act(
                         `${tenant.id} is purged.`,
@@ -628,7 +679,12 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
                         () => navigate('/'),
                       )
                     }
-                  />
+                  >
+                    <p>
+                      This cannot be undone. The tenant, its host names and its sealed key are removed, so its
+                      settings file can never be opened again. The file itself is left on the server.
+                    </p>
+                  </DestructiveAction>
                 </>
               )}
               {tenant.status !== 'deleted' && (
@@ -638,15 +694,22 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
                     Deleting stops the tenant at once. Nothing is lost: it is kept, suspended, until you
                     restore it or purge it.
                   </p>
-                  <ConfirmByTyping
+                  <DestructiveAction
+                    buttonLabel="Delete this tenant"
+                    title={`Delete ${tenant.name}?`}
                     expected={tenant.id}
-                    action="Delete the tenant"
+                    confirmLabel="Delete the tenant"
                     onConfirm={() =>
                       void act(`${tenant.name} is deleted, and kept until it is purged.`, () =>
                         platformApi.remove(tenant.id, tenant.id),
                       )
                     }
-                  />
+                  >
+                    <p>
+                      The tenant stops answering at once: everyone gets "unavailable". Nothing is lost. It is
+                      kept, suspended, until you restore it or purge it.
+                    </p>
+                  </DestructiveAction>
                 </>
               )}
             </Panel>

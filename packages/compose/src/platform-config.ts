@@ -84,6 +84,11 @@ export const PlatformAdminConfigSchema = z
      * variables (its key, its sign-in and session secrets) are refused whatever this says.
      */
     passableEnv: z.array(PASSABLE_ENTRY).max(100).default([]),
+    /**
+     * How many days the platform audit log keeps its entries; older ones are removed (on a write, at
+     * most once an hour, and when the server starts). 0 keeps them for ever. Default 365.
+     */
+    auditRetentionDays: z.number().int().min(0).max(36_500).default(365),
   })
   .superRefine((admin, ctx) => {
     if (admin.identity.kind === 'oidc' && admin.identity.redirectUri === undefined) {

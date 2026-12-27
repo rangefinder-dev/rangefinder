@@ -96,6 +96,7 @@ export class WindowBudget implements Budget {
   readonly #maxKeys: number;
   readonly #now: () => number;
   readonly #windows = new Map<string, { start: number; used: number }>();
+  #changes = 0;
 
   constructor(options: { limit: number; windowMs: number; maxKeys?: number; now?: () => number }) {
     this.#limit = options.limit;
@@ -118,7 +119,42 @@ export class WindowBudget implements Budget {
       return { ok: false, resetInMs: Math.max(0, window.start + this.#windowMs - now) };
     }
     window.used += units;
+    this.#changes += 1;
     return { ok: true, remaining: this.#limit - window.used };
+  }
+
+  /** Counts up with every spend, so that a saver can tell nothing changed and write nothing. */
+  get changes(): number {
+    return this.#changes;
+  }
+
+  /** The windows still open now, for saving. A window that has ended is not worth keeping. */
+  snapshot(): { key: string; start: number; used: number }[] {
+    const now = this.#now();
+    const out: { key: string; start: number; used: number }[] = [];
+    for (const [key, window] of this.#windows) {
+      if (now - window.start < this.#windowMs && window.used > 0) out.push({ key, ...window });
+    }
+    return out;
+  }
+
+  /**
+   * Takes back what `snapshot` gave, at start. A window that has ended by now, or a value that makes
+   * no sense (a negative count, a start in the future), is left out: a damaged saved value can only
+   * cost a tenant its budget back, never take more of it than was spent.
+   */
+  restore(rows: readonly { key: string; start: number; used: number }[]): void {
+    const now = this.#now();
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row.start) || !Number.isSafeInteger(row.used)) continue;
+      if (row.used <= 0 || row.start > now || now - row.start >= this.#windowMs) continue;
+      if (this.#windows.has(row.key)) continue;
+      this.#windows.set(row.key, { start: row.start, used: Math.min(row.used, this.#limit) });
+      if (this.#windows.size > this.#maxKeys) {
+        const oldest = this.#windows.keys().next().value;
+        if (oldest !== undefined) this.#windows.delete(oldest);
+      }
+    }
   }
 }
 
@@ -539,6 +575,12 @@ export const DEFAULT_PLATFORM_LIMITS: PlatformLimitsConfig = {
   denyPrivate: {},
 };
 
+/** Where budget counts are kept: the platform store. */
+export interface BudgetCounterSink {
+  saveBudgetCounters(name: string, rows: readonly { key: string; windowStart: number; used: number }[]): void;
+  loadBudgetCounters(name: string): { key: string; windowStart: number; used: number }[];
+}
+
 /** The limiters of one process, applied at the request edge and on a tenant's outbound calls. */
 export class PlatformLimits {
   readonly #config: PlatformLimitsConfig;
@@ -547,8 +589,8 @@ export class PlatformLimits {
   readonly #platformAdmin: RateLimiter | undefined;
   readonly #unknownAll: RateLimiter | undefined;
   readonly #unknownHost: RateLimiter | undefined;
-  readonly #outbound: Budget | undefined;
-  readonly #models: Budget | undefined;
+  readonly #outbound: WindowBudget | undefined;
+  readonly #models: WindowBudget | undefined;
 
   constructor(config: PlatformLimitsConfig = {}, now?: () => number) {
     this.#config = config;
@@ -569,6 +611,69 @@ export class PlatformLimits {
       limit ? new WindowBudget({ ...limit, ...(now ? { now } : {}) }) : undefined;
     this.#outbound = window(config.tenantOutbound);
     this.#models = window(config.tenantModelCalls);
+  }
+
+  /**
+   * Keeps the outbound and model budgets across a restart: takes back what was saved, then saves
+   * again when something was spent, at most once in `everyMs` (default 30 seconds), and once more
+   * from `stop()` or when the process exits. The request limiters are not kept: they refill in a minute. Spent counts are
+   * saved only, never a tenant's work. A save that fails is tried again at the next one, and is
+   * reported to `onError` (the class of failure, never a path).
+   *
+   * Still one process: two processes on one store would each save their own counts over the
+   * other's. The server refuses to start a second one (see `acquireStoreLock`).
+   */
+  persistTo(
+    sink: BudgetCounterSink,
+    options: { everyMs?: number; onError?: (error: unknown) => void; setTimer?: typeof setInterval } = {},
+  ): { flush(): void; stop(): void } {
+    const budgets: [string, WindowBudget | undefined][] = [
+      ['outbound', this.#outbound],
+      ['models', this.#models],
+    ];
+    for (const [name, budget] of budgets) {
+      if (!budget) continue;
+      try {
+        budget.restore(
+          sink
+            .loadBudgetCounters(name)
+            .map((row) => ({ key: row.key, start: row.windowStart, used: row.used })),
+        );
+      } catch (error) {
+        options.onError?.(error);
+      }
+    }
+    const saved = new Map<string, number>(budgets.map(([name, budget]) => [name, budget?.changes ?? 0]));
+    const flush = (): void => {
+      for (const [name, budget] of budgets) {
+        if (!budget || budget.changes === saved.get(name)) continue;
+        const seen = budget.changes;
+        try {
+          sink.saveBudgetCounters(
+            name,
+            budget.snapshot().map((row) => ({ key: row.key, windowStart: row.start, used: row.used })),
+          );
+          saved.set(name, seen);
+        } catch (error) {
+          options.onError?.(error);
+        }
+      }
+    };
+    const timer = (options.setTimer ?? setInterval)(flush, Math.max(1000, options.everyMs ?? 30_000));
+    timer.unref?.();
+    // A process stopped by a signal exits through here (the command line makes it so): one last save.
+    process.once('exit', flush);
+    let stopped = false;
+    return {
+      flush,
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        clearInterval(timer);
+        process.removeListener('exit', flush);
+        flush();
+      },
+    };
   }
 
   static withDefaults(overrides: PlatformLimitsConfig = {}, now?: () => number): PlatformLimits {

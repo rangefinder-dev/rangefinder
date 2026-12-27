@@ -345,13 +345,22 @@ describe('one tenant', () => {
       show('/tenants/acme');
       const keys = await screen.findByRole('region', { name: 'Keys' });
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      const ask = within(keys).getByRole('region', { name: /Rotate the data key of Acme/ });
+      const ask = screen.getByRole('dialog', { name: 'Rotate the data key of Acme?' });
+      expect(ask).toHaveAttribute('aria-modal', 'true');
       expect(ask).toHaveTextContent('stops answering for a moment');
       expect(ask).toHaveTextContent('all done or none of it is');
       expect(ask).toHaveTextContent('personal token');
       expect(ask).toHaveTextContent('audit log');
       await userEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
-      expect(within(keys).queryByRole('region', { name: /Rotate the data key of/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(calls.some((call) => call.key.startsWith('POST'))).toBe(false);
+      // Escape cancels as well, and focus goes back to the button that asked.
+      const opener = within(keys).getByRole('button', { name: "Rotate this tenant's data key" });
+      await userEvent.click(opener);
+      expect(screen.getByRole('dialog', { name: /Rotate the data key of/ })).toBeVisible();
+      await userEvent.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(opener).toHaveFocus();
       expect(calls.some((call) => call.key.startsWith('POST'))).toBe(false);
     });
 
@@ -369,7 +378,9 @@ describe('one tenant', () => {
         await within(keys).findByText("The audit log holds no change of this tenant's data key."),
       ).toBeVisible();
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      await userEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate the data key now' }),
+      );
       expect(
         await within(keys).findByText(
           /The data key was changed\. 3 secrets and 1 personal token were sealed again\./,
@@ -379,7 +390,7 @@ describe('one tenant', () => {
         confirm: 'acme',
       });
       // The question is closed, and nothing in the words is a key.
-      expect(within(keys).queryByRole('region', { name: /Rotate the data key of/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
     it('says what could not be moved, what was finished, and that the file was not rewritten', async () => {
@@ -396,7 +407,9 @@ describe('one tenant', () => {
       show('/tenants/acme');
       const keys = await screen.findByRole('region', { name: 'Keys' });
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      await userEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate the data key now' }),
+      );
       const said = await within(keys).findByText(/The data key was changed\./);
       expect(said).toHaveTextContent('1 secret and 0 personal tokens were sealed again');
       expect(said).toHaveTextContent('An earlier change that stopped part way was finished.');
@@ -418,7 +431,9 @@ describe('one tenant', () => {
       show('/tenants/acme');
       const keys = await screen.findByRole('region', { name: 'Keys' });
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
+      await userEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate the data key now' }),
+      );
       expect(
         await within(keys).findByText(/no settings file yet, so there was nothing to seal again/),
       ).toBeVisible();
@@ -438,11 +453,14 @@ describe('one tenant', () => {
       show('/tenants/acme');
       const keys = await screen.findByRole('region', { name: 'Keys' });
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
-      const alert = await within(keys).findByRole('alert');
+      await userEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate the data key now' }),
+      );
+      const ask = screen.getByRole('dialog');
+      const alert = await within(ask).findByRole('alert');
       expect(alert).toHaveTextContent('already being changed');
       expect(alert).toHaveTextContent('the tenant still opens');
-      expect(within(keys).getByRole('button', { name: 'Rotate the data key now' })).toBeVisible();
+      expect(within(ask).getByRole('button', { name: 'Rotate the data key now' })).toBeVisible();
     });
 
     it('says a rate limit and a lost connection in plain words, not codes', async () => {
@@ -456,8 +474,12 @@ describe('one tenant', () => {
       show('/tenants/acme');
       const keys = await screen.findByRole('region', { name: 'Keys' });
       await userEvent.click(within(keys).getByRole('button', { name: "Rotate this tenant's data key" }));
-      await userEvent.click(within(keys).getByRole('button', { name: 'Rotate the data key now' }));
-      expect(await within(keys).findByRole('alert')).toHaveTextContent('Too many requests just now.');
+      await userEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Rotate the data key now' }),
+      );
+      expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(
+        'Too many requests just now.',
+      );
     });
 
     it('shows when the data key was last changed, and by whom', async () => {
@@ -567,13 +589,17 @@ describe('one tenant', () => {
     );
     const user = userEvent.setup();
     show('/tenants/acme');
-    const button = await screen.findByRole('button', { name: 'Delete the tenant' });
+    await user.click(await screen.findByRole('button', { name: 'Delete this tenant' }));
+    const ask = screen.getByRole('dialog', { name: 'Delete Acme?' });
+    expect(ask).toHaveTextContent('Nothing is lost');
+    const button = within(ask).getByRole('button', { name: 'Delete the tenant' });
     expect(button).toBeDisabled();
     await user.type(screen.getByLabelText('Type acme to confirm'), 'acm');
     expect(button).toBeDisabled();
     await user.type(screen.getByLabelText('Type acme to confirm'), 'e');
     await user.click(button);
     expect(await screen.findByText(/deleted, and kept until it is purged/)).toBeVisible();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(calls.find((call) => call.key === 'DELETE /platform-api/tenants/acme')?.body).toEqual({
       confirm: 'acme',
     });
@@ -592,7 +618,10 @@ describe('one tenant', () => {
     show('/tenants/acme');
     expect(await screen.findByRole('button', { name: 'Restore' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
-    const purge = screen.getByRole('button', { name: 'Purge the tenant for good' });
+    await user.click(screen.getByRole('button', { name: 'Purge this tenant' }));
+    const purge = within(screen.getByRole('dialog', { name: 'Purge Acme for good?' })).getByRole('button', {
+      name: 'Purge the tenant for good',
+    });
     expect(purge).toBeDisabled();
     await user.type(screen.getByLabelText('Type acme to confirm'), 'acme');
     await user.click(purge);
@@ -609,7 +638,7 @@ describe('one tenant', () => {
     open({ source: 'config file' });
     show('/tenants/acme');
     expect(await screen.findByText(/listed in the platform file/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Delete the tenant' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete this tenant' })).not.toBeInTheDocument();
   });
 
   it('says there is no such tenant', async () => {
@@ -650,6 +679,171 @@ describe('the audit log', () => {
     await user.click(screen.getByRole('button', { name: 'Show' }));
     expect(await screen.findByText('Nothing has been done yet.')).toBeVisible();
     expect(calls.some((call) => call.key === 'GET /platform-api/audit?tenant=acme')).toBe(true);
+  });
+});
+
+describe('the audit log, in pages, with filters and a download', () => {
+  const entry = (id: number, tenant: string | null = 'acme') => ({
+    id,
+    at: '2026-12-02T03:04:05.000Z',
+    by: { name: 'Pat Platform', email: 'pat@platform.example' },
+    action: 'tenant.suspended',
+    tenant,
+    detail: {},
+  });
+
+  it('shows a page, and asks for the next one only when told to, with the cursor the server gave', async () => {
+    const calls = routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [entry(3), entry(2)], nextCursor: 2 }),
+      'GET /platform-api/audit?cursor=2': jsonResponse(200, { entries: [entry(1)], nextCursor: null }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    expect(await screen.findByText('Showing the newest 2 entries.', { exact: false })).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(3); // header and two
+    expect(calls.filter((call) => call.key.includes('cursor'))).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Show older entries' }));
+    expect(await screen.findByText('Showing all 3 entries.', { exact: false })).toBeVisible();
+    expect(screen.getAllByRole('row')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Show older entries' })).not.toBeInTheDocument();
+  });
+
+  it('filters by tenant and by kind of act, and starts again from the newest', async () => {
+    const calls = routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [entry(3)], nextCursor: null }),
+      'GET /platform-api/audit?tenant=acme&action=tenant.suspended': jsonResponse(200, {
+        entries: [entry(2)],
+        nextCursor: null,
+      }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    await screen.findByRole('row', { name: /Tenant suspended/ });
+    await user.type(screen.getByLabelText('Show only this tenant'), 'acme');
+    await user.selectOptions(screen.getByLabelText('Kind of act'), 'tenant.suspended');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.key === 'GET /platform-api/audit?tenant=acme&action=tenant.suspended'),
+      ).toBe(true),
+    );
+  });
+
+  it('says in words when the server refuses a filter', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [], nextCursor: null }),
+      'GET /platform-api/audit?tenant=Not%20a%20tenant': jsonResponse(400, {
+        error: 'invalid',
+        reason: 'That is not a tenant id.',
+      }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    await user.type(await screen.findByLabelText('Show only this tenant'), 'Not a tenant');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That is not a tenant id.');
+  });
+
+  it('offers the whole log as CSV or JSON, for the filter in use, as plain downloads', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [], nextCursor: null }),
+      'GET /platform-api/audit?tenant=acme': jsonResponse(200, { entries: [], nextCursor: null }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    expect(await screen.findByRole('link', { name: 'CSV file' })).toHaveAttribute(
+      'href',
+      '/platform-api/audit/export?format=csv',
+    );
+    await user.type(screen.getByLabelText('Show only this tenant'), 'acme');
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'JSON file' })).toHaveAttribute(
+        'href',
+        '/platform-api/audit/export?format=json&tenant=acme',
+      ),
+    );
+  });
+
+  it('a hostile tenant name is encoded in the download link, never put in as it was typed', async () => {
+    const hostile = 'a&format=json#"><script>';
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [], nextCursor: null }),
+      [`GET /platform-api/audit?tenant=${encodeURIComponent(hostile)}`]: jsonResponse(200, {
+        entries: [],
+        nextCursor: null,
+      }),
+    });
+    const user = userEvent.setup();
+    show('/audit');
+    await user.type(await screen.findByLabelText('Show only this tenant'), hostile);
+    await user.click(screen.getByRole('button', { name: 'Show' }));
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: 'CSV file' }).getAttribute('href')).toBe(
+        `/platform-api/audit/export?format=csv&tenant=${encodeURIComponent(hostile)}`,
+      ),
+    );
+  });
+
+  it('says how big the log is and how long it is kept', async () => {
+    routes({
+      'GET /platform-api/me': jsonResponse(200, me),
+      'GET /platform-api/audit': jsonResponse(200, { entries: [], nextCursor: null }),
+      'GET /platform-api/health': jsonResponse(200, {
+        tenants: [],
+        audit: {
+          entries: 1234,
+          bytes: 281600,
+          oldestAt: '2026-01-02T00:00:00.000Z',
+          newestAt: null,
+          retentionDays: 365,
+        },
+      }),
+    });
+    show('/audit');
+    expect(
+      await screen.findByText(
+        '1,234 entries, 275.0 KB, oldest 2026-01-02; entries older than 365 days are removed.',
+      ),
+    ).toBeVisible();
+  });
+});
+
+describe('the Health line on the tenants page', () => {
+  it('shows the size and retention of the audit log, and a link to it', async () => {
+    routes({
+      ...base,
+      'GET /platform-api/health': jsonResponse(200, {
+        tenants: [health()],
+        audit: {
+          entries: 1,
+          bytes: 300,
+          oldestAt: '2026-12-01T00:00:00.000Z',
+          newestAt: null,
+          retentionDays: 0,
+        },
+      }),
+    });
+    show();
+    const section = await screen.findByRole('region', { name: 'Health' });
+    expect(section).toHaveTextContent('1 entry, 300 bytes, oldest 2026-12-01; kept for ever');
+    expect(within(section).getByRole('link', { name: 'Open the audit log' })).toHaveAttribute(
+      'href',
+      '/audit',
+    );
+  });
+
+  it('says it is not known when the server cannot say', async () => {
+    routes(base);
+    show();
+    expect(await screen.findByRole('region', { name: 'Health' })).toHaveTextContent(
+      'The size of the audit log is not known.',
+    );
   });
 });
 

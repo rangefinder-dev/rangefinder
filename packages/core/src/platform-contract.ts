@@ -53,8 +53,21 @@ export const PlatformHealthSchema = z.object({
 });
 export type PlatformHealth = z.infer<typeof PlatformHealthSchema>;
 
+/** How big the platform audit log is and how long it is kept. */
+export const PlatformAuditHealthSchema = z.object({
+  entries: z.number(),
+  /** The log file's size, or null for a log kept in memory. */
+  bytes: z.number().nullable(),
+  oldestAt: z.string().nullable(),
+  newestAt: z.string().nullable(),
+  /** Days entries are kept; 0 is for ever. */
+  retentionDays: z.number(),
+});
+export type PlatformAuditHealth = z.infer<typeof PlatformAuditHealthSchema>;
+
 export const PlatformHealthResponseSchema = z.object({
   tenants: z.array(PlatformHealthSchema),
+  audit: PlatformAuditHealthSchema.optional(),
   /** Lines about the deployment as a whole, in fixed plain words (for example a proxy that sign-up does not know of). Empty when all is well. */
   notes: z.array(z.string()).default([]),
 });
@@ -68,7 +81,11 @@ export const PlatformAuditEntrySchema = z.object({
   tenant: z.string().nullable(),
   detail: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
 });
-export const PlatformAuditResponseSchema = z.object({ entries: z.array(PlatformAuditEntrySchema) });
+export const PlatformAuditResponseSchema = z.object({
+  entries: z.array(PlatformAuditEntrySchema),
+  /** The `cursor` that asks for the next page (older entries), or null at the end. */
+  nextCursor: z.number().nullable().optional(),
+});
 export type PlatformAuditResponse = z.infer<typeof PlatformAuditResponseSchema>;
 
 /** What changing a tenant's data key did (or, for a dry run, would do). Counts only: never a key or a value. */

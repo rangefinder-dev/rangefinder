@@ -11,7 +11,7 @@ Notes for whoever runs a deployment that serves several organisations ("tenants"
 
 ## Known gaps
 
-- **Per-tenant limits.** The limits below are one set for the platform file. They cannot be set for one tenant, and a tenant cannot see or change them. They are on by default for `serve --platform` (`limits: off` applies none), in memory, and per process: a restart, or a second process behind a router, counts again from nothing.
+- **Per-tenant limits.** The limits below are one set for the platform file. They cannot be set for one tenant, and a tenant cannot see or change them. They are on by default for `serve --platform` (`limits: off` applies none). The outbound and model counts are saved to the platform store and survive a restart (see "Budgets across a restart" below); a second process behind a router is not supported and the server refuses to start one on the same store.
 - **Sign-up behind a proxy.** Set `signup.trustedProxyHops` to the number of proxies you run in front. At the default 0 every visitor behind the proxy shares one sign-up rate-limit bucket. The server logs one line and the Platform page shows a note when it sees that pattern (requests all from one connection address, with `X-Forwarded-For`): see [multi-tenancy.md](multi-tenancy.md#self-service-sign-up). Not checked behind a real proxy.
 - **Usage is not reported.** There is no view of how much of a limit a tenant has used.
 - **Outbound proxies and unusual address forms** are not handled by the pinned connection: see "What remains" under the deny list.
@@ -35,7 +35,7 @@ Each tenant is found by its host name (`HostTenantResolver`): a tenant "acme" mi
 - **Pass the Host header through unchanged.** Rangefinder reads the `Host` header and nothing else to choose a tenant. A proxy that rewrites `Host` to its upstream name makes every request the same tenant or none. If a proxy sets `X-Forwarded-Host` instead and keeps its own `Host`, Rangefinder will not see the tenant: configure the proxy to preserve the original `Host`.
 - **Sign-in in front.** Each tenant brings its own identity setting (see [sign-in.md](sign-in.md)). With an identity-aware proxy, the proxy must send the same assertion header each tenant's config names, and the network must let only the proxy reach the container. A policy per tenant host at the proxy is the usual shape.
 - **Headers and size.** Forward `Host`, `X-Forwarded-For` and `X-Forwarded-Proto`. Keep a request-size limit and a read timeout at the proxy: they are the first defence, before any limit in Rangefinder.
-- **One process.** Tenants are held in one process. If you run more than one, the proxy must send a host to the same process every time (the writer queue is per process).
+- **One process.** Tenants are held in one process, and two processes on one platform store are not supported: each would count its own budgets and each would run every tenant's scheduled work. `serve --platform` writes a lock file beside the platform store (`<store path>.lock`, naming the process and machine) and refuses to start when another live process on the same machine holds it, with a message that says so. The lock is taken over when its process is gone, when it names this very process number (a restart in the same container) or when it names another machine (a replaced container). If you are sure nothing is running, remove the file. The lock cannot see a second server on another machine that shares the disk: do not share the store between machines. For a deploy that must not overlap, stop the old process before starting the new one (the lock refuses an overlap on one machine).
 - **Test it.** `curl -H "Host: acme.rangefinder.example" http://<container>:<port>/healthz` answers without a tenant; any other path with an unknown host answers 404 `unknown_tenant`; a known tenant that is suspended answers 403.
 
 ## Limits at the request edge
@@ -71,7 +71,11 @@ A rate you set gets the bucket's own burst (the rate for ten seconds, at least 5
 | `tenantModelCalls`      | Model calls (`run`, `explore`, `edit`) from one tenant, per window. Over it: the call fails with the agent failure code `limits`.                    | 2000 a day                                 |
 | `denyPrivate`           | The deny list below.                                                                                                                                 | on, with no allowed hosts                  |
 
-The defaults are far above what one team does. They are meant to stop a runaway client, not to meter use (billing is out of scope). Measure real traffic before tightening them. Counts reset when the process restarts, and a second process has its own counts.
+The defaults are far above what one team does. They are meant to stop a runaway client, not to meter use (billing is out of scope). Measure real traffic before tightening them.
+
+### Budgets across a restart
+
+The outbound (an hour) and model (a day) budgets of each tenant are saved to the platform store, table `budget_counters` (schema version 6, added by a migration when the server first opens the store; counts and times only, never a tenant's work). A window is saved when something was spent in it, at most once every 30 seconds (one small transaction, nothing when nothing changed), and once more when the server is closed or the process is stopped by a signal. At start the saved windows still open are read back, so a tenant that spent 1,900 of its 2,000 model calls and was restarted has 100 left. A window that ended while the server was down is not carried over; a saved row that makes no sense (a negative count, a start in the future) is ignored. Purging a tenant removes its saved counts. The request limiters (a minute) are not saved: they refill before it matters. Limits of this: a crash or a kill that gives no signal loses up to 30 seconds of spending, so a tenant can spend a little more than its budget after a crash; and two processes would each save over the other's counts, which is one more reason they are refused. A save that fails is reported on the server's error output ("The budget counts could not be saved or read. They are tried again.") and does not stop any request.
 
 Limits of this design, stated plainly:
 
@@ -126,7 +130,18 @@ At most `maxHeld` (default 50) tenant runtimes are held; the one idle longest is
 - **Addresses a tenant admin types go through the deny list at save time**, as at connect time: a private or internal name is refused with a plain sentence, and the connection is pinned as for any tenant. A deployment with `limits: off` applies no deny list to that check either.
 - **Sign-in checks make outbound requests** (the provider's `.well-known` address) through the tenant's own guarded fetch, so they count against its outbound budget (`outboundPerHour`). An admin pressing "Check these settings" over and over uses that budget; nothing else.
 - **What to do for a tenant locked out** by a sign-in that passed the check and still does not work (a wrong client id, say): change the sign-in or the admins from the platform page (`PATCH /platform-api/tenants/:id`). A tenant admin who can still sign in can use "Go back one change".
-- **The platform audit log** gains `tenant.settings-saved` and `tenant.settings-reverted`, with the parts changed and no person's address.
+- **The platform audit log** is kept to `platform.auditRetentionDays` (default 365) and read a page at a time: see [The platform audit log](#the-platform-audit-log). It gains `tenant.settings-saved` and `tenant.settings-reverted`, with the parts changed and no person's address.
+
+## The platform audit log
+
+The log is the file `platform-audit.jsonl` beside the platform store (one JSON entry a line). It holds who did what to which tenant, and counts and short words; nothing of a tenant's work. To keep it from growing for ever:
+
+- **Retention.** `platform.auditRetentionDays` in the platform file (default 365; 0 keeps every entry). Entries older than that are removed when the server starts and by a write, at most once an hour. The shortened file is built beside the log as `platform-audit.jsonl.pruning`, synced, and moved into place, so an interrupted prune leaves the old file whole; the next prune does it again and overwrites a half-built leftover. A line that is not JSON, or is longer than 64 KB, is dropped by a prune (a hand edit or a torn write cannot make the file unreadable). Entry numbers never repeat. Take a copy first (the export below, or the file) if you need entries for longer than the retention: removed entries are not kept anywhere.
+- **Paged reads.** The Platform page's Audit log shows 50 entries at a time, newest first, with "Show older entries"; the API's `GET /platform-api/audit?tenant=&action=&cursor=&limit=` returns at most 200 and a `nextCursor`. Choosing a tenant and a kind of act narrows it. Reading is by chunks, so the server's memory does not grow with the file.
+- **Export.** "CSV file" and "JSON file" on the page (or `GET /platform-api/audit/export?format=csv|json&tenant=&action=`) download everything that matches the filter, oldest first, as the server reads it. A name or address that a spreadsheet would run as a formula (it begins with `=`, `+`, `-`, `@`, a tab or a return) is written with a leading apostrophe.
+- **Health.** The Health line on the Tenants page and `GET /platform-api/health` give the number of entries, the file size, the oldest entry and the retention, so a log that is growing faster than expected is seen before the disk is full.
+
+No database migration was needed for this. It was tried with a populated log of 6,000 entries in tests (pages, export, prune and the numbers that follow). Not tried: a log of millions of entries, or one on a network disk.
 
 ## Rotating the platform key
 

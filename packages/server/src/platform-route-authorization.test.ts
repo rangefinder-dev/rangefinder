@@ -22,6 +22,7 @@ import { createPlatformApp } from './platform-app.js';
 const PLATFORM_ADMIN_ONLY = [
   'DELETE /platform-api/tenants/:id',
   'GET /platform-api/audit',
+  'GET /platform-api/audit/export',
   'GET /platform-api/health',
   'GET /platform-api/me',
   'GET /platform-api/tenants',

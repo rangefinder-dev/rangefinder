@@ -160,10 +160,11 @@ describe('a file that is not a platform store', () => {
 });
 
 describe('a store left by an earlier version, at each step', () => {
-  /** Takes a current file back to the schema of `version` (1 to 4), the way the version before the next migration left it. */
+  /** Takes a current file back to the schema of `version` (1 to 4; the budget counters table of version 6 goes too), the way the version before the next migration left it. */
   function back(path: string, version: 1 | 2 | 3 | 4) {
     const db = new (sqlite().DatabaseSync)(path);
     db.exec('ALTER TABLE tenants DROP COLUMN pending_key');
+    db.exec('DROP TABLE budget_counters');
     if (version < 4) db.exec('DROP TABLE IF EXISTS config_versions');
     if (version < 3) {
       db.exec('ALTER TABLE tenants DROP COLUMN created_by');

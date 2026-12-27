@@ -32,9 +32,17 @@ test.describe('rotating a tenant data key', () => {
   }) => {
     const keys = await openKeys(page, platform);
     await keys.getByRole('button', { name: ROTATE }).click();
-    const ask = keys.getByRole('region', { name: /Rotate the data key of acme/ });
+    // A modal dialog with its own name: the rest of the page is behind it.
+    const ask = page.getByRole('dialog', { name: /Rotate the data key of/ });
+    await expect(ask).toBeVisible();
+    await expect(ask).toHaveAttribute('aria-modal', 'true');
     await expect(ask).toContainText('stops answering for a moment');
     await expect(ask).toContainText('all done or none of it is');
+    // Escape closes it and puts focus back on the button that opened it; nothing was sent.
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(keys.getByRole('button', { name: ROTATE })).toBeFocused();
+    await keys.getByRole('button', { name: ROTATE }).click();
     await ask.getByRole('button', { name: 'Cancel' }).click();
     await expect(ask).toHaveCount(0);
     const audit = await platform.api.call('GET', '/platform-api/audit?action=tenant.key-rotated');
@@ -58,7 +66,7 @@ test.describe('rotating a tenant data key', () => {
     const keys = await openKeys(admin.page, platform);
     await expect(keys).toContainText("The audit log holds no change of this tenant's data key.");
     await keys.getByRole('button', { name: ROTATE }).click();
-    await keys.getByRole('button', { name: 'Rotate the data key now' }).click();
+    await keys.page().getByRole('dialog').getByRole('button', { name: 'Rotate the data key now' }).click();
     await expect(keys.getByRole('status').filter({ hasText: 'The data key was changed.' })).toContainText(
       '2 secrets and 0 personal tokens were sealed again.',
     );
@@ -82,7 +90,7 @@ test.describe('rotating a tenant data key', () => {
     // A secret saved now is sealed under the new key, and a second change finds both.
     await addSecret(page, 'ACME_LATER', 'saved-after-the-change');
     await keys.getByRole('button', { name: ROTATE }).click();
-    await keys.getByRole('button', { name: 'Rotate the data key now' }).click();
+    await keys.page().getByRole('dialog').getByRole('button', { name: 'Rotate the data key now' }).click();
     await expect(keys.getByRole('status').filter({ hasText: 'The data key was changed.' })).toContainText(
       '3 secrets and 0 personal tokens were sealed again.',
     );
@@ -98,7 +106,7 @@ test.describe('rotating a tenant data key', () => {
   }) => {
     const keys = await openKeys(page, platform);
     await keys.getByRole('button', { name: ROTATE }).click();
-    await keys.getByRole('button', { name: 'Rotate the data key now' }).click();
+    await keys.page().getByRole('dialog').getByRole('button', { name: 'Rotate the data key now' }).click();
     await expect(keys.getByRole('status').filter({ hasText: 'The data key was changed.' })).toBeVisible();
     // A tenant that never saved a secret has no settings file yet: there was nothing to seal again.
     await expect(keys).toContainText('no settings file yet, so there was nothing to seal again');

@@ -338,6 +338,7 @@ test('a platform store made before sign-up is upgraded in place and keeps its te
   db.exec('DROP TABLE used_invites');
   db.exec('DROP TABLE config_versions');
   db.exec('ALTER TABLE tenants DROP COLUMN pending_key');
+  db.exec('DROP TABLE budget_counters');
   db.exec('DELETE FROM migrations WHERE version >= 3');
   db.close();
   const upgraded = open(key, path);

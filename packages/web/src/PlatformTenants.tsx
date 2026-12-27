@@ -1,9 +1,9 @@
-import type { PlatformHealth, PlatformTenant } from '@rangefinder-dev/core/model';
+import type { PlatformAuditHealth, PlatformHealth, PlatformTenant } from '@rangefinder-dev/core/model';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { usePageTitle } from './load';
 import { platformApi, whyFailed } from './platform-api';
-import { healthWords, identityWords, STATUS_WORDS } from './platform-words';
+import { auditHealthWords, healthWords, identityWords, STATUS_WORDS } from './platform-words';
 import { type DataColumn, DataTable } from './ui/DataTable';
 import { PageHeader } from './ui/PageHeader';
 
@@ -17,12 +17,14 @@ export function PlatformTenantsPage() {
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const [rejecting, setRejecting] = useState<string | null>(null);
+  const [auditHealth, setAuditHealth] = useState<PlatformAuditHealth | undefined>(undefined);
 
   const load = useCallback(async () => {
     try {
       const [list, healths] = await Promise.all([platformApi.tenants(), platformApi.healthAll()]);
       setTenants(list);
       setHealth(new Map(healths.tenants.map((one) => [one.id, one])));
+      setAuditHealth(healths.audit);
       setNotes(healths.notes);
       setProblem('');
     } catch (error) {
@@ -279,6 +281,14 @@ export function PlatformTenantsPage() {
           rowKey={(tenant) => tenant.id}
           empty="No tenants yet. Use New tenant to make the first."
         />
+      )}
+      {tenants && (
+        <section aria-labelledby="platform-health-heading">
+          <h2 id="platform-health-heading">Health</h2>
+          <p>
+            Audit log: {auditHealthWords(auditHealth)} <Link to="/audit">Open the audit log</Link>
+          </p>
+        </section>
       )}
     </section>
   );

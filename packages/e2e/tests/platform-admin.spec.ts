@@ -238,12 +238,38 @@ test.describe('suspending, resuming and deleting', () => {
   }) => {
     await platform.makeTenant({ id: 'acme', admins: ['ada@acme.example'] });
     await openPlatformPage(page, platform, '/tenants/acme');
-    const del = page.getByRole('button', { name: 'Delete the tenant' });
+    const opener = page.getByRole('button', { name: 'Delete this tenant' });
+    await opener.click();
+    const ask = page.getByRole('dialog', { name: /^Delete / });
+    await expect(ask).toBeVisible();
+    // Focus is inside the dialog and stays there however far the keyboard goes.
+    const insideDialog = () =>
+      page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null);
+    expect(await insideDialog()).toBe(true);
+    for (let i = 0; i < 6; i += 1) {
+      await page.keyboard.press('Tab');
+      expect(await insideDialog()).toBe(true);
+    }
+    for (let i = 0; i < 6; i += 1) {
+      await page.keyboard.press('Shift+Tab');
+      expect(await insideDialog()).toBe(true);
+    }
+    // Escape sends nothing and gives focus back.
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    const still = (await platform.api.call('GET', '/platform-api/tenants/acme')).json as {
+      tenant: { status: string };
+    };
+    expect(still.tenant.status).toBe('active');
+    await opener.click();
+    const del = ask.getByRole('button', { name: 'Delete the tenant' });
     await expect(del).toBeDisabled();
     await page.getByLabel('Type acme to confirm').fill('acm');
     await expect(del).toBeDisabled();
     await page.getByLabel('Type acme to confirm').fill('acme');
     await del.click();
+    await expect(ask).toHaveCount(0);
     await expect(page.getByText('Acme is deleted, and kept until it is purged.')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Facts' })).toContainText('Deleted, kept until purged');
     // No form to change a deleted tenant; restore brings it back suspended.
@@ -252,11 +278,13 @@ test.describe('suspending, resuming and deleting', () => {
     await expect(page.getByText('is restored, and still suspended.')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Facts' })).toContainText('Suspended');
     // Delete again and purge for good.
+    await page.getByRole('button', { name: 'Delete this tenant' }).click();
     await page.getByLabel('Type acme to confirm').fill('acme');
-    await page.getByRole('button', { name: 'Delete the tenant' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete the tenant' }).click();
     await expect(page.getByRole('region', { name: 'Facts' })).toContainText('Deleted, kept until purged');
+    await page.getByRole('button', { name: 'Purge this tenant' }).click();
     await page.getByLabel('Type acme to confirm').fill('acme');
-    await page.getByRole('button', { name: 'Purge the tenant for good' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Purge the tenant for good' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Tenants' })).toBeVisible();
     await expect(page.getByText('No tenants yet. Use New tenant to make the first.')).toBeVisible();
     await page.goto(`${platform.origin(platform.hosts.platform)}/tenants/acme`);
@@ -350,5 +378,55 @@ test.describe('the audit log', () => {
     await expect(rotated).toContainText('Platform (no tenant)');
     await expect(rotated).not.toContainText('null');
     await expect(page.getByText(nextKey)).toHaveCount(0);
+  });
+
+  test('reads a page at a time, narrows by kind of act, and offers the whole log as a download', async ({
+    page,
+    platform,
+  }) => {
+    await platform.makeTenant({ id: 'acme', admins: ['ada@acme.example'] });
+    for (let i = 0; i < 60; i += 1) {
+      await platform.api.call('POST', '/platform-api/tenants/acme/suspend');
+      await platform.api.call('POST', '/platform-api/tenants/acme/resume');
+    }
+    await openPlatformPage(page, platform, '/audit');
+    const table = page.getByRole('table', { name: 'Audit log' });
+    await expect(page.getByText('Showing the newest 50 entries.')).toBeVisible();
+    await expect(table.getByRole('row')).toHaveCount(51);
+    // 122 entries in all (a sign-in, the tenant made, and the 120 acts): pages of 50 end after two more.
+    await page.getByRole('button', { name: 'Show older entries' }).click();
+    await expect(page.getByText('Showing the newest 100 entries.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show older entries' }).click();
+    await expect(page.getByRole('button', { name: 'Show older entries' })).toHaveCount(0);
+    await expect(page.getByText('Showing all 122 entries.')).toBeVisible();
+    await expect(table.getByRole('row').filter({ hasText: 'Tenant created' })).toHaveCount(1);
+
+    await page.getByLabel('Kind of act').selectOption('tenant.created');
+    await page.getByRole('button', { name: 'Show' }).click();
+    await expect(page.getByText('Showing all 1 entry.')).toBeVisible();
+
+    // The download is the whole log for the filter, as a file the server streams. The test proxy adds
+    // its sign-in header to the page's own requests, which a browser download does not go through,
+    // so the link is checked here and the file is read with the same sign-in the API calls use.
+    await page.getByLabel('Kind of act').selectOption('');
+    await page.getByRole('button', { name: 'Show' }).click();
+    const href = await page.getByRole('link', { name: 'CSV file' }).getAttribute('href');
+    expect(href).toBe('/platform-api/audit/export?format=csv');
+    const file = await platform.api.call('GET', href ?? '');
+    expect(file.status).toBe(200);
+    const lines = file.text.split('\r\n').filter(Boolean);
+    expect(lines[0]).toBe('id,at,by_name,by_email,action,tenant,detail');
+    expect(lines).toHaveLength(123); // the header and 122 entries
+  });
+
+  test('the Tenants page has a Health line with the size of the log and how long it is kept', async ({
+    page,
+    platform,
+  }) => {
+    await platform.makeTenant({ id: 'acme', admins: ['ada@acme.example'] });
+    await openPlatformPage(page, platform);
+    const health = page.getByRole('region', { name: 'Health' });
+    await expect(health).toContainText(/Audit log: \d+ entries?, .* bytes|KB/);
+    await expect(health).toContainText('entries older than 365 days are removed');
   });
 });
