@@ -92,7 +92,7 @@ It cannot say whether the client id, client secret and redirect address are righ
 
 ## Step 6. Sign in and look at a board
 
-Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached, or answered in a way Rangefinder could not use", that is the page being careful: an admin reads why on the Setup check page.
+Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached", an admin reads why on the Setup check page.
 
 ## When it does not match
 

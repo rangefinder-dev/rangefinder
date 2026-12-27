@@ -401,7 +401,7 @@ Not reported today: examples that are missing a part, and a slice opened by its 
 
 List only statuses that exist on your site in `statusMap`. The example file maps both "Released" and "Done"; remove whichever your workflow lacks.
 
-If Jira cannot be reached, the command says why (for example `Jira answered 401`, or Jira's own explanation of a rejected query) and exits with code 3. The web app only says the tracker could not be reached, or answered in a way Rangefinder could not use, and sends an admin to the Setup check page, which says why and which setting to change; the same reason is in the server's log. A first run against a real site is walked through in [first-contact.md](first-contact.md).
+If Jira cannot be reached, the command says why (for example `Jira answered 401`, or Jira's own explanation of a rejected query) and exits with code 3. The web app only says the tracker could not be reached; the Setup check page says why and which setting to change, and the same reason is in the server's log. A first run against a real site is walked through in [first-contact.md](first-contact.md).
 
 ## How things are read
 
