@@ -1,12 +1,31 @@
 /**
- * The one place the product's name lives. The pages, the header, the page titles and the
+ * The one place the product's name and the umbrella's name live. The pages, the header, the page titles and the
  * search all read it from here; the content under content/ writes {{name}} where the name goes.
  *
  * What this file cannot change: the repository's own docs/ folder, which the Docs section is
  * built from as it stands (it says "Rangefinder", and its commands are `rangefinder ...`). A
  * rename needs the repository renamed too; this file is then the site's half of it.
  */
+
+/** The umbrella: the book is the brand, and products sit under it. Configuration only: nothing is registered or bought here. */
+const umbrella = {
+  /** The umbrella's name, which is the book's title. */
+  name: 'More Waste, Less Speed',
+  /** The domain the umbrella is meant to be served from. It is the owner's to register; it is used for canonical links and the sitemap only. */
+  domain: 'morewastelessspeed.com',
+  /** The book's author, as the footer and the Book section say it. */
+  author: 'Nicholas Hobbs',
+  /** One line for the umbrella's home page title and search result card. */
+  tagline: 'A field guide to enterprise software delivery in the age of AI, and the tools that follow it.',
+};
+
 export default {
+  umbrella,
+  /**
+   * Where the product's pages live under the umbrella: /<productPath>/. A rename of the product
+   * is `name` and this one value.
+   */
+  productPath: 'rangefinder',
   /** The product's name, as written in running text and in the header. */
   name: 'Rangefinder',
   /** The name of the command line tool, as the docs write it. */
@@ -22,12 +41,12 @@ export default {
   /** The repository that holds the code and the docs. Edit links and "view source" links are built from it. */
   repo: { owner: 'rangefinder-dev', name: 'rangefinder', branch: 'main' },
   /** The book this product is the working system for. */
-  book: { title: 'More Waste, Less Speed' },
+  book: { title: umbrella.name },
   /**
    * The versions of the docs the site lists. Only one is built, from the repository's docs/ folder
    * at the commit the site is built from. The structure (/docs/<id>/...) is ready for more.
    */
   docsVersions: [{ id: 'latest', label: 'main (latest)' }],
-  /** Where the site is served from, for a site that is not at the root of its host: "/rangefinder/". Env SITE_BASE overrides it. */
+  /** Where the umbrella site is served from, for a site that is not at the root of its host: "/prefix/". Env SITE_BASE overrides it. */
   base: '/',
 };

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import config from '../site.config.mjs';
 import { buildDocs, navHtml } from './lib/docs.mjs';
-import { CAPABILITIES, homeBody } from './lib/home.mjs';
+import { CAPABILITIES, homeBody, umbrellaHome } from './lib/home.mjs';
 import { figure, shell } from './lib/layout.mjs';
 import { createMarkdown } from './lib/markdown.mjs';
 import { escapeHtml, fill, frontMatter, slugify, write } from './lib/util.mjs';
@@ -21,7 +21,9 @@ export function build({
   repoRoot = join(siteRoot, '..'),
   base: baseOption,
 } = {}) {
-  const base = (baseOption ?? process.env.SITE_BASE ?? config.base).replace(/\/?$/, '/');
+  // `root` is where the umbrella site is served from; `base` is where the product's pages are.
+  const root = (baseOption ?? process.env.SITE_BASE ?? config.base).replace(/\/?$/, '/');
+  const base = `${root}${config.productPath}/`;
   const version = config.docsVersions[0].id;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
@@ -44,7 +46,13 @@ export function build({
     { id: 'status', label: 'Status and limits', href: 'status/' },
     { id: 'book', label: 'The book', href: 'book/' },
   ];
-  const site = { config, base, nav, shots };
+  const umbrellaNav = [
+    { id: 'home', label: 'Home', href: '' },
+    { id: 'products', label: 'Products', href: '#products' },
+    { id: 'writing', label: 'Writing', href: '#writing' },
+    { id: 'book', label: 'The book', href: '#book' },
+  ];
+  const site = { config, root, base, nav, umbrellaNav, shots };
 
   // Static files.
   cpSync(join(siteRoot, 'public'), out, { recursive: true });
@@ -66,11 +74,19 @@ export function build({
   );
 
   const docsBuilt = buildDocs({ repoRoot, config, base, version });
+  const putP = (rel, html) => put(`${config.productPath}/${rel}`, html);
   warnings.push(...docsBuilt.warnings);
   const searchEntries = [];
   const written = [];
   const put = (rel, html) => {
-    write(join(out, rel), html);
+    // The canonical address is built from the umbrella's domain; a page with no canonical (404) has the marker dropped.
+    const canonical = `https://${config.umbrella.domain}${root}${rel.replace(/index\.html$/, '')}`;
+    write(
+      join(out, rel),
+      html
+        .replace('@@CANONICAL@@', `<link rel="canonical" href="${canonical}">`)
+        .replace(/\n?@@CANONICAL@@/, ''),
+    );
     written.push(rel);
   };
 
@@ -152,7 +168,11 @@ export function build({
   };
 
   // Home.
-  put('index.html', shell(site, { home: true, section: 'home', bodyClass: 'home' }, homeBody(site)));
+  put(
+    'index.html',
+    shell(site, { home: true, umbrella: true, section: 'home', bodyClass: 'home' }, umbrellaHome(site)),
+  );
+  putP('index.html', shell(site, { home: true, section: 'home', bodyClass: 'home' }, homeBody(site)));
 
   // Content pages: status, book, features (each), the features index.
   const readContent = (dir) =>
@@ -170,7 +190,7 @@ export function build({
     const { html, tokens } = renderPage(body, where);
     const title = fill(data.title, values, where);
     const content = `<article class="page prose"><h1>${escapeHtml(title)}</h1><p class="lede">${escapeHtml(fill(data.summary ?? '', values, where))}</p>${html}</article>`;
-    put(`${id}/index.html`, shell(site, { title, description: data.summary, section: id }, content));
+    putP(`${id}/index.html`, shell(site, { title, description: data.summary, section: id }, content));
     indexTokens(`${base}${id}/`, title, tokens);
   }
 
@@ -210,7 +230,7 @@ ${html}
 <nav class="prevnext" aria-label="More pages">${link(i - 1, 'Before')}${link(i + 1, 'Next')}</nav>
 <p class="edit"><a href="${edit}">Edit this page on GitHub</a></p>
 </article>`;
-    put(
+    putP(
       `features/${id}/index.html`,
       shell(site, { title, description: summary, section: 'features' }, content),
     );
@@ -233,7 +253,7 @@ ${html}
 <h2 id="release">Release</h2>${list(['releases', 'flags'])}
 <h2 id="run">Set it up and run it</h2>${list(['settings-wizard', 'setup-check', 'backends', 'multi-tenant', 'signup', 'security'])}
 </article>`;
-  put('features/index.html', shell(site, { title: 'What it does', section: 'features' }, featuresBody));
+  putP('features/index.html', shell(site, { title: 'What it does', section: 'features' }, featuresBody));
 
   // Docs.
   const docsLanding = () => {
@@ -253,8 +273,8 @@ ${html}
 <p class="muted">Version: ${escapeHtml(config.docsVersions[0].label)}. Pages built from the commit this site was built from.</p>
 ${groups}</article>`;
   };
-  put('docs/index.html', shell(site, { title: 'Docs', section: 'docs' }, docsLanding()));
-  put(`docs/${version}/index.html`, shell(site, { title: 'Docs', section: 'docs' }, docsLanding()));
+  putP('docs/index.html', shell(site, { title: 'Docs', section: 'docs' }, docsLanding()));
+  putP(`docs/${version}/index.html`, shell(site, { title: 'Docs', section: 'docs' }, docsLanding()));
 
   const versionSelect = `<div class="docver"><label for="docver">Version</label><select id="docver" data-docver>${config.docsVersions
     .map((v) => `<option value="${base}docs/${v.id}/">${escapeHtml(v.label)}</option>`)
@@ -276,7 +296,7 @@ ${d.html}
 </article>
 ${toc}
 </div>`;
-    put(
+    putP(
       `docs/${version}/${d.slug}/index.html`,
       shell(
         site,
@@ -291,13 +311,35 @@ ${toc}
     '404.html',
     shell(
       site,
-      { title: 'Page not found', section: '' },
-      `<article class="page prose"><h1>Page not found</h1><p>That address is not on this site. Try the search box above, or go to the <a href="${base}">home page</a>, the <a href="${base}docs/">docs</a> or <a href="${base}features/">what it does</a>.</p></article>`,
+      { title: 'Page not found', section: '', umbrella: true, noindex: true },
+      `<article class="page prose"><h1>Page not found</h1><p>That address is not on this site. Go to the <a href="${root}">home page</a>, or to ${escapeHtml(config.name)}: the <a href="${base}docs/">docs</a> or <a href="${base}features/">what it does</a>.</p></article>`,
     ),
   );
 
-  write(join(out, 'search-index.json'), JSON.stringify(searchEntries));
-  return { out, base, written, warnings, searchEntries: searchEntries.length, docs: docsBuilt.docs.length };
+  write(join(out, config.productPath, 'search-index.json'), JSON.stringify(searchEntries));
+
+  // The sitemap lists every page that has a canonical address, and robots.txt points to it.
+  const origin = `https://${config.umbrella.domain}${root}`;
+  const urls = written
+    .filter((rel) => rel.endsWith('index.html'))
+    .map((rel) => `${origin}${rel.replace(/index\.html$/, '')}`)
+    .sort();
+  write(
+    join(out, 'sitemap.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+      .map((u) => `  <url><loc>${escapeHtml(u)}</loc></url>`)
+      .join('\n')}\n</urlset>\n`,
+  );
+  write(join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${origin}sitemap.xml\n`);
+  return {
+    out,
+    base,
+    root,
+    written,
+    warnings,
+    searchEntries: searchEntries.length,
+    docs: docsBuilt.docs.length,
+  };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

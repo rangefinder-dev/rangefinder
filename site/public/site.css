@@ -1097,3 +1097,19 @@ hr {
     color: #000;
   }
 }
+
+/* Umbrella: the link from a product's header back to the umbrella, and the umbrella's home */
+.umbrella-link {
+  font-size: 0.85rem;
+  color: var(--muted, inherit);
+  white-space: nowrap;
+}
+.hero-umbrella {
+  grid-template-columns: minmax(0, 1fr);
+}
+.hero-umbrella h1 {
+  max-width: 20ch;
+}
+.hero-umbrella .lede {
+  max-width: 40rem;
+}
