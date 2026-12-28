@@ -80,7 +80,7 @@ export function homeBody(site) {
 <section class="hero" aria-labelledby="h-hero">
   <div class="hero-text">
     <h1 id="h-hero">Is what was built what was asked for?</h1>
-    <p class="lede">${name} lays one view over Jira, GitHub and Confluence. It shows what each slice of work asked for, what has been built and shown to work, and where the two do not yet line up. People own the intent and the proof. It points things out. People decide.</p>
+    <p class="lede">${name} is the lens that shows what matters. It lays one view over Jira, GitHub and Confluence: what each slice of work asked for, what has been built and shown to work, and where the two do not yet line up. It does not block anything, move anything or decide anything. People own the intent and the proof, and people decide.</p>
     <p class="cta">
       <a class="btn primary" href="${base}features/">See what it does</a>
       <a class="btn" href="${base}docs/${config.docsVersions[0].id}/getting-started/">Run it yourself</a>
@@ -174,9 +174,51 @@ export function homeBody(site) {
 </section>
 
 <section class="band" aria-labelledby="h-book">
-  <h2 id="h-book">The working system for a book</h2>
-  <p>${name} is the working system for the delivery model in <cite>${escapeHtml(config.book.title)}</cite>: slices a user can see, proof before release, deployment and release kept apart. ${escapeHtml(config.nameStory)}</p>
+  <h2 id="h-book">The first product of ${escapeHtml(config.umbrella.name)}</h2>
+  <p>${name} is the working system for the delivery model in <cite>${escapeHtml(config.book.title)}</cite>, and the first product under that name: slices a user can see, proof before release, deployment and release kept apart. ${escapeHtml(config.nameStory)}</p>
   <p><a href="${base}book/">How the product follows the book</a></p>
+</section>
+`;
+}
+
+/** The umbrella's home page: the book's idea, the products, and placeholders for writing and the book. */
+export function umbrellaHome(site) {
+  const { config, base } = site;
+  const { umbrella } = config;
+  const uname = escapeHtml(umbrella.name);
+  const name = escapeHtml(config.name);
+  return `
+<section class="hero hero-umbrella" aria-labelledby="h-hero">
+  <div class="hero-text">
+    <h1 id="h-hero">${uname}</h1>
+    <p class="lede">The code is fast now. Why isn't delivery? AI has made writing code quick, and almost nothing else has changed. Faster code just reaches the same queues sooner.</p>
+    <p class="lede">The title takes an old proverb, "more haste, less speed", and changes one word. Making work faster than the next step can use it only piles it up. The book is about finding that waste and taking it out.</p>
+    <p class="cta">
+      <a class="btn primary" href="${base}">See ${name}, the first product</a>
+      <a class="btn" href="#book">About the book</a>
+    </p>
+  </div>
+</section>
+
+<div class="scale" aria-hidden="true"></div>
+
+<section class="band" id="products" aria-labelledby="h-products">
+  <h2 id="h-products">Products</h2>
+  <p class="band-lede">Tools that follow the book's way of working. Each has its own pages, docs and status.</p>
+  <ul class="ledger">
+    <li><a href="${base}"><span class="l-name">${name}</span><span class="l-desc">The lens that shows what matters in the work: what was asked for, what was built, and where the two do not yet line up. It points things out and never blocks.</span></a></li>
+  </ul>
+</section>
+
+<section class="band" id="writing" aria-labelledby="h-writing">
+  <h2 id="h-writing">Writing</h2>
+  <p>Articles and notes will be listed here. There is nothing to read yet.</p>
+</section>
+
+<section class="band" id="book" aria-labelledby="h-book">
+  <h2 id="h-book">The book</h2>
+  <p><cite>${uname}</cite> is a field guide to enterprise software delivery in the age of AI, by ${escapeHtml(umbrella.author)}. Details of the book, and where to get it, will be added here when there is something to say.</p>
+  <p><a href="${base}book/">How ${name} follows the book</a></p>
 </section>
 `;
 }

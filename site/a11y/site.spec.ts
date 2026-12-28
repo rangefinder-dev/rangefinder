@@ -8,19 +8,20 @@ import { expect, type Page, test } from '@playwright/test';
  */
 const PAGES = [
   '/',
-  '/features/',
-  '/features/model/',
-  '/features/gates/',
-  '/features/flags/',
-  '/features/multi-tenant/',
-  '/features/security/',
-  '/status/',
-  '/book/',
-  '/docs/',
-  '/docs/latest/guide/',
-  '/docs/latest/configuration/',
-  '/docs/latest/release/',
-  '/docs/latest/multi-tenancy/',
+  '/rangefinder/',
+  '/rangefinder/features/',
+  '/rangefinder/features/model/',
+  '/rangefinder/features/gates/',
+  '/rangefinder/features/flags/',
+  '/rangefinder/features/multi-tenant/',
+  '/rangefinder/features/security/',
+  '/rangefinder/status/',
+  '/rangefinder/book/',
+  '/rangefinder/docs/',
+  '/rangefinder/docs/latest/guide/',
+  '/rangefinder/docs/latest/configuration/',
+  '/rangefinder/docs/latest/release/',
+  '/rangefinder/docs/latest/multi-tenancy/',
   '/no-such-page/',
 ];
 
@@ -70,7 +71,7 @@ test.describe('the things axe cannot see', () => {
   });
 
   test('the focus slider works with the keyboard and says what it shows', async ({ page }) => {
-    await page.goto(`${base()}/`);
+    await page.goto(`${base()}/rangefinder/`);
     const range = page.getByRole('slider', { name: 'Bring the two into focus' });
     await range.focus();
     await expect(page.getByRole('status')).toContainText('Out of focus');
@@ -79,20 +80,20 @@ test.describe('the things axe cannot see', () => {
   });
 
   test('search finds a doc, can be used with the keyboard, and goes to it', async ({ page }) => {
-    await page.goto(`${base()}/`);
+    await page.goto(`${base()}/rangefinder/`);
     const box = page.getByRole('combobox', { name: 'Search the docs and pages' });
     await box.fill('flag removal');
     const results = page.getByRole('listbox', { name: 'Search results' });
     await expect(results.getByRole('option').first()).toBeVisible();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expect(page).not.toHaveURL(`${base()}/`);
+    await expect(page).not.toHaveURL(`${base()}/rangefinder/`);
     await box.fill('zzzzqqqq');
     await expect(page.getByText('Nothing found for')).toBeVisible();
   });
 
   test('a docs page has the menu, the version, the table of contents and an edit link', async ({ page }) => {
-    await page.goto(`${base()}/docs/latest/release/`);
+    await page.goto(`${base()}/rangefinder/docs/latest/release/`);
     await expect(page.getByRole('navigation', { name: 'Docs' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Version' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
@@ -126,7 +127,7 @@ test.describe('the things axe cannot see', () => {
   test('on a phone the docs menu is shut and opens, and nothing scrolls sideways', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
     const page = await context.newPage();
-    await page.goto(`${base()}/docs/latest/configuration/`);
+    await page.goto(`${base()}/rangefinder/docs/latest/configuration/`);
     const menu = page.getByText('Docs menu');
     await expect(menu).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Docs' })).toBeHidden();

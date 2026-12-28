@@ -1,6 +1,6 @@
 # The site
 
-A static website for the product: what it is, a page for each capability, an honest status page, and a Docs section built from the repository's `docs/` folder. No server runs: `pnpm --filter site build` writes plain files to `site/dist`. Nothing here is deployed or published by the repository.
+A static website with two layers. The umbrella is the book, "More Waste, Less Speed", at the root of the site: a home page with the book's idea, a Products section (Rangefinder is the first) and Writing and Book sections that are placeholders until there is something real to link. The product's own pages live under `/rangefinder/`: what it is, a page for each capability, an honest status page, and a Docs section built from the repository's `docs/` folder. No server runs: `pnpm --filter site build` writes plain files to `site/dist`. Nothing here is deployed or published by the repository.
 
 ```
 pnpm --filter site build         # build to site/dist (SITE_BASE=/prefix/ if it is not served from a root)
@@ -10,6 +10,12 @@ pnpm --filter site screenshots   # retake every screenshot (below)
 ```
 
 Tests of the build and of every internal link are `site/tests/site.test.ts`, run by `pnpm test` with the rest.
+
+## The umbrella and the product
+
+`site.config.mjs` holds the umbrella (`umbrella.name`, `umbrella.domain` `morewastelessspeed.com`, `umbrella.author`) and, separately, the product (`name`, `productPath`). The domain is configuration only: it builds the canonical links, `sitemap.xml` and `robots.txt`. Nothing registers or serves it, and the domain is the owner's to register.
+
+Paths: the umbrella home is `/`; every product page moved under `/rangefinder/` (`/rangefinder/features/...`, `/rangefinder/docs/latest/...`, `/rangefinder/status/`, `/rangefinder/book/`). The move breaks no repository doc, because the docs link to each other and to files, never to site addresses, and the site had not been deployed, so there are no old addresses to redirect. If a host already serves the old paths, add redirects from `/features/*`, `/docs/*`, `/status/` and `/book/` to the same path under `/rangefinder/`. `SITE_BASE` is the base of the umbrella; the product's pages sit under it.
 
 ## The name
 

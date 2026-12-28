@@ -30,12 +30,13 @@ describe('the site build', () => {
   test('writes the home page, the docs, a page for every capability, and the search index', () => {
     const has = (p: string) => result.written.includes(p);
     expect(has('index.html')).toBe(true);
-    expect(has('status/index.html')).toBe(true);
-    expect(has('book/index.html')).toBe(true);
-    expect(has('docs/latest/guide/index.html')).toBe(true);
-    expect(has('docs/latest/design/multi-tenancy/index.html')).toBe(true);
-    for (const [id] of CAPABILITIES) expect(has(`features/${id}/index.html`)).toBe(true);
-    const index = JSON.parse(readFileSync(join(out, 'search-index.json'), 'utf8'));
+    expect(has('rangefinder/index.html')).toBe(true);
+    expect(has('rangefinder/status/index.html')).toBe(true);
+    expect(has('rangefinder/book/index.html')).toBe(true);
+    expect(has('rangefinder/docs/latest/guide/index.html')).toBe(true);
+    expect(has('rangefinder/docs/latest/design/multi-tenancy/index.html')).toBe(true);
+    for (const [id] of CAPABILITIES) expect(has(`rangefinder/features/${id}/index.html`)).toBe(true);
+    const index = JSON.parse(readFileSync(join(out, 'rangefinder/search-index.json'), 'utf8'));
     expect(index.length).toBe(result.searchEntries);
     expect(index.some((e: { t: string }) => e.t.startsWith('Proof and release'))).toBe(true);
   });
@@ -50,7 +51,7 @@ describe('the site build', () => {
   });
 
   test('the product name comes from site.config and nowhere else in the pages we write', () => {
-    const home = readFileSync(join(out, 'index.html'), 'utf8');
+    const home = readFileSync(join(out, 'rangefinder/index.html'), 'utf8');
     expect(home).toContain(config.name);
     const renamed = mkdtempSync(join(tmpdir(), 'rangefinder-site-renamed-'));
     try {
@@ -63,8 +64,62 @@ describe('the site build', () => {
     }
   });
 
+  test('the umbrella config names the book, its domain and the product path', () => {
+    expect(config.umbrella.name).toBe('More Waste, Less Speed');
+    expect(config.umbrella.domain).toBe('morewastelessspeed.com');
+    expect(config.umbrella.author).toBe('Nicholas Hobbs');
+    expect(config.name).toBe('Rangefinder');
+    expect(config.productPath).toBe('rangefinder');
+    expect(config.book.title).toBe(config.umbrella.name);
+  });
+
+  test('the umbrella home page has the idea, Rangefinder as the first product, and honest placeholders', () => {
+    const home = readFileSync(join(out, 'index.html'), 'utf8');
+    expect(home).toContain(`<h1 id="h-hero">${config.umbrella.name}</h1>`);
+    expect(home).toContain('<title>More Waste, Less Speed:');
+    for (const id of ['products', 'writing', 'book']) expect(home).toContain(`id="h-${id}"`);
+    expect(home).toMatch(
+      /<section class="band" id="products"[\s\S]*href="\/rangefinder\/"[\s\S]*Rangefinder/,
+    );
+    expect(home).toContain('There is nothing to read yet');
+    // No invented links, dates or purchase links: no link leaves the site from this page.
+    expect(home).not.toMatch(/<a [^>]*href="https?:/);
+    expect(home).not.toMatch(/\b(19|20)\d\d\b|buy|ISBN|pre-?order/i);
+    // A product header links back to the umbrella.
+    const product = readFileSync(join(out, 'rangefinder/index.html'), 'utf8');
+    expect(product).toContain('class="umbrella-link" href="/"');
+  });
+
+  test('the product page says it is a lens that blocks nothing, and titles name both', () => {
+    const product = readFileSync(join(out, 'rangefinder/index.html'), 'utf8');
+    expect(product).toContain('is the lens that shows what matters');
+    expect(product).toContain('does not block anything');
+    expect(product).toContain('<title>Rangefinder: ');
+    expect(product).toContain(' - More Waste, Less Speed</title>');
+    const status = readFileSync(join(out, 'rangefinder/status/index.html'), 'utf8');
+    expect(status).toMatch(/<title>[^<]* - Rangefinder - More Waste, Less Speed<\/title>/);
+  });
+
+  test('canonical addresses, the sitemap and robots.txt use the umbrella domain', () => {
+    const origin = `https://${config.umbrella.domain}/`;
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain(
+      `<link rel="canonical" href="${origin}">`,
+    );
+    expect(readFileSync(join(out, 'rangefinder/features/board/index.html'), 'utf8')).toContain(
+      `<link rel="canonical" href="${origin}rangefinder/features/board/">`,
+    );
+    expect(readFileSync(join(out, '404.html'), 'utf8')).not.toContain('rel="canonical"');
+    const sitemap = readFileSync(join(out, 'sitemap.xml'), 'utf8');
+    expect(sitemap).toContain(`<loc>${origin}</loc>`);
+    expect(sitemap).toContain(`<loc>${origin}rangefinder/</loc>`);
+    expect(sitemap).not.toContain('404');
+    const html = result.written.filter((p: string) => p.endsWith('index.html'));
+    expect(sitemap.match(/<loc>/g)?.length).toBe(html.length);
+    expect(readFileSync(join(out, 'robots.txt'), 'utf8')).toContain(`Sitemap: ${origin}sitemap.xml`);
+  });
+
   test('raw HTML in a doc is shown as text and never passed on', () => {
-    for (const f of walk(join(out, 'docs')).filter((p) => p.endsWith('.html'))) {
+    for (const f of walk(join(out, 'rangefinder/docs')).filter((p) => p.endsWith('.html'))) {
       expect(readFileSync(f, 'utf8')).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
     }
   });
@@ -72,6 +127,9 @@ describe('the site build', () => {
   test('pages we write use plain punctuation: no em dashes, no curly quotes', () => {
     for (const f of walk(join(__dirname, '../content')).filter((p) => p.endsWith('.md'))) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/[\u2014\u2013\u201c\u201d\u2018\u2019]/);
+    }
+    for (const f of ['index.html', 'rangefinder/index.html']) {
+      expect(readFileSync(join(out, f), 'utf8'), f).not.toMatch(/[\u2014\u2013\u201c\u201d\u2018\u2019]/);
     }
   });
 
