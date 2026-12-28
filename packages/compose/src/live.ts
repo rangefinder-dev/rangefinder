@@ -172,6 +172,12 @@ export interface LiveOptions extends OpenStoreChoice {
 export interface Live {
   /** The config exactly as the file gave it. Everything the app may not change is read from here. */
   readonly file: RangefinderConfig;
+  /**
+   * The controls this tenant's outbound calls are held to (the guarded, pinned fetch with the deny
+   * list and the budgets), or undefined where none apply (a single config file). Whatever reaches out
+   * on this tenant's behalf (the Setup check, the suggestions) must be built with these.
+   */
+  readonly outbound?: OutboundControls;
   /** Null when no store is configured (or, for a reading command, not made yet). */
   readonly store: Store | null;
   /**
@@ -334,6 +340,7 @@ export function composeLive(
 
   return {
     file: config,
+    ...(options.outbound ? { outbound: options.outbound } : {}),
     store,
     deps: () => current().deps,
     settings: () => current().effective,

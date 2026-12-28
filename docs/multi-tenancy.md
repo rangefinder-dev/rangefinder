@@ -22,7 +22,7 @@ YAML or JSON, like the config file.
 ```yaml
 server: { host: 0.0.0.0, port: 4400 } # as server in a config file; the tenants' own server settings are not used
 maxHeld: 50 # tenants held in memory at once; the one idle longest is let go (default 50)
-limits: # optional; on by default for a platform deployment (see operations-multi-tenant.md); "limits: off" applies none
+limits: # optional; on by default for a platform deployment (see operations-multi-tenant.md); "limits: off" applies no limits or budgets but keeps the deny list
   perTenantRequestsPerMinute: 1200 # also platformRequestsPerMinute, adminRequestsPerMinute, unknownHostPerMinute,
   outboundPerHour: 20000 #   modelCallsPerDay, pinConnections and allowHosts: all optional, each with a default
 store: # the platform store (below); leave out to serve only the tenants listed here
@@ -302,7 +302,7 @@ Everything here is checked against fakes and stand-ins: no real identity provide
 
 - **Two tenants may not share a sign-in, but the check looks only at what is configured.** Two tenants with the same OpenID Connect issuer and client id are refused (below). A deployment that already had two such tenants in the platform store is not stopped: the server logs the two ids once at start. Two tenants behind the same trusted proxy or load balancer are not compared, since they name no client of their own.
 - **Waiting sign-ups are removed about hourly, and when someone signs up or a platform admin asks.** There is no email to the person whose sign-up expired.
-- **Limits are one set for the platform.** They are on by default with `serve --platform` (`limits: off` applies none) but cannot be set per tenant and do not apply to a single-config deployment. What a tenant spent of its outbound and model budgets is saved to the platform store and survives a restart; two processes on one store are not supported, and the server refuses to start a second. See [operations-multi-tenant.md](operations-multi-tenant.md).
+- **Limits are one set for the platform.** They are on by default with `serve --platform` (`limits: off` applies no limits or budgets, and the deny list stays on unless the file says `unsafeAllowPrivateTenantUrls: true`) but cannot be set per tenant and do not apply to a single-config deployment. What a tenant spent of its outbound and model budgets is saved to the platform store and survives a restart; two processes on one store are not supported, and the server refuses to start a second. See [operations-multi-tenant.md](operations-multi-tenant.md).
 - **No usage view.** Neither a tenant nor the platform admin can see how much of a limit a tenant has used.
 - **Untried against live systems.** See the next section.
 

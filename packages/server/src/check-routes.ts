@@ -61,7 +61,8 @@ function partsFor(live: Live, options: CheckOptions): { parts: CheckParts; secre
   const env = options.env ?? process.env;
   const inUse = live.deps().config;
   const made: CheckParts = {
-    ...checkParts(inUse, 'the config file', env),
+    // On a shared server the tenant's own guarded fetch: the addresses are the tenant admin's.
+    ...checkParts(inUse, 'the config file', env, live.outbound),
     // Told the file's own config: it works out for itself what the store changes, and why not.
     settings: () => describeSettings(live.file, env),
     ...(options.sectionTimeoutMs !== undefined ? { sectionTimeoutMs: options.sectionTimeoutMs } : {}),
