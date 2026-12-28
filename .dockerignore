@@ -22,3 +22,6 @@ config/local
 coverage
 packages/e2e/test-results
 packages/e2e/playwright-report
+# The website's screenshots and build output are not part of the image.
+site/public/shots
+site/.cache

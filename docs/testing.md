@@ -147,3 +147,7 @@ How it works:
 - The page's own loop guard stops a second sign-in attempt in the same tab: open a new tab with `context.newPage()`.
 
 Not covered: the pinned fetch and the deny-list of addresses (the stacks run without `limits`, so tenants use the replaced `fetch`), and anything that needs a real identity provider.
+
+## The website
+
+The site under `site/` (see `site/README.md`) is built from this docs folder and has its own checks. `site/tests/site.test.ts` builds it and checks every internal link, heading, alt text and the punctuation of its pages, and runs with `pnpm test`. `pnpm --filter site a11y` runs axe, the keyboard, the search and a phone width in a real browser; the e2e job in CI runs it. `pnpm --filter site screenshots` retakes the screenshots from the sample data and the fakes, and is run by hand.

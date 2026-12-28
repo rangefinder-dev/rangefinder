@@ -1,0 +1,86 @@
+{
+  "slices": {
+    "alt": "The Slices page of the sample claims team: a list of slices in flight, with filters for feature, stage and stale work.",
+    "caption": "The slices in flight, read from the tracker."
+  },
+  "board": {
+    "alt": "The Team board with sample data. A banner says in testing is over its suggested limit. Above the columns are one open production incident and a note that the main line build is red. Cards sit in columns from Committed to In testing, with an Urgent row on top.",
+    "caption": "The Team board: limits shown as advice, incidents and the state of the main line at the top."
+  },
+  "upstream": {
+    "alt": "The Upstream board with sample data. Discovery has columns Proposed, Selected, Sliced and Committed, with feature and request cards and slice cards named for their feature.",
+    "caption": "The Upstream board, as the book draws it: discovery on top, delivery below."
+  },
+  "walk": {
+    "alt": "Walk the board, with sample data. It says in testing is over its limit, so start nothing new, then lists blocked slices with what blocks each and linked documents that have not been checked lately.",
+    "caption": "Walk the board: the morning reading, closest to done first. It points things out and moves nothing."
+  },
+  "roadmap": {
+    "alt": "The Roadmap with sample data. A Now band lists numbered features with a likely and a safe date range for each, and says how many slices are released.",
+    "caption": "The roadmap: now, next and later, with a range of dates and never a single promise."
+  },
+  "plan": {
+    "alt": "A slice's page with the Plan and tasks section open. A table lists four tasks with their stage, repository and risk, and below it the submitted plan with its approach.",
+    "caption": "A slice's tasks and the plan a person approved."
+  },
+  "proof-dark-flag": {
+    "alt": "A slice's Proof section. A black Dark tag says the slice is merged and inactive. A table shows each example passing in test, pre-production and production with the flag on.",
+    "caption": "Proof by example and environment, with the flag state beside each result."
+  },
+  "review": {
+    "alt": "The review page for a pull request with sample data. Panels say who is asked to look, list five merge conditions each marked not known, and describe how the work was committed. A Run the review button is at the bottom.",
+    "caption": "A review: who looks, the conditions for merging as advice, and findings once the review is run."
+  },
+  "gate-comment": {
+    "alt": "A card being moved on the Team board. A warm panel says the move breaks a gate, names the slice limit that would be exceeded, and has a text box headed Why this move is made all the same, filled in, with Move with this comment and Cancel buttons.",
+    "caption": "A gate that comments. The move is not blocked. It asks why and goes ahead."
+  },
+  "release": {
+    "alt": "The Release board with sample data. Rows for deployed, proved, released for some and released for everyone, with the slices in each, and a note of open release defects.",
+    "caption": "The Release board: what is deployed, what is proved, and what is released to whom."
+  },
+  "releases": {
+    "alt": "The page of one release with sample data. A banner says one defect raised against it is still open. Three columns list slices proved and ready, dark and safe to ship, and needing attention.",
+    "caption": "One release: what is proved, what is dark, and what needs attention before the owner decides."
+  },
+  "deployment": {
+    "alt": "The Deployment board with sample data, grouped by fix version.",
+    "caption": "A deployment is a fix version: the board of what went to production."
+  },
+  "audit": {
+    "alt": "The Audit page after a run. It says what was read, then lists one finding, a slice with no feature, with a note that it is worth a look. Buttons offer the findings as CSV or Markdown.",
+    "caption": "Audit: tickets that may not need to be open. Each finding is a fact and a worth a look."
+  },
+  "setup-check": {
+    "alt": "The Setup check page. It says everything that is set up is working, then lists each part, Config and Tracker among them, with what was tried and a Check now button.",
+    "caption": "The Setup check: each connection tried, read only, with what worked and what did not."
+  },
+  "first-run": {
+    "alt": "The first-run checklist with a numbered list of steps: connect Jira, connect GitHub, connect Confluence, each saying whether it is done and where it is set.",
+    "caption": "The first-run checklist: what is done, what is not, and where each thing is set."
+  },
+  "settings": {
+    "alt": "The Settings page. A row of links jumps to groups of settings. The Work-in-progress limits form is open, with a field for each column and a Suggest from the Jira board button.",
+    "caption": "Settings: forms with helpers that suggest values and never save them for you."
+  },
+  "reporting": {
+    "alt": "The Reporting page. A note says the measures describe the team's system, are not targets and are never per person. A list of decisions needed from you is followed by flow measures.",
+    "caption": "Reporting: flow measures for the system, never for a person."
+  },
+  "changes": {
+    "alt": "The What changed recently page, with a choice of 24 hours, 3 days or 7 days and a section that says what the page cannot see.",
+    "caption": "What changed recently: the first question when something goes wrong, with its blind spots stated."
+  },
+  "platform-tenants": {
+    "alt": "The platform admin page. A table lists two made-up organisations with their status, host names, sign-in kind and admin count, and how each is running, with a Suspend button for each.",
+    "caption": "The platform admin: make, change, suspend and delete organisations. It cannot see their work."
+  },
+  "signup": {
+    "alt": "The self-service sign-up page. A person signed in as a made-up address has typed an organisation name, and the suggested address says it is free. A Make it button follows.",
+    "caption": "Self-service sign-up: a name, an address, and the person becomes the first admin."
+  },
+  "backends": {
+    "alt": "A tenant's Connections page, Source control panel. The Backend choice is set to GitHub, with the GitHub address, the name of the secret that holds the token, and a list of repositories. The choice also offers GitLab and Bitbucket Cloud.",
+    "caption": "Connections: choose the backend for each part. Planned ones are listed and cannot be picked yet."
+  }
+}

@@ -1,5 +1,6 @@
 packages:
   - "packages/*"
+  - "site"
 
 # A dependency's install script is code that runs on every machine that installs it, so none may.
 # None needs one today (the lockfile has no package that requires a build), and a new one that does

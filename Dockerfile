@@ -26,6 +26,8 @@ RUN apt-get update \
 RUN npm install -g pnpm@10.28.0
 COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY --from=build /app/packages ./packages
+# The website is a workspace package the lockfile lists; only its manifest is needed for the install to match.
+COPY --from=build /app/site/package.json ./site/package.json
 COPY --from=build /app/config ./config
 # Only what the command line and server need at run time. Source and build leftovers are removed afterwards.
 RUN find packages -maxdepth 2 -name node_modules -exec rm -rf {} + \
