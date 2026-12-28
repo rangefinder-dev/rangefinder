@@ -630,7 +630,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
             }
           }
           // One set of limits, shared by the tenant host and the platform admin's own checks.
-          const { limits } = limitsPart(opened.platform.file.limits);
+          const { limits } = limitsPart(opened.platform.file);
           // What was spent of the outbound and model budgets survives a restart.
           if (limits && opened.store) {
             counts = limits.persistTo(opened.store, {
@@ -713,9 +713,17 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
 }
 
-/** The limits of a platform deployment: the defaults unless the file says `limits: off`. */
-function limitsPart(limits: Parameters<typeof platformLimitsFromFile>[0]): { limits?: PlatformLimits } {
-  const made = platformLimitsFromFile(limits);
+/**
+ * The limits of a platform deployment: the defaults unless the file says `limits: off`, which still
+ * keeps the deny list for addresses tenants control (only `unsafeAllowPrivateTenantUrls` lifts it).
+ */
+function limitsPart(file: {
+  limits?: Parameters<typeof platformLimitsFromFile>[0];
+  unsafeAllowPrivateTenantUrls?: boolean | undefined;
+}): { limits?: PlatformLimits } {
+  const made = platformLimitsFromFile(file.limits, undefined, {
+    unsafeAllowPrivateTenantUrls: file.unsafeAllowPrivateTenantUrls,
+  });
   return made ? { limits: made } : {};
 }
 

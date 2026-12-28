@@ -2,6 +2,7 @@ import {
   compose,
   effectiveConfig,
   identityProbe,
+  type OutboundControls,
   openConfiguredStore,
   type RangefinderConfig,
 } from '@rangefinder-dev/compose';
@@ -31,8 +32,19 @@ export function inUse(config: RangefinderConfig, env: Env): RangefinderConfig {
 /**
  * Each integration built on its own, with the others left out, so that a secret missing for one
  * does not stop the rest from being tried.
+ *
+ * `outbound` is the tenant's controls on a shared server (`Live.outbound`): every adapter, and the
+ * sign-in provider look, is then built to reach out through the tenant's guarded fetch (deny list,
+ * pinned connection, budgets), so the check cannot be used to probe an address the tenant admin
+ * typed. Left out (the command line, a single config file) nothing changes.
  */
-export function checkParts(config: RangefinderConfig, configPath: string, env: Env): CheckParts {
+export function checkParts(
+  config: RangefinderConfig,
+  configPath: string,
+  env: Env,
+  outbound?: OutboundControls,
+): CheckParts {
+  const options = outbound ? { outbound } : {};
   const bare: RangefinderConfig = {
     ...config,
     tracker: { kind: 'none' },
@@ -44,12 +56,13 @@ export function checkParts(config: RangefinderConfig, configPath: string, env: E
   return {
     config,
     configPath,
-    identity: () => identityProbe(config),
-    documents: () => compose({ ...bare, documents: config.documents }, env).documents ?? null,
-    tracker: () => compose({ ...bare, tracker: config.tracker }, env),
-    sourceControl: () => compose({ ...bare, sourceControl: config.sourceControl }, env).sourceControl,
-    notifier: () => compose({ ...bare, notifier: config.notifier }, env).notifier,
-    agent: () => compose({ ...bare, agent: config.agent }, env).agent,
+    identity: () => identityProbe(config, outbound ? { fetch: outbound.fetch } : {}),
+    documents: () => compose({ ...bare, documents: config.documents }, env, options).documents ?? null,
+    tracker: () => compose({ ...bare, tracker: config.tracker }, env, options),
+    sourceControl: () =>
+      compose({ ...bare, sourceControl: config.sourceControl }, env, options).sourceControl,
+    notifier: () => compose({ ...bare, notifier: config.notifier }, env, options).notifier,
+    agent: () => compose({ ...bare, agent: config.agent }, env, options).agent,
   };
 }
 

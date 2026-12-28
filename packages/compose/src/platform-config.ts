@@ -147,6 +147,13 @@ export const PlatformConfigSchema = z
      * out: the generous defaults apply. `off`: none. A section: those fields, the rest default.
      */
     limits: z.union([z.literal('off'), PlatformLimitsFileSchema]).optional(),
+    /**
+     * Let tenants' connections, and the addresses a tenant admin types, reach private, loopback and
+     * link-local addresses (cloud metadata included). Off by default, and `limits: off` does not
+     * switch the deny list off: only this does. For a deployment whose tenants are all trusted and
+     * whose Jira or code host is on a private network. Do not set it where a tenant admin is not the operator.
+     */
+    unsafeAllowPrivateTenantUrls: z.boolean().optional(),
     /** Tenants listed here are served as they are written; they cannot be changed from the command line. */
     tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
     /** The platform admin page and API. Left out, tenants are managed from the command line alone. Needs `store`. */
@@ -398,14 +405,22 @@ export function loadPlatform(path: string, env: Env = process.env): LoadedPlatfo
 
 /**
  * The limits a platform file asks for. No section: the generous defaults, because a deployment
- * serving several tenants should not run unlimited unless it says so. `limits: off`: undefined
- * (nothing applied). Fields left out keep their defaults.
+ * serving several tenants should not run unlimited unless it says so. Fields left out keep their
+ * defaults.
+ *
+ * `limits: off` switches off the request limits and the budgets, and nothing else: addresses a
+ * tenant admin controls still go through the deny list (private, loopback and link-local
+ * addresses are refused, connections pinned to the address judged). Only
+ * `unsafeAllowPrivateTenantUrls: true` removes that, and then nothing is applied at all (undefined,
+ * as before) or, with a `limits` section, the section's limits without the deny list.
  */
 export function platformLimitsFromFile(
   limits: PlatformConfig['limits'],
   now?: () => number,
+  options: { unsafeAllowPrivateTenantUrls?: boolean | undefined } = {},
 ): PlatformLimits | undefined {
-  if (limits === 'off') return undefined;
+  const unsafe = options.unsafeAllowPrivateTenantUrls === true;
+  if (limits === 'off') return unsafe ? undefined : new PlatformLimits({ denyPrivate: {} }, now);
   const given = limits ?? {};
   const config: PlatformLimitsConfig = {};
   if (given.perTenantRequestsPerMinute !== undefined) {
@@ -431,5 +446,6 @@ export function platformLimitsFromFile(
   }
   if (given.allowHosts !== undefined) config.denyPrivate = { allowHosts: given.allowHosts };
   if (given.pinConnections !== undefined) config.pinConnections = given.pinConnections;
+  if (unsafe) config.denyPrivate = false;
   return PlatformLimits.withDefaults(config, now);
 }
