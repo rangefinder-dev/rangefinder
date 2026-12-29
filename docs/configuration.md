@@ -32,6 +32,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                                   |
 | `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                             |
 | `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                     |
+| `diagnostics`   | no       | `retentionDays`: how long the diagnostics download keeps the last errors of each backend (with a `store`). Default 14. See below.                           |
 | `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.                 |
 | `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                         |
 | `review`        | no       | The review's second check of each finding: on or off, and how many findings it checks. See below.                                                           |
@@ -439,6 +440,14 @@ What changed recently: see [operate.md](operate.md). Only read when `modules.ope
 | Setting            | Meaning                                                                                                                                                               |
 | :----------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operate.mainLine` | The branches that are the main line: a merge into one of these is listed under "what changed recently". One to ten names, compared exactly. Default `[main, master]`. |
+
+## `diagnostics`
+
+The error journal behind the diagnostics download ([first-contact.md](first-contact.md)). Only set in this file. With a `store`, the last errors of each backend are kept there and survive a restart; this says for how long.
+
+| Setting                     | Meaning                                                                                                                                    |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| `diagnostics.retentionDays` | Errors older than this many days are left out of the download and dropped as new ones are kept. A whole number from 1 to 90. Default `14`. |
 
 ## `onboarding`
 

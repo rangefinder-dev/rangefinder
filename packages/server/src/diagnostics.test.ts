@@ -1,6 +1,7 @@
 import { InMemoryTracker, sampleData } from '@rangefinder-dev/adapter-memory';
 import { composeLive, type RangefinderConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { PortUnavailableError, type Tracker } from '@rangefinder-dev/ports';
+import { openMemoryStore, type Store } from '@rangefinder-dev/store';
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 import { configShape, ErrorJournal, MAX_ERRORS_PER_BACKEND, redactor } from './diagnostics.js';
@@ -80,9 +81,11 @@ function failingTracker(cause: string): Tracker {
   });
 }
 
-function harness(over: { journal?: ErrorJournal; cause?: string } = {}) {
-  const config = file();
-  const live = composeLive(config, ENV, { store: null });
+function harness(
+  over: { journal?: ErrorJournal; cause?: string; store?: Store; config?: RangefinderConfig } = {},
+) {
+  const config = over.config ?? file();
+  const live = composeLive(config, ENV, { store: over.store ?? null });
   const identity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
       const email = headers['x-test-email'];
@@ -230,6 +233,107 @@ describe('the error journal', () => {
     await one.get(ADMIN, '/api/slices');
     expect(a.recent().tracker?.length).toBeGreaterThan(0);
     expect(b.recent()).toEqual({});
+  });
+});
+
+describe('the error journal in the store', () => {
+  const open = () => openMemoryStore({ key: null, schemas: new Map() });
+  const DAY = 86_400_000;
+  const T0 = Date.UTC(2026, 5, 1, 12, 0, 0);
+
+  test('survives a restart: a new app over the same store still reports the last errors', async () => {
+    const store = open();
+    const before = harness({ store });
+    expect((await before.get(ADMIN, '/api/slices')).status).toBe(502);
+    // A restart: nothing is held in memory, only the store is the same.
+    const after = harness({ store });
+    const body = JSON.parse((await after.get(ADMIN, '/api/diagnostics')).text);
+    expect(body.recentErrors.tracker.length).toBeGreaterThan(0);
+    expectClean(JSON.stringify(body));
+  });
+
+  test('what is written is already free of secrets, addresses and emails', async () => {
+    const store = open();
+    const cause = `Jira said Basic ${Buffer.from(`${EMAIL}:${TOKEN}`).toString('base64')} and Bearer ${GH} and ${HOOK} at 10.1.2.3 for ${EMAIL} on jira.tenant-corp.example`;
+    const { get } = harness({ store, cause });
+    await get(ADMIN, '/api/slices');
+    const held = JSON.stringify(store.journal.list('2000-01-01T00:00:00Z'));
+    expect(held).toContain('tracker');
+    expectClean(held);
+    expect(held).not.toContain('10.1.2.3');
+  });
+
+  test('is each store its own: a second tenant over its own store sees none of the first', async () => {
+    const one = harness({ store: open() });
+    const other = harness({ store: open() });
+    await one.get(ADMIN, '/api/slices');
+    const body = JSON.parse((await other.get(ADMIN, '/api/diagnostics')).text);
+    expect(body.recentErrors).toEqual({});
+  });
+
+  test('is bounded: the newest few per backend, as in memory', () => {
+    const store = open();
+    const journal = new ErrorJournal(() => T0, {
+      store: store.journal,
+      clean: (t) => t,
+      retentionDays: () => 14,
+    });
+    for (let i = 0; i < MAX_ERRORS_PER_BACKEND + 5; i += 1) journal.record(down(`cause ${i}`));
+    const recent = journal.recent();
+    expect(recent.tracker).toHaveLength(MAX_ERRORS_PER_BACKEND);
+    expect(recent.tracker?.[0]?.message).toBe('cause 5');
+    expect(store.journal.list('2000-01-01T00:00:00Z')).toHaveLength(MAX_ERRORS_PER_BACKEND);
+  });
+
+  test('is bounded in age: what is older than the retention is not reported, and goes when another is kept', () => {
+    const store = open();
+    let now = T0;
+    const days = { value: 14 };
+    const journal = new ErrorJournal(() => now, {
+      store: store.journal,
+      clean: (t) => t,
+      retentionDays: () => days.value,
+    });
+    journal.record(down('old'));
+    now = T0 + 10 * DAY;
+    expect(journal.recent().tracker?.map((one) => one.message)).toEqual(['old']);
+    // The setting is read each time: a shorter retention hides it at once.
+    days.value = 7;
+    expect(journal.recent()).toEqual({});
+    days.value = 14;
+    now = T0 + 20 * DAY;
+    expect(journal.recent()).toEqual({});
+    journal.record(down('new'));
+    expect(store.journal.list('2000-01-01T00:00:00Z').map((one) => one.message)).toEqual(['new']);
+  });
+
+  test('a store that fails costs only the persistence: recording does not throw and memory answers', () => {
+    const broken = {
+      add: () => {
+        throw new Error(`disk on fire ${TOKEN}`);
+      },
+      list: () => {
+        throw new Error('disk on fire');
+      },
+    };
+    const journal = new ErrorJournal(() => T0, { store: broken, clean: (t) => t, retentionDays: () => 14 });
+    expect(() => journal.record(down('still heard'))).not.toThrow();
+    expect(journal.recent().tracker?.[0]?.message).toBe('still heard');
+  });
+
+  test('uses diagnostics.retentionDays from the config', async () => {
+    const store = open();
+    store.journal.add(
+      { backend: 'tracker', at: '2020-01-01T00:00:00Z', message: 'ancient' },
+      { notBefore: '2000-01-01T00:00:00Z', perBackend: 10, backends: 12 },
+    );
+    const { get } = harness({
+      store,
+      config: RangefinderConfigSchema.parse({ ...file(), diagnostics: { retentionDays: 90 } }),
+    });
+    const body = JSON.parse((await get(ADMIN, '/api/diagnostics')).text);
+    // Far older than ninety days, whatever the clock: not reported.
+    expect(body.recentErrors.tracker).toBeUndefined();
   });
 });
 

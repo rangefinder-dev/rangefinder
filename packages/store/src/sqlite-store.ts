@@ -36,7 +36,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 4;
+export const STORE_SCHEMA_VERSION = 5;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -52,10 +52,15 @@ const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
 const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 3, table: 'usage' },
   { version: 4, table: 'people' },
+  { version: 5, table: 'error_journal' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
 const MAX_ISSUES = 10;
+/** The journal is small by design; these keep a damaged file from being read without end. */
+const MAX_JOURNAL_BACKEND_CHARS = 100;
+const MAX_JOURNAL_MESSAGE_CHARS = 600;
+const MAX_JOURNAL_ROWS = 1000;
 const MAX_ISSUE_CHARS = 300;
 
 /**
@@ -121,6 +126,18 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         who TEXT NOT NULL, purpose TEXT NOT NULL, sealed BLOB NOT NULL, at TEXT NOT NULL,
         refused INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (who, purpose)
+      );
+    `,
+  },
+  {
+    // The diagnostics download's last errors of each backend, kept so that a restart does not lose
+    // them. Only the adapters' own short causes, already cleaned of secrets and addresses before
+    // they are written; bounded in count and age by whoever writes (see Store.journal).
+    version: 5,
+    sql: `
+      CREATE TABLE error_journal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        backend TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL
       );
     `,
   },
@@ -685,6 +702,40 @@ class SqliteStore implements Store {
         ).run(use.what, use.day, whoOf(use.who));
       }),
     count: (use) => this.#read('reading the counts', (db) => usageOf(db, use.what, use.day, whoOf(use.who))),
+  };
+
+  readonly journal: Store['journal'] = {
+    add: (entry, keep) =>
+      this.#write('keeping an error', (db) => {
+        const backend = entry.backend.slice(0, MAX_JOURNAL_BACKEND_CHARS);
+        const message = entry.message.slice(0, MAX_JOURNAL_MESSAGE_CHARS);
+        db.prepare('INSERT INTO error_journal (backend, at, message) VALUES (?, ?, ?)').run(
+          backend,
+          entry.at.slice(0, 40),
+          message,
+        );
+        // Too old, then too many of one backend, then too many backends (the one longest quiet goes first).
+        db.prepare('DELETE FROM error_journal WHERE at < ?').run(keep.notBefore);
+        db.prepare(
+          `DELETE FROM error_journal WHERE backend = ? AND id NOT IN (
+             SELECT id FROM error_journal WHERE backend = ? ORDER BY id DESC LIMIT ?)`,
+        ).run(backend, backend, Math.max(1, keep.perBackend));
+        db.prepare(
+          `DELETE FROM error_journal WHERE backend NOT IN (
+             SELECT backend FROM error_journal GROUP BY backend ORDER BY MAX(id) DESC LIMIT ?)`,
+        ).run(Math.max(1, keep.backends));
+      }),
+    list: (notBefore) =>
+      this.#read('reading the errors', (db) =>
+        db
+          .prepare('SELECT backend, at, message FROM error_journal WHERE at >= ? ORDER BY id LIMIT ?')
+          .all(notBefore, MAX_JOURNAL_ROWS)
+          .map((row) => ({
+            backend: text(row.backend, MAX_JOURNAL_BACKEND_CHARS),
+            at: text(row.at, 40),
+            message: text(row.message, MAX_JOURNAL_MESSAGE_CHARS),
+          })),
+      ),
   };
 
   close(): void {

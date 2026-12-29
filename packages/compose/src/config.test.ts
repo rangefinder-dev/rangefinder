@@ -6,7 +6,7 @@ import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import { assertSafeToServe, makeSourceControl, makeTracker } from './compose.js';
-import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
+import { ConfigError, diagnosticsSettings, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
@@ -423,4 +423,16 @@ test('a platform sign-in cannot map groups to roles: it passes none on', () => {
   expect(
     RangefinderConfigSchema.safeParse(viaPlatform({ roles: { defaultRole: 'viewer', viewers: [] } })).success,
   ).toBe(true);
+});
+
+test('diagnostics.retentionDays: 14 days when left out, 1 to 90 whole days when given, nothing else', () => {
+  expect(diagnosticsSettings(RangefinderConfigSchema.parse(valid())).retentionDays).toBe(14);
+  const given = RangefinderConfigSchema.parse({ ...valid(), diagnostics: { retentionDays: 3 } });
+  expect(diagnosticsSettings(given).retentionDays).toBe(3);
+  for (const bad of [0, 91, 1.5, '7']) {
+    expect(() =>
+      RangefinderConfigSchema.parse({ ...valid(), diagnostics: { retentionDays: bad } }),
+    ).toThrow();
+  }
+  expect(() => RangefinderConfigSchema.parse({ ...valid(), diagnostics: { keepForever: true } })).toThrow();
 });

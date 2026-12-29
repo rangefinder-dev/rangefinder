@@ -7,6 +7,7 @@ import {
   composeLive,
   loadConfig as loadConfigFile,
   loadConfigText,
+  openConfiguredStore,
   type PlatformLimits,
   platformLimitsFromFile,
   type RangefinderConfig,
@@ -22,13 +23,20 @@ import {
   DEV_VERSION,
   type Diagnostics,
   ErrorJournal,
+  journalOver,
   listSliceSummaries,
   type PlatformServing,
   type SignupServing,
   StartupError,
   startServer,
 } from '@rangefinder-dev/server';
-import { acquireStoreLock, newKey, type StoreLock, StoreLockedError } from '@rangefinder-dev/store';
+import {
+  acquireStoreLock,
+  newKey,
+  type Store,
+  type StoreLock,
+  StoreLockedError,
+} from '@rangefinder-dev/store';
 import { auditCommand } from './audit-command.js';
 import {
   type CheckReport,
@@ -42,6 +50,7 @@ import {
 } from './check.js';
 import { useColour } from './check-draw.js';
 import { describeSettings, exportSettings } from './check-settings.js';
+import { checkTenant } from './check-tenant.js';
 import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
 import { handoffCommand } from './handoff-command.js';
@@ -81,7 +90,8 @@ const USAGE = `Usage: rangefinder <command> [options]
 
 Commands:
   slices                       List the slices in flight
-  check                        Try each configured integration, reading only, and say what works
+  check                        Try each configured integration, reading only, and say what works.
+                               --platform F --tenant ID does it for one tenant of a shared server
   diagnostics                  Print what to send when something differs from the fakes: versions, the
                                shape of the config, the check's results. Secrets and addresses are taken out
   context <slice>              Print what to give your agent to get a plan for the slice
@@ -153,6 +163,8 @@ Options:
                      the others fall back to the demo in config/demo.yaml
   --platform <path>  The platform config file of a deployment serving several tenants (default:
                      $RANGEFINDER_PLATFORM). "serve" uses it in place of --config; "tenants" needs it
+  --tenant <id>      With "check": check one tenant of the platform (--platform), as its Setup check page
+                     does: reads only, through the tenant's own guarded fetch, never sends the agent a prompt
   --id <id>          With "tenants import": the new tenant's id (lower case letters, digits, hyphens)
   --host <name>      With "tenants import": a host name for the tenant. Repeatable
   --name <text>      With "tenants import": a display name for the tenant (default: the id)
@@ -462,26 +474,61 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (rest.length > 0) return usage('check takes no arguments.');
       if (values.color && values['no-color']) return usage('Give --color or --no-color, not both.');
       // The walk's own symptoms, alone: nothing of the setup is tried.
+      if (values.symptoms && values.tenant !== undefined) {
+        return usage('--symptoms reads the demo or the config given; it does not take --tenant.');
+      }
       if (values.symptoms)
         return emit(await symptomsCommand(demoDeps(), { team: values.team, json: values.json }));
-      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
-      const path = given ?? DEMO_CONFIG;
       let report: CheckReport;
-      try {
-        const config = loadConfig(path);
-        report = withoutSecrets(
-          await checkSetup({
-            ...checkParts(inUse(config, io.env), path, io.env),
-            // Told the file's own config: it works out for itself what the store changes, and why not.
-            settings: () => describeSettings(config, io.env),
-            testAgent: values.agent,
-          }),
-          secretsOf(config, io.env),
-        );
-      } catch (error) {
-        if (!(error instanceof ConfigError)) throw error;
-        // A config that will not load is itself the answer to "is my setup working?".
-        report = configFailure(error.message);
+      if (values.tenant !== undefined) {
+        // One tenant of a shared server, by its id. Reads only, through the tenant's own guarded fetch.
+        const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
+        if (platformPath === undefined) {
+          return usage(
+            '--tenant needs the platform config file: give --platform, or set RANGEFINDER_PLATFORM.',
+          );
+        }
+        if (given) {
+          return usage(
+            "Give --config or --platform with --tenant, not both: a platform config lists its tenants' own config files.",
+          );
+        }
+        if (values.agent) {
+          return usage(
+            'check --tenant does not take --agent: a tenant is checked as its Setup check page does, which never sends the agent a prompt.',
+          );
+        }
+        let opened: ReturnType<typeof openPlatform> | undefined;
+        try {
+          opened = openPlatform(platformPath, io.env, 'needed');
+          report = await checkTenant(opened, values.tenant, limitsPart(opened.platform.file).limits, (line) =>
+            io.err(line),
+          );
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          report = configFailure(error.message);
+        } finally {
+          opened?.close();
+        }
+      } else {
+        if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+        const path = given ?? DEMO_CONFIG;
+        try {
+          const config = loadConfig(path);
+          report = withoutSecrets(
+            await checkSetup({
+              ...checkParts(inUse(config, io.env), path, io.env),
+              // Told the file's own config: it works out for itself what the store changes, and why not.
+              settings: () => describeSettings(config, io.env),
+              testAgent: values.agent,
+            }),
+            secretsOf(config, io.env),
+          );
+        } catch (error) {
+          if (!(error instanceof ConfigError)) throw error;
+          // A config that will not load is itself the answer to "is my setup working?".
+          report = configFailure(error.message);
+        }
       }
       if (values.json) io.out(JSON.stringify(report, null, 2));
       else {
@@ -506,15 +553,26 @@ export async function run(argv: string[], io: Io): Promise<number> {
           }),
           secretsOf(config, io.env),
         );
-        bundle = buildDiagnostics({
-          config: inUseConfig,
-          file: config,
-          env: io.env,
-          report,
-          // A command line has no running server, so there are no errors to give: the app's download has them.
-          journal: new ErrorJournal(),
-          version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
-        });
+        // A command line has no running server, so nothing is heard here: the errors are those the
+        // server kept in the store (where there is one), read and not changed.
+        let store: Store | null = null;
+        try {
+          store = openConfiguredStore(config, io.env, { mode: 'read' });
+        } catch {
+          // A store that cannot be read is the settings section's to report, as for the check.
+        }
+        try {
+          bundle = buildDiagnostics({
+            config: inUseConfig,
+            file: config,
+            env: io.env,
+            report,
+            journal: journalOver(store, { file: config, inUse: () => inUseConfig }, io.env),
+            version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
+          });
+        } finally {
+          store?.close();
+        }
       } catch (error) {
         if (!(error instanceof ConfigError)) throw error;
         // A config that will not load is itself what to send: its message names a setting, never a value.
@@ -803,6 +861,7 @@ function parse(argv: string[]) {
     options: {
       config: { type: 'string' },
       platform: { type: 'string' },
+      tenant: { type: 'string' },
       id: { type: 'string' },
       host: { type: 'string', multiple: true },
       name: { type: 'string' },

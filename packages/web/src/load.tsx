@@ -1,5 +1,6 @@
 import type { Stage, TrackerProblem } from '@rangefinder-dev/core/model';
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { AdminContext } from './admin-context';
 import { ApiError } from './api';
 import { askingAfresh, inHand, useCacheStatus } from './cache';
 import { LinkedText } from './LinkedText';
@@ -100,6 +101,32 @@ export function errorMessage(error: ApiError): string {
   return 'Something went wrong';
 }
 
+/**
+ * Where to look next when something Rangefinder reads from could not be reached, or Rangefinder
+ * itself could not: the Setup check says which part failed and what to fix. Only an admin has it, so
+ * everyone else is told to ask one. Null for any other failure, which has no such place to look.
+ */
+export function errorHelp(error: ApiError, admin: boolean): string | null {
+  if (error.status === 0) {
+    return 'The Setup check cannot be reached either while the server is not answering: check that it is running, then try again.';
+  }
+  const unreached =
+    error.code === 'tracker_unavailable' ||
+    error.code === 'source-control_unavailable' ||
+    error.code === 'agent_unavailable';
+  if (!unreached) return null;
+  return admin
+    ? 'Open Setup check in the menu to see which part failed and what to fix. Running "rangefinder diagnostics" on the server shows the same, with the last errors.'
+    : 'An admin can find out why: the Setup check, in their menu, says which part failed and what to fix.';
+}
+
+/** The help for a failure, beside the words that name it; nothing where there is none. */
+export function ErrorHelp({ error }: { error: ApiError }) {
+  const admin = useContext(AdminContext);
+  const help = errorHelp(error, admin);
+  return help ? <span className="muted">{help}</span> : null;
+}
+
 /** Sets the browser tab's title while the page is shown. */
 export function usePageTitle(title: string): void {
   useEffect(() => {
@@ -140,7 +167,9 @@ export function LoadError({
 }) {
   return (
     <div className="notice notice-error" role="alert">
-      <p>{errorMessage(error)}</p>
+      <p>
+        {errorMessage(error)} <ErrorHelp error={error} />
+      </p>
       <button
         type="button"
         className="button"

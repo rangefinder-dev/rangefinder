@@ -1,6 +1,7 @@
-import { isAdmin, type Live, type RangefinderConfig } from '@rangefinder-dev/compose';
+import { diagnosticsSettings, isAdmin, type Live, type RangefinderConfig } from '@rangefinder-dev/compose';
 import type { User } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
+import type { Store } from '@rangefinder-dev/store';
 import { secretsOf } from './check-parts.js';
 import { type CheckOptions, checkAllFor } from './check-routes.js';
 import { SettingsRequestError } from './settings.js';
@@ -28,16 +29,35 @@ export interface JournaledError {
   message: string;
 }
 
+const DAY_MS = 86_400_000;
+const isoSecond = (ms: number): string => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+
+/** Where a journal also keeps what it is told, so that a restart does not lose it. */
+export interface JournalPersistence {
+  /** The store's journal; the store is this tenant's own, so one tenant's errors never reach another's. */
+  store: Store['journal'];
+  /** Cleans a cause of secrets and addresses before it is written: called as it is written, with the config in use then. */
+  clean: (text: string) => string;
+  /** How many days an error is kept (`diagnostics.retentionDays`): asked each time, so a change applies at once. */
+  retentionDays: () => number;
+}
+
 /**
- * The last few outages of each backend, kept in memory for this one app (so one tenant's never
- * reach another's). Only the adapters' own causes are kept: nothing else an error holds.
+ * The last few outages of each backend, for this one app (so one tenant's never reach another's).
+ * Only the adapters' own causes are kept: nothing else an error holds.
+ *
+ * Given a store, each is also written there (cleaned first, bounded in number and age), and what
+ * is read is what the store holds, so a restart keeps them. A store that cannot be written or read
+ * costs the journal its persistence and nothing else: what was heard since is still in memory.
  */
 export class ErrorJournal {
   readonly #byBackend = new Map<string, JournaledError[]>();
   readonly #now: () => number;
+  readonly #persist: JournalPersistence | undefined;
 
-  constructor(now: () => number = Date.now) {
+  constructor(now: () => number = Date.now, persist?: JournalPersistence) {
     this.#now = now;
+    this.#persist = persist;
   }
 
   record(error: unknown): void {
@@ -51,11 +71,10 @@ export class ErrorJournal {
           ? // Only what kind of fault it was: what an unexpected error holds is not known.
             `an unexpected ${error.name} was raised`
           : 'an unexpected fault was raised';
+    const at = isoSecond(this.#now());
+    const message = raw.replace(/\s+/g, ' ').slice(0, MAX_ERROR_CHARS);
     const list = this.#byBackend.get(backend) ?? [];
-    list.push({
-      at: `${new Date(this.#now()).toISOString().slice(0, 19)}Z`,
-      message: raw.replace(/\s+/g, ' ').slice(0, MAX_ERROR_CHARS),
-    });
+    list.push({ at, message });
     while (list.length > MAX_ERRORS_PER_BACKEND) list.shift();
     this.#byBackend.set(backend, list);
     while (this.#byBackend.size > MAX_BACKENDS) {
@@ -63,9 +82,37 @@ export class ErrorJournal {
       if (oldest === undefined) break;
       this.#byBackend.delete(oldest);
     }
+    const persist = this.#persist;
+    if (!persist) return;
+    try {
+      persist.store.add(
+        { backend, at, message: persist.clean(message) },
+        { notBefore: this.#notBefore(persist), perBackend: MAX_ERRORS_PER_BACKEND, backends: MAX_BACKENDS },
+      );
+    } catch {
+      // Not being able to keep an error must never be a second fault on top of the first.
+    }
+  }
+
+  #notBefore(persist: JournalPersistence): string {
+    return isoSecond(this.#now() - persist.retentionDays() * DAY_MS);
   }
 
   recent(): Record<string, JournaledError[]> {
+    const persist = this.#persist;
+    if (persist) {
+      try {
+        const out: Record<string, JournaledError[]> = {};
+        for (const one of persist.store.list(this.#notBefore(persist))) {
+          const list = out[one.backend] ?? [];
+          list.push({ at: one.at, message: one.message });
+          out[one.backend] = list;
+        }
+        return out;
+      } catch {
+        // The store cannot be read just now: what this process has heard is the next best thing.
+      }
+    }
     return Object.fromEntries([...this.#byBackend].map(([backend, list]) => [backend, [...list]]));
   }
 }
@@ -245,4 +292,28 @@ export async function diagnosticsFor(
     version: options.version,
     ...(options.now ? { now: options.now } : {}),
   });
+}
+
+/**
+ * A journal that keeps its errors in a store, where there is one. What is written is cleaned with
+ * the config in use at that moment (and the file's own), as the download cleans it, so nothing the
+ * store holds needs the config to be safe to read.
+ */
+export function journalOver(
+  store: Store | null,
+  configs: { file: RangefinderConfig; inUse: () => RangefinderConfig },
+  env: Env,
+  now?: () => number,
+): ErrorJournal {
+  if (!store) return new ErrorJournal(now);
+  return new ErrorJournal(now, {
+    store: store.journal,
+    clean: (text) => redactor(configs.inUse(), env)(redactor(configs.file, env)(text)),
+    retentionDays: () => diagnosticsSettings(configs.inUse()).retentionDays,
+  });
+}
+
+/** The journal of a running app: in the live composition's store, with the config as it stands now. */
+export function journalFor(live: Live, env: Env, now?: () => number): ErrorJournal {
+  return journalOver(live.store, { file: live.file, inUse: () => live.deps().config }, env, now);
 }

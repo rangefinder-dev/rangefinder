@@ -2,7 +2,7 @@ import type { SlicePullRequest } from '@rangefinder-dev/core/model';
 import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { api } from './api';
-import { errorMessage, TableRegion, useLoad } from './load';
+import { ErrorHelp, errorMessage, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
 import { reviewLabel, reviewTotalsLine } from './review-label';
 
@@ -33,7 +33,7 @@ export function SlicePullRequests({ sliceKey }: { sliceKey: string }) {
       <h2>Pull requests</h2>
       {state.status === 'failed' && (
         <p className="muted">
-          {errorMessage(state.error)}{' '}
+          {errorMessage(state.error)} <ErrorHelp error={state.error} />{' '}
           <button type="button" className="button" onClick={retry}>
             Retry
           </button>

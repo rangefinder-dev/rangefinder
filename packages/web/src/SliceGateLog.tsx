@@ -1,7 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { api } from './api';
 import { LinkedText } from './LinkedText';
-import { errorMessage, TableRegion, useLoad } from './load';
+import { ErrorHelp, errorMessage, TableRegion, useLoad } from './load';
 
 /** The log keeps time to the minute in UTC; it is shown the same way, so it reads alike for everyone. */
 const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
@@ -39,7 +39,7 @@ export function SliceGateLog({
       <h2>Gate log</h2>
       {state.status === 'failed' && (
         <p className="muted">
-          {errorMessage(state.error)}{' '}
+          {errorMessage(state.error)} <ErrorHelp error={state.error} />{' '}
           <button type="button" className="button" onClick={retry}>
             Retry
           </button>
