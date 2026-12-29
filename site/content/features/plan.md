@@ -19,6 +19,6 @@ Anything that came from the tracker goes into the pack as data, inside marked bl
 
 ## What it never does
 
-It never approves a plan, never blocks one, and never moves a ticket. The page says what it would do before you press a button.
+The plan check never approves a plan, never blocks one, and never moves a ticket: a person approves, and only then are the tasks created, as that person. The page says what it would do before you press a button.
 
 Read more in [the plan check](doc:plan-check), [agents](doc:agents) and [the gate log](doc:gate-log).
