@@ -128,6 +128,32 @@ Where the config file switches moves on (`tracker.moves`, [moves.md](moves.md)),
 
 Every change to a setting or a secret is a row: when, who (name and email), what, and for a setting the value before and after. A person connecting or disconnecting their own Jira account is a row too, with no value. It cannot be rewritten: the database itself refuses to change a row, or to delete any of the newest 5,000. Those 5,000 are what is kept: when a change is recorded, rows older than that are removed in the same step, so the file does not grow without end. Admins see the newest 100 on the Settings page under **Changes**. Two changes sent at the same moment are both recorded, each with the value it really replaced.
 
+### The store in Postgres (`store.kind: postgres`)
+
+A server that wants more than one process, or a database that is backed up and run by someone else, can keep the store in Postgres instead of a file. **A config with no `kind` is a file store and reads exactly as before.**
+
+```yaml
+store:
+  kind: postgres
+  urlEnv: RANGEFINDER_DATABASE_URL
+  keyEnv: RANGEFINDER_STORE_KEY
+  schema: rf_store
+  poolMax: 10
+```
+
+| Setting         | Meaning                                                                                                                                                                                                                                                                                           |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `store.kind`    | `sqlite` (the default) or `postgres`.                                                                                                                                                                                                                                                             |
+| `store.urlEnv`  | The **name** of the variable holding the connection string (`postgres://user:password@host/database`). It holds a password, so it is never written in the file; a string pasted here in place of the name is refused without being echoed. Put the TLS options in the string (`sslmode=require`). |
+| `store.keyEnv`  | As for a file: the name of the variable holding the master key. Sealing is the same, and the key is not in the database.                                                                                                                                                                          |
+| `store.schema`  | The schema the store lives in (default `rf_store`): lower case letters, digits and underscores. Made when the server first starts, if the user may create schemas; otherwise have it made for you and the server finds it.                                                                        |
+| `store.poolMax` | The most connections this process holds open (default 10).                                                                                                                                                                                                                                        |
+
+- **Everything else on this page holds:** the same tables, the same sealing, the same history that cannot be rewritten (the database refuses it), the same refusals when the key is wrong or the store is newer than the program. `rangefinder check` says where the store is, whether the connection string is set, and whether the key fits.
+- **A server that cannot be reached stops the app in words that name the setting** (`store.schema`, `store.urlEnv`), never the address, user or password.
+- **Backup** is the database's: `pg_dump --schema=rf_store`. The dump holds nothing in the clear that a file store's does not, and is no use without the key. Restore with `pg_restore` into an empty schema, with the same key.
+- **Not yet:** the Postgres store is for a server with one tenant. The platform file's `store` and a tenant's own `store` are files, and `kind: postgres` is refused there in words. Changing the key of a Postgres store is not built, and the commands that change keys do not touch one. Each call to Postgres waits for the server's answer while the rest of the process stops (about 0.4 ms for a read on one machine, more over a network), so keep the server close. More than one process on one store is **not supported yet**: that is the next change, and [the clustering design](design/clustering.md) says what it holds and what was not tested.
+
 ## Backup and restore
 
 **The file and the key restore it. Losing the key loses the secrets.**

@@ -49,6 +49,7 @@ export const DOC_GROUPS = [
       'deploy-multi-tenant',
       'operations-multi-tenant',
       'design/multi-tenancy',
+      'design/clustering',
     ],
   },
   {
