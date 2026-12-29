@@ -1,10 +1,12 @@
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { type NoteSigner, PortUnavailableError } from '@rangefinder-dev/ports';
 import type { z } from 'zod';
 import type { JiraServerConfig } from './config.js';
 import { describeFailure, failureWords, parseAnswer, readJson } from './http.js';
 
 export interface ClientOptions {
   fetch?: typeof fetch;
+  /** With it, notes are written signed and `verifyNotes` reads the signatures. Left out, signing is not on. */
+  signer?: NoteSigner;
 }
 
 /**

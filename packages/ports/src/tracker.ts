@@ -10,6 +10,7 @@ import type {
   TrackerProblem,
 } from '@rangefinder-dev/core';
 import { z } from 'zod';
+import type { NoteVerificationReport } from './note-signing.js';
 import type { NotesApart } from './slice-notes.js';
 import type { StoryPlatforms } from './task-placement.js';
 import { MAX_NOTE_CHARS } from './tracker-writer.js';
@@ -325,6 +326,13 @@ export interface Tracker {
    * slice is not there. A tracker without this is asked with `getNote`, once per marker.
    */
   getNotes?(sliceKey: string, markers: readonly string[]): Promise<Record<string, TrackerNote | null>>;
+  /**
+   * What is found of the signature of each of Rangefinder's own notes on one ticket (see
+   * `note-signing.ts`), in ONE reading of the ticket. Null when signing is not on for this tracker,
+   * and for a ticket that is not there. Only reads; a state other than "signed" is advice and
+   * changes nothing about how the notes are read. Absent from a tracker that cannot sign.
+   */
+  verifyNotes?(sliceKey: string): Promise<NoteVerificationReport | null>;
   /**
    * Only a tracker that shows several stories as one slice has this. For each of these tickets
    * of the slice type, in ONE reading of its stories: the key of the slice it is shown as (its

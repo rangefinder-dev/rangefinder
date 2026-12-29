@@ -142,6 +142,8 @@ const NOT_GITHUB =
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
+const NOT_SIGNING_TRACKER =
+  'Notes are signed only on Jira, Jira Server and Azure Boards, and the tracker here is none of them.';
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -322,6 +324,40 @@ export const SETTINGS: readonly SettingDefinition[] = [
       config.tracker.kind === 'jira' ? { value: config.tracker.teamIds } : { whyNot: NOT_JIRA },
     write: (config, teamIds) =>
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, teamIds } } : config,
+  }),
+  define({
+    key: 'tracker.noteSigning.enabled',
+    label: 'Sign the notes Rangefinder writes',
+    description:
+      'When on, each note Rangefinder writes to a ticket carries a signature, so it can say whether the note has been edited since. Notes written before it was on read as "written before signing was on". It needs the signing key the config file names (tracker.noteSigning); a failed check is advice and never hides a note.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) => {
+      if (
+        config.tracker.kind !== 'jira' &&
+        config.tracker.kind !== 'jira-server' &&
+        config.tracker.kind !== 'azure-boards'
+      ) {
+        return { whyNot: NOT_SIGNING_TRACKER };
+      }
+      if (!config.tracker.noteSigning) {
+        return {
+          whyNot:
+            'No signing key is named: tracker.noteSigning is not in the config file. The file says where the key is kept; this switch only turns signing on and off.',
+        };
+      }
+      return { value: config.tracker.noteSigning.enabled };
+    },
+    write: (config, enabled) => {
+      const tracker = config.tracker;
+      if (
+        (tracker.kind === 'jira' || tracker.kind === 'jira-server' || tracker.kind === 'azure-boards') &&
+        tracker.noteSigning
+      ) {
+        return { ...config, tracker: { ...tracker, noteSigning: { ...tracker.noteSigning, enabled } } };
+      }
+      return config;
+    },
   }),
   define({
     key: 'sourceControl.repos',

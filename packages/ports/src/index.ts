@@ -9,6 +9,7 @@ export * from './errors.js';
 export * from './flags.js';
 export * from './http-failure.js';
 export * from './identity.js';
+export * from './note-signing.js';
 export * from './notifier.js';
 export * from './release-records.js';
 export * from './releases.js';
