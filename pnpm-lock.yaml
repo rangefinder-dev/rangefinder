@@ -143,6 +143,22 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/adapter-flags-launchdarkly:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/adapter-flags-recorded:
     dependencies:
       '@rangefinder-dev/core':
@@ -357,6 +373,9 @@ importers:
       '@rangefinder-dev/adapter-dispatch-cloud-agents':
         specifier: workspace:*
         version: link:../adapter-dispatch-cloud-agents
+      '@rangefinder-dev/adapter-flags-launchdarkly':
+        specifier: workspace:*
+        version: link:../adapter-flags-launchdarkly
       '@rangefinder-dev/adapter-flags-recorded':
         specifier: workspace:*
         version: link:../adapter-flags-recorded

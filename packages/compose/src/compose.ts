@@ -10,6 +10,7 @@ import {
   GitLabDeployments,
 } from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
+import { LaunchDarklyFlags } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
@@ -88,6 +89,7 @@ import type {
   Clock,
   Deployments,
   Documents,
+  FlagService,
   Flags,
   Identity,
   Notifier,
@@ -199,6 +201,11 @@ export interface Deps {
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
+   * Where flags are switched, read beside what people recorded. Null (or absent) unless
+   * `flagService` is set: only the record is then shown. Read-only, whatever the adapter.
+   */
+  flagService?: FlagService | null;
+  /**
    * Where deployments to production come from, for the DORA measures, what changed and the
    * deployment board. Deployments read from GitHub or GitLab where the config has a `deployments`
    * section (they say what they were read from: `source`); else the tracker's released fix versions
@@ -270,6 +277,7 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env, outbound),
     notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env, outbound),
+    flagService: makeFlagService(config, env, outbound),
     ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
     clock: options.clock ?? { now: () => new Date() },
   };
@@ -983,6 +991,21 @@ export function makeDocuments(
       email: secret(env, documents.emailEnv, 'documents.emailEnv'),
       token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
     },
+    outbound ? { fetch: outbound.fetch } : {},
+  );
+}
+
+export function makeFlagService(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): FlagService | null {
+  const flagService = config.flagService;
+  if (!flagService) return null;
+  // The token is sent in a header, through the tenant's guarded fetch, to the one address given.
+  return new LaunchDarklyFlags(
+    flagService,
+    secret(env, flagService.tokenEnv, 'flagService.tokenEnv'),
     outbound ? { fetch: outbound.fetch } : {},
   );
 }

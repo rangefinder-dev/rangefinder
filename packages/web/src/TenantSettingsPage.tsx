@@ -42,6 +42,7 @@ const SECTION_WORDS: Record<string, string> = {
   documents: 'Confluence',
   deployments: 'Deployments',
   notifier: 'Chat posts',
+  flagService: 'Flag service',
   admins: 'Admins',
   identity: 'Sign-in',
   modules: 'Parts that are on',
@@ -963,7 +964,7 @@ function DescribedPanel({
   title,
   intro,
 }: PanelProps & {
-  category: 'documents' | 'deployments' | 'notifier';
+  category: 'documents' | 'deployments' | 'notifier' | 'flagService';
   id: string;
   title: string;
   intro: ReactNode;
@@ -1018,6 +1019,25 @@ function ConfluencePanel(props: PanelProps) {
         <p>
           Where linked pages are read from, for specifying work. You can leave it out. The account used reads
           for everyone, so list only spaces that everyone here may read.
+        </p>
+      }
+    />
+  );
+}
+
+function FlagServicePanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="flagService"
+      id="section-flagService"
+      title="Flag service"
+      intro={
+        <p>
+          Where your flags are switched, so that what the service says can be shown beside what people record
+          on a slice. You can leave it out. Rangefinder only reads: it never switches a flag, and what it
+          reads never replaces a record. The access token is a secret: it is kept under Secrets, and named
+          here.
         </p>
       }
     />
@@ -1544,6 +1564,7 @@ export function TenantSettingsPage() {
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
+      <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
       <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />

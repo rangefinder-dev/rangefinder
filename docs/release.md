@@ -160,6 +160,8 @@ A ticket carrying the label in `release.darkLabel` (default `dark`) is merged an
 
 **Where the state comes from.** The source of truth ought to be whatever switches the flag. Which that will be is not decided, so for now a person records each step: `release.flags.kind: recorded`, the only kind there is. The state sits behind a port (`Flags`) with that one adapter. A flag service is added by writing another adapter that reads it; it has no "record", so nobody is then asked to record anything, and nothing else changes. No adapter can switch a flag: the port has no method for it.
 
+**A flag service, read beside the record.** With `flagService` set ([launchdarkly.md](launchdarkly.md)), what LaunchDarkly says of the flag is shown beside what people recorded, marked "Read from LaunchDarkly", on the slice's Proof section, on each slice of a release's page, in Operate's "What changed recently" and in Learn's flag-removal prompt. It is a second, read-only source, not the one `release.flags` names: the record on the slice is untouched, nobody is asked to stop recording steps, no stage is set by what the service says, and a difference between the two is advice that names both. The service is looked up by the flag's one name, as the key.
+
 **On for users without an expectation.** Before a step onto a rung users see (a group, or everyone) is recorded, Rangefinder looks for the slice's expectation: what it should show once it is on, and when somebody will look ([learn.md](learn.md)). With none written, the step is held by a gate (`expectation-before-on`): nothing is recorded, the answer is 409 `comment_needed` naming the gate, and with the person's comment the step is recorded. It asks for a comment and never prevents. What the ladder itself points out, below, comes in the same answer, and one box answers both.
 
 A person records a step in the Proof section: which rung, for a group which group or what percentage, a note, and, for a rung customers see (a group, or everyone), **whether turning it off was rehearsed**, with a note. Turning the flag off is the rollback, so it is rehearsed before the flag is on for customers.
@@ -366,7 +368,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 - GitHub's comparison of two refs, its paging and its merge commit field likewise.
 - The second look after a write has been tried with two writers against the Jira stand-in, not against Jira Cloud, whose own delay between a write and its reading back is not known.
 - The JUnit reader has been tried on the shapes Vitest, Jest and Maven Surefire write as remembered, not on a collection of real reports.
-- No flag service has been connected: only the recorded adapter exists.
+- The LaunchDarkly adapter has only been run against a stand-in written from memory of its API, and how a flag's targeting becomes a rung is a heuristic. See [launchdarkly.md](launchdarkly.md), "What is not verified".
 
 ## Open defects raised against a release
 

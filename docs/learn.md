@@ -165,7 +165,7 @@ Slices that are already Released, or already Closed, when this version arrives h
 - Who may record a Learn decision is any signed-in person: see above.
 - No reminder is sent on a review date: the diary is a list and a calendar file.
 - The review date is a day, with no time and no time zone: "today" is the day in UTC.
-- A flag service that could say a flag is gone is not connected, so the prompt does not know when the flag was removed.
+- Without a flag service connected ([launchdarkly.md](launchdarkly.md)) the prompt does not know when the flag was removed. With one, the prompt says beside the record whether the service still has the flag, or when it was removed (read from its own history), and where no step is recorded but the service shows the flag, the prompt rests on its reading and says so. The service never closes the task or removes anything: it is read only, and the removal is a person's.
 
 ## Not yet proved
 

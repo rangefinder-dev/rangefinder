@@ -7,6 +7,7 @@ import {
 import { type RangefinderConfig, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import {
   type Documents,
+  type FlagService,
   PortUnavailableError,
   type ProbeFinding,
   type SourceControl,
@@ -60,7 +61,7 @@ function config(over: Record<string, unknown> = {}): RangefinderConfig {
   });
 }
 
-const down = (port: 'tracker' | 'source-control' | 'documents', cause: string) =>
+const down = (port: 'tracker' | 'source-control' | 'documents' | 'flag-service', cause: string) =>
   new PortUnavailableError(port, new Error(cause));
 
 function parts(given: RangefinderConfig, over: Partial<CheckParts> = {}): CheckParts {
@@ -419,6 +420,118 @@ describe('documents', () => {
     );
     // The adapters keep secrets out themselves; the check routes strip them as a second lock (withoutSecrets).
     expect(section(report, 'documents').problems).toHaveLength(1);
+  });
+});
+
+describe('the flag service', () => {
+  const launchdarkly = { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'example-project' };
+  const serviceAnswering = (probe: () => Promise<ProbeFinding[]>): FlagService =>
+    Object.assign(
+      {
+        name: 'LaunchDarkly',
+        environment: 'production',
+        read: async () => Promise.reject(new Error('not used')),
+        history: async () => Promise.reject(new Error('not used')),
+      },
+      { probe },
+    ) as FlagService;
+
+  test('there is a section only where a flag service is configured, and it says what it only reads', async () => {
+    const without = await checkSetup(parts(config()));
+    expect(without.sections.map((s) => s.name)).not.toContain('flag-service');
+    const report = await checkSetup(
+      parts(config({ flagService: launchdarkly }), { flagService: () => serviceAnswering(async () => []) }),
+    );
+    const found = section(report, 'flag-service');
+    expect(found.status).toBe('ok');
+    const text = found.lines.join('\n');
+    expect(text).toContain('read from the environment variable LD_TOKEN');
+    expect(text).toContain('never replaces a record, and no flag is ever switched');
+    expect(text).toContain('This check only read: it changed nothing in LaunchDarkly.');
+    expect(text).not.toContain('tok-');
+  });
+
+  test('a token that cannot read the history is a problem naming the setting', async () => {
+    const report = await checkSetup(
+      parts(config({ flagService: launchdarkly }), {
+        flagService: () =>
+          serviceAnswering(async () => [
+            {
+              feature: 'Read the change history',
+              verdict: 'denied',
+              needed: true,
+              words: 'The token cannot read the audit log.',
+              fix: 'Give the token a reader role that includes the audit log.',
+            },
+          ]),
+      }),
+    );
+    const found = section(report, 'flag-service');
+    expect(found.status).toBe('problem');
+    expect(found.problems[0]?.message).toContain('Read the change history will not work');
+  });
+
+  const FAILURES = [
+    [
+      'refused',
+      'LaunchDarkly refused the token, or it may not read this (answered 401)',
+      /did not accept the token/,
+      /LD_TOKEN/,
+    ],
+    [
+      'timed out',
+      'LaunchDarkly could not be reached: the request timed out',
+      /timed out|could not|reached/,
+      /timeoutMs|baseUrl/,
+    ],
+    [
+      'redirected',
+      'LaunchDarkly could not be reached: the address answered with a redirect, which is never followed',
+      /redirect/,
+      /flagService\.baseUrl/,
+    ],
+    [
+      'limited',
+      'LaunchDarkly is limiting how often this token may ask (answered 429); retry in 30 seconds',
+      /rate limited/,
+      /Wait/,
+    ],
+    [
+      'a fault',
+      'LaunchDarkly answered 503, a fault at the service, not a setting here',
+      /fault of its own/,
+      /status page/,
+    ],
+  ] as const;
+  for (const [what, cause, message, fix] of FAILURES) {
+    test(`${what}: said in plain words, with the setting to change and no address`, async () => {
+      const report = await checkSetup(
+        parts(config({ flagService: launchdarkly }), {
+          flagService: () => serviceAnswering(async () => Promise.reject(down('flag-service', cause))),
+        }),
+      );
+      const problem = section(report, 'flag-service').problems[0];
+      expect(problem?.message).toMatch(message);
+      expect(problem?.fix).toMatch(fix);
+      expect(JSON.stringify(report.sections.flatMap((one) => one.problems))).not.toContain('tenant-host');
+    });
+  }
+
+  test('the release section says the flag service is read beside the record, and never replaces it', async () => {
+    const report = await checkSetup(
+      parts(
+        config({
+          flagService: launchdarkly,
+          modules: { release: true, plan: true, review: true, boardSummary: true },
+        }),
+        {
+          flagService: () => serviceAnswering(async () => []),
+        },
+      ),
+    );
+    expect(section(report, 'release').lines.join('\n')).toContain(
+      'flag service (flagService) is read beside it',
+    );
   });
 });
 

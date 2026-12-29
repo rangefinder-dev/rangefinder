@@ -5,7 +5,8 @@ export type PortName =
   | 'source-control'
   | 'documents'
   | 'deployments'
-  | 'agent-dispatch';
+  | 'agent-dispatch'
+  | 'flag-service';
 
 /** A system behind a port could not be reached or answered with a failure. */
 export class PortUnavailableError extends Error {

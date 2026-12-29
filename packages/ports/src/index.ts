@@ -6,6 +6,7 @@ export * from './connection-probe.js';
 export * from './deployments.js';
 export * from './documents.js';
 export * from './errors.js';
+export * from './flag-service.js';
 export * from './flags.js';
 export * from './http-failure.js';
 export * from './identity.js';

@@ -7,10 +7,18 @@ import {
   registeredBackends,
   registryWithPlannedKind,
 } from './backends.js';
-import { makeDeployments, makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
+import {
+  makeDeployments,
+  makeDocuments,
+  makeFlagService,
+  makeNotifier,
+  makeSourceControl,
+  makeTracker,
+} from './compose.js';
 import {
   DeploymentsBackendSchema,
   DocumentsBackendSchema,
+  FlagServiceBackendSchema,
   NotifierBackendSchema,
   RangefinderConfigSchema,
   SourceControlBackendSchema,
@@ -23,6 +31,7 @@ const SCHEMAS = {
   documents: DocumentsBackendSchema,
   deployments: DeploymentsBackendSchema,
   notifier: NotifierBackendSchema,
+  flagService: FlagServiceBackendSchema,
 } as const;
 
 // Every secret name in an example holds something that every adapter accepts.
@@ -76,7 +85,11 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
         expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
         continue;
       }
-      if ((category === 'documents' || category === 'deployments') && kind.id === 'none') continue;
+      if (
+        (category === 'documents' || category === 'deployments' || category === 'flagService') &&
+        kind.id === 'none'
+      )
+        continue;
       expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
       if (kind.id === 'none') continue;
       expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
@@ -90,9 +103,11 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : category === 'deployments'
-                ? makeDeployments(config, ENV)
-                : makeNotifier(config, ENV);
+              : category === 'flagService'
+                ? makeFlagService(config, ENV)
+                : category === 'deployments'
+                  ? makeDeployments(config, ENV)
+                  : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }

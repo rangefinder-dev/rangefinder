@@ -15,8 +15,16 @@ import {
   type Slice,
   type Task,
 } from '@rangefinder-dev/core';
-import { isRepo, MAX_MENTION_KEYS, PortUnavailableError, readsDeployments } from '@rangefinder-dev/ports';
+import {
+  type FlagService,
+  type FlagServiceChange,
+  isRepo,
+  MAX_MENTION_KEYS,
+  PortUnavailableError,
+  readsDeployments,
+} from '@rangefinder-dev/ports';
 import { readFlagName } from './flag-name.js';
+import { FLAG_SERVICE_READS_AT_ONCE, MAX_FLAG_HISTORIES } from './flag-service-view.js';
 import { releaseNotesOnce } from './proof.js';
 
 /**
@@ -83,14 +91,17 @@ export class FreshAsks {
 type ChangesDeps = Pick<
   Deps,
   'tracker' | 'config' | 'clock' | 'sourceControl' | 'releases' | 'flags' | 'deployments'
->;
+> &
+  Pick<Partial<Deps>, 'flagService'>;
 
 /** How many repos are searched for merges. More, and the answer says how many were not. */
 const MAX_REPOS = 10;
 const REPOS_AT_ONCE = 3;
 /** How many slices have their recorded flag steps read: the most lately changed first. */
 export const MAX_FLAGS_READ = 40;
-const FLAGS_AT_ONCE = 4;
+const FLAGS_AT_ONCE = FLAG_SERVICE_READS_AT_ONCE;
+/** The most changes asked for of one flag. */
+const MAX_FLAG_CHANGES = 20;
 const MAX_FEATURES_READ = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many slices that moved to Released and are in neither list are asked for by key. */
@@ -350,6 +361,13 @@ export async function buildChanges(
     notes.push('Flag steps are recorded with the release module, which is off here: none are listed.');
   }
 
+  // --- flag changes read from the flag service: the history of each flag a slice here names ---
+  if (deps.config.modules.release === true && deps.flagService) {
+    lines.push(
+      ...(await flagChanges(deps, deps.flagService, slices, { since, inWindow, sliceWords, pageOf, notes })),
+    );
+  }
+
   // --- merges to the main line: the merged pull requests that name a slice or one of its tasks ---
   if (!deps.sourceControl) {
     notes.push('Source control is not connected here, so merges are not listed.');
@@ -367,9 +385,117 @@ export async function buildChanges(
     historyHeldMinutes: heldMinutes,
     lines: ordered.lines,
     notShown: ordered.notShown,
-    cannotSee: changesCannotSee(deployed && deploymentsRead ? deployed.source : null),
+    cannotSee: changesCannotSee(
+      deployed && deploymentsRead ? deployed.source : null,
+      deps.flagService?.name ?? null,
+    ),
     notes: [...sooner, ...notes].slice(0, 20),
   };
+}
+
+const CHANGE_WORDS: Record<FlagServiceChange['kind'], string> = {
+  created: 'was created',
+  switched: 'was switched on or off',
+  targeting: 'had its targeting changed',
+  archived: 'was archived',
+  removed: 'was removed',
+  other: 'was changed',
+};
+
+/**
+ * What the flag service's history says changed, for the flags the slices here name: a time, a
+ * kind and an environment, and never who. Read only. A service that cannot be asked costs these
+ * lines and says so; the recorded steps above are untouched.
+ */
+async function flagChanges(
+  deps: ChangesDeps,
+  service: FlagService,
+  slices: readonly Slice[],
+  how: {
+    since: Date;
+    inWindow: (at: string) => boolean;
+    sliceWords: (slice: Slice) => string;
+    pageOf: (slice: Slice) => string;
+    notes: string[];
+  },
+): Promise<ChangeLine[]> {
+  const { since, inWindow, sliceWords, pageOf, notes } = how;
+  const out: ChangeLine[] = [];
+  const candidates = [...slices].sort((a, b) => ((a.updatedAt ?? '') < (b.updatedAt ?? '') ? 1 : -1));
+  const looked = candidates.slice(0, MAX_FLAGS_READ);
+  let asked = 0;
+  let failed = 0;
+  let unnamed = 0;
+  let capped = 0;
+  for (let i = 0; i < looked.length; i += FLAGS_AT_ONCE) {
+    const batch = looked.slice(i, i + FLAGS_AT_ONCE);
+    const reader = releaseNotesOnce(deps);
+    const names = await Promise.all(
+      batch.map((slice) =>
+        readFlagName(reader, slice).then(
+          (named) => named.said.name,
+          () => null,
+        ),
+      ),
+    );
+    const named = batch.flatMap((slice, at) => {
+      const name = names[at] ?? null;
+      if (name === null) unnamed += 1;
+      return name === null ? [] : [{ slice, name }];
+    });
+    const room = named.slice(0, Math.max(0, MAX_FLAG_HISTORIES - asked));
+    capped += named.length - room.length;
+    asked += room.length;
+    const histories = await Promise.all(
+      room.map(async ({ slice, name }) => {
+        try {
+          return { slice, name, changes: await service.history(name, since, MAX_FLAG_CHANGES) };
+        } catch (error) {
+          if (!unavailable(error)) throw error;
+          failed += 1;
+          return { slice, name, changes: [] };
+        }
+      }),
+    );
+    for (const { slice, name, changes } of histories) {
+      for (const change of changes) {
+        if (!inWindow(change.at)) continue;
+        const words =
+          change.kind === 'switched' && change.direction !== null
+            ? `was switched ${change.direction}`
+            : CHANGE_WORDS[change.kind];
+        out.push({
+          at: new Date(change.at).toISOString(),
+          kind: 'flag-change',
+          what: brief(
+            `Flag ${brief(name, 120)} ${words}${change.environment ? ` in ${brief(change.environment, 60)}` : ''} (read from ${service.name})`,
+            MAX_CHANGE_TEXT,
+          ),
+          about: sliceWords(slice),
+          url: pageOf(slice),
+        });
+      }
+    }
+  }
+  if (candidates.length > looked.length) {
+    notes.push(
+      `Flag changes in ${service.name} were asked for among the ${looked.length} slices changed most lately: ${candidates.length - looked.length} were not asked about.`,
+    );
+  }
+  if (capped > 0) {
+    notes.push(
+      `${service.name} was asked about ${asked} flags at most: ${capped} more were not asked about.`,
+    );
+  }
+  if (failed > 0) {
+    notes.push(
+      `${service.name} could not be asked about ${failed} of ${asked} flags, so some flag changes may be missing. The recorded steps are unaffected.`,
+    );
+  }
+  if (unnamed > 0 && asked === 0) {
+    notes.push(`${service.name} is connected, but no slice here names its flag, so none was asked about.`);
+  }
+  return out;
 }
 
 /** The titles of the features the slices belong to, by key. One listing where the tracker has one. */

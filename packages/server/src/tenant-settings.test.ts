@@ -543,6 +543,7 @@ test('GET returns the backends of every category, each with its status, to an ad
   expect(Object.keys(backends).sort()).toEqual([
     'deployments',
     'documents',
+    'flagService',
     'notifier',
     'sourceControl',
     'tracker',
