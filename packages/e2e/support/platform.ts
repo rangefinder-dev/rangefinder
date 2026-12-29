@@ -11,6 +11,13 @@ import { PlatformLimits } from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
 import {
+  TOKEN as AZURE_REPOS_TOKEN,
+  azureSeed,
+  type FakeAzureRepos,
+  type FakeAzureReposOptions,
+  fakeAzureRepos,
+} from '../../adapter-azure-repos/src/test-support/fake-azure-repos.ts';
+import {
   TOKEN as BITBUCKET_TOKEN,
   type FakeBitbucket,
   type FakeBitbucketOptions,
@@ -199,6 +206,19 @@ export interface PlatformStack {
     token: string;
   };
   bitbucketOf(id: string): FakeBitbucket | null;
+  /**
+   * A fake Azure DevOps for a tenant (https://devops.example/example-org), with the sample repositories and pull
+   * requests, and its token (a personal access token, sent as a Basic credential). `more` adds repositories
+   * (copies of the first sample one) by project/repository; `fake` is the fake's own options.
+   */
+  fakeAzureReposFor(
+    id: string,
+    options?: { more?: string[]; fake?: FakeAzureReposOptions },
+  ): {
+    azure: FakeAzureRepos;
+    token: string;
+  };
+  azureReposOf(id: string): FakeAzureRepos | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -281,6 +301,7 @@ export async function startPlatformStack(
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
   const gitlabs = new Map<string, FakeGitLab>();
   const bitbuckets = new Map<string, FakeBitbucket>();
+  const azures = new Map<string, FakeAzureRepos>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -310,6 +331,16 @@ export async function startPlatformStack(
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       for (const [, bitbucket] of bitbuckets)
         return auth === `Bearer ${BITBUCKET_TOKEN}` ? bitbucket.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Azure DevOps, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, azure] of azures)
+        return auth === `Basic ${Buffer.from(`:${AZURE_REPOS_TOKEN}`).toString('base64')}`
+          ? azure.fetch(target.href, init)
+          : null;
       return null;
     }),
     // The provider a tenant admin may point sign-in at from the Settings page.
@@ -552,6 +583,15 @@ export async function startPlatformStack(
       return { bitbucket, token: BITBUCKET_TOKEN };
     },
     bitbucketOf: (id) => bitbuckets.get(id) ?? null,
+    fakeAzureReposFor(id, options = {}) {
+      const seed = azureSeed();
+      const first = seed.repos[0];
+      if (first) for (const repo of options.more ?? []) seed.repos.push({ ...structuredClone(first), repo });
+      const azure = fakeAzureRepos(seed, options.fake);
+      azures.set(id, azure);
+      return { azure, token: AZURE_REPOS_TOKEN };
+    },
+    azureReposOf: (id) => azures.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
     prepare,

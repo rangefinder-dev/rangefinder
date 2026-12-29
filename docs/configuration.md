@@ -231,6 +231,7 @@ The first eight can only be set in this file. The last three are settings an adm
 - `{ "kind": "memory" }`: sample pull requests, to go with the sample tracker.
 - `{ "kind": "github", ... }`: see [github.md](github.md).
 - `{ "kind": "bitbucket", ... }`: Bitbucket Cloud, by access token (or app password with `usernameEnv`): `baseUrl` (default `https://api.bitbucket.org/2.0`), `tokenEnv`, `usernameEnv`, `login`, `repos` (as `workspace/repository`). See [bitbucket.md](bitbucket.md). Its API shapes were written from memory and are not verified against a real Bitbucket.
+- `{ "kind": "azure-repos", ... }`: Azure Repos, by personal access token: `baseUrl` (the organisation, such as `https://dev.azure.com/your-organisation`, or a Server collection), `tokenEnv`, `apiVersion` (default `7.1`), `login`, `repos` (as `project/repository`). See [azure-repos.md](azure-repos.md). Its API shapes were written from memory and are not verified against a real Azure DevOps.
 - `{ "kind": "gitlab", ... }`: GitLab (gitlab.com or self-managed), by token: `baseUrl`, `tokenEnv`, `repos` (as `group/project` or `group/subgroup/project`). See [gitlab.md](gitlab.md). Its API shapes were written from memory and are not verified against a real GitLab.
 
 ## `agent`

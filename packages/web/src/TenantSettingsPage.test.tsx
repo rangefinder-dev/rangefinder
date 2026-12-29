@@ -121,7 +121,28 @@ const BACKENDS = {
           },
         ],
       },
-      planned('azure-repos', 'Azure Repos'),
+      {
+        id: 'azure-repos',
+        name: 'Azure Repos',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Azure DevOps organisation address',
+            type: 'address',
+            required: true,
+            help: 'The organisation and nothing more.',
+          },
+          SECRET_NAME('Name of the secret that holds the personal access token', 'tokenEnv'),
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As project/repository.',
+          },
+        ],
+      },
     ],
   },
   documents: {
@@ -794,18 +815,18 @@ describe('Settings, Connections: choosing a backend', () => {
     start(reads());
     const code = await panel('Source control');
     const choice = within(code).getByLabelText('Backend');
-    for (const name of ['Azure Repos']) {
-      const option = within(code).getByRole('option', { name: `${name} (Not available yet)` });
-      expect(option).toBeDisabled();
-    }
+    expect(within(code).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
     expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
+    expect(within(code).getByRole('option', { name: 'Azure Repos' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'GitLab' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'Bitbucket Cloud' })).toBeEnabled();
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
-    await user.selectOptions(choice, 'azure-repos');
-    expect(choice).toHaveValue('none');
     const work = await panel('Jira');
+    const was = (within(work).getByLabelText('Backend') as HTMLSelectElement).value;
+    await user.selectOptions(within(work).getByLabelText('Backend'), 'azure-boards');
+    expect(within(work).getByLabelText('Backend')).toHaveValue(was);
+    expect(choice).toHaveValue('none');
     expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
     expect(
       within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
@@ -956,6 +977,41 @@ describe('Settings, Connections: choosing a backend', () => {
           kind: 'bitbucket',
           baseUrl: 'https://api.bitbucket.org/2.0',
           tokenEnv: 'BB_TOKEN',
+          repos: ['acme/service', 'acme/web'],
+        },
+      },
+    });
+  });
+
+  it('Azure Repos can be chosen for the code: there is no user name to give, and the repositories are sent as lines', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const code = await panel('Source control');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'azure-repos');
+    await user.type(
+      within(code).getByLabelText('Azure DevOps organisation address'),
+      'https://dev.azure.com/example-organisation',
+    );
+    await user.type(
+      within(code).getByLabelText('Name of the secret that holds the personal access token'),
+      'AZ_TOKEN',
+    );
+    expect(within(code).queryByLabelText(/user ?name/i)).toBeNull();
+    await user.type(
+      within(code).getByLabelText('Repositories, one on each line'),
+      'acme/service{enter}acme/web',
+    );
+    await user.click(within(code).getByRole('button', { name: 'Save' }));
+    expect(await within(code).findByText('Saved. Source control is now in use.')).toBeInTheDocument();
+    expect(sent[sent.length - 1]?.body).toEqual({
+      version: 1,
+      sections: {
+        sourceControl: {
+          kind: 'azure-repos',
+          baseUrl: 'https://dev.azure.com/example-organisation',
+          tokenEnv: 'AZ_TOKEN',
           repos: ['acme/service', 'acme/web'],
         },
       },

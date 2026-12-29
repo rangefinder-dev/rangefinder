@@ -23,6 +23,9 @@
       "path": "packages/adapter-bitbucket"
     },
     {
+      "path": "packages/adapter-azure-repos"
+    },
+    {
       "path": "packages/adapter-agent-command"
     },
     {

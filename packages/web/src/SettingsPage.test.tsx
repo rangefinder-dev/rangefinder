@@ -1766,3 +1766,69 @@ describe('the settings page on Bitbucket', () => {
     expect(await screen.findByText(/"insurer\/old" was not found/)).toBeVisible();
   });
 });
+
+describe('the settings page on Azure Repos', () => {
+  const help = {
+    label: 'Azure Repos',
+    repos: true,
+    mainLine: true,
+    admins: false,
+    drift: true,
+  };
+  const repositories = setting({
+    key: 'sourceControl.repos',
+    label: 'Azure Repos repositories',
+    description: 'The repositories.',
+    hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+    value: ['insurer/claims-service'],
+    fileValue: ['insurer/claims-service'],
+  });
+  const page = (extra: Record<string, unknown> = {}) => {
+    const base = settings();
+    return adminReads({
+      '/api/settings': { ...base, sourceControl: help, settings: [...base.settings, repositories] },
+      ...extra,
+    });
+  };
+
+  it('labels the button "Suggest from Azure Repos", says the repository shape, and adds repositories without removing any', async () => {
+    const user = userEvent.setup();
+    const { sent, asked } = start(
+      page({
+        '/api/settings/suggest/repos': {
+          repos: ['insurer/claims-service', 'insurer/ios-app'],
+          cut: false,
+        },
+      }),
+    );
+    const section = await sectionOf('Azure Repos repositories');
+    expect(within(section).getByText(/project\/repository/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Suggest from GitHub' })).toBeNull();
+    await user.click(within(section).getByRole('button', { name: 'Suggest from Azure Repos' }));
+    await waitFor(() =>
+      expect(within(section).getByRole('textbox', { name: /Azure Repos repositories/ })).toHaveValue(
+        'insurer/claims-service\ninsurer/ios-app',
+      ),
+    );
+    expect(await within(section).findByText(/from what the Azure Repos credential can see/)).toBeVisible();
+    expect(asked).toContain('/api/settings/suggest/repos');
+    expect(sent).toEqual([]);
+  });
+
+  it('names Azure Repos in the drift check, and shows what the server found', async () => {
+    const user = userEvent.setup();
+    start(
+      page({
+        '/api/settings/drift': {
+          compared: ['Azure Repos repositories against what the credential can see'],
+          items: [{ area: 'sourceControl.repos', message: '"insurer/old" was not found.' }],
+          notes: [],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Check against Jira and Azure Repos' });
+    expect(screen.getByText(/Azure Repos repositories and/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/"insurer\/old" was not found/)).toBeVisible();
+  });
+});
