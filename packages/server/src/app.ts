@@ -124,7 +124,7 @@ import {
   checkSymptomsFor,
 } from './check-routes.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
-import { diagnosticsFor, ErrorJournal } from './diagnostics.js';
+import { diagnosticsFor, type ErrorJournal, journalFor } from './diagnostics.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { GithubConnections, GithubRequestError } from './github-connection.js';
@@ -334,7 +334,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const live = options.live ?? fixedLive(deps);
   const writeError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
   // The last few outages of each backend, for the diagnostics bundle: this app's own, so a tenant never sees another's.
-  const journal = options.errorJournal ?? new ErrorJournal();
+  const journal = options.errorJournal ?? journalFor(live, options.check?.env ?? process.env);
   const logError = (error: unknown): void => {
     journal.record(error);
     writeError(error);

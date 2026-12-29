@@ -92,7 +92,17 @@ It cannot say whether the client id, client secret and redirect address are righ
 
 ## Step 6. Sign in and look at a board
 
-Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached", an admin reads why on the Setup check page.
+Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached" (or "Source control could not be reached"), it also says where to look: an admin opens **Setup check** in the menu to read which part failed and what to fix, and anyone else is told to ask one. The page that says "Rangefinder could not be reached" means the server itself did not answer, so there is no Setup check to open: check it is running.
+
+## Checking one tenant of a shared server
+
+On a server that serves several organisations ([multi-tenancy.md](multi-tenancy.md)), a tenant's own admin has the Setup check page. You, running the platform, can run the same check for a named tenant from the command line:
+
+```bash
+rangefinder check --platform platform.yaml --tenant acme
+```
+
+(`RANGEFINDER_PLATFORM` may name the platform file instead of `--platform`.) It reads the tenant's config as the server serves it, with what its admins changed in the app, and the secrets its connections name from the tenant's own vault first and then from the variables the platform passes it. It only reads: the tenant's store is opened for reading (nothing is made or changed), the agent is never sent a prompt (`--agent` and `--symptoms` are refused with `--tenant`), and every call goes through the tenant's own guarded fetch, so an address that points inside a network is refused here as it is on the page and the tenant's outbound budget is used. The platform key must be set in its environment variable, as for `tenants list`. A tenant that is suspended or waiting for approval is checked all the same, with a line saying so. `--json` prints the report as the page's API does. It does not take `--config`. Unverified against a real shared deployment: it was run against stand-ins only.
 
 ## When it does not match
 
@@ -102,14 +112,14 @@ Send the diagnostics, and one or two lines about what you did:
 rangefinder diagnostics --config rangefinder.yaml > diagnostics.json
 ```
 
-or, in the app, **Setup check, Download diagnostics** (admin only). The app's bundle also holds the last ten errors for each backend (Jira, source control, documents), which a command line has not seen.
+or, in the app, **Setup check, Download diagnostics** (admin only). Both hold the last ten errors for each backend (Jira, source control, documents). Where the config has a `store`, the server keeps them there, so they survive a restart, and the command line reads them from the same file (it only reads it; it needs no key). Without a store they are kept in memory, and are gone after a restart, and the command line has none to show. Errors older than `diagnostics.retentionDays` (14 days unless the config says otherwise, 1 to 90) are left out and dropped ([configuration.md](configuration.md#diagnostics)).
 
 The bundle holds:
 
 - Versions: Rangefinder, Node and the platform.
 - The shape of the config: which settings are present, flags and numbers as they are, environment variable **names**, and fixed words such as `kind`. Any other text is `<text>` and any address is `<address>`.
 - What the Setup check said, section by section, with secrets removed and each address replaced by the setting that holds it (`<tracker.baseUrl>`).
-- The last errors for each backend, in the adapters' own short words, with the same removals.
+- The last errors for each backend, in the adapters' own short words, with the same removals. They are cleaned before they are written to the store, as well as when the bundle is made, so the store never holds a secret or an address from them (it holds the backend's name, the time to the second, and the cause).
 
 It does not hold a secret, an address, an email address, or anything a service said (the adapters never quote an answer). It can still name a **project key, a repository, a space key or a status name**, because the check does and they are often what is wrong. Read it before you send it.
 

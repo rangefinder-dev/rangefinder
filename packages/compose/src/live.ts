@@ -42,8 +42,11 @@ export interface OpenStoreChoice {
    * "serve" (the default) is for the server: the key is required and the file is made when it is
    * not there. "read" is for a command that only reads settings: no key is asked for, nothing is
    * made or changed, and a store that has not been made yet is as if there were none.
+   * "read-with-key" is the same but the key is read as well (a missing or wrong one stops it, as it
+   * does the server), so the vault answers and the secrets a tenant keeps there can be used: for a
+   * command that only reads on behalf of one tenant of a shared server.
    */
-  mode?: 'serve' | 'read';
+  mode?: 'serve' | 'read' | 'read-with-key';
 }
 
 /**
@@ -60,9 +63,9 @@ export function openConfiguredStore(
 ): Store | null {
   const { store } = config;
   if (!store) return null;
-  const reading = choice.mode === 'read';
+  const reading = choice.mode === 'read' || choice.mode === 'read-with-key';
   let key: Buffer | null = null;
-  if (!reading) {
+  if (!reading || choice.mode === 'read-with-key') {
     try {
       key = readKey(env[store.keyEnv], store.keyEnv);
     } catch (error) {

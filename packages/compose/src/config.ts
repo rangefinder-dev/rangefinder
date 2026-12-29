@@ -577,6 +577,21 @@ export const operateSettings = (config: { operate?: OperateConfig | undefined })
   config.operate ?? OperateConfigSchema.parse({});
 
 /**
+ * The diagnostics download's error journal (docs/first-contact.md). Only in the config file. With a
+ * store, the last errors of each backend are kept there and survive a restart; this says for how
+ * long. Without a store they are kept in memory and lost on a restart.
+ */
+export const DiagnosticsConfigSchema = z.strictObject({
+  /** Errors older than this many days are not shown and are dropped as new ones are kept. */
+  retentionDays: z.number().int().min(1).max(90).default(14),
+});
+export type DiagnosticsConfig = z.infer<typeof DiagnosticsConfigSchema>;
+/** The diagnostics settings in use: the file's, or the defaults where it says nothing. */
+export const diagnosticsSettings = (config: {
+  diagnostics?: DiagnosticsConfig | undefined;
+}): DiagnosticsConfig => config.diagnostics ?? DiagnosticsConfigSchema.parse({});
+
+/**
  * A tenant whose people are signed in through the platform's own identity (see docs/multi-tenancy.md,
  * "Self-service sign-up"): the sign-in is the platform's, with nothing more to set here. Only a
  * multi-tenant deployment that offers sign-up can serve it; the single-tenant server refuses it.
@@ -731,6 +746,8 @@ export const RangefinderConfigSchema = z
     reporting: ReportingConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */
     operate: OperateConfigSchema.optional(),
+    /** How long the diagnostics download keeps errors (docs/first-contact.md). Left out, 14 days. */
+    diagnostics: DiagnosticsConfigSchema.optional(),
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
     /**

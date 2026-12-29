@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { newKey, openStore, readKey } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { type Io, run } from './main.js';
 
@@ -70,4 +71,28 @@ test('takes no arguments', async () => {
   const t = io(ENV);
   expect(await run(['diagnostics', 'extra'], t.value)).not.toBe(0);
   expect(t.err.join('\n')).toContain('diagnostics takes no arguments');
+});
+
+test('holds the errors the server kept in its store, read and not changed, as of the retention', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-diag-store-'));
+  const path = join(dir, 'store.db');
+  const key = newKey().toString('base64');
+  const kept = openStore({ path, key: readKey(key, 'RF_KEY'), schemas: new Map() });
+  const keep = { notBefore: '2000-01-01T00:00:00Z', perBackend: 10, backends: 12 };
+  const recent = new Date().toISOString().slice(0, 19);
+  kept.journal.add({ backend: 'tracker', at: `${recent}Z`, message: 'tracker answered 500' }, keep);
+  kept.journal.add({ backend: 'tracker', at: '2020-01-01T00:00:00Z', message: 'long ago' }, keep);
+  kept.close();
+  const config = write([
+    ...CONFIG,
+    `store: { path: ${path}, keyEnv: RF_KEY }`,
+    'diagnostics: { retentionDays: 3 }',
+  ]);
+  const t = io({ ...ENV, RF_KEY: key });
+  expect(await run(['diagnostics', '--config', config], t.value)).toBe(0);
+  const bundle = JSON.parse(t.out.join('\n'));
+  // The one inside the three days is there; the one from 2020 is older than the retention.
+  expect(bundle.recentErrors.tracker.map((one: { message: string }) => one.message)).toEqual([
+    'tracker answered 500',
+  ]);
 });

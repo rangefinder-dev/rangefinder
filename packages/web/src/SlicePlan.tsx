@@ -19,7 +19,7 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
-import { errorMessage, Loading, TableRegion, useLoad } from './load';
+import { ErrorHelp, errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
 import { PackCheck } from './SlicePlanPackCheck';
 import { SecondOpinion } from './SlicePlanSecondOpinion';
@@ -1388,7 +1388,7 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
       {state.status === 'loading' && <Loading>Loading the plan</Loading>}
       {state.status === 'failed' && !fresh && (
         <p className="muted">
-          {errorMessage(state.error)}{' '}
+          {errorMessage(state.error)} <ErrorHelp error={state.error} />{' '}
           <button type="button" className="button" onClick={retry}>
             Retry
           </button>

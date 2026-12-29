@@ -142,7 +142,29 @@ export interface Store {
     /** How many this person, and everyone together, have today. */
     count(use: Pick<UsageRequest, 'what' | 'day' | 'who'>): { person: number; all: number };
   };
+  /**
+   * The last errors of each backend, for the diagnostics download, kept so that a restart does not
+   * lose them. The caller cleans each message of secrets and addresses before it is given here: the
+   * store keeps what it is given, shortened, and nothing else about the error.
+   */
+  readonly journal: {
+    /**
+     * Keeps one more, then drops what is older than `notBefore` (an ISO time: compared as text),
+     * all but the newest `perBackend` of this backend, and every backend but the `backends` most
+     * recently heard from.
+     */
+    add(entry: JournalEntry, keep: { notBefore: string; perBackend: number; backends: number }): void;
+    /** Oldest first, only those at or after `notBefore`. */
+    list(notBefore: string): JournalEntry[];
+  };
   close(): void;
+}
+
+export interface JournalEntry {
+  backend: string;
+  /** To the second, UTC, as an ISO time. */
+  at: string;
+  message: string;
 }
 
 export interface UsageRequest {
