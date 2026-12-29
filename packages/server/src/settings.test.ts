@@ -157,6 +157,7 @@ test('anyone signed in can read the settings: each with its value, where it came
     'tracker.flaggedField',
     'tracker.sliceOwnerField',
     'tracker.teamIds',
+    'tracker.noteSigning.enabled',
     'sourceControl.repos',
     'operate.mainLine',
     'observability.queries',

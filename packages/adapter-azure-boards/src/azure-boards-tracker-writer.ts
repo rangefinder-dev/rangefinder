@@ -7,6 +7,7 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  type NoteSigner,
   noteAttribution,
   PortUnavailableError,
   plainText,
@@ -53,12 +54,14 @@ const ItemSchema = z.object({
 export class AzureBoardsTrackerWriter implements TrackerWriter {
   readonly #config: AzureBoardsConfig;
   readonly #client: AzureClient;
+  readonly #signer: NoteSigner | null;
   #account: Promise<string> | null = null;
   #chain: Promise<unknown> = Promise.resolve();
 
   constructor(config: AzureBoardsConfig, credentials: { token: string }, options: ClientOptions = {}) {
     this.#config = config;
     this.#client = new AzureClient(config, credentials, options);
+    this.#signer = options.signer ?? null;
   }
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
@@ -79,9 +82,12 @@ export class AzureBoardsTrackerWriter implements TrackerWriter {
         throw new PortUnavailableError('tracker', error);
       });
       if (found === 'gone') return null;
-      const text = linesToHtml(
-        `${plainText(note.text)}\n\n${noteAttribution(note.actor)}\n${noteMarkerLine(note.marker)}`,
-      );
+      const words = `${plainText(note.text)}\n\n${noteAttribution(note.actor)}`;
+      // The signature, where signing is on, goes between the words and the marker line.
+      const signature = this.#signer
+        ? `${this.#signer.signatureLine(keyOf(this.#config.keyPrefix, id), note.marker, words.split('\n'))}\n`
+        : '';
+      const text = linesToHtml(`${words}\n${signature}${noteMarkerLine(note.marker)}`);
       const written =
         found === null
           ? await this.#client.send('POST', `${path}?${this.#client.version('4')}`, { body: { text } })

@@ -40,7 +40,7 @@ export const DOC_GROUPS = [
   },
   {
     title: 'Release, learn and operate',
-    docs: ['release', 'learn', 'operate', 'diagnosis', 'observability', 'systems', 'documentation'],
+    docs: ['release', 'signed-notes', 'learn', 'operate', 'diagnosis', 'observability', 'systems', 'documentation'],
   },
   {
     title: 'Many organisations',
@@ -50,11 +50,12 @@ export const DOC_GROUPS = [
       'deploy-multi-tenant',
       'operations-multi-tenant',
       'design/multi-tenancy',
+      'design/clustering',
     ],
   },
   {
     title: 'How it is built',
-    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap'],
+    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap', 'design/signed-notes'],
   },
 ];
 

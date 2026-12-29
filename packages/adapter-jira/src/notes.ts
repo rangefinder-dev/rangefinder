@@ -3,12 +3,16 @@ import {
   MAX_NOTE_CHARS,
   MAX_NOTE_NAME_CHARS,
   NoteMarkerSchema,
+  type NoteSigner,
+  type NoteVerificationReport,
+  PERSON_GATE_MARKER,
   type PersonGateNote,
   PortUnavailableError,
   parseStoriesLine,
   plainText,
   type StoriesLine,
   type TrackerNote,
+  takeSignatureLine,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { adfToExactText, adfToText } from './adf.js';
@@ -180,7 +184,10 @@ export async function findMarkedTexts(
  * itself (`=KEY`), or says nothing, is the ticket's, as it always was.
  */
 function ofASliceByTitle(lines: readonly string[], issueKey: string): boolean {
-  const recorded = parseStoriesLine(lines.at(-3) ?? '') ?? parseStoriesLine(lines.at(-2) ?? '');
+  // A signature line, where there is one, sits between those lines and the marker: it is not part of what they say.
+  const tail = lines.slice(0, -1);
+  takeSignatureLine(tail);
+  const recorded = parseStoriesLine(tail.at(-2) ?? '') ?? parseStoriesLine(tail.at(-1) ?? '');
   return recorded !== null && recorded.title !== `=${issueKey}`;
 }
 
@@ -247,6 +254,8 @@ export function readNoteParts(
   // Blank lines under the marker (an edit by hand leaves them) are not part of anything.
   while (lines.length > 0 && (lines.at(-1) ?? '').trim() === '') lines.pop();
   if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
+  // The signature, if the note has one, is not part of its words.
+  takeSignatureLine(lines);
 
   let by: string | null = null;
   let added = false;
@@ -331,4 +340,55 @@ function cut(value: string, max: number): string {
   const end = value.charCodeAt(max - 1);
   // A high surrogate left last would be half a character.
   return value.slice(0, end >= 0xd800 && end <= 0xdbff ? max - 1 : max);
+}
+
+/**
+ * What is found of the signature of every note of our own on one issue, and how many comments
+ * a person wrote with their own connection (a gate comment, which is never signed). One pass over
+ * the comments. 'gone' when the issue is not there. Only reads: a note is never changed or hidden
+ * for what this finds.
+ */
+export async function verifyOwnNotes(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  account: string,
+  signer: NoteSigner,
+): Promise<NoteVerificationReport | 'gone'> {
+  const notes: NoteVerificationReport['notes'] = [];
+  let personal = 0;
+  const person = noteMarkerLine(PERSON_GATE_MARKER);
+  const comments = `/rest/api/3/issue/${encodeURIComponent(issueKey)}/comment`;
+  let startAt = 0;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page += 1) {
+    const body = await get(`${comments}?startAt=${startAt}&maxResults=${COMMENT_PAGE_SIZE}&orderBy=created`);
+    if (body === null) return 'gone';
+    const result = parseAnswer(CommentPageSchema, body);
+    for (const comment of result.comments) {
+      const lines = adfToExactText(comment.body).split('\n');
+      while (lines.length > 0 && (lines.at(-1) ?? '').trim() === '') lines.pop();
+      const last = (lines.at(-1) ?? '').trim();
+      if (last === person) {
+        personal += 1;
+        continue;
+      }
+      if (comment.author?.accountId !== account) continue;
+      const said = last.match(MARKER_LINE)?.[1];
+      const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
+      if (marker === undefined) continue;
+      const at = writtenAt(comment);
+      notes.push({
+        marker,
+        state: signer.verify(issueKey, marker, lines),
+        at: at > 0 ? new Date(at).toISOString() : null,
+      });
+    }
+    startAt += result.comments.length;
+    if (result.comments.length === 0 || (result.total !== undefined && startAt >= result.total)) {
+      return { on: issueKey, notes, personal };
+    }
+  }
+  throw new PortUnavailableError(
+    'tracker',
+    new Error('the Jira issue has more comments than can be looked through'),
+  );
 }

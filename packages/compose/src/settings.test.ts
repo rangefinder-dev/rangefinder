@@ -72,6 +72,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'sourceControl.repos',
     'tracker.defects.urgentPriorities',
     'tracker.flaggedField',
+    'tracker.noteSigning.enabled',
     'tracker.owningTeamField',
     'tracker.sliceOwnerField',
     'tracker.stageLabels',
@@ -104,6 +105,7 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.flaggedField': 'customfield_10021',
     'tracker.sliceOwnerField': 'customfield_10030',
     'tracker.teamIds': { Payments: '4f2c' },
+    'tracker.noteSigning.enabled': true,
     'sourceControl.repos': ['acme/web', 'acme/api'],
     'operate.mainLine': ['trunk'],
     'observability.queries': [
@@ -122,7 +124,7 @@ test('every entry reads from a config what it writes to it', () => {
     'members.domains': ['acme.example'],
   };
   const config0 = {
-    ...jira({ defects: {} }),
+    ...jira({ defects: {}, noteSigning: { keyEnv: 'NOTE_KEY' } }),
     sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
     observability: PrometheusConfigSchema.parse({
       kind: 'prometheus',

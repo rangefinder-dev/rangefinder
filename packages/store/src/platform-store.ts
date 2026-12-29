@@ -1,6 +1,8 @@
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { Db } from './db.js';
+import { type Leases, MemoryLeases } from './lease.js';
 import { open, seal } from './seal.js';
 import { StoreError } from './store.js';
 
@@ -262,6 +264,11 @@ export interface PlatformStore {
   saveBudgetCounters(name: string, rows: readonly BudgetCounterRow[]): void;
   /** What `saveBudgetCounters` last saved for `name`. */
   loadBudgetCounters(name: string): BudgetCounterRow[];
+  /**
+   * Names that one process holds at a time. In a file store they are this process's own (a file has
+   * one process); in the Postgres store they are shared by every process on it.
+   */
+  readonly leases: Leases;
   close(): void;
 }
 
@@ -444,23 +451,26 @@ function passEnvOf(id: string, stored: unknown): string[] {
   );
 }
 
-class SqlitePlatformStore implements PlatformStore {
-  #db: DatabaseSync | null;
+export class SqlitePlatformStore implements PlatformStore {
+  #db: Db | null;
   #key: Buffer | null;
   readonly #now: () => Date;
 
-  constructor(db: DatabaseSync, key: Buffer | null, now: () => Date) {
+  readonly leases: Leases;
+
+  constructor(db: Db, key: Buffer | null, now: () => Date, leases: Leases = new MemoryLeases()) {
+    this.leases = leases;
     this.#db = db;
     this.#key = key;
     this.#now = now;
   }
 
-  #open(): DatabaseSync {
+  #open(): Db {
     if (!this.#db) throw new StoreError('unreadable', 'The platform store has been closed.');
     return this.#db;
   }
 
-  #record(row: Row, db: DatabaseSync): TenantRecord {
+  #record(row: Row, db: Db): TenantRecord {
     const id = String(row.id);
     const hosts = db
       .prepare('SELECT host FROM hosts WHERE tenant_id = ? ORDER BY host')
@@ -1083,3 +1093,10 @@ class SqlitePlatformStore implements PlatformStore {
     }
   }
 }
+
+/** What the Postgres platform store (pg-store.ts) shares with this one. */
+export const PLATFORM_SHARED_WITH_POSTGRES = {
+  keyCheckName: KEY_CHECK_NAME,
+  keyCheckValue: KEY_CHECK_VALUE,
+  migrations: MIGRATIONS,
+} as const;

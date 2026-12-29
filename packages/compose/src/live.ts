@@ -3,6 +3,7 @@ import { DEFAULT_TENANT_ID, readsDeployments, tenantConsole } from '@rangefinder
 import {
   isSecretName,
   KeyError,
+  openPostgresStore,
   openStore,
   readKey,
   type Store,
@@ -75,13 +76,33 @@ export function openConfiguredStore(
       throw error;
     }
   }
+  let url = '';
+  if (store.kind === 'postgres') {
+    const given = env[store.urlEnv];
+    if (given === undefined || given.trim() === '') {
+      throw new ConfigError(`The Postgres connection string is not set: set ${store.urlEnv} (store.urlEnv).`);
+    }
+    url = given.trim();
+  }
   try {
-    return openStore({ path: store.path, key, schemas: settingSchemas(), readOnly: reading });
+    return store.kind === 'postgres'
+      ? openPostgresStore({
+          postgres: { url, schema: store.schema, poolMax: store.poolMax },
+          key,
+          schemas: settingSchemas(),
+          readOnly: reading,
+        })
+      : openStore({ path: store.path, key, schemas: settingSchemas(), readOnly: reading });
   } catch (error) {
     if (!(error instanceof StoreError)) throw error;
     if (reading && error.reason === 'absent') return null;
+    // Said by where it is kept, never by the connection string: that holds a password.
+    const where =
+      store.kind === 'postgres'
+        ? `The Postgres store in the schema ${store.schema} (store.schema)`
+        : `The store at ${store.path} (store.path)`;
     throw new ConfigError(
-      `The store at ${store.path} (store.path) cannot be used: ${error.message}${
+      `${where} cannot be used: ${error.message}${
         error.reason === 'wrong-key' ? ` The key is read from ${store.keyEnv} (store.keyEnv).` : ''
       }`,
     );

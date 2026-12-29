@@ -500,12 +500,9 @@ export type RolesConfig = z.infer<typeof RolesConfigSchema>;
 export const asciiLower = (text: string): string =>
   text.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
 
-/**
- * Where Rangefinder keeps what is changed from the app: the settings admins override, the secrets
- * in the vault and the history of both. Only the shape is checked here; the file and the key are
- * checked when the store is opened.
- */
-export const StoreConfigSchema = z.strictObject({
+export const FileStoreConfigSchema = z.strictObject({
+  /** "sqlite" (a file) is the default: a config with no `kind` is read as it always was. */
+  kind: z.literal('sqlite').optional(),
   /** The store's file. It is made when it is not there; its directory must already exist. */
   path: z
     .string()
@@ -518,6 +515,38 @@ export const StoreConfigSchema = z.strictObject({
   /** The NAME of the variable holding the master key: 32 bytes in base64. Never the key itself. */
   keyEnv: EnvNameSchema,
 });
+
+/**
+ * The store in a Postgres server instead of a file (docs/design/clustering.md). The connection
+ * string is read from the variable `urlEnv` names, never written here: it holds a password.
+ */
+const PostgresStoreConfigSchema = z.strictObject({
+  kind: z.literal('postgres'),
+  /** The NAME of the variable holding the connection string (`postgres://user:password@host/db`). */
+  urlEnv: EnvNameSchema,
+  /** The NAME of the variable holding the master key, as for a file store. */
+  keyEnv: EnvNameSchema,
+  /** The schema this store lives in: lower case letters, digits and underscores. Made when it is not there. */
+  schema: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,62}$/, 'must be lower case letters, digits and underscores, up to 63 long')
+    .default('rf_store'),
+  /** The most connections this process holds open to the server. */
+  poolMax: z.number().int().min(1).max(100).default(10),
+});
+
+/**
+ * Where Rangefinder keeps what is changed from the app: the settings admins override, the secrets
+ * in the vault and the history of both. Only the shape is checked here; the file (or the server)
+ * and the key are checked when the store is opened.
+ */
+export const StoreConfigSchema = z.union([FileStoreConfigSchema, PostgresStoreConfigSchema]);
+export type FileStoreConfig = z.infer<typeof FileStoreConfigSchema>;
+export type PostgresStoreConfig = z.infer<typeof PostgresStoreConfigSchema>;
+/** The store as a file, or undefined for none or for one kept in Postgres. */
+export const fileStoreOf = (
+  store: z.infer<typeof StoreConfigSchema> | undefined,
+): FileStoreConfig | undefined => (store?.kind === 'postgres' ? undefined : store);
 export type StoreConfig = z.infer<typeof StoreConfigSchema>;
 
 /**
@@ -935,8 +964,9 @@ export const RangefinderConfigSchema = z
           'must not be the filesystem root or the home directory: it is a place for clones alone',
         );
       }
-      if (config.store) {
-        const storeDir = resolve(dirname(config.store.path));
+      const fileStore = fileStoreOf(config.store);
+      if (fileStore) {
+        const storeDir = resolve(dirname(fileStore.path));
         const under = (inner: string, outer: string) =>
           inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
         if (under(dir, storeDir) || under(storeDir, dir)) {

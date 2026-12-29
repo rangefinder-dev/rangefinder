@@ -109,6 +109,9 @@ import type {
 } from '@rangefinder-dev/ports';
 import {
   type GithubUserAuth,
+  NoteKeyError,
+  NoteSigner,
+  type NoteSigningConfig,
   noteAttribution,
   plainText,
   structuredNoteText,
@@ -807,7 +810,8 @@ function makeBareTracker(
     case 'azure-boards': {
       const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
       // Every call goes through the tenant's guarded fetch where there is one.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       return {
         tracker: new AzureBoardsTracker(tracker, credentials, through),
         // Azure Boards has no release object here: a release is the state a work item reaches (docs/azure-boards.md).
@@ -825,7 +829,8 @@ function makeBareTracker(
     case 'jira-server': {
       const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
       // Every call goes through the tenant's guarded fetch where there is one.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       return {
         tracker: new JiraServerTracker(tracker, credentials, through),
         // Releases here are Jira Cloud's versions API; a release is the status an issue reaches (docs/jira-server.md).
@@ -846,7 +851,8 @@ function makeBareTracker(
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
       // With controls, every call to the site goes through the tenant's guarded fetch; without, the global one, as before.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       const reader = new JiraTracker(tracker, credentials, through);
       // One act on a slice at a time: a move and the writing of a note hold the same stories.
       const locks = new StoryLocks();
@@ -1066,6 +1072,32 @@ function makeGithubUserAuth(
     redirectUri: source.userAuth.redirectUri ?? `${config.server.publicUrl}/api/connection/github/callback`,
     ...(outbound ? { fetch: outbound.fetch } : {}),
   });
+}
+
+/**
+ * The signer for a tracker's notes: null unless the file names keys and signing is on (the app may
+ * turn it on and off). A key that is named and not there, or too short to be one, stops the build with
+ * words that name the variable and never what it holds.
+ */
+export function makeNoteSigner(
+  signing: NoteSigningConfig | undefined,
+  env: Env,
+  setting = 'tracker.noteSigning',
+): NoteSigner | null {
+  if (!signing?.enabled) return null;
+  const read = (name: string, path: string): string => secret(env, name, `${setting}.${path}`);
+  try {
+    return new NoteSigner(
+      { id: signing.keyId, secret: read(signing.keyEnv, 'keyEnv') },
+      signing.previous.map((one, row) => ({
+        id: one.id,
+        secret: read(one.keyEnv, `previous.${row}.keyEnv`),
+      })),
+    );
+  } catch (error) {
+    if (error instanceof NoteKeyError) throw new ConfigError(`${error.message} (${setting})`);
+    throw error;
+  }
 }
 
 function secret(env: Env, name: string, setting: string): string {
