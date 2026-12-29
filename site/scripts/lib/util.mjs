@@ -44,3 +44,14 @@ export function fill(text, values, where) {
     return values[key];
   });
 }
+
+/**
+ * An address in the project's repository on GitHub, or null while the repository is not public
+ * (config.repo.public), because every such address would answer 404. kind is "root", "edit", "blob" or "tree".
+ */
+export function repoUrl(config, kind, path = '') {
+  const { owner, name, branch, public: isPublic } = config.repo;
+  if (isPublic !== true) return null;
+  const root = `https://github.com/${owner}/${name}`;
+  return kind === 'root' ? root : `${root}/${kind}/${branch}/${path}`;
+}

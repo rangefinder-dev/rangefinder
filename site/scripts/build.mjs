@@ -1,12 +1,12 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import config from '../site.config.mjs';
+import defaultConfig from '../site.config.mjs';
 import { buildDocs, navHtml } from './lib/docs.mjs';
 import { CAPABILITIES, homeBody, umbrellaHome } from './lib/home.mjs';
 import { figure, shell } from './lib/layout.mjs';
 import { createMarkdown } from './lib/markdown.mjs';
-import { escapeHtml, fill, frontMatter, slugify, write } from './lib/util.mjs';
+import { escapeHtml, fill, frontMatter, repoUrl, slugify, write } from './lib/util.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const siteRoot = join(here, '..');
@@ -20,6 +20,7 @@ export function build({
   out = join(siteRoot, 'dist'),
   repoRoot = join(siteRoot, '..'),
   base: baseOption,
+  config = defaultConfig,
 } = {}) {
   // `root` is where the umbrella site is served from; `base` is where the product's pages are.
   const root = (baseOption ?? process.env.SITE_BASE ?? config.base).replace(/\/?$/, '/');
@@ -218,7 +219,7 @@ export function build({
         ? `<a href="${base}features/${order[j]}/"><span class="pn-label">${label}</span><span>${escapeHtml(fill(other.data.title, values, where))}</span></a>`
         : '<span></span>';
     };
-    const edit = `https://github.com/${config.repo.owner}/${config.repo.name}/edit/${config.repo.branch}/site/content/features/${page.file}`;
+    const edit = repoUrl(config, 'edit', `site/content/features/${page.file}`);
     const content = `<article class="page prose feature">
 <p class="crumb"><a href="${base}features/">What it does</a></p>
 <h1>${escapeHtml(title)}</h1>
@@ -228,7 +229,7 @@ ${html}
 <p><strong>Status.</strong> Tested against stand-ins for the systems it reads and writes, not against the real services. See <a href="${base}status/">status and limits</a>.</p>
 </aside>
 <nav class="prevnext" aria-label="More pages">${link(i - 1, 'Before')}${link(i + 1, 'Next')}</nav>
-<p class="edit"><a href="${edit}">Edit this page on GitHub</a></p>
+${edit ? `<p class="edit"><a href="${edit}">Edit this page on GitHub</a></p>` : ''}
 </article>`;
     putP(
       `features/${id}/index.html`,
@@ -292,7 +293,7 @@ ${groups}</article>`;
 <p class="crumb"><a href="${base}docs/${version}/">Docs</a></p>
 <h1>${escapeHtml(d.title)}</h1>
 ${d.html}
-<p class="edit"><a href="${d.editUrl}">Edit this page on GitHub</a> <span class="muted">(${escapeHtml(d.file)})</span></p>
+${d.editUrl ? `<p class="edit"><a href="${d.editUrl}">Edit this page on GitHub</a> <span class="muted">(${escapeHtml(d.file)})</span></p>` : ''}
 </article>
 ${toc}
 </div>`;

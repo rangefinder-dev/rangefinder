@@ -64,6 +64,42 @@ describe('the site build', () => {
     }
   });
 
+  test('while the repository is private, no page links to github.com and no doc is left out of the navigation', () => {
+    expect(config.repo.public).toBe(false);
+    expect(result.warnings).toEqual([]);
+    for (const f of walk(out).filter((p) => p.endsWith('.html'))) {
+      const html = readFileSync(f, 'utf8');
+      expect(html, f).not.toMatch(/href="https:\/\/github\.com\/rangefinder-dev/);
+      expect(html, f).not.toContain('Edit this page on GitHub');
+      expect(html, f).not.toContain('Source on GitHub');
+    }
+    // A link into the repository keeps its words, as plain text.
+    const sec = readFileSync(join(out, 'rangefinder/docs/latest/jira/index.html'), 'utf8');
+    expect(sec).toContain('<span>');
+  });
+
+  test('when the repository is public, edit and source links are shown and point at the configured repository', () => {
+    const publicOut = mkdtempSync(join(tmpdir(), 'rangefinder-site-public-'));
+    try {
+      const pub = build({
+        out: publicOut,
+        base: '/',
+        config: { ...config, repo: { ...config.repo, public: true } },
+      });
+      expect(pub.warnings).toEqual([]);
+      const { owner, name, branch } = config.repo;
+      const root = `https://github.com/${owner}/${name}`;
+      const doc = readFileSync(join(publicOut, 'rangefinder/docs/latest/guide/index.html'), 'utf8');
+      expect(doc).toContain(`href="${root}/edit/${branch}/docs/guide.md">Edit this page on GitHub</a>`);
+      const feature = readFileSync(join(publicOut, 'rangefinder/features/board/index.html'), 'utf8');
+      expect(feature).toContain(`href="${root}/edit/${branch}/site/content/features/board.md"`);
+      expect(feature).toContain(`<a href="${root}">Source on GitHub</a>`);
+      expect(checkLinks(publicOut, '/')).toEqual([]);
+    } finally {
+      rmSync(publicOut, { recursive: true, force: true });
+    }
+  });
+
   test('the umbrella config names the book, its domain and the product path', () => {
     expect(config.umbrella.name).toBe('More Waste, Less Speed');
     expect(config.umbrella.domain).toBe('morewastelessspeed.com');
