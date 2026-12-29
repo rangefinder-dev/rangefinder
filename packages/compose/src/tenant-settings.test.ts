@@ -667,7 +667,9 @@ describe('choosing a backend', () => {
     expect(Object.keys(view.backends).sort()).toEqual([
       'deployments',
       'documents',
+      'flagService',
       'notifier',
+      'observability',
       'sourceControl',
       'tracker',
     ]);
@@ -1009,6 +1011,36 @@ describe('choosing a backend', () => {
     expect(saved.secrets.filter((one) => one.path.startsWith('tracker.'))).toEqual([]);
   });
 
+  test('LaunchDarkly is a flag service that can be chosen: its secret must be set, its address goes through the deny list, and turning it off warns what is dropped', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'LD_TOKEN'];
+    const ld = { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'acme-project' };
+    expect((await editor.validate(BOSS, { flagService: ld }, names)).ok).toBe(true);
+    const unset = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'LD_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('LD_OTHER');
+    const bad = await editor.validate(
+      BOSS,
+      { flagService: { ...ld, baseUrl: 'https://internal.example' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    // A token pasted where its name belongs is refused, and no write method is a setting.
+    const pasted = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'api-1234-abcd' } }, names);
+    expect(pasted.ok).toBe(false);
+    const saved = await editor.save(BOSS, { sections: { flagService: ld }, version: 1 }, names);
+    expect(saved.sections.flagService).toMatchObject(ld);
+    const off = await editor.validate(BOSS, { flagService: null }, names);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
+  });
+
   test('turning documents off warns what is dropped', async () => {
     const editor = admin.settingsFor('acme');
     const docs = {
@@ -1022,5 +1054,39 @@ describe('choosing a backend', () => {
     const check = await editor.validate(BOSS, { documents: null }, SECRETS);
     expect(check.ok).toBe(true);
     expect(check.warnings.join(' ')).toContain('Turning off');
+  });
+  test('a tenant chooses where alerts and measures are read, and names the secret, never the token', async () => {
+    const editor = admin.settingsFor('acme');
+    const prometheus = {
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.acme.example',
+      tokenEnv: 'JIRA_TOKEN',
+    };
+    const saved = await editor.save(BOSS, { sections: { observability: prometheus }, version: 1 }, SECRETS);
+    expect(saved.sections.observability).toMatchObject({ kind: 'prometheus', tokenEnv: 'JIRA_TOKEN' });
+    expect(saved.secrets.find((one) => one.path === 'observability.tokenEnv')).toMatchObject({
+      name: 'JIRA_TOKEN',
+    });
+    // A token pasted where its name goes is refused, and never repeated.
+    const pasted = await editor.validate(
+      BOSS,
+      { observability: { ...prometheus, tokenEnv: 'a real token value 123' } },
+      SECRETS,
+    );
+    expect(pasted.ok).toBe(false);
+    expect(JSON.stringify(pasted)).not.toContain('a real token value 123');
+    // An address that is not https is refused.
+    expect(
+      (
+        await editor.validate(
+          BOSS,
+          { observability: { ...prometheus, baseUrl: 'http://m.acme.example' } },
+          SECRETS,
+        )
+      ).ok,
+    ).toBe(false);
+    const off = await editor.validate(BOSS, { observability: null }, SECRETS);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
   });
 });

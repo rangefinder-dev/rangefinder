@@ -1,10 +1,10 @@
 # First contact with real services
 
-Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, the GitHub and GitLab deployments APIs, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, the GitHub and GitLab deployments APIs, Confluence, Prometheus, Grafana, LaunchDarkly and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
 
 > **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
 
-Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket, Azure DevOps or Confluence, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
+Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket, Azure DevOps or Confluence, switches no flag in LaunchDarkly, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
 
 ## Before you start
 
@@ -92,7 +92,41 @@ Then open "What changed" for 7 days and look for lines that say "read from GitHu
 
 With `documents` set, a "Documents (Confluence)" section appears. It asks the site which of `documents.allowedSpaces` the account can see, and reads no page. Expect "all N spaces are visible". A space that is not visible is named, with the setting. A web page where data should be, or a 404 with a web page, means `documents.baseUrl` is wrong (it is the site address only, with no `/wiki`) or a sign-in page is in front.
 
-## Step 5. The OpenID Connect provider (only if `identity.kind` is `oidc`)
+## Step 4b. Prometheus or Grafana (only if you use Operate and set `observability`)
+
+With `observability` set, an "Alerts and measures" section appears. Set the token variable you named (`observability.tokenEnv`; Prometheus may need none) and run the check. It only reads, with `GET`. Expect:
+
+- **Prometheus:** "Alerts: read. N alerts firing or pending", and a line "Measure NAME: read, N series" for each query you wrote (`observability.queries`, over the last half hour). A query the service refuses is one problem naming the measure, and the others are still read.
+- **Grafana:** "Alerts: read. N alerts firing or pending, of M alert rules", and "Dashboards: N links would be offered". Grafana gives no measures here.
+
+Then open an incident's page and press **Show the first ten minutes**: the firing alerts and each measure are listed beside what changed, each with "source: ... read ..." and its time. Nothing is asked of a model.
+
+| What the check says                              | What it usually is                                          | Setting                  |
+| :----------------------------------------------- | :---------------------------------------------------------- | :----------------------- |
+| The service refused the credentials (401 or 403) | A wrong, expired or under-privileged token                  | `observability.tokenEnv` |
+| Nothing at that address (404)                    | A missing path prefix, or an address with `/api` on the end | `observability.baseUrl`  |
+| A web page, not data                             | A sign-in page or proxy in front of the service             | `observability.baseUrl`  |
+| A measure was refused                            | A query the service rejects, or one too heavy               | `observability.queries`  |
+| Answered in a shape this adapter does not know   | A different product or version from the one written against | send the diagnostics     |
+
+See [observability.md](observability.md).
+
+## Step 5. A flag service: LaunchDarkly (only if you set `flagService`)
+
+With `flagService` set, a "Flag service" section appears ([launchdarkly.md](launchdarkly.md)). It asks LaunchDarkly three read-only questions: can the token read the project, is `flagService.environment` one of its environments, and can the token read the audit log. It reads no flag and switches nothing. Expect "the token can read project ...", "environment ... is in the project" and "the token can read the audit log".
+
+| What the check says                                | What it usually is                                                                                          | Setting                                   |
+| :------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- | :---------------------------------------- |
+| LaunchDarkly did not accept the token (401, 403)   | A mistyped, expired or revoked token, or one made for another account. A reader role is enough              | the variable `flagService.tokenEnv` names |
+| No project by this key, or the token cannot see it | The project key is not the one LaunchDarkly shows, or the token's role does not include the project         | `flagService.projectKey`                  |
+| The project has no environment ...                 | The environment key is not one the project has                                                              | `flagService.environment`                 |
+| The token cannot read the audit log                | A role without the audit log. Flags still show; "what changed" and "when was it removed" are then not known | the token's role                          |
+| A web page, not data; a redirect                   | A sign-in page or a proxy in front, or an address for another region                                        | `flagService.baseUrl`                     |
+| Rate limited, with a time                          | Wait                                                                                                        | none                                      |
+
+Then open one slice that has a flag name ([release.md](release.md)), and look at its Proof section. Expect the person's record first, then "Read from LaunchDarkly: ..." under it. A flag that is not found says "there is no flag by this name": check the name against the key in LaunchDarkly. How the targeting is read as a rung is a heuristic that has not been seen against a real account: send back a flag whose rung looks wrong.
+
+## Step 6. The OpenID Connect provider (only if `identity.kind` is `oidc`)
 
 The "Identity" section reads the provider's discovery document (`<issuer>/.well-known/openid-configuration`) and its key list, with no secret and no sign-in. Expect "the provider's discovery document and keys were read and the issuer matches".
 
@@ -105,7 +139,7 @@ It cannot say whether the client id, client secret and redirect address are righ
 | An endpoint is not https                        | Rangefinder refuses it                                                                                                  | the provider      |
 | No S256 among the code challenge methods        | PKCE is required                                                                                                        | the provider      |
 
-## Step 6. Sign in and look at a board
+## Step 7. Sign in and look at a board
 
 Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached" (or "Source control could not be reached"), it also says where to look: an admin opens **Setup check** in the menu to read which part failed and what to fix, and anyone else is told to ask one. The page that says "Rangefinder could not be reached" means the server itself did not answer, so there is no Setup check to open: check it is running.
 
@@ -127,7 +161,7 @@ Send the diagnostics, and one or two lines about what you did:
 rangefinder diagnostics --config rangefinder.yaml > diagnostics.json
 ```
 
-or, in the app, **Setup check, Download diagnostics** (admin only). Both hold the last ten errors for each backend (Jira, source control, documents). Where the config has a `store`, the server keeps them there, so they survive a restart, and the command line reads them from the same file (it only reads it; it needs no key). Without a store they are kept in memory, and are gone after a restart, and the command line has none to show. Errors older than `diagnostics.retentionDays` (14 days unless the config says otherwise, 1 to 90) are left out and dropped ([configuration.md](configuration.md#diagnostics)).
+or, in the app, **Setup check, Download diagnostics** (admin only). Both hold the last ten errors for each backend (Jira, source control, documents, alerts and measures). Where the config has a `store`, the server keeps them there, so they survive a restart, and the command line reads them from the same file (it only reads it; it needs no key). Without a store they are kept in memory, and are gone after a restart, and the command line has none to show. Errors older than `diagnostics.retentionDays` (14 days unless the config says otherwise, 1 to 90) are left out and dropped ([configuration.md](configuration.md#diagnostics)).
 
 The bundle holds:
 
@@ -153,6 +187,8 @@ These probes and wordings are from memory of each service and have only been run
 - GitLab: `GET /personal_access_tokens/self` and its `scopes`.
 - Bitbucket: the `X-OAuth-Scopes` header.
 - Confluence: `GET /wiki/api/v2/spaces?keys=...` and its `results`.
+- Prometheus: `GET /api/v1/alerts`, `/api/v1/query` and `/api/v1/query_range`, and their `data.alerts` and `data.result`. Grafana: `GET /api/prometheus/grafana/api/v1/rules` (and the state words of its alert instances) and `/api/search?type=dash-db`.
+- LaunchDarkly: the flag and audit log shapes, the `Authorization` header without a scheme, and `GET /api/v2/projects/{key}?expand=environments`. How a flag's targeting becomes a rung is a heuristic of this adapter's, not an answer LaunchDarkly gives.
 - OpenID Connect: the discovery fields, which are those of the OpenID Connect Discovery standard.
 
 Where one is wrong, the check says "not known" or "not checked" and reading carries on. It never fails a setup that otherwise works. That difference is what to send back.

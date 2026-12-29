@@ -29,7 +29,13 @@
       "path": "packages/adapter-jira-server"
     },
     {
+      "path": "packages/adapter-flags-launchdarkly"
+    },
+    {
       "path": "packages/adapter-azure-repos"
+    },
+    {
+      "path": "packages/adapter-observability"
     },
     {
       "path": "packages/adapter-deployments"

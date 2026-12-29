@@ -10,6 +10,7 @@ import {
   GitLabDeployments,
 } from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
+import { LaunchDarklyFlags } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
@@ -55,6 +56,11 @@ import {
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import {
+  GrafanaObservability,
+  ObservabilityConfigError,
+  PrometheusObservability,
+} from '@rangefinder-dev/adapter-observability';
+import {
   compareRank,
   DECISION_FACTS_MARKER,
   DecisionFactsNoteSchema,
@@ -88,9 +94,11 @@ import type {
   Clock,
   Deployments,
   Documents,
+  FlagService,
   Flags,
   Identity,
   Notifier,
+  Observability,
   PersonCredential,
   ReleaseRecords,
   Releases,
@@ -199,6 +207,11 @@ export interface Deps {
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
+   * Where flags are switched, read beside what people recorded. Null (or absent) unless
+   * `flagService` is set: only the record is then shown. Read-only, whatever the adapter.
+   */
+  flagService?: FlagService | null;
+  /**
    * Where deployments to production come from, for the DORA measures, what changed and the
    * deployment board. Deployments read from GitHub or GitLab where the config has a `deployments`
    * section (they say what they were read from: `source`); else the tracker's released fix versions
@@ -206,6 +219,11 @@ export interface Deps {
    * DORA measure says n/a and what it would need.
    */
   deployments?: Deployments | null;
+  /**
+   * Where alerts and measures are read from, for the first diagnosis. Null (or absent) unless
+   * `observability` is set in the config. Read only.
+   */
+  observability?: Observability | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -270,6 +288,9 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env, outbound),
     notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env, outbound),
+    // Only where the config names one: with none this is not there at all, as before.
+    ...(config.observability ? { observability: makeObservability(config, env, outbound) } : {}),
+    flagService: makeFlagService(config, env, outbound),
     ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
     clock: options.clock ?? { now: () => new Date() },
   };
@@ -987,6 +1008,21 @@ export function makeDocuments(
   );
 }
 
+export function makeFlagService(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): FlagService | null {
+  const flagService = config.flagService;
+  if (!flagService) return null;
+  // The token is sent in a header, through the tenant's guarded fetch, to the one address given.
+  return new LaunchDarklyFlags(
+    flagService,
+    secret(env, flagService.tokenEnv, 'flagService.tokenEnv'),
+    outbound ? { fetch: outbound.fetch } : {},
+  );
+}
+
 function makeAgent(
   config: RangefinderConfig,
   env: Env,
@@ -1109,6 +1145,32 @@ export function makeNotifier(
     // The adapter's message names the variable and never the address, which is itself the secret.
     if (error instanceof WebhookConfigError || error instanceof TeamsConfigError) {
       throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Where alerts and measures are read from, or null where none is configured. Every request goes
+ * through the tenant's guarded fetch where there is one. The queries are the config's, which the
+ * app's `observability.queries` setting has already replaced where an admin set it.
+ */
+export function makeObservability(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Observability | null {
+  const observability = config.observability;
+  if (!observability) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return observability.kind === 'grafana'
+      ? GrafanaObservability.fromEnv(observability, env, options)
+      : PrometheusObservability.fromEnv(observability, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof ObservabilityConfigError) {
+      throw new ConfigError(`${error.message} (observability.${error.setting})`);
     }
     throw error;
   }

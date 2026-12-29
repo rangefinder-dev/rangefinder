@@ -1,6 +1,6 @@
 # Security review: the adapters, the supply chain and the image
 
-What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence or chat service was contacted.
+What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence, LaunchDarkly or chat service was contacted.
 
 ## What was already in place
 
@@ -32,6 +32,19 @@ Checked and found sound, so not changed:
 | 11  | Info     | Base images are tags (`node:26-slim`, `cloudflare/cloudflared`), not digests                                                                                                                                                      | Accepted: Dependabot proposes updates; the Coolify file takes a pinned tag. Pin a digest in a fork if policy asks                                                                                                                           |
 | 12  | Info     | A base address in the config (`baseUrl`, `apiUrl`) may name a private host, since a self-managed GitLab or a Jira Data Center is often on one                                                                                     | Accepted for the single-organisation config file, which an operator writes. For tenants, who may name an address, the platform guards every outbound connection (multi-tenancy design, "Security review"); that code is outside this review |
 | 13  | Info     | Slack's text format reads `<!here>` and `<url\|text>`; Teams reads `<at>`                                                                                                                                                         | Already handled: `board-summary` swaps those characters before any message is made. Checked, not changed                                                                                                                                    |
+
+## Prometheus and Grafana (added later)
+
+Checked in the same way as the others, against stand-ins written from memory of the Prometheus and Grafana HTTP APIs (see [observability.md](observability.md) for what is unverified). This is the first adapter that reads from a running system, so its rules are stated plainly:
+
+- **Query strings are admin-written, never from a ticket or a model.** A measure's query is typed by an admin (the config file or the Settings page) and is sent exactly as written, as the one parameter of a `GET`. No ticket, incident, pasted text, page or model output is ever put in a query or chooses one. The moment of an incident only sets the time range. A query list is bounded (at most 12 queries, 500 characters each, plain text with no control or direction characters) when saved and again when read, so a stored row put in by hand gains nothing.
+- **Read only.** Every request is a `GET` to the configured address with a fixed path (`/api/v1/alerts`, `/api/v1/query`, `/api/v1/query_range` for Prometheus; `/api/prometheus/grafana/api/v1/rules` and `/api/search` for Grafana). The adapters have no method that writes, silences or acknowledges anything, and the tests assert that every recorded request is a `GET` with no body.
+- **Credential.** A bearer token named by an environment variable (or a tenant's vault secret), sent only to the configured address, with `redirect: 'error'`, a time limit on every request and a limit on how much of an answer is read (1,000,000 bytes, then refused). The token is among the values the Setup check never prints, in its bare and `Bearer` forms. No error quotes anything the service said or any address: only what kind of answer it was.
+- **Tenant guard.** On a shared server every request goes through the tenant's guarded fetch (deny list, pinned connection, budgets), so an address that points inside a network is refused as for every other connection.
+- **What a service says is untrusted text.** An alert's name, label values and summary are cleaned of control, format and direction characters, the token is cut out before the text is shortened, and the text is cut to a length. It is shown as plain text with its source and the time it was read, never as markup, and never as an instruction: where a person later asks a model for a diagnosis it sits inside the fenced evidence block with the rest, which the prompt says is information. Nothing is interpreted, scored or acted on in between.
+- **Links are built, not taken.** A Grafana dashboard's link is made from the configured address and the dashboard's id (which must be plain characters), never from a link in an answer, and is shown and never fetched.
+- **Bounds.** Series per query, points per series, alerts and dashboards listed are all capped, and what is left out is counted and said. A service that cannot be reached stops the remaining queries, says how many were not asked, and the rest of the pack stands.
+- **Not done.** Basic authentication, and client certificates, are not supported. Logs are not read.
 
 ## Azure Repos (added later)
 
@@ -78,6 +91,18 @@ Checked in the same way as the others, against a stand-in written from memory of
 - **Notes are ours only if they say so.** A note is a comment by the token's own account (matched by its `name` from `myself`), whose whole body is the `{noformat}` block the writer makes, with the marker last: a comment by anyone else, or one edited into another shape, is never read or replaced as ours. Text written into a block has its own `{noformat}` made inert, so it cannot close the block and let the rest be read as markup (mentions, links, macros).
 - **Writes.** Off by default. Only a comment on a story and sub-tasks of an approved plan, as the person who asked ("on behalf of" is in the text). A sub-task is made with an exact list of fields and the stand-in refuses any other, so there is no status, assignee or deletion. The label that finds a task again is case-safe. The tool never moves, approves or merges.
 - **Not done.** Moves and authoring (Jira Cloud only); defects, incidents and toil; releases (versions).
+
+## LaunchDarkly (added later)
+
+Checked in the same way, against a stand-in written from memory of LaunchDarkly's REST API v2 (see [launchdarkly.md](launchdarkly.md) for what is unverified):
+
+- **Read only, by construction.** The adapter has no method that writes, every request is a `GET`, and the stand-in refuses and records any other method: the tests assert there is none. The port ([flags](../packages/ports/src/flag-service.ts)) has no method that switches a flag, and its comment says an adapter must not have one. A token with a reader role is enough, and the docs say to use one.
+- **Credential.** An access token named by an environment variable (or, for a tenant, a write-only secret in its vault), sent only in the `Authorization` header to the configured address with `redirect: 'error'`, through the tenant's guarded fetch. Nothing the adapter writes in a failure holds the token, an address or a body: a failure says what kind of answer it was and which field was not as expected, never its value.
+- **Addresses.** The project key is fixed by the config. A flag key comes from a slice's flag name, and is sent only if it is a valid LaunchDarkly key (letters, digits, `.`, `_`, `-`) and is URL-encoded, so a name cannot add a path segment or a query. A key that is not valid is "not found" with no request.
+- **Size.** Every answer is read up to a bound (2 MB for a flag, 1 MB for the audit log) and refused beyond it. The history asks for at most 100 entries.
+- **Personal data.** The audit log names who made each change, with an address. The adapter does not read the member, and keeps for each change only its time, a kind, an environment and which way a switch went, so no name or address from LaunchDarkly can reach a page, a diagnostics bundle or a log. Operate's list is "never of people" and stays so.
+- **A record is never replaced.** What the service says is added as a separate, marked reading. No step is written to a ticket, no stage is set and no card is moved because of it; where it differs from what people recorded, the difference is advice.
+- **Not done.** Nothing is cached, so a busy release page costs one request for each slice's flag (at most 30), against LaunchDarkly's rate limit.
 
 ## Not verified
 

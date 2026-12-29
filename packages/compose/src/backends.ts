@@ -6,12 +6,14 @@ import {
   GitHubDeploymentsConfigSchema,
   GitLabDeploymentsConfigSchema,
 } from '@rangefinder-dev/adapter-deployments';
+import { LaunchDarklyConfigSchema } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { GrafanaConfigSchema, PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
@@ -29,13 +31,22 @@ import { z } from 'zod';
  * setting is, never what it holds.
  */
 
-export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'deployments' | 'notifier';
+export type BackendCategory =
+  | 'tracker'
+  | 'sourceControl'
+  | 'documents'
+  | 'deployments'
+  | 'notifier'
+  | 'observability'
+  | 'flagService';
 export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'tracker',
   'sourceControl',
   'documents',
   'deployments',
   'notifier',
+  'observability',
+  'flagService',
 ];
 
 /**
@@ -451,6 +462,48 @@ const CONFLUENCE: Registered = {
   },
 };
 
+const LAUNCHDARKLY: Registered = {
+  id: 'launchdarkly',
+  name: 'LaunchDarkly',
+  status: 'available',
+  schema: LaunchDarklyConfigSchema,
+  fields: [
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} An API access token with a reader role: Rangefinder only reads flags and their change history, and never switches one.`,
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The key of the LaunchDarkly project that holds the flags of your slices, as it stands in the project settings.',
+    },
+    {
+      path: 'environment',
+      label: 'Environment key',
+      type: 'text',
+      required: false,
+      help: 'The environment customers use: the flag ladder is held against it. Production, if left out.',
+    },
+    {
+      path: 'baseUrl',
+      label: 'LaunchDarkly address',
+      type: 'address',
+      required: false,
+      help: 'Only for a region or an instance other than https://app.launchdarkly.com, such as https://app.eu.launchdarkly.com.',
+    },
+  ],
+  example: {
+    kind: 'launchdarkly',
+    tokenEnv: 'EXAMPLE_LAUNCHDARKLY_TOKEN',
+    projectKey: 'example-project',
+  },
+};
+
 const PRODUCTION_ENVIRONMENTS_FIELD: BackendField = {
   path: 'productionEnvironments',
   label: 'Environments that are production, one on each line',
@@ -559,6 +612,65 @@ const TEAMS: Registered = {
   example: { kind: 'teams', urlEnv: 'EXAMPLE_TEAMS_URL' },
 };
 
+const PROMETHEUS: Registered = {
+  id: 'prometheus',
+  name: 'Prometheus',
+  status: 'available',
+  schema: PrometheusConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Prometheus address',
+      type: 'address',
+      required: true,
+      help: 'The server and its path if it has one, such as https://metrics.your-company.example. Only its read-only HTTP API is used.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds a bearer token',
+      type: 'secretName',
+      required: false,
+      help: `${SECRET_HELP} Leave it empty where the server asks for none. The measures to read (their names and queries) are on the Settings page.`,
+    },
+  ],
+  example: {
+    kind: 'prometheus',
+    baseUrl: 'https://metrics.example.com',
+    tokenEnv: 'EXAMPLE_PROMETHEUS_TOKEN',
+  },
+};
+
+const GRAFANA: Registered = {
+  id: 'grafana',
+  name: 'Grafana',
+  status: 'available',
+  schema: GrafanaConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Grafana address',
+      type: 'address',
+      required: true,
+      help: 'The site and its path if it has one, such as https://grafana.your-company.example.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the service account token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A service account token with the Viewer role.`,
+    },
+    {
+      path: 'dashboardTag',
+      label: 'Tag of the dashboards to link',
+      type: 'text',
+      required: false,
+      help: 'Only dashboards with this tag are linked from a first diagnosis. Left empty, any.',
+    },
+  ],
+  example: { kind: 'grafana', baseUrl: 'https://grafana.example.com', tokenEnv: 'EXAMPLE_GRAFANA_TOKEN' },
+};
+
 /** A kind that is on the list so that it can be seen, and has no adapter yet. */
 const planned = (id: string, name: string): Registered => ({ id, name, status: 'planned', fields: [] });
 
@@ -623,6 +735,22 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
     absentWhenNone: false,
     kinds: [NONE, WEBHOOK, TEAMS],
   },
+  observability: {
+    name: 'Where alerts and measures are read',
+    absentWhenNone: true,
+    // As for documents, "none" is not a config kind: it means the section is left out.
+    kinds: [
+      { id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] },
+      PROMETHEUS,
+      GRAFANA,
+    ],
+  },
+  flagService: {
+    name: 'Where flags are switched',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, LAUNCHDARKLY],
+  },
 };
 
 // ---- reading the registry ------------------------------------------------------------------------
@@ -665,6 +793,8 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
     documents: REGISTRY.documents.kinds,
     deployments: REGISTRY.deployments.kinds,
     notifier: REGISTRY.notifier.kinds,
+    observability: REGISTRY.observability.kinds,
+    flagService: REGISTRY.flagService.kinds,
   };
 }
 

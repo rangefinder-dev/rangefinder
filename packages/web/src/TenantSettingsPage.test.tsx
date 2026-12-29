@@ -207,6 +207,31 @@ const BACKENDS = {
       },
     ],
   },
+  flagService: {
+    id: 'flagService',
+    section: 'flagService',
+    name: 'Where flags are switched',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'launchdarkly',
+        name: 'LaunchDarkly',
+        status: 'available',
+        fields: [
+          SECRET_NAME('Name of the secret that holds the access token', 'tokenEnv'),
+          { path: 'projectKey', label: 'Project key', type: 'text', required: true, help: 'The project.' },
+          {
+            path: 'environment',
+            label: 'Environment key',
+            type: 'text',
+            required: false,
+            help: 'Production, if left out.',
+          },
+        ],
+      },
+    ],
+  },
   deployments: {
     id: 'deployments',
     section: 'deployments',
@@ -241,6 +266,30 @@ const BACKENDS = {
             required: false,
             help: 'By the name the service gives them.',
           },
+        ],
+      },
+    ],
+  },
+  observability: {
+    id: 'observability',
+    section: 'observability',
+    name: 'Where alerts and measures are read',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'prometheus',
+        name: 'Prometheus',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Prometheus address',
+            type: 'address',
+            required: true,
+            help: 'The server and its path.',
+          },
+          { ...SECRET_NAME('Name of the secret that holds a bearer token', 'tokenEnv'), required: false },
         ],
       },
     ],
@@ -373,8 +422,10 @@ describe('Settings, Connections', () => {
       'Jira',
       'Source control',
       'Confluence',
+      'Flag service',
       'Deployments',
       'Chat posts',
+      'Alerts and measures',
       'Admins',
       'Sign-in',
       'Parts that are on',
@@ -701,6 +752,29 @@ describe('Settings, Connections', () => {
     expect(within(github).queryByRole('list')).not.toBeInTheDocument();
   });
 
+  it('the flag service is a panel of its own: LaunchDarkly is chosen, its secret is named and never held, and a project is needed', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['flagService'] }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const flags = await panel('Flag service');
+    expect(within(flags).getByText(/never switches a flag/)).toBeInTheDocument();
+    await user.selectOptions(within(flags).getByLabelText('Backend'), 'launchdarkly');
+    await user.type(
+      within(flags).getByLabelText('Name of the secret that holds the access token'),
+      'LD_TOKEN',
+    );
+    await user.type(within(flags).getByLabelText('Project key'), 'claims');
+    await user.click(within(flags).getByRole('button', { name: 'Check these settings' }));
+    await within(flags).findByText('Checked. You can save.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: { flagService: { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'claims' } },
+    });
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('"value"');
+  });
+
   it('will not save a change to sign-in until it has been checked, and again if it is changed after', async () => {
     const user = userEvent.setup();
     const sent = start(reads(), (one) =>
@@ -990,6 +1064,31 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(
       within(chat).getByLabelText('Name of the secret that holds the webhook address'),
     ).toBeInTheDocument();
+  });
+
+  it('alerts and measures can be left out, or Prometheus chosen with only its address and the name of a secret', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));
+    const panelOf = await panel('Alerts and measures');
+    expect(within(panelOf).getByLabelText('Backend')).toHaveValue('none');
+    await user.selectOptions(within(panelOf).getByLabelText('Backend'), 'prometheus');
+    await user.type(within(panelOf).getByLabelText('Prometheus address'), 'https://metrics.acme.example');
+    await user.type(
+      within(panelOf).getByLabelText('Name of the secret that holds a bearer token (optional)'),
+      'PROM_TOKEN',
+    );
+    await user.click(within(panelOf).getByRole('button', { name: 'Save' }));
+    expect(await within(panelOf).findByText('Saved. Alerts and measures is now in use.')).toBeInTheDocument();
+    expect(sent.at(-1)?.body).toEqual({
+      version: 1,
+      sections: {
+        observability: {
+          kind: 'prometheus',
+          baseUrl: 'https://metrics.acme.example',
+          tokenEnv: 'PROM_TOKEN',
+        },
+      },
+    });
   });
 
   it('sends only the chosen kind when the kind is switched, so nothing of the old one goes with it', async () => {

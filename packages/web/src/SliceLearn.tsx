@@ -27,6 +27,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react';
 import { ApiError } from './api';
 import { CopyPrompt } from './CopyPrompt';
+import { FlagServiceLines } from './FlagServiceLines';
 import { LearnRefused, learnRequest } from './learn-api';
 import { errorMessage, useLoad } from './load';
 import { useModules } from './modules';
@@ -456,9 +457,12 @@ function FlagRemovalPrompt({
     <>
       <h3>Remove the flag</h3>
       <p>
-        A decision is recorded and the flag is still recorded as {RUNG_WORDS[prompt.rung]}. Raise the task to
-        remove it. Rangefinder raises nothing by itself.
+        {prompt.rungFrom === 'service'
+          ? `A decision is recorded, no step of the flag is recorded here, and ${prompt.service?.service ?? 'the flag service'} shows the flag as ${RUNG_WORDS[prompt.rung]}.`
+          : `A decision is recorded and the flag is still recorded as ${RUNG_WORDS[prompt.rung]}.`}{' '}
+        Raise the task to remove it. Rangefinder raises nothing by itself.
       </p>
+      {prompt.service && <FlagServiceLines service={prompt.service} />}
       <div>
         <label htmlFor={`${id}-text`}>The flag-removal task, to copy</label>
         <textarea id={`${id}-text`} readOnly rows={8} value={prompt.text} />

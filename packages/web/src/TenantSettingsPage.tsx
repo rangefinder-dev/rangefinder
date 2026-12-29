@@ -42,6 +42,8 @@ const SECTION_WORDS: Record<string, string> = {
   documents: 'Confluence',
   deployments: 'Deployments',
   notifier: 'Chat posts',
+  observability: 'Alerts and measures',
+  flagService: 'Flag service',
   admins: 'Admins',
   identity: 'Sign-in',
   modules: 'Parts that are on',
@@ -963,7 +965,7 @@ function DescribedPanel({
   title,
   intro,
 }: PanelProps & {
-  category: 'documents' | 'deployments' | 'notifier';
+  category: 'documents' | 'deployments' | 'notifier' | 'observability' | 'flagService';
   id: string;
   title: string;
   intro: ReactNode;
@@ -1024,6 +1026,25 @@ function ConfluencePanel(props: PanelProps) {
   );
 }
 
+function FlagServicePanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="flagService"
+      id="section-flagService"
+      title="Flag service"
+      intro={
+        <p>
+          Where your flags are switched, so that what the service says can be shown beside what people record
+          on a slice. You can leave it out. Rangefinder only reads: it never switches a flag, and what it
+          reads never replaces a record. The access token is a secret: it is kept under Secrets, and named
+          here.
+        </p>
+      }
+    />
+  );
+}
+
 function DeploymentsPanel(props: PanelProps) {
   return (
     <DescribedPanel
@@ -1054,6 +1075,25 @@ function NotifierPanel(props: PanelProps) {
         <p>
           Where the morning summary is posted, if you want it posted. Left as nothing, it is only shown in the
           app. The address of the chat channel is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
+  );
+}
+
+function ObservabilityPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="observability"
+      id="section-observability"
+      title="Alerts and measures"
+      intro={
+        <p>
+          Where a first diagnosis reads the alerts that are firing and a few measures, to put beside what
+          changed. You can leave it out. It only reads. The measures themselves (their names and queries) are
+          set on the <Link to="/settings">Settings</Link> page, by an admin: no ticket or model ever writes
+          one. The token is a secret: it is kept under Secrets, and named here.
         </p>
       }
     />
@@ -1544,8 +1584,10 @@ export function TenantSettingsPage() {
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
+      <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
       <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
+      <ObservabilityPanel key={`observability-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (

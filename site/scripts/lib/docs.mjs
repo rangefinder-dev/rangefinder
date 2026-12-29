@@ -24,6 +24,7 @@ export const DOC_GROUPS = [
       'gitlab',
       'bitbucket',
       'azure-repos',
+      'launchdarkly',
       'deployments',
       'sign-in',
       'oauth',
@@ -40,7 +41,16 @@ export const DOC_GROUPS = [
   },
   {
     title: 'Release, learn and operate',
-    docs: ['release', 'signed-notes', 'learn', 'operate', 'diagnosis', 'systems', 'documentation'],
+    docs: [
+      'release',
+      'signed-notes',
+      'learn',
+      'operate',
+      'diagnosis',
+      'observability',
+      'systems',
+      'documentation',
+    ],
   },
   {
     title: 'Many organisations',

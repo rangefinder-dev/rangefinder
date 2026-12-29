@@ -52,7 +52,10 @@ export function diagnosisText(got: DiagnosisResponse): string[] {
     'Evidence:',
     ...pack.evidence.map((one) => {
       const text = one.kind === 'errors' ? '(the pasted errors, below)' : brief(one.text, 400);
-      return `  ${one.id} [${one.kind}]${one.at ? ` ${one.at.slice(0, 16).replace('T', ' ')} UTC` : ''} ${text}`;
+      const from = one.source
+        ? ` (source: ${one.source}${one.readAt ? `, read ${one.readAt.slice(0, 16).replace('T', ' ')} UTC` : ''})`
+        : '';
+      return `  ${one.id} [${one.kind}]${one.at ? ` ${one.at.slice(0, 16).replace('T', ' ')} UTC` : ''} ${text}${from}${one.url ? ` ${one.url}` : ''}`;
     }),
     ...(pack.changesShown === 0 ? ['  No change was found in that time.'] : []),
     ...(pack.pasted

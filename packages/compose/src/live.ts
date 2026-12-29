@@ -15,6 +15,7 @@ import {
   compose,
   type Deps,
   type Env,
+  makeObservability,
   makeSourceControl,
   makeTracker,
 } from './compose.js';
@@ -299,6 +300,9 @@ export function composeLive(
   /** Likewise for source control: a changed repo list means a rebuild, and nothing else of it can change. */
   let sourceBuiltFrom = JSON.stringify(config.sourceControl);
   let sourceControl = base.sourceControl;
+  /** Likewise for alerts and measures: only a change to their settings (the queries, say) rebuilds them. */
+  let observabilityBuiltFrom = JSON.stringify(config.observability ?? null);
+  let observability = base.observability ?? null;
   let tracker: ReturnType<typeof makeTracker> = {
     tracker: base.tracker,
     trackerWriter: base.trackerWriter,
@@ -363,6 +367,11 @@ export function composeLive(
       }
       sourceBuiltFrom = sourceConfig;
     }
+    const observabilityConfig = JSON.stringify(effective.config.observability ?? null);
+    if (observabilityConfig !== observabilityBuiltFrom) {
+      observability = makeObservability(effective.config, adapterEnv, options.outbound);
+      observabilityBuiltFrom = observabilityConfig;
+    }
     // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.
     const read = readsDeployments(base.deployments) ? base.deployments : null;
     held = {
@@ -372,6 +381,7 @@ export function composeLive(
         ...base,
         config: effective.config,
         ...tracker,
+        ...(observability ? { observability } : {}),
         ...(read ? { deployments: read } : {}),
         sourceControl,
       },

@@ -49,8 +49,10 @@ import {
   type BookAutomation,
   type Deployments,
   type Documents,
+  type FlagService,
   freshReadingsPerMinute,
   type Notifier,
+  type Observability,
   PortUnavailableError,
   type Probeable,
   platformRepoProblems,
@@ -84,9 +86,11 @@ export type CheckSectionName =
   | 'tracker'
   | 'source-control'
   | 'documents'
+  | 'flag-service'
   | 'deployments'
   | 'agent'
   | 'notifier'
+  | 'observability'
   | 'identity'
   | 'settings'
   | 'release'
@@ -165,8 +169,12 @@ export interface CheckParts {
   identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
+  /** The flag service adapter, built on its own. Left out, it is taken that none is configured. */
+  flagService?(): FlagService | null;
   /** The deployments adapter (GitHub's or GitLab's), built on its own. Left out, it is taken that none is configured. */
   deployments?(): Deployments | null;
+  /** The alerts and measures adapter, built on its own. Left out, it is taken that none is configured. */
+  observability?(): Observability | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -209,9 +217,11 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   tracker: 'Tracker',
   'source-control': 'Source control',
   documents: 'Documents (Confluence)',
+  'flag-service': 'Flag service',
   deployments: 'Deployments',
   agent: 'Agent',
   notifier: 'Notifier',
+  observability: 'Alerts and measures',
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
@@ -1894,6 +1904,260 @@ async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<Che
   return section('documents', lines, problems);
 }
 
+/** What a LaunchDarkly outage looks like, as far as its cause says and no further. */
+function flagServiceFailure(
+  flagService: NonNullable<RangefinderConfig['flagService']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const common = commonFailure(
+    {
+      system: 'LaunchDarkly',
+      urlSetting: 'flagService.baseUrl',
+      credential: flagService.tokenEnv,
+      timeoutSetting: 'flagService.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/refused the token/.test(cause)) {
+    return {
+      message: `${doing}: LaunchDarkly did not accept the token, or it may not read this${said}.`,
+      fix: `Check the access token in ${flagService.tokenEnv}: it may be mistyped, expired or revoked, or made for another account. A reader role is enough; Rangefinder never switches a flag.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise flagService.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set flagService.baseUrl to the address LaunchDarkly itself uses for your account (https://app.launchdarkly.com, or the one for your region), with no path.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check flagService.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/launchdarkly.md for what the token needs.',
+  };
+}
+
+/** What an outage of the alerts and measures source looks like, as far as its cause says and no further. */
+function observabilityFailure(
+  observability: NonNullable<RangefinderConfig['observability']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const system = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const credential = observability.tokenEnv ?? 'a token variable';
+  const common = commonFailure(
+    {
+      system,
+      urlSetting: 'observability.baseUrl',
+      credential,
+      timeoutSetting: 'observability.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 40[13]\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} refused the credentials, or they may not read this${said}.`,
+      fix:
+        observability.tokenEnv === undefined
+          ? `${system} wants a token and none is named: set observability.tokenEnv to the name of a secret that holds one.`
+          : `Check the token in ${observability.tokenEnv}: it must be current and allowed to read ${observability.kind === 'grafana' ? 'alert rules and dashboards (a service account with the Viewer role)' : 'the query and alerts API'}.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} has nothing at that address${said}.`,
+      fix: 'Check observability.baseUrl: it is the server and its path if it has one (for example a prefix a reverse proxy adds), with no /api on the end.',
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: ${system} took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise observability.timeoutMs (at most 30000).',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set observability.baseUrl to the address the service itself uses. Open it in a browser: where it ends up is what to put there.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check observability.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/observability.md for what the account needs.',
+  };
+}
+
+/**
+ * The flag service, tried with read-only questions only: whether the token can read the project,
+ * whether the environment is there, and whether it can read the change history. It never asks for
+ * a flag to be switched, and has no way to.
+ */
+async function checkFlagService(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const flagService = config.flagService;
+  if (!flagService) {
+    return section(
+      'flag-service',
+      ['No flag service is configured (flagService): only the steps people record are shown.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    `Flags are read from LaunchDarkly at ${flagService.baseUrl}, project ${flagService.projectKey}, environment ${flagService.environment}.`,
+    `It authenticates with an access token, read from the environment variable ${flagService.tokenEnv}.`,
+    'What it says is shown beside what people recorded on a slice, marked as read from LaunchDarkly. It never replaces a record, and no flag is ever switched from here.',
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: FlagService | null;
+  try {
+    adapter = parts.flagService?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up the flag service', seconds) ??
+        flagServiceFailure(flagService, causeOf(error), 'Setting up the flag service'),
+    );
+    return section('flag-service', lines, problems);
+  }
+  if (!adapter) return section('flag-service', lines, problems);
+  if (!canProbe(adapter)) {
+    lines.push('This reading has no read-only probe, so nothing was contacted.');
+    return section('flag-service', lines, problems);
+  }
+  try {
+    const found = probeReport('LaunchDarkly', await before(deadline, adapter.probe()));
+    lines.push(...found.lines);
+    problems.push(...found.problems);
+  } catch (error) {
+    const doing = 'Asking what the token can read';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? flagServiceFailure(flagService, causeOf(error), doing),
+    );
+  }
+  lines.push('This check only read: it changed nothing in LaunchDarkly.');
+  return section('flag-service', lines, problems);
+}
+
+/**
+ * The alerts and measures source, tried with its own read-only requests: the alerts that are
+ * firing, each configured measure once (over the last half hour) and the dashboards it would
+ * link. Never writes, and never interprets what it reads.
+ */
+async function checkObservability(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const observability = config.observability;
+  if (!observability) {
+    return section(
+      'observability',
+      ['No source of alerts and measures is configured (observability), so a first diagnosis shows none.'],
+      [],
+      false,
+    );
+  }
+  const name = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const queries = observability.kind === 'prometheus' ? observability.queries : [];
+  const lines = [
+    `Alerts${observability.kind === 'prometheus' ? ' and measures' : ' and dashboard links'} are read from ${name} at ${observability.baseUrl}${observability.tokenEnv ? `, with the token named by ${observability.tokenEnv}` : ', with no token'}.`,
+  ];
+  if (observability.kind === 'prometheus') {
+    lines.push(
+      queries.length === 0
+        ? 'No measures are configured (observability.queries, also on the Settings page), so only alerts are read.'
+        : `${plural(queries.length, 'measure')} configured: ${queries.map((one) => one.name).join(', ')}. Each is the admin's own query, asked as written.`,
+    );
+  }
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Observability | null;
+  try {
+    adapter = parts.observability?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up alerts and measures', seconds) ??
+        observabilityFailure(observability, causeOf(error), 'Setting up alerts and measures'),
+    );
+    return section('observability', lines, problems);
+  }
+  if (!adapter) return section('observability', lines, problems);
+  try {
+    const read = await before(deadline, adapter.alerts());
+    const firing = read.alerts.filter((one) => one.state === 'firing').length + read.notShown;
+    lines.push(
+      `Alerts: read. ${plural(read.alerts.length + read.notShown, 'alert')} firing or pending${read.alerts.length + read.notShown > firing ? ` (${firing} firing)` : ''}${read.rules === null ? '' : `, of ${plural(read.rules, 'alert rule')}`}.`,
+    );
+  } catch (error) {
+    const doing = 'Reading the alerts';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+    );
+    return section('observability', lines, problems);
+  }
+  if (adapter.reads.measures && queries.length > 0) {
+    try {
+      const now = new Date();
+      const read = await before(deadline, adapter.measures(now, now));
+      for (const one of read.measures) {
+        lines.push(
+          `Measure ${one.name}: read, ${plural(one.series.length, 'series', 'series')}${one.seriesNotShown > 0 ? ` (${one.seriesNotShown} more not listed)` : ''}.`,
+        );
+      }
+      for (const note of read.notes) {
+        problems.push({
+          message: `Reading the measures: ${note}`,
+          fix: 'Check the query in observability.queries (the Settings page): try it in Prometheus itself first. A query that is slow may need a shorter range.',
+        });
+      }
+    } catch (error) {
+      const doing = 'Reading the measures';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  if (adapter.reads.dashboards) {
+    try {
+      const read = await before(deadline, adapter.dashboards());
+      lines.push(
+        `Dashboards: ${plural(read.links.length, 'link')} would be offered${read.notShown > 0 ? ' (there are more)' : ''}.`,
+      );
+    } catch (error) {
+      const doing = 'Listing the dashboards';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  lines.push(`This check only read: it changed nothing in ${name}.`);
+  return section('observability', lines, problems);
+}
+
 async function checkDeployments(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const deployments = config.deployments;
@@ -2568,7 +2832,9 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
       : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice's evidence counts as complete in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
     `Environments: ${settings.environments.join(', ')}.`,
     `A ticket carrying the label "${settings.darkLabel}" is merged and inactive. Rangefinder reads the label; it never adds or removes it.`,
-    'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
+    config.flagService
+      ? 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). The flag service (flagService) is read beside it and is marked as read from there. It never replaces a record, and no flag is switched.'
+      : 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
     config.identity.kind === 'local'
       ? 'Release decisions: identity is local, so the one local person may record them.'
       : settings.owners.length > 0
@@ -2852,10 +3118,14 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'source-control',
     // Only where the config names a Confluence site: without one the report is what it was.
     ...(config.documents ? (['documents'] as const) : []),
+    // Likewise for a flag service: without one the report is what it was.
+    ...(config.flagService ? (['flag-service'] as const) : []),
     // Only where the config reads deployments from a service.
     ...(config.deployments ? (['deployments'] as const) : []),
     'agent',
     'notifier',
+    // Only where the config names a source of alerts and measures: without one the report is what it was.
+    ...(config.observability ? (['observability'] as const) : []),
     'identity',
     'settings',
     // Only with the module on: with it off the report is the seven sections it always was.
@@ -2883,12 +3153,16 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkSourceControl(parts, timeoutMs));
     case 'documents':
       return guarded(name, () => checkDocuments(parts, timeoutMs));
+    case 'flag-service':
+      return guarded(name, () => checkFlagService(parts, timeoutMs));
     case 'deployments':
       return guarded(name, () => checkDeployments(parts, timeoutMs));
     case 'agent':
       return guarded(name, () => checkAgent(parts));
     case 'notifier':
       return guarded(name, () => checkNotifier(parts));
+    case 'observability':
+      return guarded(name, () => checkObservability(parts, timeoutMs));
     case 'identity':
       return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':
