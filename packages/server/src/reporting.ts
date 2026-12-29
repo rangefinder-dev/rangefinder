@@ -41,7 +41,13 @@ import {
   stageIndex,
   undecidedByWeek,
 } from '@rangefinder-dev/core';
-import { type NoteReader, notesOnce, PortUnavailableError, tenantConsole } from '@rangefinder-dev/ports';
+import {
+  type NoteReader,
+  notesOnce,
+  PortUnavailableError,
+  readsDeployments,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import { RELEASE_DECISION_MARKER, readDecisions } from '@rangefinder-dev/release';
 import { buildReport, type ReportBlocked, type ReportInput } from '@rangefinder-dev/reporting';
 import { readSpecification, SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
@@ -723,7 +729,8 @@ export class Reporting {
         defects = read?.defects ?? [];
       }
 
-      // The DORA measures are of deployments. Nothing composes a source of them yet.
+      // The DORA measures are of deployments: read from GitHub or GitLab where the config says so,
+      // else the tracker's released fix versions where a fix version means a deployment.
       let deployments = null;
       if (deps.deployments) {
         const source = deps.deployments;
@@ -733,6 +740,16 @@ export class Reporting {
         if (read) {
           deployments = read.deployments;
           caveats.push(...read.notes);
+          // What a person recorded is not overridden without saying so.
+          if (
+            readsDeployments(source) &&
+            deps.releases &&
+            releaseSettings(deps.config).deploymentMeaning === 'deployment'
+          ) {
+            caveats.push(
+              `Fix versions marked released in the tracker are not counted as deployments here: deployments are read from ${source.source} instead.`,
+            );
+          }
         }
       }
 
