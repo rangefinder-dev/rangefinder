@@ -8,7 +8,7 @@ packages/
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
              Tracker, SourceControl, AgentRuntime, AgentDispatch, Notifier, Identity, Clock,
-             Releases, Flags, Deployments (no adapter yet)
+             Releases, Flags, Deployments (GitHub, GitLab)
              Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock, Documents
 
   plan/            the context pack and the plan check

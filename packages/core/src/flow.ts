@@ -129,7 +129,7 @@ export const StageHistorySchema = z.strictObject({
 });
 export type StageHistory = z.infer<typeof StageHistorySchema>;
 
-/** One deployment, as a source of deployments would give it. Nothing gives one yet: see the `Deployments` port. */
+/** One deployment, as a source of deployments gives it (see the `Deployments` port: GitHub and GitLab are read, and released fix versions stand in where a fix version means a deployment). */
 export const DeploymentSchema = z.strictObject({
   id: z.string().min(1).max(200),
   at: When,
