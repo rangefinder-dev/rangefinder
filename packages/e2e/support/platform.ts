@@ -206,7 +206,7 @@ export interface PlatformStack {
   };
   bitbucketOf(id: string): FakeBitbucket | null;
   /**
-   * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices in build,
+   * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices ready to pick up,
    * and its token (a personal access token, sent as a bearer token).
    */
   fakeJiraServerFor(id: string): { jiraServer: FakeJiraServer; token: string };
@@ -577,7 +577,7 @@ export async function startPlatformStack(
       const slice = (key: string) => ({
         key,
         title: `Slice of ${id}: ${key}`,
-        stage: 'in-build' as const,
+        stage: 'ready' as const,
         featureKey: null,
         owningTeam: 'claims',
         intent: '',
