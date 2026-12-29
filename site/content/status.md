@@ -41,10 +41,20 @@ The way to find out is to run the Setup check against your own systems, and read
 
 These are not gaps. They are the product.
 
-- It never moves a ticket on its own.
+- It never moves a ticket by itself: no schedule, model or rule moves one. A signed-in person can move their own work, as themselves, where `tracker.moves` allows it (Jira Cloud only).
 - It never approves or merges a pull request.
 - Its gates ask for a comment and never block.
 - It writes to your systems only as a signed-in person, with that person's own credential, after an explicit act.
+
+## What it does and does not do to your work
+
+| What                                      | Status               | In plain words                                                                                                                                                            |
+| :---------------------------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Move a ticket                             | Built, on conditions | A signed-in person moves their own work from the boards, with their own Jira account, where the config allows it. Jira Cloud only. Never by a schedule, a model or a rule |
+| Gate comment                              | Built, advisory      | A move that breaks a rule asks for a comment, records it, and goes ahead                                                                                                  |
+| Approve a plan, record a release decision | Built, recorded      | A person approves a plan (recorded by the plan's hash, then its tasks are created) and a release owner records a release decision as a note                               |
+| Approve or merge a pull request           | Not built            | The review publishes comments only. Whether it should do more is an open question for the owner, not a promise                                                            |
+| Block a merge or a deployment             | Not built            | Gates advise. Whether anything should block is an open question for the owner, not a promise                                                                              |
 
 ## How to find out more
 

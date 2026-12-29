@@ -1,6 +1,6 @@
 # The plan check
 
-Before an agent builds a slice, it writes a plan. A person challenges and approves the plan. Rangefinder helps with the challenge: it checks the plan against the slice and says what it found. It advises only. It never approves, blocks or moves anything. It writes to the tracker only when you ask it to, and then only a note on the slice and the plan's tasks.
+Before an agent builds a slice, it writes a plan. A person challenges and approves the plan. Rangefinder helps with the challenge: it checks the plan against the slice and says what it found. The check advises only. It never approves, blocks or moves anything (a person approves the plan). It writes to the tracker only when you ask it to, and then only a note on the slice and the plan's tasks.
 
 ## The flow
 
