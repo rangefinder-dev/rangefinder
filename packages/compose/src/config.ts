@@ -16,6 +16,7 @@ import {
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
@@ -56,6 +57,7 @@ export const TrackerBackendSchema = z.discriminatedUnion('kind', [
   MemoryTrackerConfigSchema,
   JiraTrackerConfigSchema,
   AzureBoardsConfigSchema,
+  JiraServerConfigSchema,
 ]);
 export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,

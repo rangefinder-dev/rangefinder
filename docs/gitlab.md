@@ -89,7 +89,7 @@ Nothing is made up. Where GitLab does not say, the answer says it does not know.
 - **The Settings page's help works for GitLab** (see [settings.md](settings.md)): **Suggest from GitLab** for the projects and the main line, who could be an admin, and the check against GitLab. Read the notes there for what each reads. Two things differ from GitHub: GitLab shows no email address for a group's owners and maintainers, so they are listed by username and name and the page says an email is not available; and a project that was renamed or moved is found only where GitLab answers with a redirect (never followed) or with another path, and GitLab says "not found" alike of a deleted project and one the token cannot see.
 - **The review page and a project in a subgroup** work: the page's address is `/reviews/<project path>/<number>`, with the number last, so `/reviews/group/sub/project/42` opens that merge request. GitHub's `/reviews/owner/name/42` is the same shape and is unchanged. Each part of the path is encoded.
 - **Commit authors have no account**, so wherever people are shown from commits (who to suggest as a reviewer, the commits between two releases) they are shown by name, plainly: a bracket or an "@" in a name is not read as an account, and nobody is shown as an empty name.
-- **Not built:** Azure Repos (listed as "Not available yet" on the Settings page). Bitbucket Cloud is in [bitbucket.md](bitbucket.md).
+- **Not built:** nothing is planned. Bitbucket Cloud is in [bitbucket.md](bitbucket.md), and Azure Repos in [azure-repos.md](azure-repos.md).
 
 ## The Setup check
 

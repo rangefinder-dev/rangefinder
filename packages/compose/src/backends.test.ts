@@ -110,13 +110,14 @@ test('every field description names a setting of its kind, and says what it is i
   }
 });
 
-test('the planned kinds are the ones the owner named, and none can be chosen', () => {
+test('no kind is only planned, and a kind that is not registered cannot be chosen', () => {
   const catalog = backendCatalog();
   const planned = (category: keyof typeof catalog) =>
     catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
+  // Every kind has an adapter now: nothing is only planned, and a kind that is not registered cannot be chosen.
   expect(planned('sourceControl')).toEqual([]);
-  expect(planned('tracker')).toEqual(['jira-server']);
-  for (const id of ['jira-server']) {
+  expect(planned('tracker')).toEqual([]);
+  for (const id of ['future-tracker']) {
     expect(RangefinderConfigSchema.safeParse({ tracker: { kind: id } }).success).toBe(false);
   }
 });

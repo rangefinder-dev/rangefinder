@@ -259,11 +259,15 @@ export const SETTINGS: readonly SettingDefinition[] = [
     hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
     // Azure Boards has one too, of its states: the same setting, read and written the same way.
     read: (config) =>
-      config.tracker.kind === 'jira' || config.tracker.kind === 'azure-boards'
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
         ? { value: config.tracker.statusMap }
         : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
-      config.tracker.kind === 'jira' || config.tracker.kind === 'azure-boards'
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
         ? { ...config, tracker: { ...config.tracker, statusMap } }
         : config,
   }),

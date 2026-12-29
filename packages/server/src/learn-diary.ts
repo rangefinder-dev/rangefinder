@@ -103,7 +103,9 @@ export async function reviewEvents(
  * is another slice. Never an address with a credential in it: the site and the project only.
  */
 export function trackerIdentity(tracker: { kind: string; baseUrl?: string; projectKey?: string }): string {
-  return tracker.kind === 'jira' ? `jira:${tracker.baseUrl ?? ''}:${tracker.projectKey ?? ''}` : tracker.kind;
+  return tracker.kind === 'jira' || tracker.kind === 'jira-server'
+    ? `${tracker.kind}:${tracker.baseUrl ?? ''}:${tracker.projectKey ?? ''}`
+    : tracker.kind;
 }
 
 /** One plain line: nothing from a ticket can end a line, and so nothing can start a property of its own. */

@@ -26,6 +26,9 @@
       "path": "packages/adapter-bitbucket"
     },
     {
+      "path": "packages/adapter-jira-server"
+    },
+    {
       "path": "packages/adapter-azure-repos"
     },
     {

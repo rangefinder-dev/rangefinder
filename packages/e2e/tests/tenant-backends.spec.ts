@@ -5,9 +5,8 @@ import { expect, test } from '../support/platform-fixtures.ts';
 
 /**
  * Settings, Connections: the choice of backend for each part. Only the backends that exist can be
- * chosen; the ones that are planned (Azure Boards, Jira Server) are
- * listed and cannot, and the server refuses them even when the page is bypassed. Against the fakes
- * only: no real service is called.
+ * chosen; every kind the server lists has an adapter now, and a kind it does not know is refused
+ * even when the page is bypassed. Against the fakes only: no real service is called.
  */
 
 const ADA = 'ada@acme.example';
@@ -17,7 +16,7 @@ test.beforeEach(async ({ platform }: { platform: PlatformStack }) => {
   await platform.makeTenant({ id: 'acme', admins: [ADA] });
 });
 
-test('planned backends are listed, disabled and marked "Not available yet"; the ones that exist can be chosen', async ({
+test('every backend that exists is listed and can be chosen, and none is marked "Not available yet"', async ({
   page,
   platform,
 }) => {
@@ -25,9 +24,10 @@ test('planned backends are listed, disabled and marked "Not available yet"; the 
   const code = panel(page, 'Source control');
   const work = panel(page, 'Jira');
   await expect(work.getByRole('option', { name: 'Azure Boards', exact: true })).toBeEnabled();
-  await expect(
-    work.getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
-  ).toBeDisabled();
+  await expect(work.getByRole('option', { name: 'Jira Server or Data Center', exact: true })).toBeEnabled();
+  // No kind is only planned any more: none is disabled, and none is marked.
+  await expect(work.getByRole('option', { name: /Not available yet/ })).toHaveCount(0);
+  await expect(code.getByRole('option', { name: /Not available yet/ })).toHaveCount(0);
   await expect(code.getByRole('option', { name: 'GitHub', exact: true })).toBeEnabled();
   await expect(code.getByRole('option', { name: 'GitLab', exact: true })).toBeEnabled();
   await expect(code.getByRole('option', { name: 'Bitbucket Cloud', exact: true })).toBeEnabled();
@@ -73,22 +73,23 @@ test('choosing another kind shows the settings that kind needs, and a switch dro
   expect(summarise(await axeViolations(page, []))).toEqual([]);
 });
 
-test('a planned backend named by a crafted request is refused, and nothing is saved', async ({
+test('a backend the server does not know, named by a crafted request, is refused, and nothing is saved', async ({
   platform,
 }) => {
   const as = { provider: 'acme', email: ADA };
   const before = await platform.rawCall(HOST, 'GET', '/api/tenant-settings', { as });
   const version = before.json.version;
   for (const section of [
-    { tracker: { kind: 'jira-server', repos: ['acme-org/x'] } },
-    { tracker: { kind: 'jira-server' } },
+    { tracker: { kind: 'trac', repos: ['acme-org/x'] } },
+    { tracker: { kind: 'trac' } },
+    { sourceControl: { kind: 'cvs' } },
   ]) {
     const check = await platform.rawCall(HOST, 'POST', '/api/tenant-settings/check', {
       as,
       body: { sections: section },
     });
     expect(check.json.ok).toBe(false);
-    expect(check.text).toContain('is not available yet');
+    expect(check.text).toContain('not a kind of backend this server knows');
     const save = await platform.rawCall(HOST, 'PUT', '/api/tenant-settings', {
       as,
       body: { sections: section, version },

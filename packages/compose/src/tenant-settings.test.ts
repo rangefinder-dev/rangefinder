@@ -652,7 +652,7 @@ test('GitHub and Confluence: what is required and left empty is refused at the s
 describe('choosing a backend', () => {
   const GITHUB = { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/service'] };
 
-  test('the view carries the registry: planned kinds are listed, and say they are planned', () => {
+  test('the view carries the registry: every kind is listed with its status, and none is only planned', () => {
     const view = admin.settingsFor('acme').read(SECRETS);
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
@@ -660,17 +660,27 @@ describe('choosing a backend', () => {
     expect(kinds.find((one) => one.id === 'azure-repos')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'bitbucket')).toMatchObject({ status: 'available' });
+    const trackers = view.backends.tracker.kinds;
+    expect(trackers.filter((one) => one.status === 'planned')).toEqual([]);
+    expect(trackers.find((one) => one.id === 'jira-server')).toMatchObject({ status: 'available' });
+    expect(trackers.find((one) => one.id === 'azure-boards')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
-  test.each([['jira-server', 'tracker']])(
-    '%s is refused to check and to save, and nothing is kept',
+  test.each([
+    ['svn', 'sourceControl'],
+    ['trac', 'tracker'],
+  ])(
+    '%s is a kind this server does not know: it is refused to check and to save, and nothing is kept',
     async (kind, section) => {
       const editor = admin.settingsFor('acme');
       const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
       expect(check.ok).toBe(false);
       expect(check.problems).toEqual([
-        { path: `${section}.kind`, message: expect.stringContaining('is not available yet') },
+        {
+          path: `${section}.kind`,
+          message: expect.stringContaining('not a kind of backend this server knows'),
+        },
       ]);
       const error = await refused(
         editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
@@ -890,6 +900,39 @@ describe('choosing a backend', () => {
     const saved = await editor.save(BOSS, { sections: { tracker: azure }, version: 2 }, names);
     expect(saved.sections.tracker).toMatchObject(azure);
     expect(JSON.stringify(saved.sections.tracker)).not.toContain('projectKey');
+  });
+
+  test('Jira Server is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from Jira drops what Jira had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'JS_TOKEN'];
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, names);
+    const server = {
+      kind: 'jira-server',
+      baseUrl: 'https://jira.acme.example/jira',
+      projectKey: 'CLAIM',
+      tokenEnv: 'JS_TOKEN',
+    };
+    const fine = await editor.validate(BOSS, { tracker: server }, names);
+    expect(fine.ok).toBe(true);
+    expect(fine.warnings.join(' ')).toContain('drops what was set for Jira');
+    const bad = await editor.validate(
+      BOSS,
+      { tracker: { ...server, baseUrl: 'https://internal.example/jira' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { tracker: { ...server, tokenEnv: 'JS_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('JS_OTHER');
+    const saved = await editor.save(BOSS, { sections: { tracker: server }, version: 2 }, names);
+    expect(saved.sections.tracker).toMatchObject(server);
+    expect(JSON.stringify(saved.sections.tracker)).not.toContain('emailEnv');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

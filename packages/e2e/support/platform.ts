@@ -39,6 +39,12 @@ import {
 } from '../../adapter-gitlab/src/test-support/fake-gitlab.ts';
 import { fakeProxy } from '../../adapter-identity-proxy/src/test-support/fake-proxy.ts';
 import { fakeJira, STAGE_TO_STATUS, TEAM_FIELD } from '../../adapter-jira/src/test-support/fake-jira.ts';
+import {
+  type FakeJiraServer,
+  fakeJiraServer,
+  TOKEN as JIRA_SERVER_TOKEN,
+  jiraServerSeed,
+} from '../../adapter-jira-server/src/test-support/fake-jira-server.ts';
 import { openPlatform, platformDeployment } from '../../cli/src/tenants-command.ts';
 import { answerOutside } from './outside.ts';
 import { freePort, WEB_DIST } from './stack.ts';
@@ -231,6 +237,12 @@ export interface PlatformStack {
     token: string;
   };
   azureReposOf(id: string): FakeAzureRepos | null;
+  /**
+   * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices ready to pick up,
+   * and its token (a personal access token, sent as a bearer token).
+   */
+  fakeJiraServerFor(id: string): { jiraServer: FakeJiraServer; token: string };
+  jiraServerOf(id: string): FakeJiraServer | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -315,6 +327,7 @@ export async function startPlatformStack(
   const bitbuckets = new Map<string, FakeBitbucket>();
   const azureBoardsFakes = new Map<string, FakeAzureBoards>();
   const azures = new Map<string, FakeAzureRepos>();
+  const jiraServers = new Map<string, FakeJiraServer>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -363,6 +376,14 @@ export async function startPlatformStack(
         return auth === `Basic ${Buffer.from(`:${AZURE_REPOS_TOKEN}`).toString('base64')}`
           ? azure.fetch(target.href, init)
           : null;
+      return null;
+    }),
+    // A tenant's Jira Server, at its own made-up address and context path, with the token the fake expects.
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://jira.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, fake] of jiraServers)
+        return auth === `Bearer ${JIRA_SERVER_TOKEN}` ? fake.fetch(target.href, init) : null;
       return null;
     }),
     // The provider a tenant admin may point sign-in at from the Settings page.
@@ -635,6 +656,27 @@ export async function startPlatformStack(
       return { azure, token: AZURE_REPOS_TOKEN };
     },
     azureReposOf: (id) => azures.get(id) ?? null,
+    fakeJiraServerFor(id) {
+      const slice = (key: string) => ({
+        key,
+        title: `Slice of ${id}: ${key}`,
+        stage: 'ready' as const,
+        featureKey: null,
+        owningTeam: 'claims',
+        intent: '',
+        examples: [],
+        blockers: [],
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        rank: null,
+      });
+      const jiraServer = fakeJiraServer(
+        jiraServerSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+        { pageSize: 100, now: () => Date.parse('2026-11-23T00:00:00.000Z') },
+      );
+      jiraServers.set(id, jiraServer);
+      return { jiraServer, token: JIRA_SERVER_TOKEN };
+    },
+    jiraServerOf: (id) => jiraServers.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
     prepare,

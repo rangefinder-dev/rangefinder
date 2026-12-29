@@ -28,7 +28,8 @@ test('an Azure Boards tenant chooses it, checks and saves, and sees its own work
   await work.getByRole('button', { name: 'Check these settings' }).click();
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();
-  await expect(work.getByRole('status').last()).toContainText('is now in use.');
+  // Once saved, the part is named by its backend.
+  await expect(panel(page, 'Azure Boards').getByRole('status').last()).toContainText('is now in use.');
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 

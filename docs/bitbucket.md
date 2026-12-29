@@ -92,7 +92,7 @@ Nothing is made up. Where Bitbucket does not say, the answer says it does not kn
 - **Reviewers who only commented are not listed.** "Reviewed" means approved or asked for changes.
 - **The Settings page's help works for Bitbucket** (see [settings.md](settings.md)): **Suggest from Bitbucket** for the repositories and the main line, who could be an admin, and the drift check. Two things differ: the workspace's administrators are read from the workspace's permissions, which takes an administrator's credential (otherwise the list is empty and the page says so), and they are listed by nickname and name with no email address; and a repository that was renamed or moved is found only where Bitbucket answers with a redirect (never followed) or with another name, while Bitbucket says "not found" alike of a deleted repository and one the credential cannot see.
 - **The review page** works for a repository: the page's address is `/reviews/<workspace>/<repository>/<number>`.
-- **Not built:** Bitbucket Server and Data Center, and Azure Repos (listed as "Not available yet" on the Settings page).
+- **Not built:** Bitbucket Server and Data Center. Azure Repos is in [azure-repos.md](azure-repos.md).
 
 ## The Setup check
 

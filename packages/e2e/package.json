@@ -23,6 +23,7 @@
     "@rangefinder-dev/adapter-gitlab": "workspace:*",
     "@rangefinder-dev/adapter-azure-boards": "workspace:*",
     "@rangefinder-dev/adapter-bitbucket": "workspace:*",
+    "@rangefinder-dev/adapter-jira-server": "workspace:*",
     "@rangefinder-dev/adapter-azure-repos": "workspace:*",
     "@rangefinder-dev/adapter-jira": "workspace:*",
     "jose": "^6.2.18"

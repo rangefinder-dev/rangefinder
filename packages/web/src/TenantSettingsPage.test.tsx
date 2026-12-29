@@ -61,7 +61,22 @@ const BACKENDS = {
           SECRET_NAME('Name of the secret that holds the Azure DevOps token', 'tokenEnv'),
         ],
       },
-      planned('jira-server', 'Jira Server or Data Center'),
+      {
+        id: 'jira-server',
+        name: 'Jira Server or Data Center',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Jira address',
+            type: 'address',
+            required: true,
+            help: 'The site and its context path.',
+          },
+          { path: 'projectKey', label: 'Project key', type: 'text', required: true, help: 'Such as CLAIM.' },
+          SECRET_NAME('Name of the secret that holds the personal access token', 'tokenEnv'),
+        ],
+      },
     ],
   },
   sourceControl: {
@@ -853,11 +868,9 @@ describe('the Settings page, on a shared server', () => {
 });
 
 describe('Settings, Connections: choosing a backend', () => {
-  it('lists the planned backends disabled, marked "Not available yet", and cannot choose one', async () => {
-    const user = userEvent.setup();
+  it('lists every backend that exists as a choice, with none marked "Not available yet"', async () => {
     start(reads());
     const code = await panel('Source control');
-    const choice = within(code).getByLabelText('Backend');
     expect(within(code).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
     expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'Azure Repos' })).toBeEnabled();
@@ -866,14 +879,61 @@ describe('Settings, Connections: choosing a backend', () => {
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
     const work = await panel('Jira');
-    const was = (within(work).getByLabelText('Backend') as HTMLSelectElement).value;
-    await user.selectOptions(within(work).getByLabelText('Backend'), 'jira-server');
-    expect(within(work).getByLabelText('Backend')).toHaveValue(was);
-    expect(choice).toHaveValue('none');
+    expect(within(work).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
     expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
-    expect(
-      within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
-    ).toBeDisabled();
+    expect(within(work).getByRole('option', { name: 'Jira Server or Data Center' })).toBeEnabled();
+  });
+
+  it('still lists a planned backend disabled, marked "Not available yet", and cannot choose it', async () => {
+    const user = userEvent.setup();
+    // A kind of a made-up name stands in: the registry holds none that is planned.
+    const withPlanned = {
+      ...BACKENDS,
+      tracker: {
+        ...BACKENDS.tracker,
+        kinds: [...BACKENDS.tracker.kinds, planned('future-tracker', 'Future Tracker')],
+      },
+    };
+    start(reads({ '/api/tenant-settings': view({ backends: withPlanned }) }));
+    const work = await panel('Jira');
+    const choice = within(work).getByLabelText('Backend') as HTMLSelectElement;
+    const was = choice.value;
+    await user.selectOptions(choice, 'future-tracker');
+    expect(choice).toHaveValue(was);
+    expect(within(work).getByRole('option', { name: 'Future Tracker (Not available yet)' })).toBeDisabled();
+    expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
+  });
+
+  it('names the part by the backend saved for it: the panel heading and the earlier-settings label', async () => {
+    const history = [
+      {
+        seq: 1,
+        at: '2026-12-01T10:30:00.000Z',
+        by: { name: 'Bo Boss', email: 'boss@acme.example' },
+        sections: ['tracker', 'admins'],
+      },
+    ];
+    const base = view();
+    start(
+      reads({
+        '/api/tenant-settings': view({
+          history,
+          sections: {
+            ...base.sections,
+            tracker: {
+              kind: 'jira-server',
+              baseUrl: 'https://jira.example.com',
+              projectKey: 'CLAIM',
+              tokenEnv: 'JS_TOKEN',
+            },
+          },
+        }),
+      }),
+    );
+    expect(await panel('Jira Server or Data Center')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Jira' })).not.toBeInTheDocument();
+    const earlier = await panel('Earlier settings');
+    expect(within(earlier).getByText('Jira Server or Data Center, Admins')).toBeInTheDocument();
   });
 
   it('shows the settings of the chosen kind only, from the description the server gave', async () => {

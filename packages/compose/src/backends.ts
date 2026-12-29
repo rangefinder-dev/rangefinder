@@ -5,6 +5,7 @@ import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
 import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
@@ -226,6 +227,42 @@ const AZURE_BOARDS: Registered = {
     baseUrl: 'https://dev.azure.com/example-organisation',
     project: 'Example',
     tokenEnv: 'EXAMPLE_AZURE_DEVOPS_TOKEN',
+  },
+};
+
+const JIRA_SERVER: Registered = {
+  id: 'jira-server',
+  name: 'Jira Server or Data Center',
+  status: 'available',
+  schema: JiraServerConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Jira address',
+      type: 'address',
+      required: true,
+      help: 'The site and its context path if it has one, such as https://jira.your-company.example or https://your-company.example/jira.',
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The capital letters in front of the numbers of its issues, such as CLAIM.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token (Jira 8.14 and later) of an account that can browse the project.`,
+    },
+  ],
+  example: {
+    kind: 'jira-server',
+    baseUrl: 'https://jira.example.com',
+    projectKey: 'EXAMPLE',
+    tokenEnv: 'EXAMPLE_JIRA_SERVER_TOKEN',
   },
 };
 
@@ -465,7 +502,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
       },
       JIRA,
       AZURE_BOARDS,
-      planned('jira-server', 'Jira Server or Data Center'),
+      JIRA_SERVER,
     ],
   },
   sourceControl: {

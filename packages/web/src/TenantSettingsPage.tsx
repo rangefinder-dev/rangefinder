@@ -45,8 +45,15 @@ const SECTION_WORDS: Record<string, string> = {
   identity: 'Sign-in',
   modules: 'Parts that are on',
 };
-const sectionWords = (names: readonly string[]): string =>
-  names.map((name) => SECTION_WORDS[name] ?? name).join(', ') || 'nothing';
+/** A part is named as its panel is: the tracker by the display name of the backend now saved for it. */
+const sectionWords = (names: readonly string[], settings: TenantSettings): string =>
+  names
+    .map((name) =>
+      name === 'tracker'
+        ? trackerName(settings, asText(asObject(settings.sections.tracker).kind) || 'none')
+        : (SECTION_WORDS[name] ?? name),
+    )
+    .join(', ') || 'nothing';
 
 /** Times are shown to the minute in UTC, as the changes list is, so they read alike for everyone. */
 const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
@@ -750,7 +757,7 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
   return (
     <Panel
       id="section-tracker"
-      title="Jira"
+      title={trackerName(settings, asText(current.kind) || 'none')}
       inUse={trackerName(settings, kind)}
       section="tracker"
       settings={settings}
@@ -1410,7 +1417,7 @@ function Versions({
                     <time dateTime={entry.at}>{when(entry.at)}</time>
                   </td>
                   <td>{entry.by.name}</td>
-                  <td>{sectionWords(entry.sections)}</td>
+                  <td>{sectionWords(entry.sections, settings)}</td>
                   <td>
                     <button
                       type="button"

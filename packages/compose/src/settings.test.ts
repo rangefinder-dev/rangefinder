@@ -311,6 +311,29 @@ test('the status map applies to an Azure Boards tracker too, and the Jira-only s
   expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
 });
 
+test('the status map applies to a Jira Server tracker too, and the Jira Cloud only settings say they do not', () => {
+  const file = base({
+    tracker: {
+      kind: 'jira-server',
+      baseUrl: 'https://jira.example.com',
+      projectKey: 'CLAIM',
+      tokenEnv: 'JS_TOKEN',
+      statusMap: { Open: 'proposed' },
+    },
+  });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('tracker.statusMap', { Open: 'proposed', 'In Progress': 'in-build' })],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'jira-server') throw new Error('not jira server');
+  expect(config.tracker.statusMap).toEqual({ Open: 'proposed', 'In Progress': 'in-build' });
+  expect(find(settings, 'tracker.statusMap')).toMatchObject({
+    fileValue: { Open: 'proposed' },
+    value: { Open: 'proposed', 'In Progress': 'in-build' },
+  });
+  expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+});
+
 test('a kept tracker.stageLabels that names the stage being-shaped is read as the one setting; the form still has one box for it', () => {
   for (const spelling of ['being-shaped', 'being-sliced']) {
     const { config, settings, problems } = effectiveConfig(jira(), {

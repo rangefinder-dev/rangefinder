@@ -211,6 +211,25 @@ importers:
         specifier: workspace:*
         version: link:../testing
 
+  packages/adapter-jira-server:
+    dependencies:
+      '@rangefinder-dev/core':
+        specifier: workspace:*
+        version: link:../core
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/adapter-memory':
+        specifier: workspace:*
+        version: link:../adapter-memory
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/adapter-memory:
     dependencies:
       '@rangefinder-dev/core':
@@ -334,6 +353,9 @@ importers:
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
+      '@rangefinder-dev/adapter-jira-server':
+        specifier: workspace:*
+        version: link:../adapter-jira-server
       '@rangefinder-dev/adapter-memory':
         specifier: workspace:*
         version: link:../adapter-memory
@@ -419,6 +441,9 @@ importers:
       '@rangefinder-dev/adapter-jira':
         specifier: workspace:*
         version: link:../adapter-jira
+      '@rangefinder-dev/adapter-jira-server':
+        specifier: workspace:*
+        version: link:../adapter-jira-server
       jose:
         specifier: ^6.2.18
         version: 6.2.18

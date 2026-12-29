@@ -101,6 +101,26 @@ test('the example Azure Boards config in the repo is valid, and builds a tracker
   expect(error?.message).toMatch(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
 });
 
+test('the example Jira Server config in the repo is valid, and builds a tracker that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira-server.yaml', import.meta.url)));
+  expect(c.tracker.kind).toBe('jira-server');
+  if (c.tracker.kind !== 'jira-server') return;
+  expect(c.tracker.projectKey).toBe('CLAIM');
+  expect(c.tracker.writes.enabled).toBe(false);
+  const env = { RANGEFINDER_JIRA_SERVER_TOKEN: 'a-token' };
+  const made = makeTracker(c, env);
+  expect(made.tracker).toBeDefined();
+  // Reading only until writes are asked for, and moving and authoring work are Jira Cloud's.
+  expect(made.trackerWriter).toBeNull();
+  expect(made.trackerMoves).toBeNull();
+  expect(made.trackerAuthoring).toBeNull();
+  expect(made.releases).toBeNull();
+  expect(
+    makeTracker({ ...c, tracker: { ...c.tracker, writes: { enabled: true } } }, env).trackerWriter,
+  ).not.toBeNull();
+  expect(() => makeTracker(c, {})).toThrow(/RANGEFINDER_JIRA_SERVER_TOKEN/);
+});
+
 test('the example Bitbucket config in the repo is valid, and builds a source control that reads the one token it names', () => {
   const c = loadConfig(fileURLToPath(new URL('../../../config/example.bitbucket.yaml', import.meta.url)));
   expect(c.sourceControl.kind).toBe('bitbucket');

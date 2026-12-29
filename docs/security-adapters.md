@@ -1,6 +1,6 @@
 # Security review: the adapters, the supply chain and the image
 
-What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence or chat service was contacted.
+What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence or chat service was contacted.
 
 ## What was already in place
 
@@ -55,6 +55,18 @@ Checked in the same way as the others, against a stand-in written from memory of
 - **Notes are ours only if they say so.** A note is a comment by the token's own account, in exactly the block shape the writer makes, with the marker last: a comment by anyone else, or one that was edited into another shape, is never read or replaced as ours.
 - **Writes.** Off by default. Only a comment on a slice and child tasks of an approved plan, as the person who asked ("on behalf of" is in the text). The tag that finds a task again is case-safe. A task is made with an exact list of fields and the stand-in refuses any other, so there is no state, assignee or deletion. The tool never moves, approves or merges.
 - **Not done.** Moves and authoring (Jira only); defects, incidents and toil; releases.
+
+## Jira Server and Data Center (added later)
+
+Checked in the same way as the others, against a stand-in written from memory of the Jira Server and Data Center REST API, version 2 (see [jira-server.md](jira-server.md) for what is unverified):
+
+- **Credential.** A personal access token named by an environment variable, sent only as a bearer token to the configured address (and its context path), with `redirect: 'error'`, a time limit and a size limit on every answer. The token and its `Bearer` form are among the values the Setup check never prints, and no error quotes anything Jira said.
+- **Addresses.** An issue is asked for only if its key matches the project's own key and a number exactly (`CLAIM-12`) before anything is asked, and the key is one URL-encoded segment. A slice's link is built from the configured address and never taken from an answer, so an issue cannot point Rangefinder at another server.
+- **Queries.** The query language is built from configured names and keys only. A name goes in as a string literal with control characters removed and quote and backslash escaped, so a setting cannot add a clause. Field ids are checked against a plain shape.
+- **Untrusted text.** Titles are one line of plain text; wiki markup in a description is read as lines with macros and heading marks dropped; nothing read is kept as markup.
+- **Notes are ours only if they say so.** A note is a comment by the token's own account (matched by its `name` from `myself`), whose whole body is the `{noformat}` block the writer makes, with the marker last: a comment by anyone else, or one edited into another shape, is never read or replaced as ours. Text written into a block has its own `{noformat}` made inert, so it cannot close the block and let the rest be read as markup (mentions, links, macros).
+- **Writes.** Off by default. Only a comment on a story and sub-tasks of an approved plan, as the person who asked ("on behalf of" is in the text). A sub-task is made with an exact list of fields and the stand-in refuses any other, so there is no status, assignee or deletion. The label that finds a task again is case-safe. The tool never moves, approves or merges.
+- **Not done.** Moves and authoring (Jira Cloud only); defects, incidents and toil; releases (versions).
 
 ## Not verified
 

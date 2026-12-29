@@ -18,6 +18,7 @@ export const alias = {
   '@rangefinder-dev/adapter-gitlab': pkg('adapter-gitlab'),
   '@rangefinder-dev/adapter-azure-boards': pkg('adapter-azure-boards'),
   '@rangefinder-dev/adapter-bitbucket': pkg('adapter-bitbucket'),
+  '@rangefinder-dev/adapter-jira-server': pkg('adapter-jira-server'),
   '@rangefinder-dev/adapter-azure-repos': pkg('adapter-azure-repos'),
   '@rangefinder-dev/adapter-agent-command': pkg('adapter-agent-command'),
   '@rangefinder-dev/adapter-agent-api': pkg('adapter-agent-api'),
