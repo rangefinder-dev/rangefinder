@@ -45,7 +45,6 @@ identity:
     email: you@example.com
 defaultTeam: null
 
-
 observability:
   # Prometheus, or anything that speaks its HTTP API. Only /api/v1/alerts, /api/v1/query and
   # /api/v1/query_range are ever called, with GET, to this address and nowhere else.
