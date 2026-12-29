@@ -16,6 +16,18 @@ export function createMarkdown() {
     const token = tokens[i];
     const href = token.attrGet('href') ?? '';
     const rewritten = env.rewrite ? env.rewrite(href) : href;
+    if (rewritten === null) {
+      // The address would be dead (a private repository): keep the words, drop the link.
+      token.tag = 'span';
+      token.attrs = [];
+      for (let j = i + 1; j < tokens.length; j++) {
+        if (tokens[j].type === 'link_close' && tokens[j].level === token.level) {
+          tokens[j].tag = 'span';
+          break;
+        }
+      }
+      return defaultLinkOpen(tokens, i, options, env, self);
+    }
     token.attrSet('href', rewritten);
     if (/^https?:\/\//.test(rewritten) && !rewritten.startsWith(env.siteOrigin ?? '\u0000')) {
       token.attrSet('rel', 'noopener');

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { posix } from 'node:path';
 import { createMarkdown } from './markdown.mjs';
-import { escapeHtml } from './util.mjs';
+import { escapeHtml, repoUrl } from './util.mjs';
 
 /** The groups of the Docs navigation, in order, and which doc is in which. A doc nobody lists is put under "More". */
 export const DOC_GROUPS = [
@@ -13,6 +13,7 @@ export const DOC_GROUPS = [
     title: 'Connect your systems',
     docs: [
       'setup-walkthrough',
+      'first-contact',
       'settings',
       'jira',
       'jira-setup',
@@ -48,7 +49,10 @@ export const DOC_GROUPS = [
       'design/multi-tenancy',
     ],
   },
-  { title: 'How it is built', docs: ['architecture', 'design/design', 'design/roadmap'] },
+  {
+    title: 'How it is built',
+    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap'],
+  },
 ];
 
 const walk = (dir, base = '') =>
@@ -66,8 +70,7 @@ export function buildDocs({ repoRoot, config, base, version }) {
   const docsDir = posix.join(repoRoot, 'docs');
   const files = walk(docsDir).sort();
   const slugs = new Set(files.map((f) => f.replace(/\.md$/, '')));
-  const blob = (path, dir) =>
-    `https://github.com/${config.repo.owner}/${config.repo.name}/${dir ? 'tree' : 'blob'}/${config.repo.branch}/${path}`;
+  const blob = (path, dir) => repoUrl(config, dir ? 'tree' : 'blob', path);
   const docUrl = (slug) => `${base}docs/${version}/${slug}/`;
   const warnings = [];
 
@@ -84,7 +87,8 @@ export function buildDocs({ repoRoot, config, base, version }) {
     if (target.startsWith('..')) return href;
     const full = posix.join(repoRoot, target);
     if (!existsSync(full)) warnings.push(`docs/${fromFile}: link to a file that is not there: ${href}`);
-    return blob(target.replace(/\/$/, ''), existsSync(full) && statSync(full).isDirectory()) + hash;
+    const url = blob(target.replace(/\/$/, ''), existsSync(full) && statSync(full).isDirectory());
+    return url === null ? null : url + hash;
   };
 
   const docs = files.map((file) => {
@@ -112,7 +116,7 @@ export function buildDocs({ repoRoot, config, base, version }) {
       headings: env.headings.filter((h) => h.level === 2 || h.level === 3),
       tokens,
       url: docUrl(slug),
-      editUrl: `https://github.com/${config.repo.owner}/${config.repo.name}/edit/${config.repo.branch}/docs/${file}`,
+      editUrl: repoUrl(config, 'edit', `docs/${file}`),
       sourceUrl: blob(`docs/${file}`, false),
     };
   });

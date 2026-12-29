@@ -1,4 +1,4 @@
-import { escapeHtml } from './util.mjs';
+import { escapeHtml, repoUrl } from './util.mjs';
 
 /** The mark: two registration circles, intent and proof, and the patch where they meet. */
 export const markSvg = (size = 28) =>
@@ -40,6 +40,8 @@ export function shell(site, page, body) {
       <input id="q" name="q" type="search" placeholder="Search" autocomplete="off" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" role="combobox" spellcheck="false">
       <ul id="search-results" class="results" role="listbox" aria-label="Search results" hidden></ul>
     </form>`;
+  const sourceRoot = repoUrl(config, 'root');
+  const sourceLink = sourceRoot ? `      <li><a href="${sourceRoot}">Source on GitHub</a></li>\n` : '';
   const footer = isUmbrella
     ? `<p><strong>${uname}</strong>. A book by ${escapeHtml(umbrella.author)}, and the tools that follow it.</p>
     <ul>
@@ -55,8 +57,7 @@ export function shell(site, page, body) {
       <li><a href="${base}status/">Status and limits</a></li>
       <li><a href="${base}book/">The book</a></li>
       <li><a href="${root}">${uname}</a></li>
-      <li><a href="https://github.com/${config.repo.owner}/${config.repo.name}">Source on GitHub</a></li>
-    </ul>`;
+${sourceLink}    </ul>`;
   const canonical = page.noindex ? '' : '\n@@CANONICAL@@';
   return `<!doctype html>
 <html lang="en-AU" data-base="${escapeHtml(isUmbrella ? root : base)}">
