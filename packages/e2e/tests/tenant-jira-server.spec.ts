@@ -36,8 +36,8 @@ test('a Jira Server tenant chooses it, checks and saves, and sees its own work o
   await expect(page.locator('body')).not.toContainText(token);
 
   await page.goto(`${platform.origin(HOST)}/`);
-  await expect(page.getByText('Slice of acme: CLAIM-301', { exact: true })).toBeVisible();
-  await expect(page.getByText('Slice of acme: CLAIM-302', { exact: true })).toBeVisible();
+  await expect(page.getByText('Slice of acme: X-1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Slice of acme: X-2', { exact: true })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(token);
   expect(summarise(await axeViolations(page, []))).toEqual([]);
 
