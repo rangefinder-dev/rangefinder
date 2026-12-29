@@ -47,6 +47,7 @@ import {
   agentFailureOf,
   BOOK_AUTOMATIONS,
   type BookAutomation,
+  type Deployments,
   type Documents,
   freshReadingsPerMinute,
   type Notifier,
@@ -83,6 +84,7 @@ export type CheckSectionName =
   | 'tracker'
   | 'source-control'
   | 'documents'
+  | 'deployments'
   | 'agent'
   | 'notifier'
   | 'identity'
@@ -163,6 +165,8 @@ export interface CheckParts {
   identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
+  /** The deployments adapter (GitHub's or GitLab's), built on its own. Left out, it is taken that none is configured. */
+  deployments?(): Deployments | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -205,6 +209,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   tracker: 'Tracker',
   'source-control': 'Source control',
   documents: 'Documents (Confluence)',
+  deployments: 'Deployments',
   agent: 'Agent',
   notifier: 'Notifier',
   identity: 'Identity',
@@ -1836,6 +1841,85 @@ async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<Che
   return section('documents', lines, problems);
 }
 
+async function checkDeployments(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const deployments = config.deployments;
+  if (!deployments) {
+    return section(
+      'deployments',
+      ['No service is set to read deployments from (deployments), so none are read from one.'],
+      [],
+      false,
+    );
+  }
+  const where = deployments.kind === 'gitlab' ? 'GitLab' : 'GitHub';
+  const lines = [
+    `Deployments are read from ${where} deployments, for ${plural(deployments.repos.length, deployments.kind === 'gitlab' ? 'project' : 'repository', deployments.kind === 'gitlab' ? 'projects' : 'repositories')}, with the token named by ${deployments.tokenEnv}. Environments counted as production: ${deployments.productionEnvironments.join(', ')}.`,
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Deployments | null;
+  try {
+    adapter = parts.deployments?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up deployments', seconds) ?? {
+        message: `Deployments could not be set up: ${causeOf(error) || 'see the settings'}.`,
+        fix: 'Check the deployments settings and run the check again.',
+      },
+    );
+    return section('deployments', lines, problems);
+  }
+  if (!adapter?.inspect) return section('deployments', lines, problems);
+  try {
+    const found = await before(deadline, adapter.inspect());
+    for (const repo of found.repos) {
+      if (repo.reading === 'allowed') {
+        lines.push(
+          `${repo.repo}: the token can read its deployments${repo.hasDeployments === false ? ' (it has none yet)' : ''}. ${
+            repo.environments === null
+              ? 'Its environments could not be listed with this token, so only the environments seen in deployments are known.'
+              : repo.environments.length === 0
+                ? 'It has no environments.'
+                : `Environments: ${repo.environments.slice(0, 20).join(', ')}.`
+          }`,
+        );
+      } else {
+        const why =
+          repo.reading === 'missing'
+            ? `${where} says there is no such ${deployments.kind === 'gitlab' ? 'project' : 'repository'} for this token.`
+            : 'the token may not read its deployments.';
+        problems.push({
+          message: `${repo.repo}: ${why}`,
+          fix:
+            deployments.kind === 'gitlab'
+              ? `Check the name, and that the token (${deployments.tokenEnv}) has the read_api scope and an account that can read the project's environments.`
+              : `Check the name, and that the token (${deployments.tokenEnv}) can read deployments on it: "Deployments: read" for a fine-grained token, or the repo scope for a classic one.`,
+        });
+      }
+    }
+    if (found.productionNotSeen.length > 0) {
+      lines.push(
+        `No listed ${deployments.kind === 'gitlab' ? 'project' : 'repository'} has an environment named ${found.productionNotSeen.join(', ')}, which the settings count as production: if it is spelled differently, set deployments.productionEnvironments.`,
+      );
+    }
+    if (found.repos.length < deployments.repos.length) {
+      lines.push(`Only the first ${found.repos.length} of ${deployments.repos.length} were asked.`);
+    }
+  } catch (error) {
+    const doing = 'Asking which deployments the token can read';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? {
+        message: `${doing}: ${causeOf(error) || `${where} did not answer`}.`,
+        fix: 'Check the address and the token in the deployments settings, and that this machine can reach it.',
+      },
+    );
+  }
+  lines.push(`This check only read: it created no deployment and no status in ${where}.`);
+  return section('deployments', lines, problems);
+}
+
 type AgentConfig = RangefinderConfig['agent'];
 
 /** What is configured, in words. Only what the config itself says: no argument and no secret. */
@@ -2559,7 +2643,9 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
     if (problem) problems.push(problem);
   }
   lines.push(
-    'Deployments cannot be reached: there is no source of them yet, so the five DORA measures say n/a and what each would need.',
+    config.deployments
+      ? `Deployments are read from ${config.deployments.kind === 'gitlab' ? 'GitLab' : 'GitHub'} deployments (see the Deployments section). Only what it reports is counted: when service was restored, whether a deployment was rework and when work began are not in it, so those measures say n/a and what each would need.`
+      : 'Deployments cannot be reached: there is no source of them yet, so the five DORA measures say n/a and what each would need.',
     config.modules.specify === true
       ? 'Open questions and decisions in specifications are read (modules.specify is on).'
       : 'modules.specify is off, so the report has no open questions and no decisions from specifications.',
@@ -2713,6 +2799,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'source-control',
     // Only where the config names a Confluence site: without one the report is what it was.
     ...(config.documents ? (['documents'] as const) : []),
+    // Only where the config reads deployments from a service.
+    ...(config.deployments ? (['deployments'] as const) : []),
     'agent',
     'notifier',
     'identity',
@@ -2742,6 +2830,8 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkSourceControl(parts, timeoutMs));
     case 'documents':
       return guarded(name, () => checkDocuments(parts, timeoutMs));
+    case 'deployments':
+      return guarded(name, () => checkDeployments(parts, timeoutMs));
     case 'agent':
       return guarded(name, () => checkAgent(parts));
     case 'notifier':

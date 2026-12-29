@@ -27,12 +27,13 @@ export function changeWindowStart(window: ChangeWindow, now: Date): Date {
 export const MAX_CHANGE_LINES = 200;
 export const MAX_CHANGE_TEXT = 300;
 
-export const CHANGE_KINDS = ['merge', 'release', 'flag-step', 'released'] as const;
+export const CHANGE_KINDS = ['merge', 'release', 'flag-step', 'released', 'deployment'] as const;
 export const CHANGE_KIND_WORDS: Record<(typeof CHANGE_KINDS)[number], string> = {
   merge: 'Merge',
   release: 'Release',
   'flag-step': 'Flag step',
   released: 'Moved to Released',
+  deployment: 'Deployment',
 };
 
 /**
@@ -67,6 +68,18 @@ export const CHANGES_CANNOT_SEE = [
   'Merges that mention no slice or task of the board: a merge is found by the ticket key it names.',
 ] as const;
 
+/**
+ * What no reading here can see, where a source of deployments is connected: the first line is then
+ * about what that source does not report, and the rest are as before.
+ */
+export function changesCannotSee(deploymentsFrom: string | null): string[] {
+  if (deploymentsFrom === null) return [...CHANGES_CANNOT_SEE];
+  return [
+    `Deployments: only those reported by ${deploymentsFrom}, to the environments named as production. A deployment made by a tool that does not report there, or to an environment not named as production, is not here.`,
+    ...CHANGES_CANNOT_SEE.slice(1),
+  ];
+}
+
 export const ChangesResponseSchema = z.strictObject({
   team: z.string().max(200).nullable(),
   window: ChangeWindowSchema,
@@ -89,7 +102,13 @@ export const ChangesResponseSchema = z.strictObject({
 });
 export type ChangesResponse = z.infer<typeof ChangesResponseSchema>;
 
-const ORDER: Record<ChangeLine['kind'], number> = { merge: 0, release: 1, 'flag-step': 2, released: 3 };
+const ORDER: Record<ChangeLine['kind'], number> = {
+  merge: 0,
+  release: 1,
+  'flag-step': 2,
+  released: 3,
+  deployment: 4,
+};
 
 /** The lines inside the window, newest first, at most the number one answer lists, and how many are not shown. */
 export function orderChanges(

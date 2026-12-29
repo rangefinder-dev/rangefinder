@@ -664,7 +664,13 @@ describe('choosing a backend', () => {
     expect(trackers.filter((one) => one.status === 'planned')).toEqual([]);
     expect(trackers.find((one) => one.id === 'jira-server')).toMatchObject({ status: 'available' });
     expect(trackers.find((one) => one.id === 'azure-boards')).toMatchObject({ status: 'available' });
-    expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+    expect(Object.keys(view.backends).sort()).toEqual([
+      'deployments',
+      'documents',
+      'notifier',
+      'sourceControl',
+      'tracker',
+    ]);
   });
 
   test.each([
@@ -933,6 +939,54 @@ describe('choosing a backend', () => {
     const saved = await editor.save(BOSS, { sections: { tracker: server }, version: 2 }, names);
     expect(saved.sections.tracker).toMatchObject(server);
     expect(JSON.stringify(saved.sections.tracker)).not.toContain('emailEnv');
+  });
+
+  test('deployments are a part of their own: GitHub or GitLab can be chosen, the address goes through the deny list, the token must be set, and turning it off drops it with a warning', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'DEP_TOKEN'];
+    const github = {
+      kind: 'github',
+      apiUrl: 'https://api.github.com',
+      tokenEnv: 'DEP_TOKEN',
+      repos: ['acme/service'],
+      productionEnvironments: ['production', 'live'],
+    };
+    expect((await editor.validate(BOSS, { deployments: github }, names)).ok).toBe(true);
+    const bad = await editor.validate(
+      BOSS,
+      { deployments: { ...github, apiUrl: 'https://internal.example' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { deployments: { ...github, tokenEnv: 'DEP_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('DEP_OTHER');
+    const saved = await editor.save(BOSS, { sections: { deployments: github }, version: 1 }, names);
+    expect(saved.sections.deployments).toMatchObject(github);
+    // GitLab in its place: what was set for GitHub is dropped, and said, without a value.
+    const gitlab = {
+      kind: 'gitlab',
+      baseUrl: 'https://gitlab.com/api/v4',
+      tokenEnv: 'DEP_TOKEN',
+      repos: ['acme/group/service'],
+    };
+    const change = await editor.validate(
+      BOSS,
+      { deployments: { ...gitlab, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(change.ok).toBe(true);
+    expect(change.warnings.join(' ')).toContain('from GitHub deployments');
+    const off = await editor.validate(BOSS, { deployments: null }, names);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('drops what was set for GitHub deployments');
+    expect(JSON.stringify(off.warnings)).not.toContain('DEP_TOKEN');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

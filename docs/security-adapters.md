@@ -44,6 +44,17 @@ Checked in the same way as the others, against a stand-in written from memory of
 - **Personal data.** Email addresses Azure DevOps shows for people are never kept or shown; names only.
 - **Not done.** The organisation's owners are not read (another host and API).
 
+## Deployments: GitHub and GitLab (added later)
+
+Checked in the same way as the others, against stand-ins written from memory of the GitHub Deployments API and GitLab's deployments API (see [deployments.md](deployments.md) for what is unverified):
+
+- **Read-only by construction.** The one request function in `packages/adapter-deployments` sends `GET` and nothing else; there is no call to create a deployment or a status, and the stand-ins record every request so the tests assert that none was anything but a `GET`.
+- **Credential.** A token named by an environment variable, its own connection (not the source control token), sent only to the configured address (an origin for GitHub, an `/api/v4` address for GitLab) with `redirect: 'error'`, a time limit and a size limit on every answer. Where a deployment runs through the platform, every request goes through the tenant's guarded `fetch` (deny list, pinned connection, budgets). The token is among the values the Setup check never prints, and no error quotes an address, a header or anything the service said.
+- **Addresses.** The repositories are config-listed and checked against the port's repository names; a GitLab path is one encoded segment; nothing an answer holds is ever used as an address to request. A link out is kept only if it is `https` and is never followed.
+- **Size.** At most three pages and a configured number (default 100, at most 300) of deployments per repository per reading, and on GitHub four status requests at a time. More is cut and said.
+- **Personal data.** Who created a deployment or status is never read into anything kept or shown.
+- **What it cannot know.** Nothing is guessed: restore time, rework and when work began are left unknown, so those measures say n/a.
+
 ## Azure Boards (added later)
 
 Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-boards.md](azure-boards.md) for what is unverified):

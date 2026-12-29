@@ -237,6 +237,8 @@ When the release flag is recorded and every slice of the release has a Learn dec
 
 `/deployment` is the board of one deployment: its tasks and defects, never slices, in columns by how far each has come (being fixed, ready to deploy, in pre-production, passed pre-production, deployed) and rows by what holds it up (blocking, not proved, dark, proved scope). "Can go" is advice. With `modules.plan` on it adds a line when a plan kept on a slice in the deployment says a task touches stored data or a contract: such a deployment is risky in itself, as a flag does not take it back.
 
+Where `deployments` is set ([deployments.md](deployments.md)), the page also lists, as read from GitHub or GitLab, the deployments whose ref is the fix version's name (with or without a leading "v"), with their environment and state. The columns stay the tracker's: nothing is moved, and where a deployment succeeded and no card is at Deployed (or every card is at Deployed and none succeeded) the page says so and leaves it to a person.
+
 ## Releases
 
 A release page of the older kind is a Jira **fix version** of the configured project. The Release board lists the versions not yet released and those released in the last 90 days (by the version's release date; a released version with no date is not listed), each a link to its page at `/releases/<id>`.

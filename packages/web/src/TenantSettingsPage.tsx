@@ -40,6 +40,7 @@ const SECTION_WORDS: Record<string, string> = {
   tracker: 'Jira',
   sourceControl: 'Source control',
   documents: 'Confluence',
+  deployments: 'Deployments',
   notifier: 'Chat posts',
   admins: 'Admins',
   identity: 'Sign-in',
@@ -961,7 +962,12 @@ function DescribedPanel({
   id,
   title,
   intro,
-}: PanelProps & { category: 'documents' | 'notifier'; id: string; title: string; intro: ReactNode }) {
+}: PanelProps & {
+  category: 'documents' | 'deployments' | 'notifier';
+  id: string;
+  title: string;
+  intro: ReactNode;
+}) {
   const current = asObject(settings.sections[category]);
   const absentWhenNone = settings.backends[category]?.absentWhenNone === true;
   const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
@@ -1012,6 +1018,25 @@ function ConfluencePanel(props: PanelProps) {
         <p>
           Where linked pages are read from, for specifying work. You can leave it out. The account used reads
           for everyone, so list only spaces that everyone here may read.
+        </p>
+      }
+    />
+  );
+}
+
+function DeploymentsPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="deployments"
+      id="section-deployments"
+      title="Deployments"
+      intro={
+        <p>
+          Where deployments to production are read from (GitHub or GitLab), for the delivery measures, "what
+          changed" beside an incident and the deployment board. You can leave it out. It only reads: nothing
+          is deployed, approved or moved, and what a person has recorded is never replaced without saying so.
+          The token is a secret: it is kept under Secrets, and named here.
         </p>
       }
     />
@@ -1519,6 +1544,7 @@ export function TenantSettingsPage() {
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
+      <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />

@@ -1,5 +1,5 @@
 import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
-import { DEFAULT_TENANT_ID, tenantConsole } from '@rangefinder-dev/ports';
+import { DEFAULT_TENANT_ID, readsDeployments, tenantConsole } from '@rangefinder-dev/ports';
 import {
   isSecretName,
   KeyError,
@@ -342,7 +342,19 @@ export function composeLive(
       }
       sourceBuiltFrom = sourceConfig;
     }
-    held = { signature, effective, deps: { ...base, config: effective.config, ...tracker, sourceControl } };
+    // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.
+    const read = readsDeployments(base.deployments) ? base.deployments : null;
+    held = {
+      signature,
+      effective,
+      deps: {
+        ...base,
+        config: effective.config,
+        ...tracker,
+        ...(read ? { deployments: read } : {}),
+        sourceControl,
+      },
+    };
     return held;
   };
 
