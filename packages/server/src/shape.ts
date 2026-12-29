@@ -36,6 +36,7 @@ import {
   type Slice,
   shapeNoteLines,
   shapeReadyConditions,
+  timeBoxStatus,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -604,7 +605,7 @@ export async function readFeatureShape(
 }
 
 async function page(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
   slice: Slice,
   kept: Kept<ShapeNote>,
   notes?: FeatureNotes,
@@ -624,6 +625,11 @@ async function page(
     canWrite: deps.trackerWriter !== null,
     shape: kept.note,
     conditions: shapeReadyConditions(kept.note ?? (kept.problem ? 'unreadable' : null)),
+    spike: slice.kind === 'spike',
+    timeBox:
+      slice.kind === 'spike' && kept.note?.timeBox
+        ? timeBoxStatus(kept.note.timeBox, deps.clock.now().toISOString().slice(0, 10))
+        : null,
     feature,
     checks: linkChecksShown(checks.note),
     notices: [...(kept.problem ? [kept.problem] : []), ...(checks.problem ? [checks.problem] : [])],
@@ -632,7 +638,7 @@ async function page(
 
 /** What a slice's page shows of its shape. Reads only. */
 export async function readShape(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
   sliceKey: string,
 ): Promise<ShapeResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
@@ -655,6 +661,13 @@ export async function actOnShape(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = deps.trackerWriter;
   if (!writer) throw new ShapeRequestError('writes_off', 409);
+  if (act.type === 'set-time-box' && slice.kind !== 'spike') {
+    throw new ShapeRequestError(
+      'shape_refused',
+      400,
+      'A time box is for a spike. This is not marked as one.',
+    );
+  }
   return oneAtATime(`${SHAPE_MARKER}\u0001${slice.key}`, async () => {
     deps.tracker.forgetNotes?.();
     const kept = await readKept(deps, slice.key);
