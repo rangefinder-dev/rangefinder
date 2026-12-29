@@ -480,6 +480,55 @@ describe('the settings page, for an admin', () => {
     expect(sent).toEqual([]);
   });
 
+  it('edits the measures a first diagnosis reads a row at a time, and refuses a name used twice', async () => {
+    const user = userEvent.setup();
+    const held = [
+      {
+        name: 'checkout-errors',
+        label: 'Checkout error rate',
+        query: 'sum(rate(errors[5m]))',
+        unit: '%',
+        mode: 'range',
+      },
+    ];
+    const measures = setting({
+      key: 'observability.queries',
+      label: 'Measures read around an incident',
+      description: 'The queries.',
+      hint: { kind: 'measures', maxItems: 12, maxQueryLength: 500 },
+      value: held,
+      fileValue: held,
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({ '/api/settings': { ...base, settings: [...base.settings, measures] } }),
+    );
+    const section = await sectionOf('Measures read around an incident');
+    expect(within(section).getByRole('textbox', { name: 'Name' })).toHaveValue('checkout-errors');
+    await user.click(within(section).getByRole('button', { name: 'Add a measure' }));
+    const names = within(section).getAllByRole('textbox', { name: 'Name' });
+    await user.type(names[1] as HTMLElement, 'checkout-errors');
+    await user.type(
+      within(section).getAllByRole('textbox', { name: 'Words for it' })[1] as HTMLElement,
+      'Again',
+    );
+    await user.type(within(section).getAllByRole('textbox', { name: 'Query' })[1] as HTMLElement, 'up');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    expect(await within(section).findByText('This name is on another row.')).toBeVisible();
+    expect(sent).toEqual([]);
+    await user.clear(names[1] as HTMLElement);
+    await user.type(names[1] as HTMLElement, 'up-now');
+    await user.selectOptions(
+      within(section).getAllByRole('combobox', { name: 'Read as' })[1] as HTMLElement,
+      'instant',
+    );
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({
+      value: [...held, { name: 'up-now', label: 'Again', query: 'up', unit: null, mode: 'instant' }],
+    });
+  });
+
   it('edits Jira team ids a row at a time, and fills them from recent tickets without saving', async () => {
     const user = userEvent.setup();
     const ids = setting({

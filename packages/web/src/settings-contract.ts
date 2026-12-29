@@ -35,6 +35,8 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   // The first-run checklist's put-away flag: shown on that page, not in the list of settings.
   z.object({ kind: z.literal('flag') }),
+  // The measures a first diagnosis reads: rows of a name, words, a query, a unit and a mode.
+  z.object({ kind: z.literal('measures'), maxItems: z.number(), maxQueryLength: z.number() }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;

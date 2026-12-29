@@ -540,7 +540,13 @@ test('GET returns the backends of every category, each with its status, to an ad
     string,
     { kinds: Array<{ id: string; status: string; fields: unknown[] }> }
   >;
-  expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+  expect(Object.keys(backends).sort()).toEqual([
+    'documents',
+    'notifier',
+    'observability',
+    'sourceControl',
+    'tracker',
+  ]);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
   // Every kind has an adapter now, so none is only planned.
   expect(planned('sourceControl')?.map((one) => one.id)).toEqual([]);

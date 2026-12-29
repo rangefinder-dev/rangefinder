@@ -85,10 +85,7 @@ test('every entry has a label, a one-line description, a schema and a form hint 
     expect(setting.label.length).toBeGreaterThan(2);
     expect(setting.description).not.toMatch(/\n/);
     expect(setting.description.length).toBeGreaterThan(10);
-    // A list of measures, each with a name, words, a query and a unit, is edited as text: it has no form of its own.
-    if (setting.key !== 'observability.queries') {
-      expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
-    }
+    expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
     expect(settingSchemas().get(setting.key)).toBe(setting.schema);
   }
 });

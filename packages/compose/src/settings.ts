@@ -8,7 +8,7 @@ import {
   StageLabelsSchema,
   StatusMapSchema,
 } from '@rangefinder-dev/adapter-jira';
-import { MeasureQueriesSchema } from '@rangefinder-dev/adapter-observability';
+import { MAX_QUERIES, MAX_QUERY_CHARS, MeasureQueriesSchema } from '@rangefinder-dev/adapter-observability';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
 import { isRef } from '@rangefinder-dev/ports';
@@ -437,6 +437,7 @@ export const SETTINGS: readonly SettingDefinition[] = [
     description:
       'The measures a first diagnosis reads from Prometheus, each a name, words for it, a query and a unit. At most 12; a query is at most 500 characters. They are written here by an admin and read as written: nothing from a ticket, a page or a model is ever put in one. Empty means none.',
     schema: MeasureQueriesSchema,
+    hint: { kind: 'measures', maxItems: MAX_QUERIES, maxQueryLength: MAX_QUERY_CHARS },
     read: (config) =>
       config.observability?.kind === 'prometheus'
         ? { value: config.observability.queries }
@@ -572,6 +573,8 @@ export type SettingHint =
   | { kind: 'secret-name'; purpose: SecretPurpose }
   /** A yes or no that has a page of its own: the first-run checklist's put-away flag. */
   | { kind: 'flag' }
+  /** Rows of a measure: its name, its words, its query, its unit and whether it is a range or one value. */
+  | { kind: 'measures'; maxItems: number; maxQueryLength: number }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;
