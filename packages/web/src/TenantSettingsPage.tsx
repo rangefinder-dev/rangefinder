@@ -41,6 +41,7 @@ const SECTION_WORDS: Record<string, string> = {
   sourceControl: 'Source control',
   documents: 'Confluence',
   notifier: 'Chat posts',
+  observability: 'Alerts and measures',
   admins: 'Admins',
   identity: 'Sign-in',
   modules: 'Parts that are on',
@@ -961,7 +962,12 @@ function DescribedPanel({
   id,
   title,
   intro,
-}: PanelProps & { category: 'documents' | 'notifier'; id: string; title: string; intro: ReactNode }) {
+}: PanelProps & {
+  category: 'documents' | 'notifier' | 'observability';
+  id: string;
+  title: string;
+  intro: ReactNode;
+}) {
   const current = asObject(settings.sections[category]);
   const absentWhenNone = settings.backends[category]?.absentWhenNone === true;
   const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
@@ -1029,6 +1035,25 @@ function NotifierPanel(props: PanelProps) {
         <p>
           Where the morning summary is posted, if you want it posted. Left as nothing, it is only shown in the
           app. The address of the chat channel is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
+  );
+}
+
+function ObservabilityPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="observability"
+      id="section-observability"
+      title="Alerts and measures"
+      intro={
+        <p>
+          Where a first diagnosis reads the alerts that are firing and a few measures, to put beside what
+          changed. You can leave it out. It only reads. The measures themselves (their names and queries) are
+          set on the <Link to="/settings">Settings</Link> page, by an admin: no ticket or model ever writes
+          one. The token is a secret: it is kept under Secrets, and named here.
         </p>
       }
     />
@@ -1520,6 +1545,7 @@ export function TenantSettingsPage() {
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
+      <ObservabilityPanel key={`observability-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (

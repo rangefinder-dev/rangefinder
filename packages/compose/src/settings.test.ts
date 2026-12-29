@@ -1,3 +1,4 @@
+import { PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import type { StoredOverride } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
@@ -62,6 +63,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.upstreamLimit',
     'members.domains',
     'members.emails',
+    'observability.queries',
     'onboarding.dismissed',
     'operate.mainLine',
     'plan.serverDraft.gitSecret',
@@ -83,7 +85,10 @@ test('every entry has a label, a one-line description, a schema and a form hint 
     expect(setting.label.length).toBeGreaterThan(2);
     expect(setting.description).not.toMatch(/\n/);
     expect(setting.description.length).toBeGreaterThan(10);
-    expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
+    // A list of measures, each with a name, words, a query and a unit, is edited as text: it has no form of its own.
+    if (setting.key !== 'observability.queries') {
+      expect((setting.hint ?? hintOf(setting.schema)).kind).not.toBe('json');
+    }
     expect(settingSchemas().get(setting.key)).toBe(setting.schema);
   }
 });
@@ -104,6 +109,9 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.teamIds': { Payments: '4f2c' },
     'sourceControl.repos': ['acme/web', 'acme/api'],
     'operate.mainLine': ['trunk'],
+    'observability.queries': [
+      { name: 'checkout-errors', label: 'Checkout error rate', query: 'up', unit: 'req/s', mode: 'range' },
+    ],
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -119,6 +127,10 @@ test('every entry reads from a config what it writes to it', () => {
   const config0 = {
     ...jira({ defects: {} }),
     sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
+    observability: PrometheusConfigSchema.parse({
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.example.com',
+    }),
     store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
     plan: {
       serverDraft: PlanServerDraftConfigSchema.parse({

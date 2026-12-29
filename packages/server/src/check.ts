@@ -50,6 +50,7 @@ import {
   type Documents,
   freshReadingsPerMinute,
   type Notifier,
+  type Observability,
   PortUnavailableError,
   type Probeable,
   platformRepoProblems,
@@ -85,6 +86,7 @@ export type CheckSectionName =
   | 'documents'
   | 'agent'
   | 'notifier'
+  | 'observability'
   | 'identity'
   | 'settings'
   | 'release'
@@ -163,6 +165,8 @@ export interface CheckParts {
   identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
+  /** The alerts and measures adapter, built on its own. Left out, it is taken that none is configured. */
+  observability?(): Observability | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -207,6 +211,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   documents: 'Documents (Confluence)',
   agent: 'Agent',
   notifier: 'Notifier',
+  observability: 'Alerts and measures',
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
@@ -1836,6 +1841,159 @@ async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<Che
   return section('documents', lines, problems);
 }
 
+/** What an outage of the alerts and measures source looks like, as far as its cause says and no further. */
+function observabilityFailure(
+  observability: NonNullable<RangefinderConfig['observability']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const system = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const credential = observability.tokenEnv ?? 'a token variable';
+  const common = commonFailure(
+    {
+      system,
+      urlSetting: 'observability.baseUrl',
+      credential,
+      timeoutSetting: 'observability.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 40[13]\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} refused the credentials, or they may not read this${said}.`,
+      fix:
+        observability.tokenEnv === undefined
+          ? `${system} wants a token and none is named: set observability.tokenEnv to the name of a secret that holds one.`
+          : `Check the token in ${observability.tokenEnv}: it must be current and allowed to read ${observability.kind === 'grafana' ? 'alert rules and dashboards (a service account with the Viewer role)' : 'the query and alerts API'}.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} has nothing at that address${said}.`,
+      fix: 'Check observability.baseUrl: it is the server and its path if it has one (for example a prefix a reverse proxy adds), with no /api on the end.',
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: ${system} took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise observability.timeoutMs (at most 30000).',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set observability.baseUrl to the address the service itself uses. Open it in a browser: where it ends up is what to put there.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check observability.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/observability.md for what the account needs.',
+  };
+}
+
+/**
+ * The alerts and measures source, tried with its own read-only requests: the alerts that are
+ * firing, each configured measure once (over the last half hour) and the dashboards it would
+ * link. Never writes, and never interprets what it reads.
+ */
+async function checkObservability(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const observability = config.observability;
+  if (!observability) {
+    return section(
+      'observability',
+      ['No source of alerts and measures is configured (observability), so a first diagnosis shows none.'],
+      [],
+      false,
+    );
+  }
+  const name = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const queries = observability.kind === 'prometheus' ? observability.queries : [];
+  const lines = [
+    `Alerts${observability.kind === 'prometheus' ? ' and measures' : ' and dashboard links'} are read from ${name} at ${observability.baseUrl}${observability.tokenEnv ? `, with the token named by ${observability.tokenEnv}` : ', with no token'}.`,
+  ];
+  if (observability.kind === 'prometheus') {
+    lines.push(
+      queries.length === 0
+        ? 'No measures are configured (observability.queries, also on the Settings page), so only alerts are read.'
+        : `${plural(queries.length, 'measure')} configured: ${queries.map((one) => one.name).join(', ')}. Each is the admin's own query, asked as written.`,
+    );
+  }
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Observability | null;
+  try {
+    adapter = parts.observability?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up alerts and measures', seconds) ??
+        observabilityFailure(observability, causeOf(error), 'Setting up alerts and measures'),
+    );
+    return section('observability', lines, problems);
+  }
+  if (!adapter) return section('observability', lines, problems);
+  try {
+    const read = await before(deadline, adapter.alerts());
+    const firing = read.alerts.filter((one) => one.state === 'firing').length + read.notShown;
+    lines.push(
+      `Alerts: read. ${plural(read.alerts.length + read.notShown, 'alert')} firing or pending${read.alerts.length + read.notShown > firing ? ` (${firing} firing)` : ''}${read.rules === null ? '' : `, of ${plural(read.rules, 'alert rule')}`}.`,
+    );
+  } catch (error) {
+    const doing = 'Reading the alerts';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+    );
+    return section('observability', lines, problems);
+  }
+  if (adapter.reads.measures && queries.length > 0) {
+    try {
+      const now = new Date();
+      const read = await before(deadline, adapter.measures(now, now));
+      for (const one of read.measures) {
+        lines.push(
+          `Measure ${one.name}: read, ${plural(one.series.length, 'series', 'series')}${one.seriesNotShown > 0 ? ` (${one.seriesNotShown} more not listed)` : ''}.`,
+        );
+      }
+      for (const note of read.notes) {
+        problems.push({
+          message: `Reading the measures: ${note}`,
+          fix: 'Check the query in observability.queries (the Settings page): try it in Prometheus itself first. A query that is slow may need a shorter range.',
+        });
+      }
+    } catch (error) {
+      const doing = 'Reading the measures';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  if (adapter.reads.dashboards) {
+    try {
+      const read = await before(deadline, adapter.dashboards());
+      lines.push(
+        `Dashboards: ${plural(read.links.length, 'link')} would be offered${read.notShown > 0 ? ' (there are more)' : ''}.`,
+      );
+    } catch (error) {
+      const doing = 'Listing the dashboards';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  lines.push(`This check only read: it changed nothing in ${name}.`);
+  return section('observability', lines, problems);
+}
+
 type AgentConfig = RangefinderConfig['agent'];
 
 /** What is configured, in words. Only what the config itself says: no argument and no secret. */
@@ -2715,6 +2873,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     ...(config.documents ? (['documents'] as const) : []),
     'agent',
     'notifier',
+    // Only where the config names a source of alerts and measures: without one the report is what it was.
+    ...(config.observability ? (['observability'] as const) : []),
     'identity',
     'settings',
     // Only with the module on: with it off the report is the seven sections it always was.
@@ -2746,6 +2906,8 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkAgent(parts));
     case 'notifier':
       return guarded(name, () => checkNotifier(parts));
+    case 'observability':
+      return guarded(name, () => checkObservability(parts, timeoutMs));
     case 'identity':
       return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':

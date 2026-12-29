@@ -39,7 +39,7 @@ export const DOC_GROUPS = [
   },
   {
     title: 'Release, learn and operate',
-    docs: ['release', 'learn', 'operate', 'diagnosis', 'systems', 'documentation'],
+    docs: ['release', 'learn', 'operate', 'diagnosis', 'observability', 'systems', 'documentation'],
   },
   {
     title: 'Many organisations',

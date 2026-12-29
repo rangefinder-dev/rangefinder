@@ -19,6 +19,7 @@ import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
 import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { GrafanaConfigSchema, PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import {
   isHostName,
@@ -74,6 +75,11 @@ export const NotifierBackendSchema = z.discriminatedUnion('kind', [
 ]);
 /** One kind today; the day there are two, this becomes a union like the others. */
 export const DocumentsBackendSchema = ConfluenceConfigSchema;
+/** Where alerts and measures are read from (docs/observability.md). Left out, none are. */
+export const ObservabilityBackendSchema = z.discriminatedUnion('kind', [
+  PrometheusConfigSchema,
+  GrafanaConfigSchema,
+]);
 
 /**
  * The review's settings. Only the model part has any: the rules need none.
@@ -746,6 +752,11 @@ export const RangefinderConfigSchema = z
      * Only in the file: it says where the deployment's credential may be sent and what it may read.
      */
     documents: DocumentsBackendSchema.optional(),
+    /**
+     * Where alerts and measures are read from, to sit beside what changed (docs/observability.md).
+     * Left out, none are. Read only. Its queries are also a setting of the app (`observability.queries`).
+     */
+    observability: ObservabilityBackendSchema.optional(),
     /** The Specify module's limits. Left out, the defaults are in use. */
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */

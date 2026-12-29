@@ -10,6 +10,7 @@ export * from './flags.js';
 export * from './http-failure.js';
 export * from './identity.js';
 export * from './notifier.js';
+export * from './observability.js';
 export * from './release-records.js';
 export * from './releases.js';
 export * from './slice-notes.js';

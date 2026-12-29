@@ -41,6 +41,9 @@
       "path": "../adapter-azure-repos"
     },
     {
+      "path": "../adapter-observability"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

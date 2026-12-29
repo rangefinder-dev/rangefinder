@@ -257,6 +257,19 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/adapter-observability:
+    dependencies:
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@rangefinder-dev/testing':
+        specifier: workspace:*
+        version: link:../testing
+
   packages/board-summary:
     dependencies:
       '@rangefinder-dev/core':
@@ -365,6 +378,9 @@ importers:
       '@rangefinder-dev/adapter-notifier-webhook':
         specifier: workspace:*
         version: link:../adapter-notifier-webhook
+      '@rangefinder-dev/adapter-observability':
+        specifier: workspace:*
+        version: link:../adapter-observability
       '@rangefinder-dev/board-summary':
         specifier: workspace:*
         version: link:../board-summary

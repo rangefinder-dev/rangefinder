@@ -50,6 +50,11 @@ import {
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
 import {
+  GrafanaObservability,
+  ObservabilityConfigError,
+  PrometheusObservability,
+} from '@rangefinder-dev/adapter-observability';
+import {
   compareRank,
   DECISION_FACTS_MARKER,
   DecisionFactsNoteSchema,
@@ -86,6 +91,7 @@ import type {
   Flags,
   Identity,
   Notifier,
+  Observability,
   PersonCredential,
   ReleaseRecords,
   Releases,
@@ -195,6 +201,11 @@ export interface Deps {
    * so nothing composes one: absent, every DORA measure says n/a and what it would need.
    */
   deployments?: Deployments | null;
+  /**
+   * Where alerts and measures are read from, for the first diagnosis. Null (or absent) unless
+   * `observability` is set in the config. Read only.
+   */
+  observability?: Observability | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -254,6 +265,8 @@ export function compose(
     githubUserAuth: makeGithubUserAuth(config, env, outbound),
     notifier: makeNotifier(config, env, outbound),
     documents: makeDocuments(config, env, outbound),
+    // Only where the config names one: with none this is not there at all, as before.
+    ...(config.observability ? { observability: makeObservability(config, env, outbound) } : {}),
     ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
     clock: options.clock ?? { now: () => new Date() },
   };
@@ -1064,6 +1077,32 @@ export function makeNotifier(
     // The adapter's message names the variable and never the address, which is itself the secret.
     if (error instanceof WebhookConfigError || error instanceof TeamsConfigError) {
       throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Where alerts and measures are read from, or null where none is configured. Every request goes
+ * through the tenant's guarded fetch where there is one. The queries are the config's, which the
+ * app's `observability.queries` setting has already replaced where an admin set it.
+ */
+export function makeObservability(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Observability | null {
+  const observability = config.observability;
+  if (!observability) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return observability.kind === 'grafana'
+      ? GrafanaObservability.fromEnv(observability, env, options)
+      : PrometheusObservability.fromEnv(observability, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof ObservabilityConfigError) {
+      throw new ConfigError(`${error.message} (observability.${error.setting})`);
     }
     throw error;
   }

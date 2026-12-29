@@ -5,6 +5,7 @@ export type PortName =
   | 'source-control'
   | 'documents'
   | 'deployments'
+  | 'observability'
   | 'agent-dispatch';
 
 /** A system behind a port could not be reached or answered with a failure. */

@@ -207,6 +207,30 @@ const BACKENDS = {
       },
     ],
   },
+  observability: {
+    id: 'observability',
+    section: 'observability',
+    name: 'Where alerts and measures are read',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'prometheus',
+        name: 'Prometheus',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Prometheus address',
+            type: 'address',
+            required: true,
+            help: 'The server and its path.',
+          },
+          { ...SECRET_NAME('Name of the secret that holds a bearer token', 'tokenEnv'), required: false },
+        ],
+      },
+    ],
+  },
   notifier: {
     id: 'notifier',
     section: 'notifier',
@@ -336,6 +360,7 @@ describe('Settings, Connections', () => {
       'Source control',
       'Confluence',
       'Chat posts',
+      'Alerts and measures',
       'Admins',
       'Sign-in',
       'Parts that are on',
@@ -951,6 +976,31 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(
       within(chat).getByLabelText('Name of the secret that holds the webhook address'),
     ).toBeInTheDocument();
+  });
+
+  it('alerts and measures can be left out, or Prometheus chosen with only its address and the name of a secret', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));
+    const panelOf = await panel('Alerts and measures');
+    expect(within(panelOf).getByLabelText('Backend')).toHaveValue('none');
+    await user.selectOptions(within(panelOf).getByLabelText('Backend'), 'prometheus');
+    await user.type(within(panelOf).getByLabelText('Prometheus address'), 'https://metrics.acme.example');
+    await user.type(
+      within(panelOf).getByLabelText('Name of the secret that holds a bearer token (optional)'),
+      'PROM_TOKEN',
+    );
+    await user.click(within(panelOf).getByRole('button', { name: 'Save' }));
+    expect(await within(panelOf).findByText('Saved. Alerts and measures is now in use.')).toBeInTheDocument();
+    expect(sent.at(-1)?.body).toEqual({
+      version: 1,
+      sections: {
+        observability: {
+          kind: 'prometheus',
+          baseUrl: 'https://metrics.acme.example',
+          tokenEnv: 'PROM_TOKEN',
+        },
+      },
+    });
   });
 
   it('sends only the chosen kind when the kind is switched, so nothing of the old one goes with it', async () => {

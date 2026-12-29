@@ -8,6 +8,7 @@ import {
   StageLabelsSchema,
   StatusMapSchema,
 } from '@rangefinder-dev/adapter-jira';
+import { MeasureQueriesSchema } from '@rangefinder-dev/adapter-observability';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
 import { isRef } from '@rangefinder-dev/ports';
@@ -142,6 +143,8 @@ const NOT_GITHUB =
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
+const NOT_PROMETHEUS =
+  'It is a setting of the Prometheus connection, and nothing here reads measures from Prometheus: set observability (kind prometheus) first.';
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -427,6 +430,21 @@ export const SETTINGS: readonly SettingDefinition[] = [
           ? []
           : [{ path: String(row), message: 'is not a plain branch name (letters, digits and . _ / @ + -)' }],
       ),
+  }),
+  define({
+    key: 'observability.queries',
+    label: 'Measures read around an incident',
+    description:
+      'The measures a first diagnosis reads from Prometheus, each a name, words for it, a query and a unit. At most 12; a query is at most 500 characters. They are written here by an admin and read as written: nothing from a ticket, a page or a model is ever put in one. Empty means none.',
+    schema: MeasureQueriesSchema,
+    read: (config) =>
+      config.observability?.kind === 'prometheus'
+        ? { value: config.observability.queries }
+        : { whyNot: NOT_PROMETHEUS },
+    write: (config, queries) =>
+      config.observability?.kind === 'prometheus'
+        ? { ...config, observability: { ...config.observability, queries } }
+        : config,
   }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is

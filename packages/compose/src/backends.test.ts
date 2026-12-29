@@ -7,10 +7,11 @@ import {
   registeredBackends,
   registryWithPlannedKind,
 } from './backends.js';
-import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
+import { makeDocuments, makeNotifier, makeObservability, makeSourceControl, makeTracker } from './compose.js';
 import {
   DocumentsBackendSchema,
   NotifierBackendSchema,
+  ObservabilityBackendSchema,
   RangefinderConfigSchema,
   SourceControlBackendSchema,
   TrackerBackendSchema,
@@ -21,6 +22,7 @@ const SCHEMAS = {
   sourceControl: SourceControlBackendSchema,
   documents: DocumentsBackendSchema,
   notifier: NotifierBackendSchema,
+  observability: ObservabilityBackendSchema,
 } as const;
 
 // Every secret name in an example holds something that every adapter accepts.
@@ -74,7 +76,7 @@ test('an available kind has a schema (or is documents "none", which is no sectio
         expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
         continue;
       }
-      if (category === 'documents' && kind.id === 'none') continue;
+      if ((category === 'documents' || category === 'observability') && kind.id === 'none') continue;
       expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
       if (kind.id === 'none') continue;
       expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
@@ -88,7 +90,9 @@ test('an available kind has a schema (or is documents "none", which is no sectio
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : makeNotifier(config, ENV);
+              : category === 'observability'
+                ? makeObservability(config, ENV)
+                : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }
@@ -170,4 +174,24 @@ test('checkBackendChange: a change of kind drops the old settings, and names the
   );
   expect(same.warnings).toEqual([]);
   expect(same.sent.notifier).toEqual({ kind: 'teams', stray: 1 });
+});
+
+test('alerts and measures are an optional part: "none" leaves the section out, and a switch drops the old kind', () => {
+  expect(backendCatalog().observability.absentWhenNone).toBe(true);
+  const turnedOff = checkBackendChange(
+    { observability: null },
+    { observability: { kind: 'prometheus', baseUrl: 'https://m.example.com', tokenEnv: 'SECRET_NAME_ONE' } },
+  );
+  expect(turnedOff.problems).toEqual([]);
+  expect(turnedOff.warnings[0]).toContain('drops what was set for Prometheus');
+  const switched = checkBackendChange(
+    { observability: { kind: 'grafana', baseUrl: 'https://g.example.com', tokenEnv: 'X', queries: [] } },
+    { observability: { kind: 'prometheus', baseUrl: 'https://m.example.com', queries: [{ name: 'a' }] } },
+  );
+  expect(switched.sent.observability).toEqual({
+    kind: 'grafana',
+    baseUrl: 'https://g.example.com',
+    tokenEnv: 'X',
+  });
+  expect(JSON.stringify(switched.warnings)).not.toContain('SECRET_NAME_ONE');
 });

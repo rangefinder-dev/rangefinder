@@ -32,6 +32,9 @@
       "path": "packages/adapter-azure-repos"
     },
     {
+      "path": "packages/adapter-observability"
+    },
+    {
       "path": "packages/adapter-agent-command"
     },
     {
