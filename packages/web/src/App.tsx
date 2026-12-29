@@ -16,6 +16,7 @@ import { DeploymentBoardPage } from './DeploymentBoardPage';
 import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
+import { JobsPage } from './JobsPage';
 import { usePageTitle } from './load';
 import { ModulesContext } from './modules';
 import { GithubSignInContext, MovesEnabledContext } from './moves';
@@ -361,6 +362,11 @@ export function App() {
                                 Setup check
                               </Link>
                             )}
+                            {admin && (
+                              <Link to="/jobs" aria-current={pathname === '/jobs' ? 'page' : undefined}>
+                                Jobs
+                              </Link>
+                            )}
                             {canSignOut && (
                               <button
                                 type="button"
@@ -447,6 +453,8 @@ export function App() {
                           <Route path="/settings/connections" element={<TenantSettingsPage />} />
                           {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
                           <Route path="/check" element={<CheckPage />} />
+                          {/* Runs of a model or an agent that go on in the server, for an admin. */}
+                          <Route path="/jobs" element={<JobsPage />} />
                           {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
                           <Route
                             path="/first-run"

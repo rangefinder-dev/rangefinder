@@ -228,6 +228,25 @@ Hosts in the two allow-lists are trusted as written: the model's key and the git
 
 The first eight can only be set in this file. The last three are settings an admin can change from the Settings page ([settings.md](settings.md)), always within what the first eight allow. It is a config error to set `serverDraft` without a `store`, or together with `draft`. `rangefinder check` reports it under "settings".
 
+## `agentJobs`
+
+Runs of a model or an agent that go on in the server: the plan check's model pass and a draft from a slice's page, and the scheduled document check. Needs `store`. The design, and what each limit does, is in [agent-jobs.md](design/agent-jobs.md).
+
+| Key                                     | Meaning                                                                                                   |
+| :-------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| `agentJobs.maxConcurrent`               | Jobs that run at once, 1 to 4. Default 2. Tier 2.                                                         |
+| `agentJobs.maxActive`                   | Jobs waiting or running together, 1 to 100. Default 10. One asked for past it is refused.                  |
+| `agentJobs.retentionDays`               | Days a finished job and its result are kept, 1 to 90. Default 14. Tier 2.                                 |
+| `agentJobs.timeoutSeconds`              | How long one job may run, 30 to 3600. Default 1800.                                                       |
+| `agentJobs.paused`                      | True refuses every new job, the schedule's included. Default false. Tier 2.                               |
+| `agentJobs.limits.perPersonPerDay`      | Jobs one person may start in a UTC day. Default 20. Scheduled jobs count against `perDay` only.            |
+| `agentJobs.limits.perDay`               | Jobs everyone together may start in a UTC day. Default 100.                                               |
+| `agentJobs.documentCheck.documents`     | 1 to 10 of `name`, `link` (read through `documents`), `repos` (1 to 5 names from `plan.draft.checkouts`) and optional `ticket`. |
+| `agentJobs.documentCheck.postProposals` | True lets the scheduled check leave its proposal as a note on the document's `ticket`. Default false. Tier 2. |
+| `schedule.documentCheck`                | `at`, `days` and `timeZone`, as for `schedule.boardSummary`. Needs `agentJobs.documentCheck`.             |
+
+`agentJobs.documentCheck` needs `documents`, a `store`, and `plan.draft.checkouts` naming every repo a document lists. A job calls the model through the same budget as everything else, so a hosted organisation's model-call budget applies to it.
+
 ## `sourceControl`
 
 - `{ "kind": "none" }`: the default. Pull request sections are hidden and `review` is unavailable.

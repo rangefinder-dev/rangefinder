@@ -53,7 +53,7 @@ export const DOC_GROUPS = [
   },
   {
     title: 'How it is built',
-    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap'],
+    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap', 'design/agent-jobs'],
   },
 ];
 

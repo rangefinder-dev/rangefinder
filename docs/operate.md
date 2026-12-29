@@ -188,7 +188,7 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 ## Not built
 
 - **Logs and measures are not read.** A first diagnosis shows the errors a person pastes and nothing from a log, a metric or an alert.
-- **A scheduled document check.** Comparing a document with the code on a schedule needs agent dispatch on a timer, which Rangefinder does not have.
+- **A scheduled document check, on some agents.** Built for a command agent that reads the checked-out repos (see [documentation.md](documentation.md#checking-a-document-on-a-schedule)). Not built for the server-clone and `api` agents.
 - **A flag service.** A flag switched in one is not seen; only the steps recorded through Rangefinder are.
 - Deployments are not read: the `Deployments` port has no adapter.
 - Rangefinder creates no incident and no toil item: each is made in the tracker.

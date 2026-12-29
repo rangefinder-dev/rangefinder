@@ -214,6 +214,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** One value, as text. */
 function plain(value: unknown, hint: SettingHint): string {
+  if (hint.kind === 'flag' && typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (value === null || value === undefined) {
     return hint.kind === 'number' || hint.kind === 'number-map' ? 'No limit' : 'Not set';
   }
@@ -353,6 +354,7 @@ function draftOf(setting: Setting): Draft {
     return { one: '', each };
   }
   if (hint.kind === 'secret-name' || hint.kind === 'field-id') return { one: text(value), each: {} };
+  if (hint.kind === 'flag') return { one: value === true ? 'true' : 'false', each: {} };
   return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
 }
 
@@ -472,6 +474,7 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       : { errors: { '': 'Must be a Jira field id such as customfield_10001, or empty for none.' } };
   }
   if (hint.kind === 'secret-name') return { value: draft.one.trim() === '' ? null : draft.one.trim() };
+  if (hint.kind === 'flag') return { value: draft.one === 'true' };
   try {
     return { value: JSON.parse(draft.one) };
   } catch {
@@ -1231,6 +1234,16 @@ function SettingForm({
               none="None: no token is sent"
               onChange={(name) => edit('', name)}
             />
+          )}
+        </Field>
+      )}
+      {hint.kind === 'flag' && (
+        <Field label={label} note={notes['']} error={errors['']}>
+          {(wiring) => (
+            <select {...wiring} value={draft.one} onChange={(event) => edit('', event.target.value)}>
+              <option value="false">No</option>
+              <option value="true">Yes</option>
+            </select>
           )}
         </Field>
       )}

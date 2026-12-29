@@ -157,7 +157,101 @@ export interface Store {
     /** Oldest first, only those at or after `notBefore`. */
     list(notBefore: string): JournalEntry[];
   };
+  /**
+   * Runs of a model or an agent that were started and are collected later (docs/design/agent-jobs.md).
+   * A job keeps what was asked (a kind and a subject, never a prompt), who asked, where it stands
+   * and, when it is done, the result as text. No secret is ever put here: whoever writes a result
+   * has already taken secrets out of it. `who` is stored as a hash, never as given.
+   */
+  readonly jobs: JobStore;
   close(): void;
+}
+
+export const JOB_STATES = ['queued', 'running', 'done', 'failed', 'cancelled'] as const;
+export type JobState = (typeof JOB_STATES)[number];
+export const JOB_FINISHED_STATES = ['done', 'failed', 'cancelled'] as const;
+
+/** The most text one job's result may hold. The writer keeps to it: the store keeps what it is given. */
+export const MAX_JOB_RESULT_CHARS = 1_000_000;
+export const MAX_JOB_REASON_CHARS = 300;
+export const MAX_JOB_SUBJECT_CHARS = 200;
+export const MAX_JOB_NAME_CHARS = 200;
+/** The most finished jobs held, whatever the retention says: the oldest go first. */
+export const MAX_JOBS_KEPT = 500;
+
+export interface JobRecord {
+  id: string;
+  /** A short token naming what is run, such as "plan-model-pass". */
+  kind: string;
+  /** What it is about, as a person reads it: a slice's key, a document's name. */
+  subject: string;
+  state: JobState;
+  /** The name of whoever asked, as it was then; empty for a job the schedule started. */
+  name: string;
+  /** True for a job the schedule started: nobody asked. */
+  scheduled: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** A cancel was asked for while it ran and has not been acted on yet. */
+  cancelRequested: boolean;
+  /** One fixed sentence saying why a job failed or was cancelled. */
+  reason: string | null;
+  /** The result as JSON text, for a job that is done. */
+  result: string | null;
+}
+
+export interface NewJob {
+  kind: string;
+  subject: string;
+  /** The id of whoever asked exactly as the identity provider gives it, or null for the schedule. */
+  who: string | null;
+  name: string;
+}
+
+export interface JobFilter {
+  kind?: string;
+  subject?: string;
+  /** Only the jobs this person asked for. */
+  who?: string;
+  state?: JobState;
+  /** 1 to 200. Newest first. */
+  limit?: number;
+}
+
+export interface JobStore {
+  /**
+   * A new job, queued. Null when `maxActive` jobs are queued or running already: nothing is made.
+   * Also lets go of finished jobs beyond MAX_JOBS_KEPT.
+   */
+  create(job: NewJob, maxActive: number, at: string): JobRecord | null;
+  get(id: string): JobRecord | null;
+  list(filter?: JobFilter): JobRecord[];
+  /** queued -> running, for the process that now runs it. False when it is not queued any more (cancelled, say). */
+  start(id: string, owner: string, at: string): boolean;
+  /** queued or running -> a finished state. False when it was finished already: a result never replaces another. */
+  finish(
+    id: string,
+    outcome: { state: 'done'; result: string } | { state: 'failed' | 'cancelled'; reason: string },
+    at: string,
+  ): boolean;
+  /**
+   * What a cancel does: a queued job is cancelled at once; a running one is marked, and whoever runs
+   * it stops it; a finished one is left as it is.
+   */
+  cancel(id: string, reason: string, at: string): 'cancelled' | 'requested' | 'finished' | 'missing';
+  /** Whether a cancel has been asked for a running job. */
+  cancelRequested(id: string): boolean;
+  /** Whether this person is the one who asked for the job. Never true for a job the schedule started. */
+  owns(id: string, who: string): boolean;
+  /**
+   * Marks every queued or running job that this process does not own as failed, with `reason`: the
+   * process that was running it is gone. Never run again. Returns how many.
+   */
+  failOrphans(owner: string, reason: string, at: string): number;
+  /** Removes finished jobs that finished before `notBefore` (an ISO time). Returns how many. */
+  purge(notBefore: string): number;
+  counts(): { queued: number; running: number };
 }
 
 export interface JournalEntry {

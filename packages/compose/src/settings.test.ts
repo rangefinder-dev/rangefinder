@@ -55,6 +55,10 @@ const find = (settings: ReturnType<typeof effectiveConfig>['settings'], key: str
 
 test('the registry is exactly the settings that may be changed in the app', () => {
   expect([...SETTING_KEYS].sort()).toEqual([
+    'agentJobs.documentCheck.postProposals',
+    'agentJobs.maxConcurrent',
+    'agentJobs.paused',
+    'agentJobs.retentionDays',
     'board.limits',
     'board.releasedWithinDays',
     'board.selectedLimit',
@@ -115,6 +119,10 @@ test('every entry reads from a config what it writes to it', () => {
     'onboarding.dismissed': true,
     'members.emails': ['ada@acme.example', 'bob@acme.example'],
     'members.domains': ['acme.example'],
+    'agentJobs.maxConcurrent': 3,
+    'agentJobs.retentionDays': 30,
+    'agentJobs.paused': true,
+    'agentJobs.documentCheck.postProposals': true,
   };
   const config0 = {
     ...jira({ defects: {} }),
@@ -133,7 +141,24 @@ test('every entry reads from a config what it writes to it', () => {
     // The members lists are only there for a tenant that signs in through the platform.
     const config = setting.key.startsWith('members.')
       ? { ...config0, identity: { kind: 'platform' } }
-      : config0;
+      : setting.key === 'agentJobs.documentCheck.postProposals'
+        ? {
+            ...config0,
+            documents: {
+              kind: 'confluence',
+              baseUrl: 'https://wiki.example.com',
+              allowedSpaces: ['ENG'],
+              emailEnv: 'E',
+              tokenEnv: 'T',
+            },
+            plan: { draft: { checkouts: { web: '/work/web' } } },
+            agentJobs: {
+              documentCheck: {
+                documents: [{ name: 'design', link: 'https://wiki.example.com/x', repos: ['web'] }],
+              },
+            },
+          }
+        : config0;
     expect(Object.keys(samples)).toContain(setting.key);
     const value = setting.schema.parse(samples[setting.key]);
     const written = setting.write(config, value);
@@ -405,11 +430,13 @@ test('the effective values can be written out in the shape of the config file', 
       sliceOwnerField: null,
     },
     operate: { mainLine: ['main', 'master'] },
+    agentJobs: { maxConcurrent: 2, retentionDays: 14 },
   });
   // What does not apply is left out: pasting it into the file would be refused.
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
     board: expect.any(Object),
     operate: { mainLine: ['main', 'master'] },
+    agentJobs: { maxConcurrent: 2, retentionDays: 14 },
   });
 });
 

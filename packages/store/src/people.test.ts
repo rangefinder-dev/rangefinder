@@ -192,6 +192,7 @@ test('a store from before people could connect is brought up to date and loses n
   const db = new DatabaseSync(path);
   db.exec('DROP TABLE people');
   db.exec('DROP TABLE error_journal');
+  db.exec('DROP TABLE agent_jobs');
   db.exec('DELETE FROM migrations WHERE version >= 4');
   db.close();
   const again = openStore({ path, key: k, schemas: new Map() });

@@ -14,12 +14,15 @@ import {
 } from '@rangefinder-dev/compose';
 import { type Identity, runInTenant, type SignIn, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
+import { AgentJobs } from './agent-jobs.js';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
 
 /** What one tenant's requests are answered with. Built from the tenant alone: nothing here is shared. */
 export interface TenantRuntime {
   readonly app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
   readonly live: Live;
+  /** The tenant's runner of jobs, which its schedule starts the document check through. */
+  readonly jobs?: AgentJobs;
 }
 
 /**
@@ -599,6 +602,12 @@ export function buildTenantRuntime(
     logError: line,
     ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
   });
+  // Made here, not by the app, so that the schedule and the app share one: a job asked for by the
+  // timer is counted, limited and listed with the ones people ask for. Whatever an earlier process
+  // left waiting or running is failed as it is made.
+  const jobs = new AgentJobs(live, {
+    logError: (error) => line(`A job failed (${error instanceof Error ? error.name : 'error'}).`),
+  });
   const app = createApp(live.deps(), {
     // A shared server's tenant may not use the checks to make it reach out without limit.
     ...(tenant.id !== DEFAULT_TENANT_ID
@@ -606,11 +615,12 @@ export function buildTenantRuntime(
       : {}),
     ...appOptions,
     live,
+    jobs,
     // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.
     check: {
       env: tenant.id === DEFAULT_TENANT_ID ? tenant.env : tenantEnv(live.store, tenant.env),
       ...appOptions.check,
     },
   });
-  return { app, live };
+  return { app, live, jobs };
 }

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -11,10 +11,18 @@ import {
   isPersonPurpose,
   isSecretName,
   isSecretPurpose,
+  JOB_STATES,
+  type JobRecord,
+  type JobState,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
   MAX_AUDIT_KEPT,
   MAX_AUDIT_LISTED,
+  MAX_JOB_NAME_CHARS,
+  MAX_JOB_REASON_CHARS,
+  MAX_JOB_RESULT_CHARS,
+  MAX_JOB_SUBJECT_CHARS,
+  MAX_JOBS_KEPT,
   MAX_PEOPLE,
   MAX_PERSON_ID_CHARS,
   MAX_SECRET_VALUE_BYTES,
@@ -36,7 +44,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 5;
+export const STORE_SCHEMA_VERSION = 6;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -53,6 +61,7 @@ const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 3, table: 'usage' },
   { version: 4, table: 'people' },
   { version: 5, table: 'error_journal' },
+  { version: 6, table: 'agent_jobs' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
@@ -139,6 +148,23 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         backend TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL
       );
+    `,
+  },
+  {
+    // Runs of a model or an agent that are started, left, and collected later. What was asked (a
+    // kind and a subject, never a prompt), who asked (a hash, and the name as it was), where it
+    // stands, and the result as text. The process that runs a job is recorded, so that a job whose
+    // process is gone is told from one that is running (see Store.jobs).
+    version: 6,
+    sql: `
+      CREATE TABLE agent_jobs (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, state TEXT NOT NULL,
+        who TEXT, who_name TEXT NOT NULL, created_at TEXT NOT NULL,
+        started_at TEXT, finished_at TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, reason TEXT, result TEXT
+      );
+      CREATE INDEX agent_jobs_state ON agent_jobs (state);
+      CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
     `,
   },
 ];
@@ -738,6 +764,151 @@ class SqliteStore implements Store {
       ),
   };
 
+  readonly jobs: Store['jobs'] = {
+    create: (job, maxActive, at) =>
+      this.#write('queueing a job', (db) => {
+        const active = Number(
+          db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE state IN ('queued', 'running')").get()?.n ??
+            0,
+        );
+        if (active >= maxActive) return null;
+        // Finished jobs beyond the newest MAX_JOBS_KEPT go, whatever the retention says.
+        db.prepare(
+          `DELETE FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled') AND id NOT IN (
+             SELECT id FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled')
+             ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+        ).run(MAX_JOBS_KEPT);
+        const id = randomUUID();
+        db.prepare(
+          `INSERT INTO agent_jobs (id, kind, subject, state, who, who_name, created_at)
+           VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+        ).run(
+          id,
+          job.kind.slice(0, 60),
+          job.subject.slice(0, MAX_JOB_SUBJECT_CHARS),
+          job.who === null ? null : whoOf(job.who),
+          job.who === null ? '' : job.name.slice(0, MAX_JOB_NAME_CHARS),
+          at.slice(0, 40),
+        );
+        return jobOf(db.prepare('SELECT * FROM agent_jobs WHERE id = ?').get(id));
+      }),
+    get: (id) =>
+      this.#read('reading a job', (db) => jobOf(db.prepare('SELECT * FROM agent_jobs WHERE id = ?').get(id))),
+    list: (filter = {}) =>
+      this.#read('reading the jobs', (db) => {
+        const where: string[] = [];
+        const values: (string | number)[] = [];
+        if (filter.kind !== undefined) {
+          where.push('kind = ?');
+          values.push(filter.kind);
+        }
+        if (filter.subject !== undefined) {
+          where.push('subject = ?');
+          values.push(filter.subject);
+        }
+        if (filter.who !== undefined) {
+          where.push('who = ?');
+          values.push(whoOf(filter.who));
+        }
+        if (filter.state !== undefined) {
+          where.push('state = ?');
+          values.push(filter.state);
+        }
+        const limit = Math.min(200, Math.max(1, Math.trunc(filter.limit ?? 50)));
+        return db
+          .prepare(
+            `SELECT * FROM agent_jobs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+             ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+          )
+          .all(...values, limit)
+          .flatMap((row) => {
+            const job = jobOf(row);
+            return job ? [job] : [];
+          });
+      }),
+    start: (id, owner, at) =>
+      this.#write('starting a job', (db) => {
+        const done = db
+          .prepare(
+            "UPDATE agent_jobs SET state = 'running', owner = ?, started_at = ? WHERE id = ? AND state = 'queued'",
+          )
+          .run(owner.slice(0, 80), at.slice(0, 40), id);
+        return Number(done.changes) === 1;
+      }),
+    finish: (id, outcome, at) =>
+      this.#write('finishing a job', (db) => {
+        const done = db
+          .prepare(
+            `UPDATE agent_jobs SET state = ?, finished_at = ?, reason = ?, result = ?
+             WHERE id = ? AND state IN ('queued', 'running')`,
+          )
+          .run(
+            outcome.state,
+            at.slice(0, 40),
+            outcome.state === 'done' ? null : outcome.reason.slice(0, MAX_JOB_REASON_CHARS),
+            outcome.state === 'done' ? outcome.result : null,
+            id,
+          );
+        return Number(done.changes) === 1;
+      }),
+    cancel: (id, reason, at) =>
+      this.#write('cancelling a job', (db) => {
+        const row = db.prepare('SELECT state FROM agent_jobs WHERE id = ?').get(id);
+        if (row === undefined) return 'missing' as const;
+        if (row.state === 'queued') {
+          db.prepare(
+            "UPDATE agent_jobs SET state = 'cancelled', finished_at = ?, reason = ? WHERE id = ? AND state = 'queued'",
+          ).run(at.slice(0, 40), reason.slice(0, MAX_JOB_REASON_CHARS), id);
+          return 'cancelled' as const;
+        }
+        if (row.state === 'running') {
+          db.prepare('UPDATE agent_jobs SET cancel_requested = 1 WHERE id = ?').run(id);
+          return 'requested' as const;
+        }
+        return 'finished' as const;
+      }),
+    cancelRequested: (id) =>
+      this.#read(
+        'reading a job',
+        (db) =>
+          Number(db.prepare('SELECT cancel_requested AS c FROM agent_jobs WHERE id = ?').get(id)?.c ?? 0) ===
+          1,
+      ),
+    owns: (id, who) =>
+      this.#read(
+        'reading a job',
+        (db) =>
+          db.prepare('SELECT 1 AS one FROM agent_jobs WHERE id = ? AND who = ?').get(id, whoOf(who)) !==
+          undefined,
+      ),
+    failOrphans: (owner, reason, at) =>
+      this.#write('failing jobs left by a stopped process', (db) => {
+        const done = db
+          .prepare(
+            `UPDATE agent_jobs SET state = 'failed', finished_at = ?, reason = ?
+             WHERE state IN ('queued', 'running') AND (owner IS NULL OR owner <> ?)`,
+          )
+          .run(at.slice(0, 40), reason.slice(0, MAX_JOB_REASON_CHARS), owner.slice(0, 80));
+        return Number(done.changes);
+      }),
+    purge: (notBefore) =>
+      this.#write('removing old jobs', (db) =>
+        Number(
+          db
+            .prepare(
+              "DELETE FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled') AND finished_at < ?",
+            )
+            .run(notBefore).changes,
+        ),
+      ),
+    counts: () =>
+      this.#read('counting the jobs', (db) => {
+        const n = (state: string) =>
+          Number(db.prepare('SELECT COUNT(*) AS n FROM agent_jobs WHERE state = ?').get(state)?.n ?? 0);
+        return { queued: n('queued'), running: n('running') };
+      }),
+  };
+
   close(): void {
     const db = this.#db;
     this.#db = null;
@@ -779,6 +950,29 @@ function usageOf(db: DatabaseSync, what: string, day: string, who: string): { pe
     .prepare('SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE what = ? AND day = ?')
     .get(what, day);
   return { person: Number(person?.n ?? 0), all: Number(all?.n ?? 0) };
+}
+
+/** A row of agent_jobs as the store hands it out; null for a row that is not one. */
+function jobOf(row: Record<string, unknown> | undefined): JobRecord | null {
+  if (row === undefined) return null;
+  const state = String(row.state);
+  if (!(JOB_STATES as readonly string[]).includes(state)) return null;
+  const maybe = (value: unknown, max: number): string | null =>
+    value === null || value === undefined ? null : text(value, max);
+  return {
+    id: text(row.id, 80),
+    kind: text(row.kind, 60),
+    subject: text(row.subject, MAX_JOB_SUBJECT_CHARS),
+    state: state as JobState,
+    name: text(row.who_name, MAX_JOB_NAME_CHARS),
+    scheduled: row.who === null,
+    createdAt: text(row.created_at, 40),
+    startedAt: maybe(row.started_at, 40),
+    finishedAt: maybe(row.finished_at, 40),
+    cancelRequested: Number(row.cancel_requested) === 1,
+    reason: maybe(row.reason, MAX_JOB_REASON_CHARS),
+    result: maybe(row.result, MAX_JOB_RESULT_CHARS),
+  };
 }
 
 const KEY_CHECK = 'rangefinder';

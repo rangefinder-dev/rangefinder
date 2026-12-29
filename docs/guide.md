@@ -29,6 +29,7 @@ Rangefinder points things out. It never approves, blocks or merges, and it never
 | Post the morning summary to chat                                        |                                               | `rangefinder board --send`                        |
 | Get what to hand your agent for a plan                                  |                                               | `rangefinder context <slice>`                     |
 | Have your agent draft a plan from the repos                             | **Draft a plan** in the slice's Plan section  | `rangefinder plan draft <slice>`                  |
+| Start a draft or the model pass, leave, and collect it later | **Run the model pass** and **Start a draft and see it later** in the slice's Plan section; **Jobs** for an admin | `rangefinder jobs list`, `show <id>`, `cancel <id>` |
 | Check the plan that came back (F is the agent's reply, saved to a file) |                                               | `rangefinder plan check <slice> --file F`         |
 | Create the plan's tasks, recording your approval                        |                                               | `rangefinder plan tasks <slice> --file F --apply` |
 | Review a pull request                                                   | **Review** beside a pull request on its slice | `rangefinder review owner/name#123`               |

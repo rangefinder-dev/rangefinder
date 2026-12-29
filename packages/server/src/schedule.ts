@@ -13,6 +13,7 @@ import {
   type NotifierMessage,
   PortUnavailableError,
 } from '@rangefinder-dev/ports';
+import { type AgentJobs, JobsRequestError } from './agent-jobs.js';
 import { type BoardResponse, buildBoard } from './board.js';
 import { boardLearn } from './learn-undecided.js';
 
@@ -277,6 +278,82 @@ export interface ScheduleOptions {
   current?: () => Deps;
 }
 
+interface TimerOptions {
+  log?: (line: string) => void;
+  /** Runs `fn` after `ms`; returns a way to cancel. For tests. */
+  setTimer?: (fn: () => void, ms: number) => () => void;
+}
+
+/**
+ * Calls `fire` at each due time of `spec`, from inside the running server: once for each due time,
+ * never retried and never late. `what` is how the thing is named in the log ("board summary").
+ * Whatever `fire` does, it must handle its own failures: one that throws is logged as a stop.
+ */
+function atEachDueTime(
+  spec: ScheduleSpec,
+  clock: Pick<Deps['clock'], 'now'>,
+  options: TimerOptions,
+  what: string,
+  fire: () => Promise<void>,
+): { stop(): void } {
+  const log = options.log ?? (() => undefined);
+  const setTimer =
+    options.setTimer ??
+    ((fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      // The schedule alone never keeps the process alive.
+      timer.unref();
+      return () => clearTimeout(timer);
+    });
+  const Sentence = `${what.charAt(0).toUpperCase()}${what.slice(1)}`;
+
+  let stopped = false;
+  let cancel: () => void = () => undefined;
+  let due = nextRun(clock.now(), spec);
+
+  const arm = (): void => {
+    if (stopped) return;
+    const wait = Math.max(0, Math.min(due.getTime() - clock.now().getTime(), LONGEST_WAIT_MS));
+    cancel = setTimer(() => {
+      // A failure here must never be an unhandled rejection: it would stop the whole server, and every tenant with it.
+      wake().catch(() => {
+        stopped = true;
+        log(`Scheduled ${what} stopped: its next time could not be worked out.`);
+      });
+    }, wait);
+  };
+
+  const wake = async (): Promise<void> => {
+    if (stopped) return;
+    const now = clock.now();
+    if (now.getTime() >= due.getTime()) {
+      const late = now.getTime() - due.getTime();
+      // Move on before doing anything, so no path can fire for the same time twice.
+      due = nextRun(now, spec);
+      if (late > TOO_LATE_MS) log(`Scheduled ${what} skipped: its time had long passed.`);
+      else await fire();
+    }
+    arm();
+  };
+
+  log(`${Sentence} scheduled: next at ${due.toISOString()}.`);
+  arm();
+  return {
+    stop() {
+      stopped = true;
+      cancel();
+    },
+  };
+}
+
+export interface ScheduleOptions extends TimerOptions {
+  /**
+   * The Deps as they stand when a summary is due, so that it is made with the settings then in
+   * use (a limit changed in the app, say). Left out, the Deps given at the start are used.
+   */
+  current?: () => Deps;
+}
+
 /**
  * Posts the walk-the-board summary at the configured time, from inside the running server.
  * Returns null when nothing is scheduled.
@@ -291,18 +368,6 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
   const notifier = deps.notifier;
   if (!spec || !notifier) return null;
   const log = options.log ?? (() => undefined);
-  const setTimer =
-    options.setTimer ??
-    ((fn, ms) => {
-      const timer = setTimeout(fn, ms);
-      // The schedule alone never keeps the process alive.
-      timer.unref();
-      return () => clearTimeout(timer);
-    });
-
-  let stopped = false;
-  let cancel: () => void = () => undefined;
-  let due = nextRun(deps.clock.now(), spec);
 
   const post = async (): Promise<void> => {
     try {
@@ -336,37 +401,45 @@ export function startSchedule(deps: Deps, options: ScheduleOptions = {}): { stop
     }
   };
 
-  const arm = (): void => {
-    if (stopped) return;
-    const wait = Math.max(0, Math.min(due.getTime() - deps.clock.now().getTime(), LONGEST_WAIT_MS));
-    cancel = setTimer(() => {
-      // A failure here must never be an unhandled rejection: it would stop the whole server, and every tenant with it.
-      wake().catch(() => {
-        stopped = true;
-        log('Scheduled board summary stopped: its next time could not be worked out.');
-      });
-    }, wait);
-  };
+  return atEachDueTime(spec, deps.clock, options, 'board summary', post);
+}
 
-  const wake = async (): Promise<void> => {
-    if (stopped) return;
-    const now = deps.clock.now();
-    if (now.getTime() >= due.getTime()) {
-      const late = now.getTime() - due.getTime();
-      // Move on before doing anything, so no path can send for the same time twice.
-      due = nextRun(now, spec);
-      if (late > TOO_LATE_MS) log('Scheduled board summary skipped: its time had long passed.');
-      else await post();
+/**
+ * At the configured time, asks for one job for each document in `agentJobs.documentCheck`: compare
+ * the document with the code and propose a correction. The runner decides whether it may (paused,
+ * limits, one running already), runs it later and keeps the result as a job; nothing waits here.
+ * Returns null when nothing is scheduled.
+ *
+ * Like the summary it is asked for once for each due time and never retried or late, and the
+ * documents are not compared by every instance: run the schedule in ONE.
+ */
+export function startDocumentSchedule(
+  deps: Deps,
+  jobs: Pick<AgentJobs, 'start'>,
+  options: ScheduleOptions = {},
+): { stop(): void } | null {
+  const spec = deps.config.schedule.documentCheck;
+  if (!spec) return null;
+  const log = options.log ?? (() => undefined);
+
+  const ask = async (): Promise<void> => {
+    // The documents as they stand now: a setting changed in the app is in use at once.
+    const now = options.current?.() ?? deps;
+    const documents = now.config.agentJobs.documentCheck?.documents ?? [];
+    for (const document of documents) {
+      try {
+        await jobs.start({ kind: 'document-check', document: document.name }, null);
+        log('Scheduled document check queued.');
+      } catch (error) {
+        // The reason is a sentence of our own; anything else is named by its kind alone.
+        const said =
+          error instanceof JobsRequestError
+            ? error.reason
+            : `failed (${error instanceof Error ? error.name : 'error'})`;
+        log(`Scheduled document check not started: ${said} It is not retried.`);
+      }
     }
-    arm();
   };
 
-  log(`Board summary scheduled: next at ${due.toISOString()}.`);
-  arm();
-  return {
-    stop() {
-      stopped = true;
-      cancel();
-    },
-  };
+  return atEachDueTime(spec, deps.clock, options, 'document check', ask);
 }

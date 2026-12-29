@@ -339,6 +339,31 @@ describe('the settings page, for an admin', () => {
     expect(save).toHaveFocus();
   });
 
+  it('saves a yes or no setting, sent as true or false', async () => {
+    const user = userEvent.setup();
+    const pause = setting({
+      key: 'agentJobs.paused',
+      label: 'Pause background runs',
+      hint: { kind: 'flag' },
+      value: false,
+      fileValue: false,
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({ '/api/settings': { ...base, settings: [...base.settings, pause] } }),
+      () =>
+        jsonResponse(200, {
+          ...base,
+          settings: [...base.settings, { ...pause, value: true, source: 'app' }],
+        }),
+    );
+    const section = await sectionOf('Pause background runs');
+    await user.selectOptions(within(section).getByRole('combobox', { name: /Pause background runs/ }), 'Yes');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ url: '/api/settings/agentJobs.paused', body: { value: true } });
+  });
+
   it('sends an empty box of a limit that may be lifted as no limit', async () => {
     const user = userEvent.setup();
     const { sent } = start(
