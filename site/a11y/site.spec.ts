@@ -1,5 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
+// @ts-expect-error plain JavaScript module with no declarations
+import config from '../site.config.mjs';
 
 /**
  * Accessibility of the built site, with axe against WCAG 2.0 and 2.1 level A and AA, in the light
@@ -92,15 +94,16 @@ test.describe('the things axe cannot see', () => {
     await expect(page.getByText('Nothing found for')).toBeVisible();
   });
 
-  test('a docs page has the menu, the version, the table of contents and an edit link', async ({ page }) => {
+  test('a docs page has the menu, the version, the table of contents and, only when the repository is public, an edit link', async ({
+    page,
+  }) => {
     await page.goto(`${base()}/rangefinder/docs/latest/release/`);
     await expect(page.getByRole('navigation', { name: 'Docs' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Version' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Edit this page on GitHub' })).toHaveAttribute(
-      'href',
-      /\/edit\/main\/docs\/release\.md$/,
-    );
+    const edit = page.getByRole('link', { name: 'Edit this page on GitHub' });
+    if (config.repo.public) await expect(edit).toHaveAttribute('href', /\/edit\/main\/docs\/release\.md$/);
+    else await expect(edit).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Copy' }).first()).toBeVisible();
   });
 

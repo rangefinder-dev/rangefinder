@@ -42,3 +42,5 @@ Style: plain words, no em dashes, simple double quotes. A test checks the punctu
 ## Design
 
 One idea: a rangefinder brings two images of one thing into alignment, so the page shows intent and proof as two registration colours (magenta and teal) that fall on one another and turn to ink when they agree. The mark, the home page's focus control and the screenshot frames' accents all come from it. Type is Schibsted Grotesk for headings and IBM Plex Sans for text (the app itself is set in Plex), both self-hosted. Motion is only in answer to the reader's own action.
+
+Edit and "view source" links: `repo.public` in `site.config.mjs` (default `false`) says whether the repository can be read by anyone. While it is false the site shows no "Edit this page on GitHub" link, no "Source on GitHub" link, and a link from a doc to a file in the repository keeps its words as plain text, because every such address would answer 404. Set it to true in the same change that makes the repository public.
