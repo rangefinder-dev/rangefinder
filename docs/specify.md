@@ -2,7 +2,7 @@
 
 Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of eight conditions for "ready to build" it meets and why (six of the specification's own, and two that say the slice is shaped: [shape.md](shape.md)), and can have a model gather material for it from sources you give it.
 
-It advises only. It never approves a specification, never blocks a slice and never moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
+Specify advises only. It never approves a specification, never blocks a slice and has no code that moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
 
 Off unless the config says `modules.specify: true`. With it off nothing here exists: no section on the page, no routes, and every slice is read exactly as before.
 
