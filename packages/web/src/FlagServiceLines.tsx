@@ -1,4 +1,4 @@
-import { type FlagServiceView, flagServiceLine } from '@rangefinder-dev/core';
+import { type FlagServiceView, flagServiceLine } from '@rangefinder-dev/core/model';
 
 /**
  * What a flag service says of a flag, beside what people recorded: where it was read from, what it
