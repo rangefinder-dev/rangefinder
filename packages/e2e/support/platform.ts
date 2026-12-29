@@ -207,7 +207,7 @@ export interface PlatformStack {
   bitbucketOf(id: string): FakeBitbucket | null;
   /**
    * A fake Azure Boards for a tenant (https://devops.example/example-org, project "Claims Project"), with two
-   * slices in build, and its token (a personal access token, sent as a Basic credential).
+   * slices ready to pick up, and its token (a personal access token, sent as a Basic credential).
    */
   fakeAzureBoardsFor(id: string): { azureBoards: FakeAzureBoards; token: string };
   azureBoardsOf(id: string): FakeAzureBoards | null;
@@ -578,7 +578,7 @@ export async function startPlatformStack(
       const slice = (key: string) => ({
         key,
         title: `Slice of ${id}: ${key}`,
-        stage: 'in-build' as const,
+        stage: 'ready' as const,
         featureKey: null,
         owningTeam: 'claims',
         intent: '',
