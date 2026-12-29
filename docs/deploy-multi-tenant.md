@@ -62,7 +62,7 @@ A tenant whose named variable is not set answers `503 {"error":"tenant_unavailab
 
 ## Steps
 
-1. Copy `docs/examples/multi-tenant/` and edit `platform.yaml` and the tenant files. Use your own host names where they say `rf.example`, and your own tracker, repos and sign-in. Check each tenant file with `rangefinder check --config tenants/acme.yaml` on your own machine, with its variables set.
+1. Copy `docs/examples/multi-tenant/` and edit `platform.yaml` and the tenant files. Use your own host names where they say `rf.example`, and your own tracker, repos and sign-in. Check each tenant file with `rangefinder check --config tenants/acme.yaml` on your own machine, with its variables set. Once the platform is running, `rangefinder check --platform platform.yaml --tenant acme` checks a tenant as the server serves it, through its own guarded fetch (see [first-contact.md](first-contact.md#checking-one-tenant-of-a-shared-server)).
 2. Make the keys on a machine you control: `docker run --rm <image> store new-key` once for the platform and once for each listed tenant's store. Put them in your host's secret store, and copy the platform key somewhere safe and apart.
 3. Put the values in `.env` (from `env.example`), which is never committed.
 4. Point a wildcard DNS name (`*.rf.example`) at the proxy, and get a wildcard certificate ([operations-multi-tenant.md](operations-multi-tenant.md), "Host names, a wildcard certificate and the proxy", and the notes in the `Caddyfile`).

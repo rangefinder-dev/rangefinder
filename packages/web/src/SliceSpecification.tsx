@@ -33,7 +33,7 @@ import {
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
-import { errorMessage, Loading, useLoad } from './load';
+import { ErrorHelp, errorMessage, Loading, useLoad } from './load';
 import { useModules } from './modules';
 import { heedNotice, shownHeaders } from './slice-shown';
 
@@ -1050,7 +1050,7 @@ function SpecificationSection({
       {state.status === 'loading' && !fresh && <Loading>Loading the specification</Loading>}
       {state.status === 'failed' && !fresh && (
         <p className="muted">
-          {errorMessage(state.error)}{' '}
+          {errorMessage(state.error)} <ErrorHelp error={state.error} />{' '}
           <button type="button" className="button" onClick={retry}>
             Retry
           </button>
