@@ -29,10 +29,16 @@
       "path": "../adapter-gitlab"
     },
     {
+      "path": "../adapter-azure-boards"
+    },
+    {
       "path": "../adapter-bitbucket"
     },
     {
       "path": "../adapter-jira-server"
+    },
+    {
+      "path": "../adapter-azure-repos"
     },
     {
       "path": "../adapter-identity-proxy"

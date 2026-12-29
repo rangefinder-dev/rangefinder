@@ -31,7 +31,10 @@ test('a Jira Server tenant chooses it, checks and saves, and sees its own work o
   await work.getByRole('button', { name: 'Check these settings' }).click();
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();
-  await expect(work.getByRole('status').last()).toContainText('is now in use.');
+  // Once saved, the part is named by its backend.
+  await expect(panel(page, 'Jira Server or Data Center').getByRole('status').last()).toContainText(
+    'is now in use.',
+  );
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 

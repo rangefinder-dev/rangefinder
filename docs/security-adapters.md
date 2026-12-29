@@ -1,6 +1,6 @@
 # Security review: the adapters, the supply chain and the image
 
-What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Confluence or chat service was contacted.
+What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence or chat service was contacted.
 
 ## What was already in place
 
@@ -32,6 +32,29 @@ Checked and found sound, so not changed:
 | 11  | Info     | Base images are tags (`node:26-slim`, `cloudflare/cloudflared`), not digests                                                                                                                                                      | Accepted: Dependabot proposes updates; the Coolify file takes a pinned tag. Pin a digest in a fork if policy asks                                                                                                                           |
 | 12  | Info     | A base address in the config (`baseUrl`, `apiUrl`) may name a private host, since a self-managed GitLab or a Jira Data Center is often on one                                                                                     | Accepted for the single-organisation config file, which an operator writes. For tenants, who may name an address, the platform guards every outbound connection (multi-tenancy design, "Security review"); that code is outside this review |
 | 13  | Info     | Slack's text format reads `<!here>` and `<url\|text>`; Teams reads `<at>`                                                                                                                                                         | Already handled: `board-summary` swaps those characters before any message is made. Checked, not changed                                                                                                                                    |
+
+## Azure Repos (added later)
+
+Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-repos.md](azure-repos.md) for what is unverified):
+
+- **Credential.** A personal access token named by an environment variable, sent only as HTTP basic authentication to the configured organisation address with `redirect: 'error'`. The token and its base64 form are cut out of anything quoted in an error. A `203` that carries a sign-in page is read as a refused credential, never as data.
+- **Addresses.** The project and repository are two config-listed segments, URL-encoded; a file path is a query value; a pull request's link is built from the configured address and is never taken from an answer. Paging advances by the rows received, stops on an empty page, and has a page cap and a time budget.
+- **Size.** The diff is computed here from two bounded file reads, for at most 100 files, with a cap on the work of comparing a pair (a pair that would cost more is shown as wholly replaced). A larger diff or file is cut and marked as cut.
+- **Writes.** Only comments. A new thread is created closed so that a branch policy that wants comments resolved is never held up by it. There is no call to vote, complete, abandon or change reviewers, and the stand-in records any such attempt and the tests assert there is none.
+- **Personal data.** Email addresses Azure DevOps shows for people are never kept or shown; names only.
+- **Not done.** The organisation's owners are not read (another host and API).
+
+## Azure Boards (added later)
+
+Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-boards.md](azure-boards.md) for what is unverified):
+
+- **Credential.** A personal access token named by an environment variable, sent only as HTTP basic authentication to the configured organisation address, with `redirect: 'error'`, a time limit and a size limit on every answer. The token and its base64 form are among the values the Setup check never prints, and no error quotes anything Azure DevOps said.
+- **Addresses.** The project is one URL-encoded segment; a work item is a number that the key must match exactly (`<prefix>-<digits>`) before anything is asked. A relation's address is read for the digits of its work item and nothing else: its host is never used, so a work item cannot point Rangefinder at another server. A slice's link is built from the configured address and never taken from an answer.
+- **Queries.** The query language is built from configured names and numbers only. A name goes in as a string literal with control characters removed and quotes doubled, so a scope cannot add a clause.
+- **Untrusted text.** Titles are one line of plain text; descriptions are HTML read as lines with scripts and tags dropped; nothing read is kept as markup.
+- **Notes are ours only if they say so.** A note is a comment by the token's own account, in exactly the block shape the writer makes, with the marker last: a comment by anyone else, or one that was edited into another shape, is never read or replaced as ours.
+- **Writes.** Off by default. Only a comment on a slice and child tasks of an approved plan, as the person who asked ("on behalf of" is in the text). The tag that finds a task again is case-safe. A task is made with an exact list of fields and the stand-in refuses any other, so there is no state, assignee or deletion. The tool never moves, approves or merges.
+- **Not done.** Moves and authoring (Jira only); defects, incidents and toil; releases.
 
 ## Jira Server and Data Center (added later)
 

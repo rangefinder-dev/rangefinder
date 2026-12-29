@@ -309,7 +309,9 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
   if (config.tracker.kind === 'none') {
     lines.push('Specify: there is no tracker, so there are no slices to specify.');
   } else if (
-    (config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server') &&
+    (config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards') &&
     !config.tracker.writes.enabled
   ) {
     lines.push(
@@ -448,7 +450,9 @@ function checkConfig(parts: CheckParts): CheckSection {
   }
   if (
     config.modules.plan &&
-    (config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server') &&
+    (config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards') &&
     !config.tracker.writes.enabled
   ) {
     lines.push(
@@ -464,6 +468,7 @@ function checkConfig(parts: CheckParts): CheckSection {
 /** What a tracker outage looks like, as far as its cause says and no further. */
 function trackerFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
   const tracker = config.tracker;
+  if (tracker.kind === 'azure-boards') return azureBoardsFailure(tracker.tokenEnv, cause, doing);
   if (tracker.kind === 'jira-server') return jiraServerFailure(tracker.tokenEnv, cause, doing);
   const names =
     tracker.kind === 'jira'
@@ -574,6 +579,58 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       ? `${doing} failed: ${cause}.`
       : `${doing} failed, and the tracker adapter did not say why.`,
     fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira.md lists what to check.',
+  };
+}
+
+/** What an Azure Boards outage looks like, as far as its cause says and no further. */
+function azureBoardsFailure(tokenEnv: string, cause: string, doing: string): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Azure DevOps',
+      urlSetting: 'tracker.baseUrl',
+      credential: tokenEnv,
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Azure DevOps itself uses (the organisation, such as https://dev.azure.com/your-organisation), with no redirect to another one.',
+    };
+  }
+  if (/answered (401|203)\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps refused the personal access token${said}.`,
+      fix: `Check ${tokenEnv}: it must be set, a personal access token of this organisation, and not expired or revoked. Give no user name: Azure DevOps wants none.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps knows the token but would not allow this${said}.`,
+      fix: `Check that the token in ${tokenEnv} has the "Work Items (Read)" scope, and that its account may see the project.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing answers to that at the organisation's address${said}.`,
+      fix: 'Check tracker.baseUrl (the organisation) and tracker.project (as it is named in its address). Azure DevOps says the same of a project that does not exist and one the token cannot see.',
+    };
+  }
+  if (/answered 400\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps rejected the query${said}.`,
+      fix: 'Check tracker.types, tracker.areaPath and tracker.iterationPath against what the project really has, spelled as Azure Boards spells them.',
+    };
+  }
+  return {
+    message: cause
+      ? `${doing} failed: ${cause}.`
+      : `${doing} failed, and the tracker adapter did not say why.`,
+    fix: 'Run "rangefinder slices" to see the same failure on its own; docs/azure-boards.md lists what to check.',
   };
 }
 
@@ -866,7 +923,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   const seconds = Math.ceil(timeoutMs / 1000);
   const deadline = Date.now() + timeoutMs;
   if (config.tracker.kind === 'memory') lines.push('The tracker is the sample data held in memory.');
-  else if (config.tracker.kind === 'jira-server') {
+  else if (config.tracker.kind === 'azure-boards') {
+    lines.push(
+      `The tracker is Azure Boards, project ${config.tracker.project}, at ${config.tracker.baseUrl}. The token is read from ${config.tracker.tokenEnv}.`,
+      `${Object.keys(config.tracker.statusMap).length} Azure Boards state${Object.keys(config.tracker.statusMap).length === 1 ? ' is' : 's are'} placed in a stage (tracker.statusMap); a state that is not listed is reported, never guessed.`,
+    );
+  } else if (config.tracker.kind === 'jira-server') {
     const mapped = Object.keys(config.tracker.statusMap).length;
     lines.push(
       `The tracker is Jira Server or Data Center, project ${config.tracker.projectKey}, at ${config.tracker.baseUrl}. The token is read from ${config.tracker.tokenEnv}.`,
@@ -1042,6 +1104,13 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     }
   }
 
+  if (config.tracker.kind === 'azure-boards') {
+    lines.push(
+      config.tracker.writes.enabled
+        ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works. The token needs "Work Items (Read & write)" for it.'
+        : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
+    );
+  }
   if (config.tracker.kind === 'jira-server') {
     lines.push(
       config.tracker.writes.enabled
@@ -1099,7 +1168,8 @@ function configuredRepos(config: RangefinderConfig): string[] {
     ...new Set([
       ...(config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? config.sourceControl.repos
         : []),
       ...Object.keys(config.plan?.draft?.checkouts ?? {}),
@@ -1186,10 +1256,17 @@ function sourceControlFailure(
   const kindNow = config.sourceControl.kind;
   const common = commonFailure(
     {
-      system: kindNow === 'gitlab' ? 'GitLab' : kindNow === 'bitbucket' ? 'Bitbucket' : 'GitHub',
+      system:
+        kindNow === 'gitlab'
+          ? 'GitLab'
+          : kindNow === 'bitbucket'
+            ? 'Bitbucket'
+            : kindNow === 'azure-repos'
+              ? 'Azure DevOps'
+              : 'GitHub',
       urlSetting: kindNow === 'github' ? 'sourceControl.apiUrl' : 'sourceControl.baseUrl',
       credential:
-        kindNow === 'gitlab' || kindNow === 'bitbucket'
+        kindNow === 'gitlab' || kindNow === 'bitbucket' || kindNow === 'azure-repos'
           ? (config.sourceControl as { tokenEnv: string }).tokenEnv
           : (appOf(config)?.keyEnv ??
             (config.sourceControl as { tokenEnv?: string }).tokenEnv ??
@@ -1202,6 +1279,8 @@ function sourceControlFailure(
   if (common) return common;
   if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
   if (config.sourceControl.kind === 'bitbucket') return bitbucketFailure(config.sourceControl, cause, doing);
+  if (config.sourceControl.kind === 'azure-repos')
+    return azureReposFailure(config.sourceControl, cause, doing);
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -1397,6 +1476,55 @@ function bitbucketFailure(
   };
 }
 
+/** What an Azure DevOps outage looks like, as far as its cause says and no further. */
+function azureReposFailure(
+  source: Extract<RangefinderConfig['sourceControl'], { kind: 'azure-repos' }>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps did not accept the token${said}.`,
+      fix: `Check the personal access token in ${source.tokenEnv}: it may be mistyped, expired or revoked, or made for another organisation. Azure DevOps often answers a token it does not accept with its sign-in page rather than a refusal.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the token does not have permission for this${said}.`,
+      fix: `Give the token in ${source.tokenEnv} the "Code (Read)" scope (and "Code (Read & write)" where Rangefinder is to leave comments), and check that the account behind it can see the project.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps pointed somewhere else${said}.`,
+      fix: 'This usually means the organisation in sourceControl.baseUrl is not the one the token is for (Azure DevOps sends a stranger to its sign-in page), or the address has moved. Check sourceControl.baseUrl (https://dev.azure.com/your-organisation).',
+    };
+  }
+  if (/set sourceControl\.login/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps would not say which account the token belongs to${said}.`,
+      fix: 'Set sourceControl.login to the display name the token writes as (as comments show it).',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.baseUrl (the organisation address) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/azure-repos.md for what the token needs.',
+  };
+}
+
 async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const kind = config.sourceControl.kind;
@@ -1421,7 +1549,9 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `Source control is GitLab at ${config.sourceControl.baseUrl}.`
         : config.sourceControl.kind === 'bitbucket'
           ? `Source control is Bitbucket Cloud at ${config.sourceControl.baseUrl}.`
-          : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+          : config.sourceControl.kind === 'azure-repos'
+            ? `Source control is Azure Repos at ${config.sourceControl.baseUrl}.`
+            : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
   const app = appOf(config);
   if (app) {
@@ -1443,6 +1573,10 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `It authenticates with an access token, read from the environment variable ${config.sourceControl.tokenEnv}.`
         : `It authenticates with an app password, read from the environment variable ${config.sourceControl.tokenEnv}, and the username in ${config.sourceControl.usernameEnv}.`,
     );
+  } else if (config.sourceControl.kind === 'azure-repos') {
+    lines.push(
+      `It authenticates with a personal access token, read from the environment variable ${config.sourceControl.tokenEnv}.`,
+    );
   }
 
   let sourceControl: SourceControl | null;
@@ -1461,10 +1595,18 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   const all =
     config.sourceControl.kind === 'github' ||
     config.sourceControl.kind === 'gitlab' ||
-    config.sourceControl.kind === 'bitbucket'
+    config.sourceControl.kind === 'bitbucket' ||
+    config.sourceControl.kind === 'azure-repos'
       ? config.sourceControl.repos
       : [];
-  const host = kind === 'gitlab' ? 'GitLab' : kind === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+  const host =
+    kind === 'gitlab'
+      ? 'GitLab'
+      : kind === 'bitbucket'
+        ? 'Bitbucket'
+        : kind === 'azure-repos'
+          ? 'Azure DevOps'
+          : 'GitHub';
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
   // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
@@ -1547,7 +1689,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (who && 'login' in who) {
     problems.push({
       message: `${host} will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.`,
-      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
+      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : kind === 'azure-repos' ? 'display name' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
     });
   } else if (who) {
     fail(
@@ -1589,7 +1731,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
     );
   }
-  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket')
+  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos')
     lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);
@@ -2516,7 +2658,11 @@ async function checkAdoption(parts: CheckParts, timeoutMs: number): Promise<Chec
       : undefined,
   );
   const statusMap =
-    config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server' ? config.tracker.statusMap : null;
+    config.tracker.kind === 'jira' ||
+    config.tracker.kind === 'jira-server' ||
+    config.tracker.kind === 'azure-boards'
+      ? config.tracker.statusMap
+      : null;
   let buildSignal: 'configured' | 'not' | 'unknown' = 'not';
   if (config.sourceControl.kind !== 'none') {
     try {

@@ -55,13 +55,23 @@ export function onboardingFor(
   if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');
   const config = live.deps().config;
   const jira =
-    config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server' ? config.tracker : null;
+    config.tracker.kind === 'jira' ||
+    config.tracker.kind === 'jira-server' ||
+    config.tracker.kind === 'azure-boards'
+      ? config.tracker
+      : null;
   const jiraOnly = config.tracker.kind === 'jira' ? config.tracker : null;
-  const trackerName = config.tracker.kind === 'jira-server' ? 'Jira Server' : 'Jira';
+  const azureBoards = config.tracker.kind === 'azure-boards';
+  const trackerName = azureBoards
+    ? 'Azure Boards'
+    : config.tracker.kind === 'jira-server'
+      ? 'Jira Server'
+      : 'Jira';
   const gitlab = config.sourceControl.kind === 'gitlab';
   const bitbucket = config.sourceControl.kind === 'bitbucket';
-  const github = config.sourceControl.kind === 'github' || gitlab || bitbucket;
-  const host = gitlab ? 'GitLab' : bitbucket ? 'Bitbucket' : 'GitHub';
+  const azure = config.sourceControl.kind === 'azure-repos';
+  const github = config.sourceControl.kind === 'github' || gitlab || bitbucket || azure;
+  const host = gitlab ? 'GitLab' : bitbucket ? 'Bitbucket' : azure ? 'Azure Repos' : 'GitHub';
   const connected = jira !== null || github;
 
   const shared = options.tenantSettings === true;
@@ -85,7 +95,7 @@ export function onboardingFor(
       note: github ? `${host} is connected.` : `${host} is not connected yet. ${FILE_WHO}`,
       where: 'file',
       link:
-        github && !gitlab && !bitbucket
+        github && !gitlab && !bitbucket && !azure
           ? { to: '/settings#setting-sourceControl-repos', label: 'Open the GitHub repos setting' }
           : { to: '/check', label: 'Open the Setup check' },
     },
@@ -103,12 +113,12 @@ export function onboardingFor(
     },
     {
       id: 'status-map',
-      title: `Say which ${trackerName} status is which stage`,
+      title: `Say which ${trackerName} ${azureBoards ? 'state' : 'status'} is which stage`,
       state: jira ? (Object.keys(jira.statusMap).length > 0 ? 'done' : 'todo') : 'blocked',
       optional: false,
       why: 'A status that is not listed is reported, never guessed. "Suggest from Jira" fills it in for you to check.',
       note: jira
-        ? `${Object.keys(jira.statusMap).length} ${trackerName} status${Object.keys(jira.statusMap).length === 1 ? ' is' : 'es are'} placed in a stage.`
+        ? `${Object.keys(jira.statusMap).length} ${trackerName} ${azureBoards ? `state${Object.keys(jira.statusMap).length === 1 ? ' is' : 's are'}` : `status${Object.keys(jira.statusMap).length === 1 ? ' is' : 'es are'}`} placed in a stage.`
         : 'Connect Jira first.',
       where: 'app',
       link: { to: '/settings#setting-tracker-statusMap', label: 'Open the status map' },

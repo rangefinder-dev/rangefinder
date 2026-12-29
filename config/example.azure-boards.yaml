@@ -1,0 +1,59 @@
+# Azure Boards for the work. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md and docs/azure-boards.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The Azure DevOps API shapes were written from memory and have not been run against a real Azure DevOps:
+# read docs/azure-boards.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+# Where the work is: Azure Boards (docs/azure-boards.md).
+tracker:
+  kind: azure-boards
+  # The organisation's address. For Azure DevOps Server, its collection's: https://your-server/tfs/YourCollection.
+  baseUrl: https://dev.azure.com/your-organisation
+  # The project whose work is read, as it is named in its address.
+  project: Claims
+  # The NAME of the variable that holds a personal access token with the "Work Items (Read)" scope
+  # ("Read & write" too where writes are on). It is sent as the password of HTTP basic authentication,
+  # with no user name.
+  tokenEnv: RANGEFINDER_AZURE_DEVOPS_TOKEN
+  # The REST API version. Left out, it is 7.1. An older Azure DevOps Server may need 7.0 or 6.0.
+  # apiVersion: '7.1'
+  # How a work item is named here: AB-123 for number 123.
+  # keyPrefix: AB
+  # Which Azure Boards state is which stage. A state that is not listed is reported, never guessed.
+  # Left out, these are the states of the Agile, Scrum and Basic processes.
+  statusMap:
+    New: proposed
+    Approved: committed
+    Active: in-build
+    Resolved: in-testing
+    Done: released
+    Closed: released
+  # The work item types, as the project's process calls them. These are the defaults.
+  # types:
+  #   feature: Feature
+  #   slice: User Story
+  #   task: Task
+  # Only work under these paths is read. The owning team of a slice is its area path under the project.
+  # areaPath: Claims\Team A
+  # iterationPath: Claims\Release 1
+  # Rangefinder only reads until this is switched on: then it may leave a note on a slice and create the
+  # tasks of an approved plan, as the person who asks. The token then needs "Work Items (Read & write)".
+  # writes:
+  #   enabled: true
+sourceControl:
+  kind: none
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

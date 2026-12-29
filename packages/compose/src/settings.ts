@@ -1,3 +1,4 @@
+import { AzureReposReposSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketReposSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ReposSchema as GitHubReposSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabReposSchema } from '@rangefinder-dev/adapter-gitlab';
@@ -137,7 +138,7 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
 }
 
 const NOT_GITHUB =
-  'It is a setting of the GitHub, GitLab or Bitbucket connection, and source control here is not GitHub, GitLab or Bitbucket.';
+  'It is a setting of the GitHub, GitLab, Bitbucket or Azure Repos connection, and source control here is none of them.';
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
@@ -256,12 +257,17 @@ export const SETTINGS: readonly SettingDefinition[] = [
     // A value sent by the app may write a stage as the file does ("selected"), as the file may.
     stored: StatusMapSchema,
     hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
+    // Azure Boards has one too, of its states: the same setting, read and written the same way.
     read: (config) =>
-      config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server'
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
         ? { value: config.tracker.statusMap }
         : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
-      config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server'
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
         ? { ...config, tracker: { ...config.tracker, statusMap } }
         : config,
   }),
@@ -322,7 +328,7 @@ export const SETTINGS: readonly SettingDefinition[] = [
     label: 'GitHub repos',
     description:
       'The repos Rangefinder may read and comment on, as owner/name. Only owners the config file already lists can be used; any other repo is never requested.',
-    schema: z.union([GitHubReposSchema, GitLabReposSchema, BitbucketReposSchema]),
+    schema: z.union([GitHubReposSchema, GitLabReposSchema, BitbucketReposSchema, AzureReposReposSchema]),
     hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
     words: (config) =>
       config.sourceControl.kind === 'gitlab'
@@ -337,24 +343,33 @@ export const SETTINGS: readonly SettingDefinition[] = [
               description:
                 'The repositories Rangefinder may read and comment on, as workspace/repository. Only workspaces the config file already lists can be used; any other repository is never requested.',
             }
-          : null,
+          : config.sourceControl.kind === 'azure-repos'
+            ? {
+                label: 'Azure Repos repositories',
+                description:
+                  'The repositories Rangefinder may read and comment on, as project/repository. Only projects the config file already lists can be used; any other repository is never requested.',
+              }
+            : null,
     read: (config) =>
       config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? { value: config.sourceControl.repos }
         : { whyNot: NOT_GITHUB },
     write: (config, repos) =>
       config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? { ...config, sourceControl: { ...config.sourceControl, repos: repos as string[] } }
         : config,
     check: (file, repos) => {
       if (
         (file.sourceControl.kind !== 'github' &&
           file.sourceControl.kind !== 'gitlab' &&
-          file.sourceControl.kind !== 'bitbucket') ||
+          file.sourceControl.kind !== 'bitbucket' &&
+          file.sourceControl.kind !== 'azure-repos') ||
         !Array.isArray(repos)
       )
         return [];
@@ -364,7 +379,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
           ? GitHubReposSchema
           : file.sourceControl.kind === 'gitlab'
             ? GitLabReposSchema
-            : BitbucketReposSchema;
+            : file.sourceControl.kind === 'bitbucket'
+              ? BitbucketReposSchema
+              : AzureReposReposSchema;
       const spelled = kindSchema.safeParse(repos);
       const wrong = spelled.success
         ? []

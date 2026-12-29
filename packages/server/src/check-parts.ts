@@ -70,6 +70,7 @@ export function checkParts(
 export function secretsOf(config: RangefinderConfig, env: Env): string[] {
   const names: string[] = [];
   if (config.tracker.kind === 'jira') names.push(config.tracker.auth.emailEnv, config.tracker.auth.tokenEnv);
+  if (config.tracker.kind === 'azure-boards') names.push(config.tracker.tokenEnv);
   if (config.tracker.kind === 'jira-server') names.push(config.tracker.tokenEnv);
   // An app's key is not among them: it is only ever used to sign, and is sent nowhere.
   if (config.sourceControl.kind === 'github' && config.sourceControl.tokenEnv !== undefined) {
@@ -80,6 +81,7 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
     names.push(config.sourceControl.tokenEnv);
     if (config.sourceControl.usernameEnv !== null) names.push(config.sourceControl.usernameEnv);
   }
+  if (config.sourceControl.kind === 'azure-repos') names.push(config.sourceControl.tokenEnv);
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
   if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
@@ -98,6 +100,11 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
     const email = env[config.tracker.auth.emailEnv];
     const token = env[config.tracker.auth.tokenEnv];
     if (email && token) values.push(Buffer.from(`${email}:${token}`).toString('base64'));
+  }
+  if (config.tracker.kind === 'azure-boards') {
+    const token = env[config.tracker.tokenEnv];
+    // Sent as the password of basic authentication with no user name.
+    if (token) values.push(Buffer.from(`:${token}`).toString('base64'));
   }
   if (config.tracker.kind === 'jira-server') {
     const token = env[config.tracker.tokenEnv];

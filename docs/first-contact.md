@@ -1,10 +1,10 @@
 # First contact with real services
 
-Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
 
 > **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
 
-Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket or Confluence, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
+Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket, Azure DevOps or Confluence, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
 
 ## Before you start
 
@@ -52,9 +52,9 @@ If it fails, the problem says which setting to look at:
 
 Jira Data Center and Server are not what this was written for: they have a different address scheme and API versions. If you try one, expect the web-page and shape rows above.
 
-## Step 3. A source host: GitHub, GitLab or Bitbucket
+## Step 3. A source host: GitHub, GitLab, Bitbucket or Azure Repos
 
-Use the one you have ([github.md](github.md), [gitlab.md](gitlab.md), [bitbucket.md](bitbucket.md)). Set the token variable, list one repository in `sourceControl.repos`, and run the check. Expect in "Source control":
+Use the one you have ([github.md](github.md), [gitlab.md](gitlab.md), [bitbucket.md](bitbucket.md), [azure-repos.md](azure-repos.md)). Set the token variable, list one repository in `sourceControl.repos`, and run the check. Expect in "Source control":
 
 - Which account the credential acts as.
 - For the repository: "readable, N open pull requests" (or merge requests).
@@ -62,6 +62,7 @@ Use the one you have ([github.md](github.md), [gitlab.md](gitlab.md), [bitbucket
   - **GitHub** reads the scopes a classic token reports. A fine-grained token or an app does not report what it may write, so "Comment on pull requests" says **not known** with what to grant if publishing fails ("Pull requests" read and write). That is normal, not a failure.
   - **GitLab** reads the token's own scopes. `read_api` reads but cannot comment: the check says so and names `api`.
   - **Bitbucket** reads the scopes it lists with an answer. If it lists none, "not known".
+  - **Azure Repos** does not show a personal access token's scopes, so "Comment" says **not known** until the first review is published. That is normal, not a failure.
 
 | What the check says                                  | What it usually is                                                                                                 | Setting                                      |
 | :--------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- | :------------------------------------------- |

@@ -320,18 +320,23 @@ export function composeLive(
     const effective = effectiveConfig(config, stored);
     const trackerConfig = JSON.stringify(effective.config.tracker);
     if (trackerConfig !== trackerBuiltFrom) {
-      // Only Jira and Jira Server have settings here. The sample tracker holds what was written to it: never rebuilt.
-      if (effective.config.tracker.kind === 'jira' || effective.config.tracker.kind === 'jira-server')
+      // Only Jira, Jira Server and Azure Boards have settings here. The sample tracker holds what was written to it: never rebuilt.
+      if (
+        effective.config.tracker.kind === 'jira' ||
+        effective.config.tracker.kind === 'jira-server' ||
+        effective.config.tracker.kind === 'azure-boards'
+      )
         tracker = makeTracker(effective.config, adapterEnv, undefined, options.outbound);
       trackerBuiltFrom = trackerConfig;
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
-      // Only GitHub, GitLab and Bitbucket have settings here; the sample is never rebuilt.
+      // Only GitHub, GitLab, Bitbucket and Azure Repos have settings here; the sample is never rebuilt.
       if (
         effective.config.sourceControl.kind === 'github' ||
         effective.config.sourceControl.kind === 'gitlab' ||
-        effective.config.sourceControl.kind === 'bitbucket'
+        effective.config.sourceControl.kind === 'bitbucket' ||
+        effective.config.sourceControl.kind === 'azure-repos'
       ) {
         sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
       }

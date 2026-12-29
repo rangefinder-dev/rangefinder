@@ -534,7 +534,7 @@ test('the lookup, which makes the server reach out to an address an admin typed,
   expect(statuses).toContain(429);
 });
 
-test('GET returns the backends of every category, planned ones marked, to an admin only', async () => {
+test('GET returns the backends of every category, each with its status, to an admin only', async () => {
   const read = await call('acme', ACME, 'GET', '/api/tenant-settings');
   const backends = read.json.backends as Record<
     string,
@@ -542,23 +542,27 @@ test('GET returns the backends of every category, planned ones marked, to an adm
   >;
   expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
-  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['azure-repos']);
-  expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards']);
+  // Every kind has an adapter now, so none is only planned.
+  expect(planned('sourceControl')?.map((one) => one.id)).toEqual([]);
+  expect(planned('tracker')?.map((one) => one.id)).toEqual([]);
+  expect(backends.tracker?.kinds.find((one) => one.id === 'jira-server')?.status).toBe('available');
+  expect(backends.tracker?.kinds.find((one) => one.id === 'azure-boards')?.status).toBe('available');
+  expect(backends.sourceControl?.kinds.find((one) => one.id === 'azure-repos')?.status).toBe('available');
   expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
   // Nothing of any tenant is in it, and a person who is not an admin is not told it.
   expect(read.text).not.toContain('acme.atlassian');
   const stranger = await call('acme', 'someone@acme.example', 'GET', '/api/tenant-settings');
   expect(stranger.status).toBe(403);
-  expect(stranger.text).not.toContain('azure-repos');
+  expect(stranger.text).not.toContain('azure-boards');
 });
 
-test('a planned or unknown backend is refused by check and by save, however the request is made', async () => {
+test('an unknown backend is refused by check and by save, however the request is made', async () => {
   const before = platformStore.get('acme');
   let checked = 0;
   for (const section of [
-    { sourceControl: { kind: 'azure-repos', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
-    { sourceControl: { kind: 'azure-repos' } },
-    { tracker: { kind: 'azure-boards' } },
+    { tracker: { kind: 'trac' } },
+    { tracker: { kind: 'trac', tokenEnv: 'GL_TOKEN' } },
+    { sourceControl: { kind: 'cvs', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
     { sourceControl: { kind: 'svn' } },
     { sourceControl: { kind: ['github'] } },
     { sourceControl: { kind: 'GitHub ' } },
@@ -575,9 +579,10 @@ test('a planned or unknown backend is refused by check and by save, however the 
     expect(save.json.error).toBe('invalid_settings');
   }
   const named = await call('acme', ACME, 'POST', '/api/tenant-settings/check', {
-    sections: { sourceControl: { kind: 'azure-repos' } },
+    sections: { tracker: { kind: 'trac' } },
   });
-  expect(JSON.stringify(named.json.problems)).toContain('Azure Repos is not available yet');
+  expect(JSON.stringify(named.json.problems)).toContain('not a kind of backend this server knows');
+  expect(JSON.stringify(named.json)).not.toContain('"trac"');
   expect(platformStore.get('acme')).toEqual(before);
 });
 

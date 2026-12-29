@@ -20,10 +20,16 @@
       "path": "packages/adapter-gitlab"
     },
     {
+      "path": "packages/adapter-azure-boards"
+    },
+    {
       "path": "packages/adapter-bitbucket"
     },
     {
       "path": "packages/adapter-jira-server"
+    },
+    {
+      "path": "packages/adapter-azure-repos"
     },
     {
       "path": "packages/adapter-agent-command"

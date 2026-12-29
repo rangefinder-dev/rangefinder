@@ -11,6 +11,19 @@ import { PlatformLimits } from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
 import {
+  TOKEN as AZURE_BOARDS_TOKEN,
+  azureBoardsSeed,
+  type FakeAzureBoards,
+  fakeAzureBoards,
+} from '../../adapter-azure-boards/src/test-support/fake-azure-boards.ts';
+import {
+  TOKEN as AZURE_REPOS_TOKEN,
+  azureSeed,
+  type FakeAzureRepos,
+  type FakeAzureReposOptions,
+  fakeAzureRepos,
+} from '../../adapter-azure-repos/src/test-support/fake-azure-repos.ts';
+import {
   TOKEN as BITBUCKET_TOKEN,
   type FakeBitbucket,
   type FakeBitbucketOptions,
@@ -206,6 +219,25 @@ export interface PlatformStack {
   };
   bitbucketOf(id: string): FakeBitbucket | null;
   /**
+   * A fake Azure Boards for a tenant (https://devops.example/example-org, project "Claims Project"), with two
+   * slices ready to pick up, and its token (a personal access token, sent as a Basic credential).
+   */
+  fakeAzureBoardsFor(id: string): { azureBoards: FakeAzureBoards; token: string };
+  azureBoardsOf(id: string): FakeAzureBoards | null;
+  /**
+   * A fake Azure DevOps for a tenant (https://devops.example/example-org), with the sample repositories and pull
+   * requests, and its token (a personal access token, sent as a Basic credential). `more` adds repositories
+   * (copies of the first sample one) by project/repository; `fake` is the fake's own options.
+   */
+  fakeAzureReposFor(
+    id: string,
+    options?: { more?: string[]; fake?: FakeAzureReposOptions },
+  ): {
+    azure: FakeAzureRepos;
+    token: string;
+  };
+  azureReposOf(id: string): FakeAzureRepos | null;
+  /**
    * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices ready to pick up,
    * and its token (a personal access token, sent as a bearer token).
    */
@@ -293,6 +325,8 @@ export async function startPlatformStack(
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
   const gitlabs = new Map<string, FakeGitLab>();
   const bitbuckets = new Map<string, FakeBitbucket>();
+  const azureBoardsFakes = new Map<string, FakeAzureBoards>();
+  const azures = new Map<string, FakeAzureRepos>();
   const jiraServers = new Map<string, FakeJiraServer>();
   releases.push(
     answerOutside((target, init) => {
@@ -323,6 +357,25 @@ export async function startPlatformStack(
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       for (const [, bitbucket] of bitbuckets)
         return auth === `Bearer ${BITBUCKET_TOKEN}` ? bitbucket.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Azure Boards, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      const expected = `Basic ${Buffer.from(`:${AZURE_BOARDS_TOKEN}`).toString('base64')}`;
+      for (const [, fake] of azureBoardsFakes)
+        return auth === expected ? fake.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Azure DevOps, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, azure] of azures)
+        return auth === `Basic ${Buffer.from(`:${AZURE_REPOS_TOKEN}`).toString('base64')}`
+          ? azure.fetch(target.href, init)
+          : null;
       return null;
     }),
     // A tenant's Jira Server, at its own made-up address and context path, with the token the fake expects.
@@ -573,6 +626,36 @@ export async function startPlatformStack(
       return { bitbucket, token: BITBUCKET_TOKEN };
     },
     bitbucketOf: (id) => bitbuckets.get(id) ?? null,
+    fakeAzureBoardsFor(id) {
+      const slice = (key: string) => ({
+        key,
+        title: `Slice of ${id}: ${key}`,
+        stage: 'ready' as const,
+        featureKey: null,
+        owningTeam: 'claims',
+        intent: '',
+        examples: [],
+        blockers: [],
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        rank: null,
+      });
+      const azureBoards = fakeAzureBoards(
+        azureBoardsSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+        { pageSize: 100, now: () => Date.parse('2026-11-23T00:00:00.000Z') },
+      );
+      azureBoardsFakes.set(id, azureBoards);
+      return { azureBoards, token: AZURE_BOARDS_TOKEN };
+    },
+    azureBoardsOf: (id) => azureBoardsFakes.get(id) ?? null,
+    fakeAzureReposFor(id, options = {}) {
+      const seed = azureSeed();
+      const first = seed.repos[0];
+      if (first) for (const repo of options.more ?? []) seed.repos.push({ ...structuredClone(first), repo });
+      const azure = fakeAzureRepos(seed, options.fake);
+      azures.set(id, azure);
+      return { azure, token: AZURE_REPOS_TOKEN };
+    },
+    azureReposOf: (id) => azures.get(id) ?? null,
     fakeJiraServerFor(id) {
       const slice = (key: string) => ({
         key,

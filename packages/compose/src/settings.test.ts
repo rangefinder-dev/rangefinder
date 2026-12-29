@@ -288,6 +288,29 @@ test('the Jira settings apply to a Jira tracker and are built into its config', 
   });
 });
 
+test('the status map applies to an Azure Boards tracker too, and the Jira-only settings say they do not', () => {
+  const file = base({
+    tracker: {
+      kind: 'azure-boards',
+      baseUrl: 'https://dev.azure.com/example-org',
+      project: 'Claims',
+      tokenEnv: 'AZ_TOKEN',
+      statusMap: { New: 'proposed' },
+    },
+  });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('tracker.statusMap', { New: 'proposed', Active: 'in-build' })],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'azure-boards') throw new Error('not azure boards');
+  expect(config.tracker.statusMap).toEqual({ New: 'proposed', Active: 'in-build' });
+  expect(find(settings, 'tracker.statusMap')).toMatchObject({
+    fileValue: { New: 'proposed' },
+    value: { New: 'proposed', Active: 'in-build' },
+  });
+  expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+});
+
 test('the status map applies to a Jira Server tracker too, and the Jira Cloud only settings say they do not', () => {
   const file = base({
     tracker: {
@@ -585,7 +608,7 @@ test('sourceControl.repos may use only owners the file already lists, and applie
   expect(setting?.check?.(github, ['acme/api', 'elsewhere/x'])).toEqual([
     { path: '1', message: 'is not of an owner the config file lists in sourceControl.repos' },
   ]);
-  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('not GitHub') });
+  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('none of them') });
 });
 
 test('the members lists apply only to a tenant that signs in through the platform, and say so otherwise', () => {

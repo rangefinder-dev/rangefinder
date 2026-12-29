@@ -75,6 +75,32 @@ test('the example GitLab config in the repo is valid, and builds a source contro
   expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_GITLAB_TOKEN/);
 });
 
+test('the example Azure Boards config in the repo is valid, and builds a tracker that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.azure-boards.yaml', import.meta.url)));
+  expect(c.tracker.kind).toBe('azure-boards');
+  if (c.tracker.kind !== 'azure-boards') return;
+  expect(c.tracker.project).toBe('Claims');
+  expect(c.tracker.writes.enabled).toBe(false);
+  const env = { RANGEFINDER_AZURE_DEVOPS_TOKEN: 'a-token' };
+  const made = makeTracker(c, env);
+  expect(made.tracker).toBeDefined();
+  // Reading only until writes are asked for, and moving and authoring work are Jira's.
+  expect(made.trackerWriter).toBeNull();
+  expect(made.trackerMoves).toBeNull();
+  expect(made.releases).toBeNull();
+  expect(
+    makeTracker({ ...c, tracker: { ...c.tracker, writes: { enabled: true } } }, env).trackerWriter,
+  ).not.toBeNull();
+  const error = (() => {
+    try {
+      makeTracker(c, {});
+    } catch (e) {
+      return e as Error;
+    }
+  })();
+  expect(error?.message).toMatch(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
+});
+
 test('the example Jira Server config in the repo is valid, and builds a tracker that reads the one token it names', () => {
   const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira-server.yaml', import.meta.url)));
   expect(c.tracker.kind).toBe('jira-server');
@@ -110,6 +136,18 @@ test('the example Bitbucket config in the repo is valid, and builds a source con
   expect(
     makeSourceControl(basic, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token', BB_USER: 'ada' })?.listRepos?.(),
   ).toEqual(c.sourceControl.repos);
+});
+
+test('the example Azure Repos config in the repo is valid, and builds a source control that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.azure-repos.yaml', import.meta.url)));
+  expect(c.sourceControl.kind).toBe('azure-repos');
+  if (c.sourceControl.kind !== 'azure-repos') return;
+  expect(c.sourceControl.baseUrl).toBe('https://dev.azure.com/your-organisation');
+  expect(c.sourceControl.repos).toEqual(['your-project/claims-service', 'your-project/ios-app']);
+  expect(makeSourceControl(c, { RANGEFINDER_AZURE_DEVOPS_TOKEN: 'a-token' })?.listRepos?.()).toEqual(
+    c.sourceControl.repos,
+  );
+  expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
 });
 
 test('a mistake inside the Jira settings is named by its full path', () => {

@@ -34,6 +34,12 @@ const sources = {
   github: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['insurer/claims-service'] },
   gitlab: { kind: 'gitlab', tokenEnv: 'GL_TOKEN', repos: ['insurer/claims-service'] },
   bitbucket: { kind: 'bitbucket', tokenEnv: 'BB_TOKEN', repos: ['insurer/claims-service'] },
+  'azure-repos': {
+    kind: 'azure-repos',
+    baseUrl: 'https://dev.azure.com/example-org',
+    tokenEnv: 'AZ_TOKEN',
+    repos: ['insurer/claims-service'],
+  },
 } as const;
 const documents = {
   kind: 'confluence',
@@ -253,6 +259,7 @@ describe('source control', () => {
     ['github', 'GitHub', 'sourceControl.apiUrl'],
     ['gitlab', 'GitLab', 'sourceControl.baseUrl'],
     ['bitbucket', 'Bitbucket', 'sourceControl.baseUrl'],
+    ['azure-repos', 'Azure DevOps', 'sourceControl.baseUrl'],
   ] as const) {
     for (const bad of KINDS) {
       test(`${system}, ${bad.name}`, async () => {
