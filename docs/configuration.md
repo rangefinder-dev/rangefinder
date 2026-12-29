@@ -444,9 +444,9 @@ What changed recently: see [operate.md](operate.md). Only read when `modules.ope
 
 The error journal behind the diagnostics download ([first-contact.md](first-contact.md)). Only set in this file. With a `store`, the last errors of each backend are kept there and survive a restart; this says for how long.
 
-| Setting                      | Meaning                                                                                                                                              |
-| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `diagnostics.retentionDays`  | Errors older than this many days are left out of the download and dropped as new ones are kept. A whole number from 1 to 90. Default `14`.              |
+| Setting                     | Meaning                                                                                                                                    |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| `diagnostics.retentionDays` | Errors older than this many days are left out of the download and dropped as new ones are kept. A whole number from 1 to 90. Default `14`. |
 
 ## `onboarding`
 
