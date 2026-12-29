@@ -39,7 +39,9 @@ import {
   gatherSliceNotes,
   type IncidentList,
   NoteMarkerSchema,
+  type NoteSigner,
   type NotesApart,
+  type NoteVerificationReport,
   notesApart,
   PERSON_GATE_MARKER,
   type PersonGateNote,
@@ -81,7 +83,15 @@ import { describeFailure, failureWords, parseAnswer as parse, readJson } from '.
 import { intentBlocksOf } from './intent-blocks.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findMarkedTexts, findOwnNote, findOwnNotes, ownNotesOn, readNote } from './notes.js';
+import {
+  accountOf,
+  findMarkedTexts,
+  findOwnNote,
+  findOwnNotes,
+  ownNotesOn,
+  readNote,
+  verifyOwnNotes,
+} from './notes.js';
 import {
   listed,
   type StoryGrouping,
@@ -222,6 +232,8 @@ const SearchPageSchema = z.object({
 
 export interface JiraTrackerOptions {
   fetch?: typeof fetch;
+  /** With it, `verifyNotes` says what is found of each note's signature. Left out, signing is not on. */
+  signer?: NoteSigner;
   /** The time in milliseconds, for tests that must not wait. Default: the clock. */
   now?: () => number;
 }
@@ -269,6 +281,21 @@ export class JiraTracker implements Tracker {
     this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
     this.#urgent = new Set((config.defects?.urgentPriorities ?? []).map((name) => name.toLowerCase()));
+    const signer = options.signer;
+    if (signer) {
+      this.verifyNotes = async (sliceKey) => {
+        const key = this.#ownKey(sliceKey);
+        if (!key) return null;
+        const account = await this.#account();
+        const report = await verifyOwnNotes(
+          (path) => this.#request('GET', path, undefined, true),
+          key,
+          account,
+          signer,
+        );
+        return report === 'gone' ? null : report;
+      };
+    }
     // Only where the file names how to recognise them: without it the tracker has no such reading.
     if (config.incidents) {
       const how = config.incidents;
@@ -923,6 +950,7 @@ export class JiraTracker implements Tracker {
     return { defects, problems, tally, teamsKnown: this.#config.owningTeamField !== null };
   }
 
+  verifyNotes?: (sliceKey: string) => Promise<NoteVerificationReport | null>;
   listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
   listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
   getIncident?: (key: string) => Promise<Incident | null>;

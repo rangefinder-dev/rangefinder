@@ -1104,6 +1104,18 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     }
   }
 
+  if (
+    config.tracker.kind === 'azure-boards' ||
+    config.tracker.kind === 'jira-server' ||
+    config.tracker.kind === 'jira'
+  ) {
+    lines.push(
+      ...(await noteSigningLines(config.tracker.noteSigning, tracker, firstSlice, (work) =>
+        before(deadline, work),
+      )),
+    );
+  }
+
   if (config.tracker.kind === 'azure-boards') {
     lines.push(
       config.tracker.writes.enabled
@@ -1137,6 +1149,47 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     ...(unmapped.length > 0 ? { unmappedStatuses: unmapped } : {}),
     ...(defectCounts ? { defects: defectCounts } : {}),
   };
+}
+
+/**
+ * Where signed notes stand, for the tracker section (docs/signed-notes.md). Only reads, and only
+ * says: a failed or missing signature is advice and is never a problem of the setup. Nothing is said where
+ * the file names no signing key.
+ */
+async function noteSigningLines(
+  signing: { enabled: boolean; keyId: string; previous: ReadonlyArray<{ id: string }> } | undefined,
+  tracker: Tracker,
+  firstSlice: string | undefined,
+  within: <T>(work: Promise<T>) => Promise<T>,
+): Promise<string[]> {
+  if (!signing) return [];
+  if (!signing.enabled) {
+    return [
+      'Notes are not signed: tracker.noteSigning names the keys, and signing is off. An admin turns it on under Settings; notes written until then read as "written before signing was on".',
+    ];
+  }
+  const held = [signing.keyId, ...signing.previous.map((one) => one.id)];
+  const lines = [
+    `Notes are signed with key ${signing.keyId}; keys held for checking: ${held.join(', ')}. A signature that fails is shown beside the note and never hides it.`,
+  ];
+  if (!tracker.verifyNotes) return lines;
+  if (firstSlice === undefined) {
+    lines.push('There was no slice to read signatures from, so none were checked.');
+    return lines;
+  }
+  try {
+    const report = await within(tracker.verifyNotes(firstSlice));
+    if (report === null) return lines;
+    const tally = (state: string) => report.notes.filter((note) => note.state === state).length;
+    lines.push(
+      `Signatures read on ${firstSlice}: ${plural(report.notes.length, 'note')} (${tally('signed')} written by Rangefinder, ${tally('edited')} edited since, ${tally('before-signing')} written before signing was on, ${tally('key-unheld')} signed with a key no longer held).`,
+    );
+  } catch {
+    lines.push(
+      `The signatures on ${firstSlice} could not be read just now; the notes themselves are unaffected.`,
+    );
+  }
+  return lines;
 }
 
 /**

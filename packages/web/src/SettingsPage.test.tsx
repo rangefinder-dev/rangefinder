@@ -339,6 +339,42 @@ describe('the settings page, for an admin', () => {
     expect(save).toHaveFocus();
   });
 
+  it('turns the signing of notes on and off with a plain On or Off, and sends true or false', async () => {
+    const user = userEvent.setup();
+    const signing = setting({
+      key: 'tracker.noteSigning.enabled',
+      label: 'Sign the notes Rangefinder writes',
+      hint: { kind: 'flag' },
+      value: false,
+      fileValue: false,
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({ '/api/settings': { ...base, settings: [...base.settings, signing] } }),
+      () =>
+        jsonResponse(200, {
+          ...base,
+          settings: [
+            ...base.settings,
+            { ...signing, value: true, source: 'app', by: ada, at: '2026-11-24T01:00:00.000Z' },
+          ],
+        }),
+    );
+    const section = await sectionOf('Sign the notes Rangefinder writes');
+    const box = within(section).getByRole('combobox', { name: 'Sign the notes Rangefinder writes' });
+    expect(box).toHaveValue('off');
+    await user.selectOptions(box, 'on');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PUT',
+      url: '/api/settings/tracker.noteSigning.enabled',
+      body: { value: true },
+      contentType: 'application/json',
+    });
+    expect(await within(section).findByText(/Changed in the app by Ada Admin/)).toBeVisible();
+  });
+
   it('sends an empty box of a limit that may be lifted as no limit', async () => {
     const user = userEvent.setup();
     const { sent } = start(

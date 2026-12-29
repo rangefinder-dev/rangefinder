@@ -1,6 +1,15 @@
-import { MAX_NOTE_CHARS, MAX_NOTE_NAME_CHARS, plainText, type TrackerNote } from '@rangefinder-dev/ports';
+import {
+  MAX_NOTE_CHARS,
+  MAX_NOTE_NAME_CHARS,
+  NoteMarkerSchema,
+  type NoteSigner,
+  type NoteVerificationReport,
+  plainText,
+  type TrackerNote,
+  takeSignatureLine,
+} from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { linesOfOwnHtml } from './html.js';
+import { htmlToText, linesOfOwnHtml } from './html.js';
 
 /*
  * How one of Rangefinder's notes is found among a work item's comments, and read back. Shared by the
@@ -94,6 +103,8 @@ function trimEnd(lines: string[]): string[] {
 export function readNote(stored: string[], marker: string): TrackerNote {
   const lines = trimEnd(stored);
   if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
+  // The signature, if the note has one, is not part of its words.
+  takeSignatureLine(lines);
   let by: string | null = null;
   const name = (lines.at(-1) ?? '').match(ATTRIBUTION)?.[1];
   let added = false;
@@ -104,4 +115,49 @@ export function readNote(stored: string[], marker: string): TrackerNote {
   }
   if (added && lines.at(-1) === '') lines.pop();
   return { text: plainText(lines.join('\n')).slice(0, MAX_NOTE_CHARS), by };
+}
+
+const MARKER_LINE = /^rangefinder:(.+)$/;
+
+/**
+ * What is found of the signature of every note of our own account on one work item: a comment of ours
+ * whose last line is a marker's line. One that is no longer in the shape the writer makes (it was edited
+ * in the comment editor, which rewrites the markup) is read as edited. 'gone' when the work item is not
+ * there. Only reads.
+ */
+export async function verifyOwnNotes(
+  get: (path: string) => Promise<unknown>,
+  commentsPath: string,
+  workItem: string,
+  account: string,
+  signer: NoteSigner,
+): Promise<NoteVerificationReport | 'gone'> {
+  const notes: NoteVerificationReport['notes'] = [];
+  let token: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const answer = await get(
+      `${commentsPath}&$top=${PAGE}${token === null ? '' : `&continuationToken=${encodeURIComponent(token)}`}`,
+    );
+    if (answer === null) return 'gone';
+    const read = CommentsSchema.safeParse(answer);
+    if (!read.success) throw new Error('Azure DevOps answered with comments in a shape that is not read');
+    for (const comment of read.data.comments) {
+      if (comment.isDeleted === true || comment.createdBy?.id !== account) continue;
+      if (typeof comment.text !== 'string') continue;
+      const own = linesOfOwnHtml(comment.text);
+      const lines = trimEnd(own ?? htmlToText(comment.text).split('\n'));
+      const said = (lines.at(-1) ?? '').trim().match(MARKER_LINE)?.[1];
+      const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
+      if (marker === undefined) continue;
+      const at = timeOf(comment.modifiedDate) || timeOf(comment.createdDate);
+      notes.push({
+        marker,
+        state: own === null ? 'edited' : signer.verify(workItem, marker, lines),
+        at: at > 0 ? new Date(at).toISOString() : null,
+      });
+    }
+    token = read.data.continuationToken ?? null;
+    if (!token) return { on: workItem, notes, personal: 0 };
+  }
+  throw new Error('the work item has more comments than can be looked through');
 }

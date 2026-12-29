@@ -13,6 +13,7 @@ import {
 } from '@rangefinder-dev/core';
 import {
   NoteMarkerSchema,
+  type NoteVerificationReport,
   PortUnavailableError,
   releasedWindowDays,
   riskOfLabels,
@@ -46,7 +47,7 @@ import {
   type WorkItem,
   wiqlString,
 } from './items.js';
-import { findOwnNote, readNote } from './notes.js';
+import { findOwnNote, readNote, verifyOwnNotes } from './notes.js';
 
 /** Azure's batch read takes at most this many numbers. */
 const BATCH = 200;
@@ -76,7 +77,29 @@ export class AzureBoardsTracker implements Tracker {
     this.#config = config;
     this.#client = new AzureClient(config, credentials, options);
     this.#now = options.now ?? Date.now;
+    const signer = options.signer;
+    if (signer) {
+      this.verifyNotes = async (sliceKey) => {
+        const id = idOfKey(this.#config.keyPrefix, sliceKey);
+        if (id === null) return null;
+        const item = (await this.#items([id])).get(id);
+        if (!item || !this.#isType(item, this.#config.types.slice)) return null;
+        const report = await verifyOwnNotes(
+          (path) => this.#client.send('GET', path, {}, 'null'),
+          this.#commentsPath(id),
+          keyOf(this.#config.keyPrefix, id),
+          await this.#me(),
+          signer,
+        ).catch((error: unknown) => {
+          if (error instanceof PortUnavailableError) throw error;
+          throw new PortUnavailableError('tracker', error);
+        });
+        return report === 'gone' ? null : report;
+      };
+    }
   }
+
+  verifyNotes?: (sliceKey: string) => Promise<NoteVerificationReport | null>;
 
   // ---- slices ----------------------------------------------------------------------------------
 

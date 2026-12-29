@@ -1,5 +1,6 @@
 import { isReleased, StageWrittenSchema } from '@rangefinder-dev/core';
 import {
+  NoteSigningConfigSchema,
   platformReposOf,
   RepoPatternSchema,
   RepoSchema,
@@ -491,6 +492,11 @@ export const JiraTrackerConfigSchema = z
      * approved plan. Off unless switched on, and the writer cannot be built while it is off.
      */
     writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+    /**
+     * Where the keys are that sign Rangefinder's notes, and the switch for signing (off unless turned on; the
+     * app may turn it on and off). See docs/signed-notes.md. Left out, notes are never signed.
+     */
+    noteSigning: NoteSigningConfigSchema.optional(),
     /**
      * Whether signed-in people may move work from the boards, each as themselves with their own
      * Jira account. Absent, nothing can be moved. See docs/moves.md.

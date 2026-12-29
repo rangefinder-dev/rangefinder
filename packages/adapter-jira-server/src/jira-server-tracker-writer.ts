@@ -7,6 +7,7 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  type NoteSigner,
   noteAttribution,
   PortUnavailableError,
   plainText,
@@ -31,7 +32,7 @@ import {
   typeOf,
 } from './issues.js';
 import { findOwnNote, noteMarkerLine } from './notes.js';
-import { noformat } from './text.js';
+import { inert, noformat } from './text.js';
 
 const MyselfSchema = z.object({ name: z.string().min(1).max(300) });
 const CreatedSchema = z.object({
@@ -49,12 +50,14 @@ const WrittenSchema = z.object({ id: z.string().regex(/^\d{1,20}$/) });
 export class JiraServerTrackerWriter implements TrackerWriter {
   readonly #config: JiraServerConfig;
   readonly #client: JiraServerClient;
+  readonly #signer: NoteSigner | null;
   #account: Promise<string> | null = null;
   #chain: Promise<unknown> = Promise.resolve();
 
   constructor(config: JiraServerConfig, credentials: { token: string }, options: ClientOptions = {}) {
     this.#config = config;
     this.#client = new JiraServerClient(config, credentials, options);
+    this.#signer = options.signer ?? null;
   }
 
   async upsertNote(sliceKey: string, input: NoteInput): Promise<NoteResult | null> {
@@ -74,9 +77,12 @@ export class JiraServerTrackerWriter implements TrackerWriter {
         throw new PortUnavailableError('tracker', error);
       });
       if (found === 'gone') return null;
-      const body = noformat(
-        `${plainText(note.text)}\n\n${noteAttribution(note.actor)}\n${noteMarkerLine(note.marker)}`,
-      );
+      const words = `${plainText(note.text)}\n\n${noteAttribution(note.actor)}`;
+      // The signature, where signing is on, is over the words as they will be stored, and goes above the marker.
+      const signature = this.#signer
+        ? `${this.#signer.signatureLine(key, note.marker, inert(words).split('\n'))}\n`
+        : '';
+      const body = noformat(`${words}\n${signature}${noteMarkerLine(note.marker)}`);
       const path = `/rest/api/2/issue/${encodeURIComponent(key)}/comment`;
       if (found === null) {
         this.#client.parse(WrittenSchema, await this.#client.send('POST', path, { body }));
