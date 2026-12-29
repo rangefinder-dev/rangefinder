@@ -562,7 +562,7 @@ test('sourceControl.repos may use only owners the file already lists, and applie
   expect(setting?.check?.(github, ['acme/api', 'elsewhere/x'])).toEqual([
     { path: '1', message: 'is not of an owner the config file lists in sourceControl.repos' },
   ]);
-  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('not GitHub') });
+  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('none of them') });
 });
 
 test('the members lists apply only to a tenant that signs in through the platform, and say so otherwise', () => {

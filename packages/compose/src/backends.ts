@@ -1,3 +1,4 @@
+import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
@@ -284,6 +285,42 @@ const BITBUCKET: Registered = {
   example: { kind: 'bitbucket', tokenEnv: 'EXAMPLE_BITBUCKET_TOKEN', repos: ['example/service'] },
 };
 
+const AZURE_REPOS: Registered = {
+  id: 'azure-repos',
+  name: 'Azure Repos',
+  status: 'available',
+  schema: AzureReposConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Azure DevOps organisation address',
+      type: 'address',
+      required: true,
+      help: 'The organisation and nothing more, such as https://dev.azure.com/your-organisation. For Azure DevOps Server, its collection, such as https://your-server/tfs/YourCollection.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token with the "Code (Read)" scope, and "Code (Read & write)" where Rangefinder is to comment. Leave the user name out: Azure DevOps wants none.`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As project/repository, such as claims/claims-service. A project whose name has a space in it cannot be listed. Any other repository is treated as not there.',
+    },
+  ],
+  example: {
+    kind: 'azure-repos',
+    baseUrl: 'https://dev.azure.com/example-organisation',
+    tokenEnv: 'EXAMPLE_AZURE_DEVOPS_TOKEN',
+    repos: ['example/service'],
+  },
+};
+
 const CONFLUENCE: Registered = {
   id: 'confluence',
   name: 'Confluence Cloud',
@@ -404,7 +441,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
       GITHUB,
       GITLAB,
       BITBUCKET,
-      planned('azure-repos', 'Azure Repos'),
+      AZURE_REPOS,
     ],
   },
   documents: {

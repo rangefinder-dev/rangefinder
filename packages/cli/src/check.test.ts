@@ -986,6 +986,72 @@ test('a Bitbucket repository that is not found, and a credential that will not s
   );
 });
 
+const azureRepos = (extra: Record<string, unknown> = {}) => ({
+  kind: 'azure-repos',
+  baseUrl: 'https://devops.example/example-org',
+  tokenEnv: 'AZ_TOKEN',
+  repos: ['insurer/claims-service'],
+  ...extra,
+});
+
+test('Azure Repos is named in the Setup check, with the address and the variable that holds the secret, and the check only reads', async () => {
+  const report = await checkSetup(parts(config({ sourceControl: azureRepos() })));
+  const text = section(report, 'source-control').lines.join('\n');
+  expect(text).toContain('Source control is Azure Repos at https://devops.example/example-org.');
+  expect(text).toContain(
+    'It authenticates with a personal access token, read from the environment variable AZ_TOKEN.',
+  );
+  expect(text).toContain('insurer/claims-service: readable');
+  expect(text).toContain('This check only read: it left no comment anywhere.');
+  expect(text).not.toContain('GitHub');
+});
+
+test.each([
+  [
+    'Azure DevOps answered 401, a sign-in page, so the token is not accepted',
+    /did not accept the token/,
+    /AZ_TOKEN/,
+  ],
+  ['Azure DevOps answered 403', /permission/i, /Code \(Read\)/],
+  [
+    'Azure DevOps is limiting how often this credential may ask; retry in 60 seconds',
+    /rate limited/,
+    /later|wait/i,
+  ],
+  ['Azure DevOps could not be reached: the request timed out', /timed out/i, /timeoutMs/],
+  ['Azure DevOps could not be reached: ECONNREFUSED', /address/i, /baseUrl/],
+  ['Azure DevOps answered with a redirect, which is never followed', /somewhere else/i, /organisation/],
+])(
+  'an Azure Repos repository failing with "%s" is explained in words, and never as GitHub',
+  async (cause, what, fix) => {
+    const sourceControl = stubSourceControl({
+      checkRepo: async () => {
+        throw down('source-control', cause);
+      },
+    });
+    const report = await checkSetup(
+      parts(config({ sourceControl: azureRepos() }), { sourceControl: () => sourceControl }),
+    );
+    const problem = section(report, 'source-control').problems[0];
+    expect(problem?.message).toMatch(what);
+    expect(problem?.message).toContain(cause);
+    expect(problem?.fix).toMatch(fix);
+    expect(`${problem?.message} ${problem?.fix}`).not.toContain('GitHub');
+  },
+);
+
+test('a credential that will not say who it is, on Azure Repos, asks for the display name', async () => {
+  const sourceControl = stubSourceControl({ checkRepo: async () => null, whoAmI: async () => null });
+  const report = await checkSetup(
+    parts(config({ sourceControl: azureRepos() }), { sourceControl: () => sourceControl }),
+  );
+  const problems = section(report, 'source-control').problems;
+  expect(problems.map((one) => one.message).join('\n')).toMatch(
+    /Azure DevOps will not say which account this token belongs to/,
+  );
+  expect(problems.map((one) => one.fix).join('\n')).toMatch(/sourceControl\.login to the display name/);
+});
+
 test('a token that GitHub answers 401 to gets the hint about client secrets', async () => {
   const sourceControl = stubSourceControl({
     whoAmI: async () => {

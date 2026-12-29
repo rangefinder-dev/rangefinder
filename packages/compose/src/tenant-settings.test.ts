@@ -656,14 +656,14 @@ describe('choosing a backend', () => {
     const view = admin.settingsFor('acme').read(SECRETS);
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
-    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual(['azure-repos']);
+    expect(kinds.filter((one) => one.status === 'planned')).toEqual([]);
+    expect(kinds.find((one) => one.id === 'azure-repos')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'bitbucket')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
   test.each([
-    ['azure-repos', 'sourceControl'],
     ['azure-boards', 'tracker'],
     ['jira-server', 'tracker'],
   ])('%s is refused to check and to save, and nothing is kept', async (kind, section) => {
@@ -809,6 +809,54 @@ describe('choosing a backend', () => {
     const saved = await editor.save(BOSS, { sections: { sourceControl: withUser }, version: 2 }, names);
     expect(saved.sections.sourceControl).toMatchObject(withUser);
     expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+  });
+
+  test('Azure Repos is a kind that can be chosen: its address goes through the deny list, the token must be set, there is no user name, and repositories are project/repository', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'GH_TOKEN', 'AZ_TOKEN'];
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, names);
+    const azure = {
+      kind: 'azure-repos',
+      baseUrl: 'https://dev.azure.com/example-organisation',
+      tokenEnv: 'AZ_TOKEN',
+      repos: ['acme/service'],
+    };
+    const check = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for GitHub');
+    const bad = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, baseUrl: 'https://internal.example/org' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { sourceControl: { ...azure, tokenEnv: 'AZ_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('AZ_OTHER');
+    // GitLab's deeper paths are not Azure Repos'.
+    const deep = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, repos: ['acme/group/service'] } },
+      names,
+    );
+    expect(deep.ok).toBe(false);
+    const saved = await editor.save(BOSS, { sections: { sourceControl: azure }, version: 2 }, names);
+    expect(saved.sections.sourceControl).toMatchObject(azure);
+    expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+    // A personal access token is sent with no user name, so none is a setting.
+    const user = await editor.validate(BOSS, { sourceControl: { ...azure, usernameEnv: 'AZ_TOKEN' } }, names);
+    expect(user.ok).toBe(false);
+    expect(user.problems[0]?.message).toContain('unknown setting: usernameEnv');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

@@ -30,6 +30,7 @@ const ENV = {
   GH_TOKEN: 'gh-token-value',
   GL_TOKEN: 'gl-token-value',
   BB_TOKEN: 'bb-token-value',
+  AZ_TOKEN: 'az-token-value',
   CE: 'ada@example.com',
   CT: 'confluence-token-value',
   OIDC_SECRET: 'oidc-secret-value-0123456789',
@@ -87,7 +88,10 @@ function limitsWith(over: ConstructorParameters<typeof PlatformLimits>[0] = {}):
   });
 }
 
-function tenantConfig(host: string, source: 'github' | 'gitlab' | 'bitbucket'): RangefinderConfig {
+function tenantConfig(
+  host: string,
+  source: 'github' | 'gitlab' | 'bitbucket' | 'azure-repos',
+): RangefinderConfig {
   const sources = {
     github: { kind: 'github', apiUrl: `https://${host}`, tokenEnv: 'GH_TOKEN', repos: ['org/repo'] },
     gitlab: { kind: 'gitlab', baseUrl: `https://${host}/api/v4`, tokenEnv: 'GL_TOKEN', repos: ['org/repo'] },
@@ -95,6 +99,12 @@ function tenantConfig(host: string, source: 'github' | 'gitlab' | 'bitbucket'): 
       kind: 'bitbucket',
       baseUrl: `https://${host}/2.0`,
       tokenEnv: 'BB_TOKEN',
+      repos: ['org/repo'],
+    },
+    'azure-repos': {
+      kind: 'azure-repos',
+      baseUrl: `https://${host}/example-org`,
+      tokenEnv: 'AZ_TOKEN',
       repos: ['org/repo'],
     },
   } as const;
@@ -171,7 +181,7 @@ const SUGGESTIONS = [
 ];
 
 describe.each(PRIVATE_HOSTS)('a tenant whose connections point at %s', (host) => {
-  test.each(['github', 'gitlab', 'bitbucket'] as const)(
+  test.each(['github', 'gitlab', 'bitbucket', 'azure-repos'] as const)(
     'the Setup check, the suggestions, the drift check and the diagnostics connect to nothing (%s)',
     async (source) => {
       const { get, live } = tenantApp(tenantConfig(host, source), limitsWith());
@@ -445,7 +455,7 @@ test('no server code outside the listed files builds an adapter or calls fetch i
     if (!file.endsWith('.ts') || file.endsWith('.test.ts') || file.endsWith('-test-support.ts')) continue;
     const text = readFileSync(join(root, file), 'utf8');
     if (
-      /(^|[^.\w])fetch\((?!request: Request)|\bcompose\(|\.fromEnv\(|new (Jira|GitHub|GitLab|Bitbucket|Confluence)\w*\(/m.test(
+      /(^|[^.\w])fetch\((?!request: Request)|\bcompose\(|\.fromEnv\(|new (Jira|GitHub|GitLab|Bitbucket|AzureRepos|Confluence)\w*\(/m.test(
         text,
       )
     ) {

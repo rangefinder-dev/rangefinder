@@ -62,7 +62,11 @@ export const CAPABILITIES = [
     'Self-service sign-up',
     'A person makes an organisation of their own and becomes its first admin.',
   ],
-  ['backends', 'Choose your backends', 'Jira, GitHub, GitLab, Bitbucket, Confluence: pick what you use.'],
+  [
+    'backends',
+    'Choose your backends',
+    'Jira, GitHub, GitLab, Bitbucket, Azure Repos, Confluence: pick what you use.',
+  ],
   ['security', 'The security model', 'Who can write, where secrets live, and what the walls are.'],
 ];
 
