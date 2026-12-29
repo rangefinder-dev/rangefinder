@@ -160,6 +160,7 @@ test('anyone signed in can read the settings: each with its value, where it came
     'tracker.noteSigning.enabled',
     'sourceControl.repos',
     'operate.mainLine',
+    'observability.queries',
     // Listed everywhere, and applying only where the config file sets up drafting on the server.
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
@@ -759,7 +760,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
     schema.strict().parse(value);
   const read = strict(SettingsResponseSchema, (await h.as(ADA).get('/api/settings')).body);
-  expect(read.settings).toHaveLength(21);
+  expect(read.settings).toHaveLength(22);
   expect(read.problems).toHaveLength(1);
   strict(SettingsResponseSchema, (await h.as(ADA).send('DELETE', '/api/settings/board.limits')).body);
   expect(strict(SecretsResponseSchema, (await h.as(ADA).get('/api/secrets')).body).secrets).toHaveLength(1);

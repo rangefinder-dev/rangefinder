@@ -2,7 +2,7 @@
 
 A slice is not finished when it is released: someone has to be able to tell whether it is healthy. So before release, say what healthy looks like and where to look (the health signals). When something goes wrong, the first question is "what changed recently". This guide covers what Rangefinder has for that today.
 
-**Rangefinder has no access to logs, measures or alerting, and is given none here.** Everything below is recorded by people, or read from the tracker and source control it already reads. It points things out; people decide. Nothing here blocks, moves, releases or switches anything.
+**Rangefinder reads no logs.** Everything below is recorded by people, or read from the tracker and source control it already reads. The one exception is optional: where an admin connects Prometheus or Grafana ([observability.md](observability.md)), the first diagnosis also shows the alerts that are firing and the measures the admin chose, read, with their source and time. It points things out; people decide. Nothing here blocks, moves, releases or switches anything.
 
 | Part                       | Where                                                                                        | Needs                                                                |
 | :------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
@@ -154,7 +154,7 @@ Kept by Rangefinder. It reads the next line, so please leave it as it is.
 
 ## First diagnosis
 
-An incident's page, and a red build on the Team board, have a **First diagnosis**: what changed just before, when it started, the errors someone pasted, and what is linked, shown with no model. A model can be asked for hypotheses on a press of its own button, and what it says is shown apart as advice. Logs and measures are not read: the errors are what a person pasted. See [diagnosis.md](diagnosis.md). A person's own words can be saved on the incident as a note of kind `first-diagnosis`; nothing else is stored.
+An incident's page, and a red build on the Team board, have a **First diagnosis**: what changed just before, when it started, the errors someone pasted, and what is linked, shown with no model. A model can be asked for hypotheses on a press of its own button, and what it says is shown apart as advice. Logs are not read: the errors are what a person pasted. Where an admin has connected Prometheus or Grafana ([observability.md](observability.md)), the firing alerts, the measures the admin chose around the time the incident was raised, and links to dashboards are listed beside what changed, each with its source and the time it was read, and never interpreted. See [diagnosis.md](diagnosis.md). A person's own words can be saved on the incident as a note of kind `first-diagnosis`; nothing else is stored.
 
 ## Settings
 
@@ -189,7 +189,7 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 
 ## Not built
 
-- **Logs and measures are not read.** A first diagnosis shows the errors a person pastes and nothing from a log, a metric or an alert.
+- **Logs are not read.** A first diagnosis shows the errors a person pastes and nothing from a log. Alerts and measures are read only where `observability` is set ([observability.md](observability.md)), and only the alerts the service lists as firing and the measures an admin wrote. The release board shows no measures after a release.
 - **A scheduled document check.** Comparing a document with the code on a schedule needs agent dispatch on a timer, which Rangefinder does not have.
 - **A flag service, unless one is connected.** A flag switched in one is not seen; only the steps recorded through Rangefinder are. With `flagService` set ([launchdarkly.md](launchdarkly.md)), "What changed recently" also lists the changes in the service's own history for the flags that slices here name, as "Flag change" lines (a time, a kind, an environment, never who), marked as read from the service. Only the flags of the slices changed most lately are asked about (at most 40 slices and 30 flags), and a flag with no name on a slice is not asked about. What the service says never replaces a recorded step.
 - Deployments are read only from GitHub or GitLab, where `deployments` is set ([deployments.md](deployments.md)): a deployment made by a tool that does not report there is not here, and a deployment is not matched to the slices it carried.
@@ -199,4 +199,4 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 
 ## Not yet proved
 
-Nothing here has been run against a real Jira or a real GitHub. In particular: that GitHub's list of pull requests gives `merged_at` for each merged one, as its single pull request does; that the fix versions' release day in your site is the day they were released; that a comment added to a toil item changes the ticket's `updated` time (the Toil page reads the most recently changed first); and that Jira gives `created` for an incident as the day it was opened.
+Nothing here has been run against a real Jira or a real GitHub (nor, for [observability.md](observability.md), a real Prometheus or Grafana). In particular: that GitHub's list of pull requests gives `merged_at` for each merged one, as its single pull request does; that the fix versions' release day in your site is the day they were released; that a comment added to a toil item changes the ticket's `updated` time (the Toil page reads the most recently changed first); and that Jira gives `created` for an incident as the day it was opened.

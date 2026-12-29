@@ -21,6 +21,7 @@
     "@rangefinder-dev/adapter-bitbucket": "workspace:*",
     "@rangefinder-dev/adapter-jira-server": "workspace:*",
     "@rangefinder-dev/adapter-azure-repos": "workspace:*",
+    "@rangefinder-dev/adapter-observability": "workspace:*",
     "@rangefinder-dev/adapter-flags-launchdarkly": "workspace:*",
     "@rangefinder-dev/adapter-deployments": "workspace:*",
     "@rangefinder-dev/adapter-identity-proxy": "workspace:*",

@@ -5,6 +5,7 @@ export type PortName =
   | 'source-control'
   | 'documents'
   | 'deployments'
+  | 'observability'
   | 'agent-dispatch'
   | 'flag-service';
 

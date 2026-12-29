@@ -545,6 +545,7 @@ test('GET returns the backends of every category, each with its status, to an ad
     'documents',
     'flagService',
     'notifier',
+    'observability',
     'sourceControl',
     'tracker',
   ]);

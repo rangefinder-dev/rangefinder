@@ -240,6 +240,15 @@ The first eight can only be set in this file. The last three are settings an adm
 - `{ "kind": "azure-repos", ... }`: Azure Repos, by personal access token: `baseUrl` (the organisation, such as `https://dev.azure.com/your-organisation`, or a Server collection), `tokenEnv`, `apiVersion` (default `7.1`), `login`, `repos` (as `project/repository`). See [azure-repos.md](azure-repos.md). Its API shapes were written from memory and are not verified against a real Azure DevOps.
 - `{ "kind": "gitlab", ... }`: GitLab (gitlab.com or self-managed), by token: `baseUrl`, `tokenEnv`, `repos` (as `group/project` or `group/subgroup/project`). See [gitlab.md](gitlab.md). Its API shapes were written from memory and are not verified against a real GitLab.
 
+## `observability`
+
+Optional, and read only. Left out, nothing is read from a metrics or alerting service. Needs `modules.operate` to be seen, in a first diagnosis ([diagnosis.md](diagnosis.md)). [observability.md](observability.md) has the detail and a complete example is [config/example.observability.yaml](../config/example.observability.yaml). Its API shapes were written from memory and are not verified against a real service.
+
+- `{ "kind": "prometheus", ... }`: `baseUrl` (https, no credentials), `tokenEnv` (the name of a variable holding a bearer token; optional), `queries` (at most 12, each `name`, `label`, `query` of at most 500 characters, `unit`, `mode` of `range` or `instant`), `timeoutMs` (default 8000, at most 30000), `maxSeries`, `maxPoints`, `maxAlerts`, `windowMinutes`.
+- `{ "kind": "grafana", ... }`: `baseUrl`, `tokenEnv` (a service account token, required), `timeoutMs`, `maxAlerts`, `maxDashboards`, `dashboardTag`.
+
+`observability.queries` is also a setting of the Settings page ([settings.md](settings.md)).
+
 ## `agent`
 
 One of three kinds. [agents.md](agents.md) has the detail, what each needs and what has been tried.

@@ -1,3 +1,4 @@
+import { PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import type { StoredOverride } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
@@ -62,6 +63,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'board.upstreamLimit',
     'members.domains',
     'members.emails',
+    'observability.queries',
     'onboarding.dismissed',
     'operate.mainLine',
     'plan.serverDraft.gitSecret',
@@ -106,6 +108,9 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.noteSigning.enabled': true,
     'sourceControl.repos': ['acme/web', 'acme/api'],
     'operate.mainLine': ['trunk'],
+    'observability.queries': [
+      { name: 'checkout-errors', label: 'Checkout error rate', query: 'up', unit: 'req/s', mode: 'range' },
+    ],
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -121,6 +126,10 @@ test('every entry reads from a config what it writes to it', () => {
   const config0 = {
     ...jira({ defects: {}, noteSigning: { keyEnv: 'NOTE_KEY' } }),
     sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
+    observability: PrometheusConfigSchema.parse({
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.example.com',
+    }),
     store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
     plan: {
       serverDraft: PlanServerDraftConfigSchema.parse({

@@ -42,6 +42,7 @@ const SECTION_WORDS: Record<string, string> = {
   documents: 'Confluence',
   deployments: 'Deployments',
   notifier: 'Chat posts',
+  observability: 'Alerts and measures',
   flagService: 'Flag service',
   admins: 'Admins',
   identity: 'Sign-in',
@@ -964,7 +965,7 @@ function DescribedPanel({
   title,
   intro,
 }: PanelProps & {
-  category: 'documents' | 'deployments' | 'notifier' | 'flagService';
+  category: 'documents' | 'deployments' | 'notifier' | 'observability' | 'flagService';
   id: string;
   title: string;
   intro: ReactNode;
@@ -1074,6 +1075,25 @@ function NotifierPanel(props: PanelProps) {
         <p>
           Where the morning summary is posted, if you want it posted. Left as nothing, it is only shown in the
           app. The address of the chat channel is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
+  );
+}
+
+function ObservabilityPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="observability"
+      id="section-observability"
+      title="Alerts and measures"
+      intro={
+        <p>
+          Where a first diagnosis reads the alerts that are firing and a few measures, to put beside what
+          changed. You can leave it out. It only reads. The measures themselves (their names and queries) are
+          set on the <Link to="/settings">Settings</Link> page, by an admin: no ticket or model ever writes
+          one. The token is a secret: it is kept under Secrets, and named here.
         </p>
       }
     />
@@ -1567,6 +1587,7 @@ export function TenantSettingsPage() {
       <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
       <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
+      <ObservabilityPanel key={`observability-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (

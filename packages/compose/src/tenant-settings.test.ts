@@ -669,6 +669,7 @@ describe('choosing a backend', () => {
       'documents',
       'flagService',
       'notifier',
+      'observability',
       'sourceControl',
       'tracker',
     ]);
@@ -1053,5 +1054,39 @@ describe('choosing a backend', () => {
     const check = await editor.validate(BOSS, { documents: null }, SECRETS);
     expect(check.ok).toBe(true);
     expect(check.warnings.join(' ')).toContain('Turning off');
+  });
+  test('a tenant chooses where alerts and measures are read, and names the secret, never the token', async () => {
+    const editor = admin.settingsFor('acme');
+    const prometheus = {
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.acme.example',
+      tokenEnv: 'JIRA_TOKEN',
+    };
+    const saved = await editor.save(BOSS, { sections: { observability: prometheus }, version: 1 }, SECRETS);
+    expect(saved.sections.observability).toMatchObject({ kind: 'prometheus', tokenEnv: 'JIRA_TOKEN' });
+    expect(saved.secrets.find((one) => one.path === 'observability.tokenEnv')).toMatchObject({
+      name: 'JIRA_TOKEN',
+    });
+    // A token pasted where its name goes is refused, and never repeated.
+    const pasted = await editor.validate(
+      BOSS,
+      { observability: { ...prometheus, tokenEnv: 'a real token value 123' } },
+      SECRETS,
+    );
+    expect(pasted.ok).toBe(false);
+    expect(JSON.stringify(pasted)).not.toContain('a real token value 123');
+    // An address that is not https is refused.
+    expect(
+      (
+        await editor.validate(
+          BOSS,
+          { observability: { ...prometheus, baseUrl: 'http://m.acme.example' } },
+          SECRETS,
+        )
+      ).ok,
+    ).toBe(false);
+    const off = await editor.validate(BOSS, { observability: null }, SECRETS);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
   });
 });
