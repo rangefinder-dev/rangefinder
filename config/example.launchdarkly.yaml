@@ -1,0 +1,57 @@
+# Jira for the work, GitHub for the code, LaunchDarkly read for the flags. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md, docs/jira.md, docs/github.md and docs/launchdarkly.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The LaunchDarkly API shapes were written from memory and have not been run against a real LaunchDarkly:
+# read docs/launchdarkly.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+  # The flag service is read where the release module is on.
+  release: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+sourceControl:
+  kind: github
+  apiUrl: https://api.github.com
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+# Where flags are switched, READ beside what people record on a slice (docs/launchdarkly.md).
+# Read-only: nothing is ever switched, and what it says never replaces a record.
+flagService:
+  kind: launchdarkly
+  # The NAME of the variable that holds an API access token with a reader role.
+  tokenEnv: RANGEFINDER_LAUNCHDARKLY_TOKEN
+  # The project that holds the flags of your slices.
+  projectKey: your-project
+  # The environment the ladder is held against. Left out, it is production.
+  # environment: production
+  # Only for another region or instance. Left out, it is https://app.launchdarkly.com.
+  # baseUrl: https://app.eu.launchdarkly.com
+release:
+  flagLevel: gradual
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

@@ -27,11 +27,12 @@ export function changeWindowStart(window: ChangeWindow, now: Date): Date {
 export const MAX_CHANGE_LINES = 200;
 export const MAX_CHANGE_TEXT = 300;
 
-export const CHANGE_KINDS = ['merge', 'release', 'flag-step', 'released'] as const;
+export const CHANGE_KINDS = ['merge', 'release', 'flag-step', 'flag-change', 'released'] as const;
 export const CHANGE_KIND_WORDS: Record<(typeof CHANGE_KINDS)[number], string> = {
   merge: 'Merge',
   release: 'Release',
   'flag-step': 'Flag step',
+  'flag-change': 'Flag change',
   released: 'Moved to Released',
 };
 
@@ -67,6 +68,21 @@ export const CHANGES_CANNOT_SEE = [
   'Merges that mention no slice or task of the board: a merge is found by the ticket key it names.',
 ] as const;
 
+/**
+ * What no reading here can see where a flag service IS read: the same list, with the flag
+ * service no longer named as unseen, and what is seen of it said instead. A flag switched in the
+ * service is listed only for a flag that has a name on a slice here, and only as a time, a kind
+ * and an environment: never who, and never in place of what people recorded.
+ */
+export function changesCannotSee(flagService: string | null): string[] {
+  if (flagService === null) return [...CHANGES_CANNOT_SEE];
+  return CHANGES_CANNOT_SEE.map((line, at) =>
+    at === 1
+      ? `Configuration changed outside these systems: a setting changed by hand, infrastructure, a secret, a database changed directly. A flag switched in ${flagService} is listed only for a flag named on a slice here, and only the most lately changed slices are asked about.`
+      : line,
+  );
+}
+
 export const ChangesResponseSchema = z.strictObject({
   team: z.string().max(200).nullable(),
   window: ChangeWindowSchema,
@@ -89,7 +105,13 @@ export const ChangesResponseSchema = z.strictObject({
 });
 export type ChangesResponse = z.infer<typeof ChangesResponseSchema>;
 
-const ORDER: Record<ChangeLine['kind'], number> = { merge: 0, release: 1, 'flag-step': 2, released: 3 };
+const ORDER: Record<ChangeLine['kind'], number> = {
+  merge: 0,
+  release: 1,
+  'flag-step': 2,
+  'flag-change': 3,
+  released: 4,
+};
 
 /** The lines inside the window, newest first, at most the number one answer lists, and how many are not shown. */
 export function orderChanges(

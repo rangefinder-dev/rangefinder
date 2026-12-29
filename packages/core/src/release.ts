@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { MAX_PRIORITY_NAME } from './defect.js';
 import { ExploratoryRecordSchema } from './exploratory.js';
 import { SliceFlagNameSchema } from './flag-name.js';
+import { FlagServiceViewSchema } from './flag-service.js';
 import {
   type FlagLevel,
   FlagLevelSchema,
@@ -250,6 +251,8 @@ export const ReleaseItemSchema = z.strictObject({
   offerReleased: z.literal(true).optional(),
   /** Only for a slice: its flag's one name, where one is known, and what to point out. No part of the documents or the hash. */
   flagName: SliceFlagNameSchema.optional(),
+  /** Only for a slice, where a flag service is configured: what it says of the flag, beside the record. No part of the documents or the hash. */
+  flagService: FlagServiceViewSchema.optional(),
   provedAgainst: StoodAgainstSchema.optional(),
   standInOnly: z.array(z.string().min(1).max(100)).max(200).optional(),
   /**
@@ -522,6 +525,11 @@ export const SliceFlagSchema = z.object({
    * it, with what there is to point out (two different names). Left out by a server from before it.
    */
   name: SliceFlagNameSchema.optional(),
+  /**
+   * What a flag service says of this flag, read beside the record and never in place of it.
+   * Left out where no flag service is configured (and by a server from before it).
+   */
+  service: FlagServiceViewSchema.optional(),
 });
 export type SliceFlag = z.infer<typeof SliceFlagSchema>;
 

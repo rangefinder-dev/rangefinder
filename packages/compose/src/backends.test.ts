@@ -7,9 +7,10 @@ import {
   registeredBackends,
   registryWithPlannedKind,
 } from './backends.js';
-import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
+import { makeDocuments, makeFlagService, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
 import {
   DocumentsBackendSchema,
+  FlagServiceBackendSchema,
   NotifierBackendSchema,
   RangefinderConfigSchema,
   SourceControlBackendSchema,
@@ -21,6 +22,7 @@ const SCHEMAS = {
   sourceControl: SourceControlBackendSchema,
   documents: DocumentsBackendSchema,
   notifier: NotifierBackendSchema,
+  flagService: FlagServiceBackendSchema,
 } as const;
 
 // Every secret name in an example holds something that every adapter accepts.
@@ -74,7 +76,7 @@ test('an available kind has a schema (or is documents "none", which is no sectio
         expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
         continue;
       }
-      if (category === 'documents' && kind.id === 'none') continue;
+      if ((category === 'documents' || category === 'flagService') && kind.id === 'none') continue;
       expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
       if (kind.id === 'none') continue;
       expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
@@ -88,7 +90,9 @@ test('an available kind has a schema (or is documents "none", which is no sectio
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : makeNotifier(config, ENV);
+              : category === 'flagService'
+                ? makeFlagService(config, ENV)
+                : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }

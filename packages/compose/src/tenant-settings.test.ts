@@ -664,7 +664,13 @@ describe('choosing a backend', () => {
     expect(trackers.filter((one) => one.status === 'planned')).toEqual([]);
     expect(trackers.find((one) => one.id === 'jira-server')).toMatchObject({ status: 'available' });
     expect(trackers.find((one) => one.id === 'azure-boards')).toMatchObject({ status: 'available' });
-    expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+    expect(Object.keys(view.backends).sort()).toEqual([
+      'documents',
+      'flagService',
+      'notifier',
+      'sourceControl',
+      'tracker',
+    ]);
   });
 
   test.each([
@@ -953,6 +959,36 @@ describe('choosing a backend', () => {
     );
     expect(saved.sections.tracker).toEqual({ kind: 'none' });
     expect(saved.secrets.filter((one) => one.path.startsWith('tracker.'))).toEqual([]);
+  });
+
+  test('LaunchDarkly is a flag service that can be chosen: its secret must be set, its address goes through the deny list, and turning it off warns what is dropped', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'LD_TOKEN'];
+    const ld = { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'acme-project' };
+    expect((await editor.validate(BOSS, { flagService: ld }, names)).ok).toBe(true);
+    const unset = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'LD_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('LD_OTHER');
+    const bad = await editor.validate(
+      BOSS,
+      { flagService: { ...ld, baseUrl: 'https://internal.example' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    // A token pasted where its name belongs is refused, and no write method is a setting.
+    const pasted = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'api-1234-abcd' } }, names);
+    expect(pasted.ok).toBe(false);
+    const saved = await editor.save(BOSS, { sections: { flagService: ld }, version: 1 }, names);
+    expect(saved.sections.flagService).toMatchObject(ld);
+    const off = await editor.validate(BOSS, { flagService: null }, names);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
   });
 
   test('turning documents off warns what is dropped', async () => {

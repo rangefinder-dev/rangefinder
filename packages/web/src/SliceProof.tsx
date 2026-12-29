@@ -15,6 +15,7 @@ import {
 } from '@rangefinder-dev/core/model';
 import { type FormEvent, useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
+import { FlagServiceLines } from './FlagServiceLines';
 import { LinkedText } from './LinkedText';
 import { TableRegion, useLoad } from './load';
 import { useModules } from './modules';
@@ -639,6 +640,7 @@ function Flag({ flag }: { flag: SliceProofResponse['flag'] }) {
             : `According to ${flag.source}.`}
         </span>
       </p>
+      {flag.service && <FlagServiceLines service={flag.service} />}
       {flag.mismatch && (
         <p className="notice notice-warning">
           {flag.mismatch}{' '}

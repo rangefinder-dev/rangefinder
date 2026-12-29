@@ -32,6 +32,7 @@ export const EDITABLE_SECTIONS = [
   'sourceControl',
   'documents',
   'notifier',
+  'flagService',
   'admins',
   'identity',
   'members',

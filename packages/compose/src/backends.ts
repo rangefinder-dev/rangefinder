@@ -2,6 +2,7 @@ import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import { LaunchDarklyConfigSchema } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
@@ -25,12 +26,13 @@ import { z } from 'zod';
  * setting is, never what it holds.
  */
 
-export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'notifier';
+export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'notifier' | 'flagService';
 export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'tracker',
   'sourceControl',
   'documents',
   'notifier',
+  'flagService',
 ];
 
 /**
@@ -446,6 +448,48 @@ const CONFLUENCE: Registered = {
   },
 };
 
+const LAUNCHDARKLY: Registered = {
+  id: 'launchdarkly',
+  name: 'LaunchDarkly',
+  status: 'available',
+  schema: LaunchDarklyConfigSchema,
+  fields: [
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} An API access token with a reader role: Rangefinder only reads flags and their change history, and never switches one.`,
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The key of the LaunchDarkly project that holds the flags of your slices, as it stands in the project settings.',
+    },
+    {
+      path: 'environment',
+      label: 'Environment key',
+      type: 'text',
+      required: false,
+      help: 'The environment customers use: the flag ladder is held against it. Production, if left out.',
+    },
+    {
+      path: 'baseUrl',
+      label: 'LaunchDarkly address',
+      type: 'address',
+      required: false,
+      help: 'Only for a region or an instance other than https://app.launchdarkly.com, such as https://app.eu.launchdarkly.com.',
+    },
+  ],
+  example: {
+    kind: 'launchdarkly',
+    tokenEnv: 'EXAMPLE_LAUNCHDARKLY_TOKEN',
+    projectKey: 'example-project',
+  },
+};
+
 const URL_ENV_FIELD: BackendField = {
   path: 'urlEnv',
   label: 'Name of the secret that holds the webhook address',
@@ -536,6 +580,12 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
     absentWhenNone: false,
     kinds: [NONE, WEBHOOK, TEAMS],
   },
+  flagService: {
+    name: 'Where flags are switched',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, LAUNCHDARKLY],
+  },
 };
 
 // ---- reading the registry ------------------------------------------------------------------------
@@ -577,6 +627,7 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
     sourceControl: REGISTRY.sourceControl.kinds,
     documents: REGISTRY.documents.kinds,
     notifier: REGISTRY.notifier.kinds,
+    flagService: REGISTRY.flagService.kinds,
   };
 }
 

@@ -1,6 +1,6 @@
 # Security review: the adapters, the supply chain and the image
 
-What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence or chat service was contacted.
+What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence, LaunchDarkly or chat service was contacted.
 
 ## What was already in place
 
@@ -67,6 +67,18 @@ Checked in the same way as the others, against a stand-in written from memory of
 - **Notes are ours only if they say so.** A note is a comment by the token's own account (matched by its `name` from `myself`), whose whole body is the `{noformat}` block the writer makes, with the marker last: a comment by anyone else, or one edited into another shape, is never read or replaced as ours. Text written into a block has its own `{noformat}` made inert, so it cannot close the block and let the rest be read as markup (mentions, links, macros).
 - **Writes.** Off by default. Only a comment on a story and sub-tasks of an approved plan, as the person who asked ("on behalf of" is in the text). A sub-task is made with an exact list of fields and the stand-in refuses any other, so there is no status, assignee or deletion. The label that finds a task again is case-safe. The tool never moves, approves or merges.
 - **Not done.** Moves and authoring (Jira Cloud only); defects, incidents and toil; releases (versions).
+
+## LaunchDarkly (added later)
+
+Checked in the same way, against a stand-in written from memory of LaunchDarkly's REST API v2 (see [launchdarkly.md](launchdarkly.md) for what is unverified):
+
+- **Read only, by construction.** The adapter has no method that writes, every request is a `GET`, and the stand-in refuses and records any other method: the tests assert there is none. The port ([flags](../packages/ports/src/flag-service.ts)) has no method that switches a flag, and its comment says an adapter must not have one. A token with a reader role is enough, and the docs say to use one.
+- **Credential.** An access token named by an environment variable (or, for a tenant, a write-only secret in its vault), sent only in the `Authorization` header to the configured address with `redirect: 'error'`, through the tenant's guarded fetch. Nothing the adapter writes in a failure holds the token, an address or a body: a failure says what kind of answer it was and which field was not as expected, never its value.
+- **Addresses.** The project key is fixed by the config. A flag key comes from a slice's flag name, and is sent only if it is a valid LaunchDarkly key (letters, digits, `.`, `_`, `-`) and is URL-encoded, so a name cannot add a path segment or a query. A key that is not valid is "not found" with no request.
+- **Size.** Every answer is read up to a bound (2 MB for a flag, 1 MB for the audit log) and refused beyond it. The history asks for at most 100 entries.
+- **Personal data.** The audit log names who made each change, with an address. The adapter does not read the member, and keeps for each change only its time, a kind, an environment and which way a switch went, so no name or address from LaunchDarkly can reach a page, a diagnostics bundle or a log. Operate's list is "never of people" and stays so.
+- **A record is never replaced.** What the service says is added as a separate, marked reading. No step is written to a ticket, no stage is set and no card is moved because of it; where it differs from what people recorded, the difference is advice.
+- **Not done.** Nothing is cached, so a busy release page costs one request for each slice's flag (at most 30), against LaunchDarkly's rate limit.
 
 ## Not verified
 

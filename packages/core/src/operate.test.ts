@@ -4,6 +4,7 @@ import {
   type ChangeLine,
   type ChangesResponse,
   ChangesResponseSchema,
+  changesCannotSee,
   changesMarkdown,
   changeWindowStart,
   MAX_CHANGE_LINES,
@@ -91,6 +92,34 @@ describe('what changed recently', () => {
       'Configuration changed outside these systems: a setting changed by hand, a feature flag switched in a flag service, infrastructure, a secret, a database changed directly.',
       'Merges that mention no slice or task of the board: a merge is found by the ticket key it names.',
     ]);
+  });
+
+  it('with a flag service read, no longer says a flag switched in one is not seen, and says what is seen of it; nothing else changes', () => {
+    expect(changesCannotSee(null)).toEqual([...CHANGES_CANNOT_SEE]);
+    const said = changesCannotSee('LaunchDarkly');
+    expect(said).toHaveLength(3);
+    expect(said[0]).toBe(CHANGES_CANNOT_SEE[0]);
+    expect(said[2]).toBe(CHANGES_CANNOT_SEE[2]);
+    expect(said[1]).not.toContain('a feature flag switched in a flag service');
+    expect(said[1]).toContain(
+      'A flag switched in LaunchDarkly is listed only for a flag named on a slice here',
+    );
+  });
+
+  it('a flag change is a line of its own kind, ordered after a recorded step at the same moment', () => {
+    const at = '2026-11-23T10:00:00.000Z';
+    const line = (kind: ChangeLine['kind'], what: string): ChangeLine => ({
+      at,
+      kind,
+      what,
+      about: null,
+      url: null,
+    });
+    const ordered = orderChanges([line('released', 'c'), line('flag-change', 'b'), line('flag-step', 'a')], {
+      since: new Date('2026-11-23T00:00:00.000Z'),
+      until: new Date('2026-11-24T00:00:00.000Z'),
+    });
+    expect(ordered.lines.map((one) => one.what)).toEqual(['a', 'b', 'c']);
   });
 
   it('copies as Markdown: the window, each line with its time, what and what it is about, the link written out, and what cannot be seen', () => {

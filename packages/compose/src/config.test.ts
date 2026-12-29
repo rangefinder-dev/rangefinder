@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { assertSafeToServe, makeSourceControl, makeTracker } from './compose.js';
+import { assertSafeToServe, makeFlagService, makeSourceControl, makeTracker } from './compose.js';
 import { ConfigError, diagnosticsSettings, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -136,6 +136,38 @@ test('the example Bitbucket config in the repo is valid, and builds a source con
   expect(
     makeSourceControl(basic, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token', BB_USER: 'ada' })?.listRepos?.(),
   ).toEqual(c.sourceControl.repos);
+});
+
+test('the example LaunchDarkly config in the repo is valid, and builds a flag service that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.launchdarkly.yaml', import.meta.url)));
+  expect(c.flagService).toMatchObject({
+    kind: 'launchdarkly',
+    projectKey: 'your-project',
+    environment: 'production',
+    baseUrl: 'https://app.launchdarkly.com',
+  });
+  const service = makeFlagService(c, { RANGEFINDER_LAUNCHDARKLY_TOKEN: 'a-token' });
+  expect(service?.name).toBe('LaunchDarkly');
+  expect(service?.environment).toBe('production');
+  expect(() => makeFlagService(c, {})).toThrow(/RANGEFINDER_LAUNCHDARKLY_TOKEN/);
+  // Left out, no flag service is made.
+  expect(makeFlagService({ ...c, flagService: undefined }, {})).toBeNull();
+});
+
+test('a flag service has no setting that could switch a flag, and a token written where its name belongs is refused', () => {
+  const base = { kind: 'launchdarkly', tokenEnv: 'X_TOKEN', projectKey: 'p' };
+  const parse = (flagService: unknown) =>
+    RangefinderConfigSchema.safeParse({
+      modules: { plan: false, review: false, boardSummary: false },
+      identity: { kind: 'local', user: { id: 'a', name: 'A', email: 'a@example.test' } },
+      tracker: { kind: 'none' },
+      flagService,
+    }).success;
+  expect(parse(base)).toBe(true);
+  for (const extra of [{ write: true }, { allowSwitching: true }, { toggle: true }]) {
+    expect(parse({ ...base, ...extra })).toBe(false);
+  }
+  expect(parse({ ...base, tokenEnv: 'api-1234-abcd' })).toBe(false);
 });
 
 test('the example Azure Repos config in the repo is valid, and builds a source control that reads the one token it names', () => {
