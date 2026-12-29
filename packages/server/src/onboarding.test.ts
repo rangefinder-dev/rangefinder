@@ -132,6 +132,29 @@ test('with Bitbucket for the code, the code step is done and says Bitbucket, and
   });
 });
 
+test('with Azure Repos for the code, the code step is done and says Azure Repos, and links to the Setup check', async () => {
+  const h = harness(
+    config({
+      tracker: jiraTracker,
+      sourceControl: {
+        kind: 'azure-repos',
+        baseUrl: 'https://dev.azure.com/example-organisation',
+        tokenEnv: 'AZ_TOKEN',
+        repos: ['example/web'],
+      },
+    }),
+    memoryStore(),
+    { JIRA_EMAIL: 'a@example.com', JIRA_TOKEN: 'x', AZ_TOKEN: 'x' },
+  );
+  const answer = (await h.ada('/api/onboarding')).body as OnboardingResponse;
+  expect(step(answer, 'github')).toMatchObject({
+    state: 'done',
+    title: 'Connect Azure Repos',
+    note: 'Azure Repos is connected.',
+    link: { to: '/check' },
+  });
+});
+
 test('with GitLab for the code, the code step is done and says GitLab, and links to the Setup check', async () => {
   const h = harness(
     config({

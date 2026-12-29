@@ -1095,7 +1095,8 @@ function configuredRepos(config: RangefinderConfig): string[] {
     ...new Set([
       ...(config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? config.sourceControl.repos
         : []),
       ...Object.keys(config.plan?.draft?.checkouts ?? {}),
@@ -1182,10 +1183,17 @@ function sourceControlFailure(
   const kindNow = config.sourceControl.kind;
   const common = commonFailure(
     {
-      system: kindNow === 'gitlab' ? 'GitLab' : kindNow === 'bitbucket' ? 'Bitbucket' : 'GitHub',
+      system:
+        kindNow === 'gitlab'
+          ? 'GitLab'
+          : kindNow === 'bitbucket'
+            ? 'Bitbucket'
+            : kindNow === 'azure-repos'
+              ? 'Azure DevOps'
+              : 'GitHub',
       urlSetting: kindNow === 'github' ? 'sourceControl.apiUrl' : 'sourceControl.baseUrl',
       credential:
-        kindNow === 'gitlab' || kindNow === 'bitbucket'
+        kindNow === 'gitlab' || kindNow === 'bitbucket' || kindNow === 'azure-repos'
           ? (config.sourceControl as { tokenEnv: string }).tokenEnv
           : (appOf(config)?.keyEnv ??
             (config.sourceControl as { tokenEnv?: string }).tokenEnv ??
@@ -1198,6 +1206,8 @@ function sourceControlFailure(
   if (common) return common;
   if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
   if (config.sourceControl.kind === 'bitbucket') return bitbucketFailure(config.sourceControl, cause, doing);
+  if (config.sourceControl.kind === 'azure-repos')
+    return azureReposFailure(config.sourceControl, cause, doing);
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -1393,6 +1403,55 @@ function bitbucketFailure(
   };
 }
 
+/** What an Azure DevOps outage looks like, as far as its cause says and no further. */
+function azureReposFailure(
+  source: Extract<RangefinderConfig['sourceControl'], { kind: 'azure-repos' }>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps did not accept the token${said}.`,
+      fix: `Check the personal access token in ${source.tokenEnv}: it may be mistyped, expired or revoked, or made for another organisation. Azure DevOps often answers a token it does not accept with its sign-in page rather than a refusal.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the token does not have permission for this${said}.`,
+      fix: `Give the token in ${source.tokenEnv} the "Code (Read)" scope (and "Code (Read & write)" where Rangefinder is to leave comments), and check that the account behind it can see the project.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps pointed somewhere else${said}.`,
+      fix: 'This usually means the organisation in sourceControl.baseUrl is not the one the token is for (Azure DevOps sends a stranger to its sign-in page), or the address has moved. Check sourceControl.baseUrl (https://dev.azure.com/your-organisation).',
+    };
+  }
+  if (/set sourceControl\.login/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps would not say which account the token belongs to${said}.`,
+      fix: 'Set sourceControl.login to the display name the token writes as (as comments show it).',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.baseUrl (the organisation address) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/azure-repos.md for what the token needs.',
+  };
+}
+
 async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const kind = config.sourceControl.kind;
@@ -1417,7 +1476,9 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `Source control is GitLab at ${config.sourceControl.baseUrl}.`
         : config.sourceControl.kind === 'bitbucket'
           ? `Source control is Bitbucket Cloud at ${config.sourceControl.baseUrl}.`
-          : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+          : config.sourceControl.kind === 'azure-repos'
+            ? `Source control is Azure Repos at ${config.sourceControl.baseUrl}.`
+            : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
   const app = appOf(config);
   if (app) {
@@ -1439,6 +1500,10 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `It authenticates with an access token, read from the environment variable ${config.sourceControl.tokenEnv}.`
         : `It authenticates with an app password, read from the environment variable ${config.sourceControl.tokenEnv}, and the username in ${config.sourceControl.usernameEnv}.`,
     );
+  } else if (config.sourceControl.kind === 'azure-repos') {
+    lines.push(
+      `It authenticates with a personal access token, read from the environment variable ${config.sourceControl.tokenEnv}.`,
+    );
   }
 
   let sourceControl: SourceControl | null;
@@ -1457,10 +1522,18 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   const all =
     config.sourceControl.kind === 'github' ||
     config.sourceControl.kind === 'gitlab' ||
-    config.sourceControl.kind === 'bitbucket'
+    config.sourceControl.kind === 'bitbucket' ||
+    config.sourceControl.kind === 'azure-repos'
       ? config.sourceControl.repos
       : [];
-  const host = kind === 'gitlab' ? 'GitLab' : kind === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+  const host =
+    kind === 'gitlab'
+      ? 'GitLab'
+      : kind === 'bitbucket'
+        ? 'Bitbucket'
+        : kind === 'azure-repos'
+          ? 'Azure DevOps'
+          : 'GitHub';
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
   // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
@@ -1543,7 +1616,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (who && 'login' in who) {
     problems.push({
       message: `${host} will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.`,
-      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
+      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : kind === 'azure-repos' ? 'display name' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
     });
   } else if (who) {
     fail(
@@ -1585,7 +1658,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
     );
   }
-  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket')
+  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos')
     lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);

@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } fro
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
 import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
+import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
@@ -62,6 +63,7 @@ export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   GitHubConfigSchema,
   GitLabConfigSchema,
   BitbucketConfigSchema,
+  AzureReposConfigSchema,
 ]);
 export const NotifierBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,

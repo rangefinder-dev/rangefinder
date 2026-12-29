@@ -5,6 +5,7 @@ import {
   checkBackendChange,
   kindsOfSchema,
   registeredBackends,
+  registryWithPlannedKind,
 } from './backends.js';
 import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
 import {
@@ -113,10 +114,10 @@ test('the planned kinds are the ones the owner named, and none can be chosen', (
   const catalog = backendCatalog();
   const planned = (category: keyof typeof catalog) =>
     catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
-  expect(planned('sourceControl')).toEqual(['azure-repos']);
+  expect(planned('sourceControl')).toEqual([]);
   expect(planned('tracker')).toEqual(['jira-server']);
-  for (const id of ['azure-repos']) {
-    expect(RangefinderConfigSchema.safeParse({ sourceControl: { kind: id } }).success).toBe(false);
+  for (const id of ['jira-server']) {
+    expect(RangefinderConfigSchema.safeParse({ tracker: { kind: id } }).success).toBe(false);
   }
 });
 
@@ -130,11 +131,17 @@ test('the catalog holds no schema, example or value: only descriptions', () => {
 test('checkBackendChange: unknown and planned kinds are refused in plain words', () => {
   const unknown = checkBackendChange({ sourceControl: { kind: 'svn' } }, {});
   expect(unknown.problems).toEqual([expect.objectContaining({ path: 'sourceControl.kind' })]);
-  const azure = checkBackendChange({ sourceControl: { kind: 'azure-repos', tokenEnv: 'X' } }, {});
-  expect(azure.problems[0]?.message).toBe(
-    'Azure Repos is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
+  // A synthetic planned kind, so that the test does not depend on which backends are still planned.
+  const registry = registryWithPlannedKind('tracker', 'future-tracker', 'Future Tracker');
+  const future = checkBackendChange({ tracker: { kind: 'future-tracker', tokenEnv: 'X' } }, {}, registry);
+  expect(future.problems[0]?.message).toBe(
+    'Future Tracker is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
   );
-  // GitLab and Bitbucket have adapters now, so they are not refused.
+  // GitLab, Bitbucket, Azure Repos and Azure Boards have adapters now, so they are not refused.
+  expect(checkBackendChange({ tracker: { kind: 'azure-boards', tokenEnv: 'X' } }, {}).problems).toEqual([]);
+  expect(checkBackendChange({ sourceControl: { kind: 'azure-repos', tokenEnv: 'X' } }, {}).problems).toEqual(
+    [],
+  );
   expect(checkBackendChange({ sourceControl: { kind: 'gitlab', tokenEnv: 'X' } }, {}).problems).toEqual([]);
   expect(checkBackendChange({ sourceControl: { kind: 'bitbucket', tokenEnv: 'X' } }, {}).problems).toEqual(
     [],

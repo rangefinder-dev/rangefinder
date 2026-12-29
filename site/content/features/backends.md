@@ -1,7 +1,7 @@
 ---
 
 title: Choose your backends
-summary: Jira, Azure Boards, GitHub, GitLab, Bitbucket and Confluence. Pick what you use. A planned backend is listed and cannot be picked yet.
+summary: Jira, Azure Boards, GitHub, GitLab, Bitbucket, Azure Repos and Confluence. Pick what you use. A planned backend is listed and cannot be picked yet.
 ---
 
 [[shot backends]]
@@ -11,7 +11,7 @@ Each of the tracker, source control, documents and chat has a Backend choice. Th
 | Part           | Built                                                                             | Planned                     |
 | :------------- | :-------------------------------------------------------------------------------- | :-------------------------- |
 | Work           | Jira Cloud, Azure Boards                                                          | Jira Server and Data Center |
-| Source control | GitHub, GitLab (gitlab.com or self-managed), Bitbucket Cloud                      | Azure Repos                 |
+| Source control | GitHub, GitLab (gitlab.com or self-managed), Bitbucket Cloud, Azure Repos         |                             |
 | Documents      | Confluence                                                                        |                             |
 | Chat posts     | Microsoft Teams, a generic webhook                                                |                             |
 | Sign-in        | OpenID Connect, an identity-aware proxy, an AWS load balancer, the platform's own |                             |
@@ -22,6 +22,6 @@ Secrets are named, never typed into a setting. A setting says `tokenEnv: JIRA_TO
 
 ## What is verified
 
-Every one of these was tested against a stand-in. GitLab, Bitbucket and Azure Boards in particular were written from memory of their APIs and say so on their first line. See [status and limits](/status/).
+Every one of these was tested against a stand-in. GitLab, Bitbucket, Azure Boards and Azure Repos in particular were written from memory of their APIs and say so on their first line. See [status and limits](/status/).
 
-Read more in [Jira](doc:jira), [Azure Boards](doc:azure-boards), [GitHub](doc:github), [GitLab](doc:gitlab), [Bitbucket](doc:bitbucket), [Atlassian sign-in with OAuth](doc:oauth) and [sign-in](doc:sign-in).
+Read more in [Jira](doc:jira), [Azure Boards](doc:azure-boards), [GitHub](doc:github), [GitLab](doc:gitlab), [Bitbucket](doc:bitbucket), [Azure Repos](doc:azure-repos), [Atlassian sign-in with OAuth](doc:oauth) and [sign-in](doc:sign-in).

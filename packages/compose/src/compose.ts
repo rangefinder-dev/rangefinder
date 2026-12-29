@@ -1,6 +1,7 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
 import { AzureBoardsTracker, AzureBoardsTrackerWriter } from '@rangefinder-dev/adapter-azure-boards';
+import { AzureReposSourceControl } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
@@ -919,6 +920,13 @@ export function makeSourceControl(
             ? {}
             : { username: secret(env, sourceControl.usernameEnv, 'sourceControl.usernameEnv') }),
         },
+        outbound ? { fetch: outbound.fetch } : {},
+      );
+    case 'azure-repos':
+      // The personal access token is sent as the password of basic authentication, through the tenant's guarded fetch.
+      return new AzureReposSourceControl(
+        sourceControl,
+        { token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv') },
         outbound ? { fetch: outbound.fetch } : {},
       );
   }

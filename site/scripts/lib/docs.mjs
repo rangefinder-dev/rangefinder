@@ -22,6 +22,7 @@ export const DOC_GROUPS = [
       'github',
       'gitlab',
       'bitbucket',
+      'azure-repos',
       'sign-in',
       'oauth',
       'roles',

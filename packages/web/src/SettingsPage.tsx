@@ -837,7 +837,9 @@ function SettingForm({
                 ? `One on each line as group/project or group/subgroup/project, ${hint.maxItems} at most, and at least one. Only top-level groups the config file lists can be used.`
                 : sourceHelp.label === 'Bitbucket'
                   ? `One on each line as workspace/repository, ${hint.maxItems} at most, and at least one. Only workspaces the config file lists can be used.`
-                  : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
+                  : sourceHelp.label === 'Azure Repos'
+                    ? `One on each line as project/repository, ${hint.maxItems} at most, and at least one. Only projects the config file lists can be used.`
+                    : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
               : hint.kind === 'branch-list'
                 ? `One branch name on each line, ${hint.maxItems} at most, and at least one.`
                 : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
@@ -1451,7 +1453,9 @@ function DriftSection() {
           ? 'GitLab projects'
           : help.label === 'Bitbucket'
             ? 'Bitbucket repositories'
-            : 'GitHub repos'}{' '}
+            : help.label === 'Azure Repos'
+              ? 'Azure Repos repositories'
+              : 'GitHub repos'}{' '}
         and main-line branches you have configured against what Jira and {host} show now, so a renamed status
         or a lost repo is found before it breaks a page. Nothing is changed.
       </p>

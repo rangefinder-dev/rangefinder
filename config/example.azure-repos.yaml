@@ -1,0 +1,54 @@
+# Azure Repos for the code, Jira for the work. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md, docs/jira.md and docs/azure-repos.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The Azure DevOps API shapes were written from memory and have not been run against a real Azure DevOps:
+# read docs/azure-repos.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+# Source control: Azure Repos (docs/azure-repos.md).
+sourceControl:
+  kind: azure-repos
+  # The organisation's address. For Azure DevOps Server, its collection's: https://your-server/tfs/YourCollection.
+  baseUrl: https://dev.azure.com/your-organisation
+  # The NAME of the variable that holds a personal access token with the "Code (Read)" scope (and
+  # "Code (Read & write)" where Rangefinder is to comment). It is sent as the password of HTTP basic
+  # authentication, with no user name.
+  tokenEnv: RANGEFINDER_AZURE_DEVOPS_TOKEN
+  # The REST API version. Left out, it is 7.1. An older Azure DevOps Server may need 7.0 or 6.0.
+  # apiVersion: '7.1'
+  # The display name comments are written as. Needed where the token may not ask who it is. Left out,
+  # Azure DevOps is asked once.
+  # login: Rangefinder Service
+  # Repositories as project/repository. Any other repository is never requested. (A project whose name
+  # has a space in it cannot be listed.)
+  repos:
+    - your-project/claims-service
+    - your-project/ios-app
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

@@ -60,8 +60,9 @@ export function onboardingFor(
   const trackerName = config.tracker.kind === 'azure-boards' ? 'Azure Boards' : 'Jira';
   const gitlab = config.sourceControl.kind === 'gitlab';
   const bitbucket = config.sourceControl.kind === 'bitbucket';
-  const github = config.sourceControl.kind === 'github' || gitlab || bitbucket;
-  const host = gitlab ? 'GitLab' : bitbucket ? 'Bitbucket' : 'GitHub';
+  const azure = config.sourceControl.kind === 'azure-repos';
+  const github = config.sourceControl.kind === 'github' || gitlab || bitbucket || azure;
+  const host = gitlab ? 'GitLab' : bitbucket ? 'Bitbucket' : azure ? 'Azure Repos' : 'GitHub';
   const connected = jira !== null || github;
 
   const shared = options.tenantSettings === true;
@@ -85,7 +86,7 @@ export function onboardingFor(
       note: github ? `${host} is connected.` : `${host} is not connected yet. ${FILE_WHO}`,
       where: 'file',
       link:
-        github && !gitlab && !bitbucket
+        github && !gitlab && !bitbucket && !azure
           ? { to: '/settings#setting-sourceControl-repos', label: 'Open the GitHub repos setting' }
           : { to: '/check', label: 'Open the Setup check' },
     },

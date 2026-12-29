@@ -35,6 +35,9 @@
       "path": "../adapter-bitbucket"
     },
     {
+      "path": "../adapter-azure-repos"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

@@ -33,6 +33,17 @@ Checked and found sound, so not changed:
 | 12  | Info     | A base address in the config (`baseUrl`, `apiUrl`) may name a private host, since a self-managed GitLab or a Jira Data Center is often on one                                                                                     | Accepted for the single-organisation config file, which an operator writes. For tenants, who may name an address, the platform guards every outbound connection (multi-tenancy design, "Security review"); that code is outside this review |
 | 13  | Info     | Slack's text format reads `<!here>` and `<url\|text>`; Teams reads `<at>`                                                                                                                                                         | Already handled: `board-summary` swaps those characters before any message is made. Checked, not changed                                                                                                                                    |
 
+## Azure Repos (added later)
+
+Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-repos.md](azure-repos.md) for what is unverified):
+
+- **Credential.** A personal access token named by an environment variable, sent only as HTTP basic authentication to the configured organisation address with `redirect: 'error'`. The token and its base64 form are cut out of anything quoted in an error. A `203` that carries a sign-in page is read as a refused credential, never as data.
+- **Addresses.** The project and repository are two config-listed segments, URL-encoded; a file path is a query value; a pull request's link is built from the configured address and is never taken from an answer. Paging advances by the rows received, stops on an empty page, and has a page cap and a time budget.
+- **Size.** The diff is computed here from two bounded file reads, for at most 100 files, with a cap on the work of comparing a pair (a pair that would cost more is shown as wholly replaced). A larger diff or file is cut and marked as cut.
+- **Writes.** Only comments. A new thread is created closed so that a branch policy that wants comments resolved is never held up by it. There is no call to vote, complete, abandon or change reviewers, and the stand-in records any such attempt and the tests assert there is none.
+- **Personal data.** Email addresses Azure DevOps shows for people are never kept or shown; names only.
+- **Not done.** The organisation's owners are not read (another host and API).
+
 ## Azure Boards (added later)
 
 Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-boards.md](azure-boards.md) for what is unverified):

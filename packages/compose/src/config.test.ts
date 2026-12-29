@@ -118,6 +118,18 @@ test('the example Bitbucket config in the repo is valid, and builds a source con
   ).toEqual(c.sourceControl.repos);
 });
 
+test('the example Azure Repos config in the repo is valid, and builds a source control that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.azure-repos.yaml', import.meta.url)));
+  expect(c.sourceControl.kind).toBe('azure-repos');
+  if (c.sourceControl.kind !== 'azure-repos') return;
+  expect(c.sourceControl.baseUrl).toBe('https://dev.azure.com/your-organisation');
+  expect(c.sourceControl.repos).toEqual(['your-project/claims-service', 'your-project/ios-app']);
+  expect(makeSourceControl(c, { RANGEFINDER_AZURE_DEVOPS_TOKEN: 'a-token' })?.listRepos?.()).toEqual(
+    c.sourceControl.repos,
+  );
+  expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
+});
+
 test('a mistake inside the Jira settings is named by its full path', () => {
   const path = tmpConfig({
     ...valid(),
