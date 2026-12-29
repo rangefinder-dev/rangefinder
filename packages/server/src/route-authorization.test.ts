@@ -110,6 +110,7 @@ const SIGNED_IN = [
   'GET /api/slices/:key/gate-log',
   'GET /api/slices/:key/handoff',
   'GET /api/slices/:key/learn',
+  'GET /api/slices/:key/note-signing',
   'GET /api/slices/:key/plan',
   'GET /api/slices/:key/plan/reviewers',
   'GET /api/slices/:key/plan/second-opinion',
