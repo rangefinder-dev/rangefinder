@@ -257,10 +257,15 @@ export const SETTINGS: readonly SettingDefinition[] = [
     // A value sent by the app may write a stage as the file does ("selected"), as the file may.
     stored: StatusMapSchema,
     hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
+    // Azure Boards has one too, of its states: the same setting, read and written the same way.
     read: (config) =>
-      config.tracker.kind === 'jira' ? { value: config.tracker.statusMap } : { whyNot: NOT_JIRA },
+      config.tracker.kind === 'jira' || config.tracker.kind === 'azure-boards'
+        ? { value: config.tracker.statusMap }
+        : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
-      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, statusMap } } : config,
+      config.tracker.kind === 'jira' || config.tracker.kind === 'azure-boards'
+        ? { ...config, tracker: { ...config.tracker, statusMap } }
+        : config,
   }),
   define({
     key: 'tracker.owningTeamField',

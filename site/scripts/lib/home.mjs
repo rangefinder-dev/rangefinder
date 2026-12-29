@@ -65,7 +65,7 @@ export const CAPABILITIES = [
   [
     'backends',
     'Choose your backends',
-    'Jira, GitHub, GitLab, Bitbucket, Azure Repos, Confluence: pick what you use.',
+    'Jira, Azure Boards, GitHub, GitLab, Bitbucket, Azure Repos, Confluence: pick what you use.',
   ],
   ['security', 'The security model', 'Who can write, where secrets live, and what the walls are.'],
 ];

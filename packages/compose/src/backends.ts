@@ -1,3 +1,4 @@
+import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
@@ -182,6 +183,49 @@ const JIRA: Registered = {
     projectKey: 'ABC',
     auth: { emailEnv: 'EXAMPLE_JIRA_EMAIL', tokenEnv: 'EXAMPLE_JIRA_TOKEN' },
     statusMap: { Done: 'released' },
+  },
+};
+
+const AZURE_BOARDS: Registered = {
+  id: 'azure-boards',
+  name: 'Azure Boards',
+  status: 'available',
+  schema: AzureBoardsConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Azure DevOps organisation address',
+      type: 'address',
+      required: true,
+      help: 'The organisation and nothing more, such as https://dev.azure.com/your-organisation. For Azure DevOps Server, its collection.',
+    },
+    {
+      path: 'project',
+      label: 'Project',
+      type: 'text',
+      required: true,
+      help: 'The project whose work is read, as it is named in its address.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token with the "Work Items (Read)" scope. Leave the user name out: Azure DevOps wants none.`,
+    },
+    {
+      path: 'keyPrefix',
+      label: 'Letters in front of a work item number',
+      type: 'text',
+      required: false,
+      help: 'How a work item is named here: AB-123 for number 123. Left out, AB.',
+    },
+  ],
+  example: {
+    kind: 'azure-boards',
+    baseUrl: 'https://dev.azure.com/example-organisation',
+    project: 'Example',
+    tokenEnv: 'EXAMPLE_AZURE_DEVOPS_TOKEN',
   },
 };
 
@@ -420,7 +464,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
         example: { kind: 'memory' },
       },
       JIRA,
-      planned('azure-boards', 'Azure Boards'),
+      AZURE_BOARDS,
       planned('jira-server', 'Jira Server or Data Center'),
     ],
   },
@@ -499,6 +543,17 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
   };
 }
 
+/** For tests: a copy of the registry with one more kind that is only planned, to hand to `checkBackendChange`. */
+export function registryWithPlannedKind(
+  category: BackendCategory,
+  id: string,
+  name: string,
+): typeof REGISTRY {
+  const copy = { ...REGISTRY, [category]: { ...REGISTRY[category] } };
+  copy[category].kinds = [...REGISTRY[category].kinds, planned(id, name)];
+  return copy;
+}
+
 /** The `kind` values a schema (an object, or a union of objects) accepts. */
 export function kindsOfSchema(schema: unknown): string[] {
   const found: string[] = [];
@@ -543,16 +598,18 @@ const isPlain = (value: unknown): value is Record<string, unknown> =>
  * where a request names it directly. Where the kind is a different one from the one saved, the
  * settings of the old kind are not carried over: any a request still sent are taken out, and the
  * settings the old kind had are named in a warning, so that no secret is named by a setting that
- * is no longer used.
+ * is no longer used. The registry is a parameter only so that a test can name a kind that is
+ * still planned (none may be, once every backend has an adapter).
  */
 export function checkBackendChange(
   sent: Record<string, unknown>,
   saved: Record<string, unknown>,
+  registry: typeof REGISTRY = REGISTRY,
 ): BackendChange {
   const out: BackendChange = { sent: { ...sent }, problems: [], warnings: [] };
   for (const category of BACKEND_CATEGORIES) {
     const section = sent[category];
-    const info = REGISTRY[category];
+    const info = registry[category];
     if (section === null && info.absentWhenNone) {
       const was = saved[category];
       const old = isPlain(was) ? info.kinds.find((one) => one.id === was.kind) : undefined;

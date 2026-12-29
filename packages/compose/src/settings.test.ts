@@ -288,6 +288,29 @@ test('the Jira settings apply to a Jira tracker and are built into its config', 
   });
 });
 
+test('the status map applies to an Azure Boards tracker too, and the Jira-only settings say they do not', () => {
+  const file = base({
+    tracker: {
+      kind: 'azure-boards',
+      baseUrl: 'https://dev.azure.com/example-org',
+      project: 'Claims',
+      tokenEnv: 'AZ_TOKEN',
+      statusMap: { New: 'proposed' },
+    },
+  });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('tracker.statusMap', { New: 'proposed', Active: 'in-build' })],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'azure-boards') throw new Error('not azure boards');
+  expect(config.tracker.statusMap).toEqual({ New: 'proposed', Active: 'in-build' });
+  expect(find(settings, 'tracker.statusMap')).toMatchObject({
+    fileValue: { New: 'proposed' },
+    value: { New: 'proposed', Active: 'in-build' },
+  });
+  expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+});
+
 test('a kept tracker.stageLabels that names the stage being-shaped is read as the one setting; the form still has one box for it', () => {
   for (const spelling of ['being-shaped', 'being-sliced']) {
     const { config, settings, problems } = effectiveConfig(jira(), {

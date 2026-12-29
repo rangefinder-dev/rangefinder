@@ -45,7 +45,22 @@ const BACKENDS = {
           SECRET_NAME('Name of the secret that holds the Jira token', 'auth.tokenEnv'),
         ],
       },
-      planned('azure-boards', 'Azure Boards'),
+      {
+        id: 'azure-boards',
+        name: 'Azure Boards',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Azure DevOps organisation address',
+            type: 'address',
+            required: true,
+            help: 'The organisation and nothing more.',
+          },
+          { path: 'project', label: 'Project', type: 'text', required: true, help: 'The project.' },
+          SECRET_NAME('Name of the secret that holds the Azure DevOps token', 'tokenEnv'),
+        ],
+      },
       planned('jira-server', 'Jira Server or Data Center'),
     ],
   },
@@ -320,6 +335,34 @@ describe('Settings, Connections', () => {
     expect(within(names).getByText('Passed by the platform')).toBeInTheDocument();
     expect(within(names).getByText('Not set yet')).toBeInTheDocument();
     expect(screen.getByLabelText('Admin email addresses, one on each line')).toHaveValue('boss@acme.example');
+  });
+
+  it('names the chosen tracker, not Jira, in its introduction and in "is now in use"', async () => {
+    const user = userEvent.setup();
+    start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const work = await panel('Jira');
+    await user.selectOptions(within(work).getByLabelText('Backend'), 'azure-boards');
+    // The introduction names the kind that is chosen, and does not talk of Jira statuses.
+    expect(
+      within(work).getByText(/Rangefinder reads Azure Boards and never keeps the work/),
+    ).toBeInTheDocument();
+    expect(within(work).queryByText(/Each Jira status/)).not.toBeInTheDocument();
+    await user.type(
+      within(work).getByLabelText('Azure DevOps organisation address'),
+      'https://dev.azure.com/acme',
+    );
+    await user.type(within(work).getByLabelText('Project'), 'Claims');
+    await user.type(
+      within(work).getByLabelText('Name of the secret that holds the Azure DevOps token'),
+      'AZ_TOKEN',
+    );
+    await user.click(within(work).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(work).findByText('Checked. You can save.')).toBeInTheDocument();
+    await user.click(within(work).getByRole('button', { name: 'Save' }));
+    expect(await within(work).findByText('Saved. Azure Boards is now in use.')).toBeInTheDocument();
+    expect(within(work).queryByText(/Jira is now in use/)).not.toBeInTheDocument();
   });
 
   it('checks Jira first, then saves it with the version it was read at, sending only that part, as JSON', async () => {
@@ -824,10 +867,10 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
     const work = await panel('Jira');
     const was = (within(work).getByLabelText('Backend') as HTMLSelectElement).value;
-    await user.selectOptions(within(work).getByLabelText('Backend'), 'azure-boards');
+    await user.selectOptions(within(work).getByLabelText('Backend'), 'jira-server');
     expect(within(work).getByLabelText('Backend')).toHaveValue(was);
     expect(choice).toHaveValue('none');
-    expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
+    expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
     expect(
       within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
     ).toBeDisabled();

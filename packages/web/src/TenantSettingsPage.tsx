@@ -234,10 +234,13 @@ function Panel({
   onSaved,
   mustCheck = false,
   known,
+  inUse,
   children,
 }: {
   id: string;
   title: string;
+  /** What the "is now in use" line calls this part, where that is not the title (a tracker is named by its kind). */
+  inUse?: string;
   intro: ReactNode;
   section: string;
   settings: TenantSettings;
@@ -274,7 +277,7 @@ function Panel({
           version: settings.version,
         });
         setChecked(null);
-        setResult({ ...NO_RESULT, say: `Saved. ${title} is now in use.` });
+        setResult({ ...NO_RESULT, say: `Saved. ${inUse ?? title} is now in use.` });
         onSaved(saved);
       } else {
         const got: TenantCheck = await call('POST', '/api/tenant-settings/check', TenantCheckSchema, {
@@ -677,6 +680,12 @@ function StatusMapFields({
   );
 }
 
+/** The tracker panel's name for a kind: Jira where it is Jira (or nothing yet), else the backend's own display name. */
+const trackerName = (settings: TenantSettings, kind: string): string =>
+  kind === 'jira' || kind === 'none' || kind === 'memory'
+    ? 'Jira'
+    : (kindsOf(settings, 'tracker').find((one) => one.id === kind)?.name ?? 'Jira');
+
 function JiraPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.tracker);
   const auth = asObject(current.auth);
@@ -742,6 +751,7 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
     <Panel
       id="section-tracker"
       title="Jira"
+      inUse={trackerName(settings, kind)}
       section="tracker"
       settings={settings}
       build={build}
@@ -756,9 +766,18 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
       ]}
       intro={
         <p>
-          Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched to
-          a stage below. Other Jira settings, such as fields and scope, are on the{' '}
-          <Link to="/settings#setting-tracker-statusMap">Settings</Link> page, once Jira is connected.
+          {kind === 'jira' || kind === 'none' || kind === 'memory' ? (
+            <>
+              Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched
+              to a stage below. Other Jira settings, such as fields and scope, are on the{' '}
+              <Link to="/settings#setting-tracker-statusMap">Settings</Link> page, once Jira is connected.
+            </>
+          ) : (
+            <>
+              Where your work is. Rangefinder reads {trackerName(settings, kind)} and never keeps the work.
+              The settings it needs are below.
+            </>
+          )}
         </p>
       }
     >

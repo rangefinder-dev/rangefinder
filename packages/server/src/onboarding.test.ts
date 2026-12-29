@@ -363,3 +363,30 @@ test('on a shared server the steps that are the file elsewhere are done in the a
   expect(shared.done).toBe(alone.done);
   expect(shared.total).toBe(alone.total);
 });
+
+test('with Azure Boards for the work, the tracker step is done and says Azure Boards, the states are counted, and stories are said to be Jira only', async () => {
+  const h = harness(
+    config({
+      tracker: {
+        kind: 'azure-boards',
+        baseUrl: 'https://dev.azure.com/example-org',
+        project: 'Claims',
+        tokenEnv: 'AZ_TOKEN',
+      },
+    }),
+    memoryStore(),
+    { AZ_TOKEN: 'x' },
+  );
+  const answer = (await h.ada('/api/onboarding')).body as OnboardingResponse;
+  expect(step(answer, 'jira')).toMatchObject({
+    state: 'done',
+    title: 'Connect Azure Boards',
+    note: 'Azure Boards is connected.',
+  });
+  expect(step(answer, 'status-map')).toMatchObject({
+    state: 'done',
+    title: 'Say which Azure Boards state is which stage',
+    note: '9 Azure Boards states are placed in a stage.',
+  });
+  expect(step(answer, 'platform-stories').note).toBe('Only a Jira tracker groups stories.');
+});

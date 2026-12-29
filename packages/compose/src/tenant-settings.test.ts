@@ -663,22 +663,22 @@ describe('choosing a backend', () => {
     expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   });
 
-  test.each([
-    ['azure-boards', 'tracker'],
-    ['jira-server', 'tracker'],
-  ])('%s is refused to check and to save, and nothing is kept', async (kind, section) => {
-    const editor = admin.settingsFor('acme');
-    const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
-    expect(check.ok).toBe(false);
-    expect(check.problems).toEqual([
-      { path: `${section}.kind`, message: expect.stringContaining('is not available yet') },
-    ]);
-    const error = await refused(
-      editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
-    );
-    expect(error.code).toBe('invalid_config');
-    expect(store.get('acme')?.version).toBe(1);
-  });
+  test.each([['jira-server', 'tracker']])(
+    '%s is refused to check and to save, and nothing is kept',
+    async (kind, section) => {
+      const editor = admin.settingsFor('acme');
+      const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
+      expect(check.ok).toBe(false);
+      expect(check.problems).toEqual([
+        { path: `${section}.kind`, message: expect.stringContaining('is not available yet') },
+      ]);
+      const error = await refused(
+        editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
+      );
+      expect(error.code).toBe('invalid_config');
+      expect(store.get('acme')?.version).toBe(1);
+    },
+  );
 
   test('a kind the registry does not know is refused', async () => {
     const check = await admin.settingsFor('acme').validate(BOSS, { sourceControl: { kind: 'svn' } }, []);
@@ -857,6 +857,39 @@ describe('choosing a backend', () => {
     const user = await editor.validate(BOSS, { sourceControl: { ...azure, usernameEnv: 'AZ_TOKEN' } }, names);
     expect(user.ok).toBe(false);
     expect(user.problems[0]?.message).toContain('unknown setting: usernameEnv');
+  });
+
+  test('Azure Boards is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from Jira drops what Jira had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'AZ_TOKEN'];
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, names);
+    const azure = {
+      kind: 'azure-boards',
+      baseUrl: 'https://dev.azure.com/acme-org',
+      project: 'Claims',
+      tokenEnv: 'AZ_TOKEN',
+    };
+    const check = await editor.validate(BOSS, { tracker: { ...azure, projectKey: 'ABC' } }, names);
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for Jira');
+    const bad = await editor.validate(
+      BOSS,
+      { tracker: { ...azure, baseUrl: 'https://internal.example/acme-org' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { tracker: { ...azure, tokenEnv: 'AZ_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('AZ_OTHER');
+    const saved = await editor.save(BOSS, { sections: { tracker: azure }, version: 2 }, names);
+    expect(saved.sections.tracker).toMatchObject(azure);
+    expect(JSON.stringify(saved.sections.tracker)).not.toContain('projectKey');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

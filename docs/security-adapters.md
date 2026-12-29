@@ -44,6 +44,18 @@ Checked in the same way as the others, against a stand-in written from memory of
 - **Personal data.** Email addresses Azure DevOps shows for people are never kept or shown; names only.
 - **Not done.** The organisation's owners are not read (another host and API).
 
+## Azure Boards (added later)
+
+Checked in the same way as the others, against a stand-in written from memory of the Azure DevOps REST API (see [azure-boards.md](azure-boards.md) for what is unverified):
+
+- **Credential.** A personal access token named by an environment variable, sent only as HTTP basic authentication to the configured organisation address, with `redirect: 'error'`, a time limit and a size limit on every answer. The token and its base64 form are among the values the Setup check never prints, and no error quotes anything Azure DevOps said.
+- **Addresses.** The project is one URL-encoded segment; a work item is a number that the key must match exactly (`<prefix>-<digits>`) before anything is asked. A relation's address is read for the digits of its work item and nothing else: its host is never used, so a work item cannot point Rangefinder at another server. A slice's link is built from the configured address and never taken from an answer.
+- **Queries.** The query language is built from configured names and numbers only. A name goes in as a string literal with control characters removed and quotes doubled, so a scope cannot add a clause.
+- **Untrusted text.** Titles are one line of plain text; descriptions are HTML read as lines with scripts and tags dropped; nothing read is kept as markup.
+- **Notes are ours only if they say so.** A note is a comment by the token's own account, in exactly the block shape the writer makes, with the marker last: a comment by anyone else, or one that was edited into another shape, is never read or replaced as ours.
+- **Writes.** Off by default. Only a comment on a slice and child tasks of an approved plan, as the person who asked ("on behalf of" is in the text). The tag that finds a task again is case-safe. A task is made with an exact list of fields and the stand-in refuses any other, so there is no state, assignee or deletion. The tool never moves, approves or merges.
+- **Not done.** Moves and authoring (Jira only); defects, incidents and toil; releases.
+
 ## Not verified
 
 - The image was not built or run in the sandbox that made these changes (no container daemon): the read-only filesystem, `cap_drop` and `no-new-privileges` are exercised by CI's image job on the demo (`compose.yaml`), and not at all on Coolify or for `cloudflared`.

@@ -24,7 +24,7 @@ test('planned backends are listed, disabled and marked "Not available yet"; the 
   await openConnections(page, platform, HOST, ADA);
   const code = panel(page, 'Source control');
   const work = panel(page, 'Jira');
-  await expect(work.getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
+  await expect(work.getByRole('option', { name: 'Azure Boards', exact: true })).toBeEnabled();
   await expect(
     work.getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
   ).toBeDisabled();
@@ -80,9 +80,8 @@ test('a planned backend named by a crafted request is refused, and nothing is sa
   const before = await platform.rawCall(HOST, 'GET', '/api/tenant-settings', { as });
   const version = before.json.version;
   for (const section of [
-    { tracker: { kind: 'azure-boards', repos: ['acme-org/x'] } },
+    { tracker: { kind: 'jira-server', repos: ['acme-org/x'] } },
     { tracker: { kind: 'jira-server' } },
-    { tracker: { kind: 'azure-boards' } },
   ]) {
     const check = await platform.rawCall(HOST, 'POST', '/api/tenant-settings/check', {
       as,

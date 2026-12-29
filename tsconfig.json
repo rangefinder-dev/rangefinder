@@ -20,6 +20,9 @@
       "path": "packages/adapter-gitlab"
     },
     {
+      "path": "packages/adapter-azure-boards"
+    },
+    {
       "path": "packages/adapter-bitbucket"
     },
     {
