@@ -49,6 +49,7 @@ import {
   type BookAutomation,
   type Deployments,
   type Documents,
+  type FlagService,
   freshReadingsPerMinute,
   type Notifier,
   type Observability,
@@ -85,6 +86,7 @@ export type CheckSectionName =
   | 'tracker'
   | 'source-control'
   | 'documents'
+  | 'flag-service'
   | 'deployments'
   | 'agent'
   | 'notifier'
@@ -167,6 +169,8 @@ export interface CheckParts {
   identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
+  /** The flag service adapter, built on its own. Left out, it is taken that none is configured. */
+  flagService?(): FlagService | null;
   /** The deployments adapter (GitHub's or GitLab's), built on its own. Left out, it is taken that none is configured. */
   deployments?(): Deployments | null;
   /** The alerts and measures adapter, built on its own. Left out, it is taken that none is configured. */
@@ -213,6 +217,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   tracker: 'Tracker',
   'source-control': 'Source control',
   documents: 'Documents (Confluence)',
+  'flag-service': 'Flag service',
   deployments: 'Deployments',
   agent: 'Agent',
   notifier: 'Notifier',
@@ -1899,6 +1904,54 @@ async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<Che
   return section('documents', lines, problems);
 }
 
+/** What a LaunchDarkly outage looks like, as far as its cause says and no further. */
+function flagServiceFailure(
+  flagService: NonNullable<RangefinderConfig['flagService']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const common = commonFailure(
+    {
+      system: 'LaunchDarkly',
+      urlSetting: 'flagService.baseUrl',
+      credential: flagService.tokenEnv,
+      timeoutSetting: 'flagService.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/refused the token/.test(cause)) {
+    return {
+      message: `${doing}: LaunchDarkly did not accept the token, or it may not read this${said}.`,
+      fix: `Check the access token in ${flagService.tokenEnv}: it may be mistyped, expired or revoked, or made for another account. A reader role is enough; Rangefinder never switches a flag.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise flagService.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set flagService.baseUrl to the address LaunchDarkly itself uses for your account (https://app.launchdarkly.com, or the one for your region), with no path.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check flagService.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/launchdarkly.md for what the token needs.',
+  };
+}
+
 /** What an outage of the alerts and measures source looks like, as far as its cause says and no further. */
 function observabilityFailure(
   observability: NonNullable<RangefinderConfig['observability']>,
@@ -1956,6 +2009,59 @@ function observabilityFailure(
     message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
     fix: 'See docs/observability.md for what the account needs.',
   };
+}
+
+/**
+ * The flag service, tried with read-only questions only: whether the token can read the project,
+ * whether the environment is there, and whether it can read the change history. It never asks for
+ * a flag to be switched, and has no way to.
+ */
+async function checkFlagService(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const flagService = config.flagService;
+  if (!flagService) {
+    return section(
+      'flag-service',
+      ['No flag service is configured (flagService): only the steps people record are shown.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    `Flags are read from LaunchDarkly at ${flagService.baseUrl}, project ${flagService.projectKey}, environment ${flagService.environment}.`,
+    `It authenticates with an access token, read from the environment variable ${flagService.tokenEnv}.`,
+    'What it says is shown beside what people recorded on a slice, marked as read from LaunchDarkly. It never replaces a record, and no flag is ever switched from here.',
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: FlagService | null;
+  try {
+    adapter = parts.flagService?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up the flag service', seconds) ??
+        flagServiceFailure(flagService, causeOf(error), 'Setting up the flag service'),
+    );
+    return section('flag-service', lines, problems);
+  }
+  if (!adapter) return section('flag-service', lines, problems);
+  if (!canProbe(adapter)) {
+    lines.push('This reading has no read-only probe, so nothing was contacted.');
+    return section('flag-service', lines, problems);
+  }
+  try {
+    const found = probeReport('LaunchDarkly', await before(deadline, adapter.probe()));
+    lines.push(...found.lines);
+    problems.push(...found.problems);
+  } catch (error) {
+    const doing = 'Asking what the token can read';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? flagServiceFailure(flagService, causeOf(error), doing),
+    );
+  }
+  lines.push('This check only read: it changed nothing in LaunchDarkly.');
+  return section('flag-service', lines, problems);
 }
 
 /**
@@ -2726,7 +2832,9 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
       : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice's evidence counts as complete in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
     `Environments: ${settings.environments.join(', ')}.`,
     `A ticket carrying the label "${settings.darkLabel}" is merged and inactive. Rangefinder reads the label; it never adds or removes it.`,
-    'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
+    config.flagService
+      ? 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). The flag service (flagService) is read beside it and is marked as read from there. It never replaces a record, and no flag is switched.'
+      : 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
     config.identity.kind === 'local'
       ? 'Release decisions: identity is local, so the one local person may record them.'
       : settings.owners.length > 0
@@ -3010,6 +3118,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'source-control',
     // Only where the config names a Confluence site: without one the report is what it was.
     ...(config.documents ? (['documents'] as const) : []),
+    // Likewise for a flag service: without one the report is what it was.
+    ...(config.flagService ? (['flag-service'] as const) : []),
     // Only where the config reads deployments from a service.
     ...(config.deployments ? (['deployments'] as const) : []),
     'agent',
@@ -3043,6 +3153,8 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkSourceControl(parts, timeoutMs));
     case 'documents':
       return guarded(name, () => checkDocuments(parts, timeoutMs));
+    case 'flag-service':
+      return guarded(name, () => checkFlagService(parts, timeoutMs));
     case 'deployments':
       return guarded(name, () => checkDeployments(parts, timeoutMs));
     case 'agent':

@@ -403,6 +403,73 @@ describe('the Proof section of a slice', () => {
     expect(screen.getByText('Dark')).toBeVisible();
   });
 
+  it('shows what the flag service says beside the record, marked as read from there, with a difference as advice and the record untouched', async () => {
+    const service = {
+      service: 'LaunchDarkly',
+      flagKey: 'claims.photo-upload',
+      status: 'read',
+      existence: 'there',
+      environment: 'production',
+      rung: 'everyone',
+      audience: null,
+      environments: [
+        { name: 'test', on: true },
+        { name: 'production', on: true },
+      ],
+      changedAt: '2026-12-01T10:00:00.000Z',
+      advice: [
+        'The ladder records the flag as on for a group, and LaunchDarkly shows it as on for everyone in production. Whichever is behind is for its owner to put right: nothing is changed.',
+      ],
+    };
+    mockFetch(jsonResponse(200, { ...proof, flag: { ...proof.flag, service } }));
+    show();
+    // What people recorded is still said first, as theirs.
+    expect(
+      await screen.findByText(
+        /On for a group \(Pilot: 200 policy holders\) since 2026-11-17, recorded by Tom Okafor/,
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Read from LaunchDarkly: on for everyone in production, last changed 2026-12-01. Other environments: test on.',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Whichever is behind is for its owner to put right: nothing is changed/),
+    ).toBeVisible();
+    expect(screen.getAllByText(/Whichever is behind/)).not.toHaveLength(0);
+  });
+
+  it('says so plainly when the flag service could not be asked, and when there is no name to ask for', async () => {
+    const down = {
+      service: 'LaunchDarkly',
+      flagKey: 'x',
+      status: 'unavailable',
+      existence: null,
+      environment: 'production',
+      rung: null,
+      audience: null,
+      environments: [],
+      changedAt: null,
+      advice: [],
+    };
+    mockFetch(jsonResponse(200, { ...proof, flag: { ...proof.flag, service: down } }));
+    const first = show();
+    expect(
+      await screen.findByText('LaunchDarkly could not be asked, so only the record is shown.'),
+    ).toBeVisible();
+    first.unmount();
+    forgetEverything();
+    mockFetch(
+      jsonResponse(200, {
+        ...proof,
+        flag: { ...proof.flag, service: { ...down, status: 'no-name', flagKey: null } },
+      }),
+    );
+    show();
+    expect(await screen.findByText(/LaunchDarkly was not asked: no name is known/)).toBeVisible();
+  });
+
   it('the ladder shows the flag’s one name and where it comes from; two different names are pointed out; with none a person records one, and the approved plan’s is not replaced from here', async () => {
     const sent: unknown[] = [];
     const fetchMock = mockFetch();

@@ -12,6 +12,7 @@ import {
   GitLabDeploymentsConfigSchema,
 } from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
+import { LaunchDarklyConfigSchema } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import {
@@ -84,6 +85,8 @@ export const ObservabilityBackendSchema = z.discriminatedUnion('kind', [
   PrometheusConfigSchema,
   GrafanaConfigSchema,
 ]);
+/** One kind today (LaunchDarkly); the day there are two, this becomes a union like the others. */
+export const FlagServiceBackendSchema = LaunchDarklyConfigSchema;
 /** Where deployments to production are read from. Left out, none are read from a service. */
 export const DeploymentsBackendSchema = z.discriminatedUnion('kind', [
   GitHubDeploymentsConfigSchema,
@@ -795,6 +798,11 @@ export const RangefinderConfigSchema = z
      * Left out, none are. Read only. Its queries are also a setting of the app (`observability.queries`).
      */
     observability: ObservabilityBackendSchema.optional(),
+    /**
+     * Where flags are switched, read beside what people record on a slice (docs/launchdarkly.md).
+     * Read-only: nothing is ever switched. Left out, only what people record is shown.
+     */
+    flagService: FlagServiceBackendSchema.optional(),
     /**
      * Where deployments are read from (GitHub's or GitLab's deployments API), for the DORA measures,
      * what changed beside an incident and the deployment board (docs/deployments.md). Left out,

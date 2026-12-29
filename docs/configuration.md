@@ -368,11 +368,26 @@ Proof and release: see [release.md](release.md). Only read when `modules.release
 | `owners`            | `[]`                                 | Who may record the decision to release, by the address they sign in with. Letter case is ignored. Empty, nobody can; with local identity the one local person always can. At most 50.                                                                                                               |
 | `deploymentMeaning` | `deployment`                         | What a fix version stands for. `deployment`: a fix version is a bundle of code in production, and a release is an issue of its own (`tracker.releases`) behind one release flag. `release`: the earlier reading, with the decision, documents and flag on the fix version and the slice, unchanged. |
 | `deploymentMarker`  | the dark label                       | The word the deployment board puts on a task that is merged and not proved.                                                                                                                                                                                                                         |
-| `flags`             | `{ kind: recorded }`                 | Where the state of a flag comes from. `recorded` is the only kind: a person records each step on the slice. A flag service will be another kind.                                                                                                                                                    |
+| `flags`             | `{ kind: recorded }`                 | Where the state of a flag comes from. `recorded` is the only kind: a person records each step on the slice. A flag service is not another kind of this: it is read beside the record and never replaces it, and is set as `flagService` ([below](#flagservice)).                                    |
 
 **Learn has no setting of its own.** The expectation, the Learn decision, the two gates that go with them, the count of what is released and not decided, the diary and the flag-removal prompt ([learn.md](learn.md)) are all there when `modules.release` is `true` and not there when it is not. Who may record a Learn decision is any signed-in person, not `owners`: see "The decision" in learn.md for why, and that it is an open decision. Keeping either note needs `tracker.writes.enabled`; the gate on the move to Released and the one on the move to Closed need `tracker.moves`; whether a card can be shown as closed needs a status mapped to `closed` in `tracker.statusMap`, or a `closed` label in `tracker.stageLabels`.
 
 An address in `owners` counts only when the identity provider says it is verified, as for `admins` (and `identity.adminsNeedVerifiedEmail: false` relaxes both alike). With `tracker.writes.enabled` off, everything can be read and nothing can be recorded. With `tracker.platformStories`, a release lists a slice shown from several stories once, with its stories. `rangefinder check` says all of this under "Proof and release".
+
+## `flagService`
+
+Where flags are switched, read beside what people record on a slice ([launchdarkly.md](launchdarkly.md)). Left out, nothing is read and everything is as it was. It is read only: nothing is ever switched, and it never replaces a record. It can be set in this file or, on a shared server, by a tenant's admins under Settings, Connections, **Flag service**.
+
+```yaml
+flagService:
+  kind: launchdarkly
+  tokenEnv: RANGEFINDER_LAUNCHDARKLY_TOKEN # the NAME of the variable that holds a reader's access token
+  projectKey: your-project
+  # environment: production # the one the ladder is held against
+  # baseUrl: https://app.launchdarkly.com # only for another region or instance
+```
+
+Its API shapes were written from memory and are not verified against a real LaunchDarkly.
 
 ## `documents` and `specify`
 

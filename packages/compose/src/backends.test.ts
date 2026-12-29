@@ -10,6 +10,7 @@ import {
 import {
   makeDeployments,
   makeDocuments,
+  makeFlagService,
   makeNotifier,
   makeObservability,
   makeSourceControl,
@@ -18,6 +19,7 @@ import {
 import {
   DeploymentsBackendSchema,
   DocumentsBackendSchema,
+  FlagServiceBackendSchema,
   NotifierBackendSchema,
   ObservabilityBackendSchema,
   RangefinderConfigSchema,
@@ -32,6 +34,7 @@ const SCHEMAS = {
   deployments: DeploymentsBackendSchema,
   notifier: NotifierBackendSchema,
   observability: ObservabilityBackendSchema,
+  flagService: FlagServiceBackendSchema,
 } as const;
 
 // Every secret name in an example holds something that every adapter accepts.
@@ -86,7 +89,10 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
         continue;
       }
       if (
-        (category === 'documents' || category === 'deployments' || category === 'observability') &&
+        (category === 'documents' ||
+          category === 'deployments' ||
+          category === 'observability' ||
+          category === 'flagService') &&
         kind.id === 'none'
       )
         continue;
@@ -103,11 +109,13 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : category === 'deployments'
-                ? makeDeployments(config, ENV)
-                : category === 'observability'
-                  ? makeObservability(config, ENV)
-                  : makeNotifier(config, ENV);
+              : category === 'flagService'
+                ? makeFlagService(config, ENV)
+                : category === 'deployments'
+                  ? makeDeployments(config, ENV)
+                  : category === 'observability'
+                    ? makeObservability(config, ENV)
+                    : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }

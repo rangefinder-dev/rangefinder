@@ -20,6 +20,7 @@ export * from './example.js';
 export * from './example-tag.js';
 export * from './exploratory.js';
 export * from './flag-name.js';
+export * from './flag-service.js';
 export * from './flags.js';
 export * from './flow.js';
 export * from './fortnight.js';

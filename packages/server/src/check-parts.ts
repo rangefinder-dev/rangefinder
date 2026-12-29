@@ -3,6 +3,7 @@ import {
   effectiveConfig,
   identityProbe,
   makeDeployments,
+  makeFlagService,
   type OutboundControls,
   openConfiguredStore,
   type RangefinderConfig,
@@ -54,6 +55,7 @@ export function checkParts(
     agent: { kind: 'none' },
     documents: undefined,
     observability: undefined,
+    flagService: undefined,
     deployments: undefined,
   };
   return {
@@ -63,6 +65,7 @@ export function checkParts(
     documents: () => compose({ ...bare, documents: config.documents }, env, options).documents ?? null,
     observability: () =>
       compose({ ...bare, observability: config.observability }, env, options).observability ?? null,
+    flagService: () => makeFlagService(config, env, outbound),
     deployments: () => makeDeployments(config, env, outbound),
     tracker: () => compose({ ...bare, tracker: config.tracker }, env, options),
     sourceControl: () =>
@@ -89,6 +92,7 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
   }
   if (config.sourceControl.kind === 'azure-repos') names.push(config.sourceControl.tokenEnv);
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
+  if (config.flagService) names.push(config.flagService.tokenEnv);
   if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.observability?.tokenEnv) names.push(config.observability.tokenEnv);
   if (config.deployments) names.push(config.deployments.tokenEnv);

@@ -65,6 +65,7 @@ import {
 } from '@rangefinder-dev/release';
 import { z } from 'zod';
 import { FLAG_NAME_MARKERS, FlagNameError, readFlagName, recordFlagName } from './flag-name.js';
+import { flagServiceUnavailableNote, flagServiceView } from './flag-service-view.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import { expectationGateBroken } from './gates.js';
 import {
@@ -309,6 +310,9 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
     }
   }
   const state = flagState(flag.steps);
+  // What the flag service says, beside the record and never in place of it.
+  const service = await flagServiceView(deps, named.said.name, state);
+  if (service?.status === 'unavailable') notes.push(flagServiceUnavailableNote(service));
   // Held against the flag of the release that holds the slice, where one does: the slice's own
   // flag being on says nothing of whether customers have it.
   const against = stageAgainstFlag(await readFlagView(deps, [slice.key]), slice.key, slice.stage, state);
@@ -420,6 +424,7 @@ async function pageOf(deps: Deps, slice: Slice): Promise<SliceProofResponse> {
           }
         : {}),
       name: named.said,
+      ...(service ? { service } : {}),
       dropped: flag.dropped ?? 0,
       // Each gate comment whole, with the step it was given with: from the note beside the record.
       ...(gateAnswers.length > 0 ? { gateAnswers } : {}),

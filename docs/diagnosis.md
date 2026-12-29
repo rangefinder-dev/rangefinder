@@ -2,7 +2,7 @@
 
 The first ten minutes of an incident or of a red main-line build: what changed just before it, when it started, the errors someone pasted, and what is linked. Everything in it is read by rules and shown **with no model**. A model can be asked on top, only when you press its button, and what it says is shown apart, marked as from a model, as advice only.
 
-**What is not read.** Logs are not read: Rangefinder has no access to them. The errors are what a person pasted, and the page says so every time. Alerts and measures are read only where an admin has connected Prometheus or Grafana ([observability.md](observability.md)), and then only the firing alerts and the measures the admin wrote. Who is affected is not known either. Deployments are not read, nor a flag switched in a flag service, nor configuration changed by hand.
+**What is not read.** Logs are not read: Rangefinder has no access to them. The errors are what a person pasted, and the page says so every time. Alerts and measures are read only where an admin has connected Prometheus or Grafana ([observability.md](observability.md)), and then only the firing alerts and the measures the admin wrote. Who is affected is not known either. Deployments are not read, nor a flag switched in a flag service (what a connected flag service says is shown in the slice's Proof section and in "What changed recently", not here), nor configuration changed by hand.
 
 ## The pack
 

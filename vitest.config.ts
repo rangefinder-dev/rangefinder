@@ -21,6 +21,7 @@ export const alias = {
   '@rangefinder-dev/adapter-jira-server': pkg('adapter-jira-server'),
   '@rangefinder-dev/adapter-azure-repos': pkg('adapter-azure-repos'),
   '@rangefinder-dev/adapter-observability': pkg('adapter-observability'),
+  '@rangefinder-dev/adapter-flags-launchdarkly': pkg('adapter-flags-launchdarkly'),
   '@rangefinder-dev/adapter-deployments': pkg('adapter-deployments'),
   '@rangefinder-dev/adapter-agent-command': pkg('adapter-agent-command'),
   '@rangefinder-dev/adapter-agent-api': pkg('adapter-agent-api'),
