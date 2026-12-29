@@ -31,6 +31,7 @@ import {
   jiraAuthoringOf,
   StoryLocks,
 } from '@rangefinder-dev/adapter-jira';
+import { JiraServerTracker, JiraServerTrackerWriter } from '@rangefinder-dev/adapter-jira-server';
 import {
   InMemoryReleaseRecords,
   InMemoryReleases,
@@ -773,6 +774,24 @@ function makeBareTracker(
           moves && own && tracker.authoring?.enabled === true ? new InMemoryTrackerAuthoring(memory) : null,
         // The sample data has no accounts: this stands for "the one local person" and is sent nowhere.
         configuredAccount: moves && own ? { authorization: async () => 'Basic c2FtcGxlOmRhdGE=' } : null,
+      };
+    }
+    case 'jira-server': {
+      const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
+      // Every call goes through the tenant's guarded fetch where there is one.
+      const through = outbound ? { fetch: outbound.fetch } : {};
+      return {
+        tracker: new JiraServerTracker(tracker, credentials, through),
+        // Releases here are Jira Cloud's versions API; a release is the status an issue reaches (docs/jira-server.md).
+        releases: null,
+        releaseRecords: null,
+        trackerWriter: tracker.writes.enabled
+          ? new JiraServerTrackerWriter(tracker, credentials, through)
+          : null,
+        // Moving and authoring work are Jira Cloud only.
+        trackerMoves: null,
+        trackerAuthoring: null,
+        configuredAccount: null,
       };
     }
     case 'jira': {

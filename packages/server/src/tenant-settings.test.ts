@@ -543,7 +543,7 @@ test('GET returns the backends of every category, planned ones marked, to an adm
   expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
   expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['azure-repos']);
-  expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards', 'jira-server']);
+  expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards']);
   expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
   // Nothing of any tenant is in it, and a person who is not an admin is not told it.
   expect(read.text).not.toContain('acme.atlassian');
@@ -559,7 +559,6 @@ test('a planned or unknown backend is refused by check and by save, however the 
     { sourceControl: { kind: 'azure-repos', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
     { sourceControl: { kind: 'azure-repos' } },
     { tracker: { kind: 'azure-boards' } },
-    { tracker: { kind: 'jira-server' } },
     { sourceControl: { kind: 'svn' } },
     { sourceControl: { kind: ['github'] } },
     { sourceControl: { kind: 'GitHub ' } },

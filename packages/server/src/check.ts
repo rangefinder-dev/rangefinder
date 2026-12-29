@@ -308,7 +308,10 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
   );
   if (config.tracker.kind === 'none') {
     lines.push('Specify: there is no tracker, so there are no slices to specify.');
-  } else if (config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+  } else if (
+    (config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server') &&
+    !config.tracker.writes.enabled
+  ) {
     lines.push(
       'Specify: tracker.writes.enabled is off, so a specification can be drafted and checked on the page but not kept.',
     );
@@ -443,7 +446,11 @@ function checkConfig(parts: CheckParts): CheckSection {
   if (config.modules.plan && config.tracker.kind === 'none') {
     lines.push('Note: modules.plan is on but there is no tracker, so there are no slices to plan.');
   }
-  if (config.modules.plan && config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+  if (
+    config.modules.plan &&
+    (config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server') &&
+    !config.tracker.writes.enabled
+  ) {
     lines.push(
       'Note: modules.plan is on but tracker.writes.enabled is off, so plans can be read but not submitted or approved.',
     );
@@ -457,6 +464,7 @@ function checkConfig(parts: CheckParts): CheckSection {
 /** What a tracker outage looks like, as far as its cause says and no further. */
 function trackerFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
   const tracker = config.tracker;
+  if (tracker.kind === 'jira-server') return jiraServerFailure(tracker.tokenEnv, cause, doing);
   const names =
     tracker.kind === 'jira'
       ? `the email in ${tracker.auth.emailEnv} and the API token in ${tracker.auth.tokenEnv}`
@@ -566,6 +574,58 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       ? `${doing} failed: ${cause}.`
       : `${doing} failed, and the tracker adapter did not say why.`,
     fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira.md lists what to check.',
+  };
+}
+
+/** What a Jira Server or Data Center outage looks like, as far as its cause says and no further. */
+function jiraServerFailure(tokenEnv: string, cause: string, doing: string): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Jira Server',
+      urlSetting: 'tracker.baseUrl',
+      credential: tokenEnv,
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Jira itself uses, including its context path if it has one (such as /jira), with no redirect to another one.',
+    };
+  }
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server refused the personal access token${said}.`,
+      fix: `Check ${tokenEnv}: it must be set, a personal access token of this Jira (Jira 8.14 or later), and not expired or revoked. It is sent as a bearer token, so no user name or password goes with it.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server knows the token but would not allow this${said}.`,
+      fix: `Check that the account of the token in ${tokenEnv} may browse the project, and that Jira has not asked it for a CAPTCHA after failed sign-ins.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing answers to that at the address${said}.`,
+      fix: 'Check tracker.baseUrl, including its context path, and tracker.projectKey. Jira says the same of a project that does not exist and one the token cannot see.',
+    };
+  }
+  if (/answered 400\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server rejected the query${said}.`,
+      fix: 'Check tracker.issueTypes against what the project really has, spelled as Jira spells them, and that tracker.epicLinkField, tracker.owningTeamField and tracker.rankField are fields of this site.',
+    };
+  }
+  return {
+    message: cause
+      ? `${doing} failed: ${cause}.`
+      : `${doing} failed, and the tracker adapter did not say why.`,
+    fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira-server.md lists what to check.',
   };
 }
 
@@ -806,7 +866,16 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   const seconds = Math.ceil(timeoutMs / 1000);
   const deadline = Date.now() + timeoutMs;
   if (config.tracker.kind === 'memory') lines.push('The tracker is the sample data held in memory.');
-  else {
+  else if (config.tracker.kind === 'jira-server') {
+    const mapped = Object.keys(config.tracker.statusMap).length;
+    lines.push(
+      `The tracker is Jira Server or Data Center, project ${config.tracker.projectKey}, at ${config.tracker.baseUrl}. The token is read from ${config.tracker.tokenEnv}.`,
+      `${mapped} Jira status${mapped === 1 ? ' is' : 'es are'} placed in a stage (tracker.statusMap); a status that is not listed is reported, never guessed.`,
+      config.tracker.epicLinkField
+        ? `A slice's feature is read from its Epic Link field, ${config.tracker.epicLinkField}.`
+        : "tracker.epicLinkField is not set, so no slice is shown under a feature. Name the site's Epic Link field to show them.",
+    );
+  } else {
     lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
     // From the config alone: a stage nothing is mapped to can never show anything, which is worth
     // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
@@ -973,6 +1042,13 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     }
   }
 
+  if (config.tracker.kind === 'jira-server') {
+    lines.push(
+      config.tracker.writes.enabled
+        ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works. The account needs permission to comment on and to create sub-tasks in the project.'
+        : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
+    );
+  }
   if (config.tracker.kind === 'jira') {
     lines.push(
       config.tracker.writes.enabled
@@ -2439,7 +2515,8 @@ async function checkAdoption(parts: CheckParts, timeoutMs: number): Promise<Chec
       ? () => (tracker as Tracker).statusCategories?.() as Promise<ReadonlyMap<string, string>>
       : undefined,
   );
-  const statusMap = config.tracker.kind === 'jira' ? config.tracker.statusMap : null;
+  const statusMap =
+    config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server' ? config.tracker.statusMap : null;
   let buildSignal: 'configured' | 'not' | 'unknown' = 'not';
   if (config.sourceControl.kind !== 'none') {
     try {

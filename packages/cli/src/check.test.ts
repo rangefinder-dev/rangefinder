@@ -2867,3 +2867,48 @@ test('the adoption section gives the share of slices with no owning team from th
   expect(adoption.lines.join('\n')).toMatch(/Not yet: 3 of 23 slices read \(13%\) have no owning-team value/);
   expect(adoption.lines.join('\n')).toMatch(/To fix: Set the owning-team field/);
 });
+
+const jiraServer = (extra: Record<string, unknown> = {}) => ({
+  kind: 'jira-server',
+  baseUrl: 'https://jira.example.com/jira',
+  projectKey: 'CLAIM',
+  tokenEnv: 'JS_TOKEN',
+  ...extra,
+});
+
+test('Jira Server is named in the Setup check, with the project, the address and the variable that holds the token', async () => {
+  const report = await checkSetup(parts(config({ tracker: jiraServer() })));
+  const text = section(report, 'tracker').lines.join('\n');
+  expect(text).toContain(
+    'The tracker is Jira Server or Data Center, project CLAIM, at https://jira.example.com/jira.',
+  );
+  expect(text).toContain('The token is read from JS_TOKEN.');
+  expect(text).toContain('tracker.epicLinkField is not set');
+  expect(text).toContain('Writes are off (tracker.writes.enabled)');
+});
+
+test.each([
+  ['Jira answered 401', /refused the personal access token/, /JS_TOKEN/],
+  ['Jira answered 403', /would not allow this/, /may browse the project/],
+  ['Jira answered 404', /nothing answers/, /context path/],
+  ['Jira answered 400', /rejected the query/, /tracker\.issueTypes/],
+])(
+  'a Jira Server outage (%s) is explained in its words, naming the variable and never the token',
+  async (cause, message, fix) => {
+    const failing = {
+      ...new InMemoryTracker(sampleData()),
+      listSlices: async () => {
+        throw down('tracker', cause);
+      },
+    } as unknown as InMemoryTracker;
+    const report = await checkSetup(
+      parts(config({ tracker: jiraServer() }), {
+        tracker: () => ({ tracker: failing, trackerWriter: null }),
+      }),
+    );
+    const problem = section(report, 'tracker').problems[0];
+    expect(problem?.message).toMatch(message);
+    expect(problem?.fix).toMatch(fix);
+    expect(JSON.stringify(problem)).not.toMatch(/email/i);
+  },
+);

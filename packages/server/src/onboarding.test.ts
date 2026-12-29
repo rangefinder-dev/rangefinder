@@ -340,3 +340,30 @@ test('on a shared server the steps that are the file elsewhere are done in the a
   expect(shared.done).toBe(alone.done);
   expect(shared.total).toBe(alone.total);
 });
+
+test('with Jira Server for the work, the tracker step is done and says Jira Server, the statuses are counted, and stories are said to be Jira only', async () => {
+  const h = harness(
+    config({
+      tracker: {
+        kind: 'jira-server',
+        baseUrl: 'https://jira.example.com',
+        projectKey: 'CLAIM',
+        tokenEnv: 'JS_TOKEN',
+      },
+    }),
+    memoryStore(),
+    { JS_TOKEN: 'x' },
+  );
+  const answer = (await h.ada('/api/onboarding')).body as OnboardingResponse;
+  expect(step(answer, 'jira')).toMatchObject({
+    state: 'done',
+    title: 'Connect Jira Server',
+    note: 'Jira Server is connected.',
+  });
+  expect(step(answer, 'status-map')).toMatchObject({
+    state: 'done',
+    title: 'Say which Jira Server status is which stage',
+    note: '9 Jira Server statuses are placed in a stage.',
+  });
+  expect(step(answer, 'platform-stories').note).toBe('Only a Jira tracker groups stories.');
+});

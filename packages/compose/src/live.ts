@@ -320,8 +320,8 @@ export function composeLive(
     const effective = effectiveConfig(config, stored);
     const trackerConfig = JSON.stringify(effective.config.tracker);
     if (trackerConfig !== trackerBuiltFrom) {
-      // Only Jira has settings here. The sample tracker holds what was written to it: never rebuilt.
-      if (effective.config.tracker.kind === 'jira')
+      // Only Jira and Jira Server have settings here. The sample tracker holds what was written to it: never rebuilt.
+      if (effective.config.tracker.kind === 'jira' || effective.config.tracker.kind === 'jira-server')
         tracker = makeTracker(effective.config, adapterEnv, undefined, options.outbound);
       trackerBuiltFrom = trackerConfig;
     }

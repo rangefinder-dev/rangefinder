@@ -32,6 +32,9 @@
       "path": "../adapter-bitbucket"
     },
     {
+      "path": "../adapter-jira-server"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

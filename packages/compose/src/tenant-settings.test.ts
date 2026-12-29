@@ -665,7 +665,6 @@ describe('choosing a backend', () => {
   test.each([
     ['azure-repos', 'sourceControl'],
     ['azure-boards', 'tracker'],
-    ['jira-server', 'tracker'],
   ])('%s is refused to check and to save, and nothing is kept', async (kind, section) => {
     const editor = admin.settingsFor('acme');
     const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
@@ -809,6 +808,39 @@ describe('choosing a backend', () => {
     const saved = await editor.save(BOSS, { sections: { sourceControl: withUser }, version: 2 }, names);
     expect(saved.sections.sourceControl).toMatchObject(withUser);
     expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+  });
+
+  test('Jira Server is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from Jira drops what Jira had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'JS_TOKEN'];
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, names);
+    const server = {
+      kind: 'jira-server',
+      baseUrl: 'https://jira.acme.example/jira',
+      projectKey: 'CLAIM',
+      tokenEnv: 'JS_TOKEN',
+    };
+    const fine = await editor.validate(BOSS, { tracker: server }, names);
+    expect(fine.ok).toBe(true);
+    expect(fine.warnings.join(' ')).toContain('drops what was set for Jira');
+    const bad = await editor.validate(
+      BOSS,
+      { tracker: { ...server, baseUrl: 'https://internal.example/jira' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { tracker: { ...server, tokenEnv: 'JS_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('JS_OTHER');
+    const saved = await editor.save(BOSS, { sections: { tracker: server }, version: 2 }, names);
+    expect(saved.sections.tracker).toMatchObject(server);
+    expect(JSON.stringify(saved.sections.tracker)).not.toContain('emailEnv');
   });
 
   test('switching the tracker to nothing leaves no secret name behind', async () => {

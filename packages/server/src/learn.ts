@@ -209,7 +209,7 @@ export function closedStageMapped(tracker: {
   stageLabels?: Record<string, unknown> | undefined;
 }): boolean {
   if (tracker.kind === 'memory') return true;
-  if (tracker.kind !== 'jira') return false;
+  if (tracker.kind !== 'jira' && tracker.kind !== 'jira-server') return false;
   return (
     Object.values(tracker.statusMap ?? {}).includes('closed') ||
     Object.keys(tracker.stageLabels ?? {}).includes('closed')

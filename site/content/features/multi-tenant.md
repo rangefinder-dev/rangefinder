@@ -6,7 +6,7 @@ summary: One deployment serving many organisations, each with its own connection
 
 [[shot platform-tenants]]
 
-One deployment can serve many organisations, called tenants. Each is found by the host name of the request and gets its own Jira, GitHub (or GitLab, or Bitbucket) and Confluence connections, settings, store, secrets, admins, sign-in, schedule and limits.
+One deployment can serve many organisations, called tenants. Each is found by the host name of the request and gets its own Jira (or Jira Server), GitHub (or GitLab, or Bitbucket) and Confluence connections, settings, store, secrets, admins, sign-in, schedule and limits.
 
 **The platform holds no tenant's work.** Each tenant's work stays in its own Jira, GitHub and Confluence. A tenant's data is the settings and the secrets it keeps in its own encrypted store.
 

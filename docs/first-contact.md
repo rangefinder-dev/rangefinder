@@ -1,6 +1,6 @@
 # First contact with real services
 
-Everything in Rangefinder was built and tested against stand-ins for Jira, GitHub, GitLab, Bitbucket, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Confluence and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
 
 > **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
 

@@ -54,7 +54,10 @@ export function onboardingFor(
 ): OnboardingResponse {
   if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');
   const config = live.deps().config;
-  const jira = config.tracker.kind === 'jira' ? config.tracker : null;
+  const jira =
+    config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server' ? config.tracker : null;
+  const jiraOnly = config.tracker.kind === 'jira' ? config.tracker : null;
+  const trackerName = config.tracker.kind === 'jira-server' ? 'Jira Server' : 'Jira';
   const gitlab = config.sourceControl.kind === 'gitlab';
   const bitbucket = config.sourceControl.kind === 'bitbucket';
   const github = config.sourceControl.kind === 'github' || gitlab || bitbucket;
@@ -65,11 +68,11 @@ export function onboardingFor(
   const steps: OnboardingStep[] = [
     {
       id: 'jira',
-      title: 'Connect Jira',
+      title: `Connect ${trackerName}`,
       state: jira ? 'done' : 'todo',
       optional: false,
-      why: 'Jira holds the work. Rangefinder reads it and never keeps it.',
-      note: jira ? 'Jira is connected.' : `Jira is not connected yet. ${FILE_WHO}`,
+      why: `${trackerName} holds the work. Rangefinder reads it and never keeps it.`,
+      note: jira ? `${trackerName} is connected.` : `${trackerName} is not connected yet. ${FILE_WHO}`,
       where: 'file',
       link: { to: '/check', label: 'Open the Setup check' },
     },
@@ -100,12 +103,12 @@ export function onboardingFor(
     },
     {
       id: 'status-map',
-      title: 'Say which Jira status is which stage',
+      title: `Say which ${trackerName} status is which stage`,
       state: jira ? (Object.keys(jira.statusMap).length > 0 ? 'done' : 'todo') : 'blocked',
       optional: false,
       why: 'A status that is not listed is reported, never guessed. "Suggest from Jira" fills it in for you to check.',
       note: jira
-        ? `${Object.keys(jira.statusMap).length} Jira status${Object.keys(jira.statusMap).length === 1 ? ' is' : 'es are'} placed in a stage.`
+        ? `${Object.keys(jira.statusMap).length} ${trackerName} status${Object.keys(jira.statusMap).length === 1 ? ' is' : 'es are'} placed in a stage.`
         : 'Connect Jira first.',
       where: 'app',
       link: { to: '/settings#setting-tracker-statusMap', label: 'Open the status map' },
@@ -113,14 +116,16 @@ export function onboardingFor(
     {
       id: 'platform-stories',
       title: 'Stories that are really tasks',
-      state: jira ? (jira.platformStories ? 'done' : 'todo') : 'blocked',
+      state: jiraOnly ? (jiraOnly.platformStories ? 'done' : 'todo') : 'blocked',
       optional: true,
       why: 'If one slice is written as one story for each platform, this shows them together. Skip it if you do not do that.',
-      note: jira
-        ? jira.platformStories
+      note: jiraOnly
+        ? jiraOnly.platformStories
           ? 'Stories are grouped as configured.'
           : 'Nothing is grouped. That is fine if every story is a slice.'
-        : 'Connect Jira first.',
+        : jira
+          ? 'Only a Jira tracker groups stories.'
+          : 'Connect Jira first.',
       where: 'file',
       link: { to: '/settings#section-platform-stories', label: 'Look for stories that repeat' },
     },

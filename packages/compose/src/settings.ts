@@ -257,9 +257,13 @@ export const SETTINGS: readonly SettingDefinition[] = [
     stored: StatusMapSchema,
     hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
     read: (config) =>
-      config.tracker.kind === 'jira' ? { value: config.tracker.statusMap } : { whyNot: NOT_JIRA },
+      config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server'
+        ? { value: config.tracker.statusMap }
+        : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
-      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, statusMap } } : config,
+      config.tracker.kind === 'jira' || config.tracker.kind === 'jira-server'
+        ? { ...config, tracker: { ...config.tracker, statusMap } }
+        : config,
   }),
   define({
     key: 'tracker.owningTeamField',

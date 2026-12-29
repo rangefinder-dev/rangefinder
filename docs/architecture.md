@@ -23,6 +23,7 @@ packages/
 
   adapter-memory/            tracker and source control held in memory, with sample data
   adapter-jira/              Tracker over Jira Cloud
+  adapter-jira-server/       Tracker over Jira Server and Data Center (read, and a note and sub-tasks)
   adapter-github/            SourceControl over GitHub
   adapter-agent-command/     AgentRuntime that runs any headless agent as a command
   adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
@@ -98,7 +99,7 @@ Say, Trello as a tracker (GitLab and Bitbucket Cloud for source control are the 
 
 A tenant's admin chooses the backend for each part (where the work is, where the code is, where pages are read from, where posts go) under Settings, Connections. The kinds that can be chosen are listed in one place, `packages/compose/src/backends.ts`, the backend registry. Each kind has an id (the `kind` in the config), a name, a status (`available` or `planned`) and a description of its settings: the name, the type (`secretName`, `address`, `text`, `lines`, `choice`), whether it is required and a line of help. A `secretName` is the NAME of a secret and never its value. An `address` goes through the platform's deny list before it is saved.
 
-Today `azure-repos` (source control) and `azure-boards` and `jira-server` (trackers) are listed as `planned`. **They are not built.** (`gitlab` was the first to be made real: `packages/adapter-gitlab`, its schema and example in `backends.ts`, a case in `makeSourceControl`; [gitlab.md](gitlab.md); `bitbucket` followed it with `packages/adapter-bitbucket`, the same steps, and the same optional capabilities for the Settings page: [bitbucket.md](bitbucket.md).) There is no adapter behind them. A planned kind is shown in the page, disabled and marked "Not available yet", and the server refuses it in a check, a save and a revert, however the request is made. It has no schema, so a config file cannot name it either.
+Today `azure-repos` (source control) and `azure-boards` (a tracker) are listed as `planned`. (`jira-server` was made real as the first self-hosted tracker: `packages/adapter-jira-server`, [jira-server.md](jira-server.md).) **They are not built.** (`gitlab` was the first to be made real: `packages/adapter-gitlab`, its schema and example in `backends.ts`, a case in `makeSourceControl`; [gitlab.md](gitlab.md); `bitbucket` followed it with `packages/adapter-bitbucket`, the same steps, and the same optional capabilities for the Settings page: [bitbucket.md](bitbucket.md).) There is no adapter behind them. A planned kind is shown in the page, disabled and marked "Not available yet", and the server refuses it in a check, a save and a revert, however the request is made. It has no schema, so a config file cannot name it either.
 
 To make a planned kind real, or to add a new one, do the steps above for the adapter (1 to 5) and then:
 

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { assertSafeToServe, makeSourceControl } from './compose.js';
+import { assertSafeToServe, makeSourceControl, makeTracker } from './compose.js';
 import { ConfigError, diagnosticsSettings, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -73,6 +73,26 @@ test('the example GitLab config in the repo is valid, and builds a source contro
     c.sourceControl.repos,
   );
   expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_GITLAB_TOKEN/);
+});
+
+test('the example Jira Server config in the repo is valid, and builds a tracker that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira-server.yaml', import.meta.url)));
+  expect(c.tracker.kind).toBe('jira-server');
+  if (c.tracker.kind !== 'jira-server') return;
+  expect(c.tracker.projectKey).toBe('CLAIM');
+  expect(c.tracker.writes.enabled).toBe(false);
+  const env = { RANGEFINDER_JIRA_SERVER_TOKEN: 'a-token' };
+  const made = makeTracker(c, env);
+  expect(made.tracker).toBeDefined();
+  // Reading only until writes are asked for, and moving and authoring work are Jira Cloud's.
+  expect(made.trackerWriter).toBeNull();
+  expect(made.trackerMoves).toBeNull();
+  expect(made.trackerAuthoring).toBeNull();
+  expect(made.releases).toBeNull();
+  expect(
+    makeTracker({ ...c, tracker: { ...c.tracker, writes: { enabled: true } } }, env).trackerWriter,
+  ).not.toBeNull();
+  expect(() => makeTracker(c, {})).toThrow(/RANGEFINDER_JIRA_SERVER_TOKEN/);
 });
 
 test('the example Bitbucket config in the repo is valid, and builds a source control that reads the one token it names', () => {

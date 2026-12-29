@@ -114,7 +114,7 @@ test('the planned kinds are the ones the owner named, and none can be chosen', (
   const planned = (category: keyof typeof catalog) =>
     catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
   expect(planned('sourceControl')).toEqual(['azure-repos']);
-  expect(planned('tracker')).toEqual(['azure-boards', 'jira-server']);
+  expect(planned('tracker')).toEqual(['azure-boards']);
   for (const id of ['azure-repos']) {
     expect(RangefinderConfigSchema.safeParse({ sourceControl: { kind: id } }).success).toBe(false);
   }

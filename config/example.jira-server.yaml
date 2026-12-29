@@ -1,0 +1,57 @@
+# Jira Server or Data Center for the work. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md and docs/jira-server.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The Jira Server API shapes were written from memory and have not been run against a real Jira Server
+# or Data Center: read docs/jira-server.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+# Where the work is: Jira Server or Data Center (docs/jira-server.md). Not Jira Cloud: that is kind "jira".
+tracker:
+  kind: jira-server
+  # The site's address, with its context path if Jira is served under one (https://your-company.example/jira).
+  baseUrl: https://jira.your-company.example
+  # The project's key, the capital letters in front of the numbers of its issues.
+  projectKey: CLAIM
+  # The NAME of the variable that holds a personal access token (Jira 8.14 and later: Profile, Personal
+  # Access Tokens). It is sent as a bearer token. The account needs "Browse Projects" on the project.
+  tokenEnv: RANGEFINDER_JIRA_SERVER_TOKEN
+  # Which Jira status is which stage. A status that is not listed is reported, never guessed.
+  # Left out, these are the statuses of Jira's own workflows.
+  statusMap:
+    Open: proposed
+    Selected for Development: committed
+    In Progress: in-build
+    Resolved: in-testing
+    Done: released
+    Closed: released
+  # The issue types, as the project calls them. These are the defaults.
+  # issueTypes:
+  #   feature: Epic
+  #   slice: Story
+  #   task: Sub-task
+  # Fields of this site, by id (Administration, Issues, Custom fields). Left out, a slice has no feature,
+  # team or rank. Jira Server links a story to its epic with the "Epic Link" field, not with a parent.
+  # epicLinkField: customfield_10014
+  # owningTeamField: customfield_10200
+  # rankField: customfield_10019
+  # Rangefinder only reads until this is switched on: then it may leave a note on a story and create the
+  # sub-tasks of an approved plan, as the person who asks. The account then needs "Add Comments" and
+  # "Create Issues" on the project.
+  # writes:
+  #   enabled: true
+sourceControl:
+  kind: none
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null
