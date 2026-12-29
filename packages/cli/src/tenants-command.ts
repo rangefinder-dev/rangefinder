@@ -5,6 +5,7 @@ import {
   type DataKeyRotation,
   enabledSignup,
   FilePlatformAuditLog,
+  fileStoreOf,
   InMemoryTenantRegistry,
   type LoadedPlatform,
   loadConfig,
@@ -662,12 +663,13 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
       config,
       env: input.env,
     });
+    const fileStore = fileStoreOf(config.store);
     const out = [
       `Imported the tenant "${result.tenant.id}" for ${result.tenant.hosts.join(', ')}.`,
-      config.store
+      fileStore
         ? result.keyFrom === 'environment'
-          ? `Its store ${config.store.path} is kept; its key was read from ${config.store.keyEnv}, checked against the file and sealed under the platform key. ${config.store.keyEnv} is no longer needed for it.`
-          : `Its store ${config.store.path} will be made when it first answers, under a new key sealed under the platform key.`
+          ? `Its store ${fileStore.path} is kept; its key was read from ${fileStore.keyEnv}, checked against the file and sealed under the platform key. ${fileStore.keyEnv} is no longer needed for it.`
+          : `Its store ${fileStore.path} will be made when it first answers, under a new key sealed under the platform key.`
         : 'Its config sets no store, so it keeps no settings or vault.',
     ];
     if (result.passEnv.length > 0) {
@@ -696,7 +698,7 @@ function summariesOf(platform: LoadedPlatform): TenantSummary[] {
     status: one.status,
     hosts: one.hosts,
     source: 'config file',
-    storePath: one.config.store?.path ?? null,
+    storePath: fileStoreOf(one.config.store)?.path ?? null,
     carryOverUntil: null,
     requestedBy: null,
     pendingSince: null,

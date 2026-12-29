@@ -9,11 +9,11 @@ import type { Env } from './compose.js';
 import {
   asciiLower,
   ConfigError,
+  FileStoreConfigSchema,
   loadConfig,
   type RangefinderConfig,
   RangefinderConfigSchema,
   readConfigData,
-  StoreConfigSchema,
 } from './config.js';
 import { firstIdentityClash, identityClashMessage } from './identity-clash.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
@@ -138,8 +138,12 @@ export type PlatformLimitsFile = z.infer<typeof PlatformLimitsFileSchema>;
 export const PlatformConfigSchema = z
   .strictObject({
     server: RangefinderConfigSchema.shape.server,
-    /** The platform store (see docs/multi-tenancy.md): where tenants are kept. `keyEnv` names the PLATFORM key. */
-    store: StoreConfigSchema.optional(),
+    /**
+     * The platform store (see docs/multi-tenancy.md): where tenants are kept. `keyEnv` names the PLATFORM key.
+     * A file for now: the platform store in Postgres is built (docs/design/clustering.md) but not yet
+     * wired into the server, so `kind: postgres` is refused here.
+     */
+    store: FileStoreConfigSchema.optional(),
     /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. */
     maxHeld: z.number().int().min(1).max(500).default(50),
     /**
