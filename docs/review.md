@@ -1,6 +1,6 @@
 # Reviewing a pull request
 
-The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It never approves, requests changes or blocks, and the people named as reviewers still decide.
+The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It publishes comments only: it never approves a pull request, requests changes, merges or blocks (no failing status check), and the people named as reviewers still decide.
 
 ## Run it
 

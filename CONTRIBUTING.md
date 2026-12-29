@@ -21,7 +21,7 @@ A change is ready when `npx tsc -b`, `npx tsc --noEmit -p packages/web`, `npx bi
 
 ## Ground rules
 
-- **Points out; people decide.** Nothing approves, merges or moves a ticket by itself. It writes to another system only as a signed-in person, with that person's own credential.
+- **Points out; people decide.** Nothing approves or merges a pull request, or moves a ticket, by itself (a signed-in person can move their own work: docs/moves.md). It writes to another system only as a signed-in person, with that person's own credential.
 - **Work state lives in the tracker, never in Rangefinder.** It is a lens, not a source of truth.
 - **No client-specific values** (hosts, project keys, repository names, certificates, data snapshots) in code, tests, docs or examples. Use obvious stand-ins such as `example.atlassian.net`.
 - **Secrets are named by environment variable, never written down**, and never appear in an error or a log.

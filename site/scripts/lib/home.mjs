@@ -118,7 +118,7 @@ export function homeBody(site) {
 <section class="band never" aria-labelledby="h-never">
   <h2 id="h-never">What ${name} never does</h2>
   <ul class="never-list">
-    <li><strong>It never moves a ticket.</strong> A person moves their own work, as themselves, with their own credential.</li>
+    <li><strong>It never moves a ticket by itself.</strong> A person can move their own work, as themselves, with their own credential, where the config allows it.</li>
     <li><strong>It never approves or merges.</strong> It shows the conditions. The people on the pull request decide.</li>
     <li><strong>Its gates comment and never block.</strong> A rule that is broken asks why. Answer, and the move goes ahead.</li>
     <li><strong>It keeps no work of its own.</strong> Jira, GitHub and Confluence stay the source of truth. Switch ${name} off and nothing is lost.</li>
