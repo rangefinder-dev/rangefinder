@@ -109,7 +109,7 @@ DORA measures **deployments**. The book separates a deployment (a technical even
 
 A measure of slices is never shown under a DORA name. No stand-in from merge time is offered either: it would cost a reading of source control for every slice, and would still not be a deployment.
 
-Where `release.deploymentMeaning` is `deployment` (the default), a released fix version with a release date is a deployment at that date, so deployment frequency has a source; whether a deployment failed, when service was restored and when work began are not known from it, and those measures stay n/a and say so. The `Deployments` port is in place; a pipeline would be a better source. When a source of deployments is added, each measure is worked out only where its inputs exist: a deployment that does not say whether it failed leaves change fail rate n/a, and so on.
+Where `deployments` names a GitHub or GitLab ([deployments.md](deployments.md)), deployments to the environments named as production are read from there, and they are used **in place of** fix versions (the report says so, naming the source). Deployment frequency and change fail rate then have inputs; recovery time, rework and lead time stay n/a, because neither service says when service was restored, whether a deployment was rework, or when work began. Otherwise, where `release.deploymentMeaning` is `deployment` (the default), a released fix version with a release date is a deployment at that date, so deployment frequency has a source; whether a deployment failed, when service was restored and when work began are not known from it, and those measures stay n/a and say so. The `Deployments` port is in place; a pipeline would be a better source. When a source of deployments is added, each measure is worked out only where its inputs exist: a deployment that does not say whether it failed leaves change fail rate n/a, and so on.
 
 ### Slice measures
 
@@ -295,7 +295,7 @@ The tracker's history says which kind an item is. For Jira that is `tracker.work
 - **Capitalisation by slice** (days in progress per slice and feature, as a share, by kind of work and defect type): not built. The history has no feature or defect type to split by, and it grows past a small item.
 - A routing offer from a component: only the repo a defect's title names is read, since a defect has no component field here.
 - Tasks in the history, so the team's throughput in tasks says n/a.
-- A source of deployments, so the DORA measures say n/a.
+- A source of deployments beyond GitHub's and GitLab's ([deployments.md](deployments.md)): without `deployments` set, the DORA measures say n/a. A change system or a platform is not read.
 - Defects found after release, as above.
 - A needed-by date on a slice other than its release's.
 - A mark of urgency on anything but a defect, for unplanned work.

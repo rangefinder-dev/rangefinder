@@ -26,3 +26,4 @@ Secrets are named, never typed into a setting. A setting says `tokenEnv: JIRA_TO
 Every one of these was tested against a stand-in. Prometheus, Grafana, GitLab, Bitbucket, Jira Server, Azure Boards and Azure Repos in particular were written from memory of their APIs and say so on their first line. See [status and limits](/status/).
 
 Read more in [Jira](doc:jira), [Jira Server](doc:jira-server), [Azure Boards](doc:azure-boards), [GitHub](doc:github), [GitLab](doc:gitlab), [Bitbucket](doc:bitbucket), [Azure Repos](doc:azure-repos), [alerts and measures](doc:observability), [Atlassian sign-in with OAuth](doc:oauth) and [sign-in](doc:sign-in).
+Read more in [Jira](doc:jira), [Jira Server](doc:jira-server), [Azure Boards](doc:azure-boards), [GitHub](doc:github), [GitLab](doc:gitlab), [Bitbucket](doc:bitbucket), [Azure Repos](doc:azure-repos), [deployments from GitHub or GitLab](doc:deployments), [Atlassian sign-in with OAuth](doc:oauth) and [sign-in](doc:sign-in).

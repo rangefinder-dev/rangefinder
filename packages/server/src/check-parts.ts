@@ -2,6 +2,7 @@ import {
   compose,
   effectiveConfig,
   identityProbe,
+  makeDeployments,
   type OutboundControls,
   openConfiguredStore,
   type RangefinderConfig,
@@ -53,6 +54,7 @@ export function checkParts(
     agent: { kind: 'none' },
     documents: undefined,
     observability: undefined,
+    deployments: undefined,
   };
   return {
     config,
@@ -61,6 +63,7 @@ export function checkParts(
     documents: () => compose({ ...bare, documents: config.documents }, env, options).documents ?? null,
     observability: () =>
       compose({ ...bare, observability: config.observability }, env, options).observability ?? null,
+    deployments: () => makeDeployments(config, env, outbound),
     tracker: () => compose({ ...bare, tracker: config.tracker }, env, options),
     sourceControl: () =>
       compose({ ...bare, sourceControl: config.sourceControl }, env, options).sourceControl,
@@ -88,6 +91,7 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
   if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.observability?.tokenEnv) names.push(config.observability.tokenEnv);
+  if (config.deployments) names.push(config.deployments.tokenEnv);
   if (config.agent.kind === 'api') names.push(config.agent.apiKeyEnv);
   // The store's key is never printed by anything; this is the second lock, as for the others.
   if (config.store) names.push(config.store.keyEnv);

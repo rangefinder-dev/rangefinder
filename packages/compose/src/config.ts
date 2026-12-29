@@ -7,6 +7,10 @@ import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import {
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
+} from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
@@ -79,6 +83,11 @@ export const DocumentsBackendSchema = ConfluenceConfigSchema;
 export const ObservabilityBackendSchema = z.discriminatedUnion('kind', [
   PrometheusConfigSchema,
   GrafanaConfigSchema,
+]);
+/** Where deployments to production are read from. Left out, none are read from a service. */
+export const DeploymentsBackendSchema = z.discriminatedUnion('kind', [
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
 ]);
 
 /**
@@ -757,6 +766,12 @@ export const RangefinderConfigSchema = z
      * Left out, none are. Read only. Its queries are also a setting of the app (`observability.queries`).
      */
     observability: ObservabilityBackendSchema.optional(),
+    /**
+     * Where deployments are read from (GitHub's or GitLab's deployments API), for the DORA measures,
+     * what changed beside an incident and the deployment board (docs/deployments.md). Left out,
+     * none are read from a service. Read-only.
+     */
+    deployments: DeploymentsBackendSchema.optional(),
     /** The Specify module's limits. Left out, the defaults are in use. */
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */

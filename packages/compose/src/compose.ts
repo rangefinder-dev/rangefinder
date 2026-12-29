@@ -4,6 +4,11 @@ import { AzureBoardsTracker, AzureBoardsTrackerWriter } from '@rangefinder-dev/a
 import { AzureReposSourceControl } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
+import {
+  DeploymentsConfigError,
+  GitHubDeployments,
+  GitLabDeployments,
+} from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
@@ -197,8 +202,11 @@ export interface Deps {
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
-   * Where deployments to production are recorded, for the DORA measures. There is no adapter yet,
-   * so nothing composes one: absent, every DORA measure says n/a and what it would need.
+   * Where deployments to production come from, for the DORA measures, what changed and the
+   * deployment board. Deployments read from GitHub or GitLab where the config has a `deployments`
+   * section (they say what they were read from: `source`); else the tracker's released fix versions
+   * where `release.deploymentMeaning` is deployment (a person's record); else absent, and every
+   * DORA measure says n/a and what it would need.
    */
   deployments?: Deployments | null;
   /**
@@ -242,9 +250,14 @@ export function compose(
     trackerAuthoring,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true
-      ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
-      : {}),
+    ...(config.modules.release === true ? { releases, releaseRecords, flags, releaseFlags } : {}),
+    // Read from a service where the config says so, and then in place of the fix versions' dates:
+    // the reports say which (`source`). Otherwise as before.
+    ...(() => {
+      const read = makeDeployments(config, env, outbound);
+      const chosen = read ?? (config.modules.release === true ? deployments : null);
+      return chosen ? { deployments: chosen } : {};
+    })(),
     agent: makeAgent(config, env, 'agent', outbound),
     // Only where the config switches it on: with it off this is not there at all, as before.
     ...(config.handoff?.cloud?.enabled === true
@@ -1103,6 +1116,31 @@ export function makeObservability(
     // The adapter's message names the variable and never the token.
     if (error instanceof ObservabilityConfigError) {
       throw new ConfigError(`${error.message} (observability.${error.setting})`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Deployments read from the service the `deployments` section names, or null where it has none.
+ * Read-only, and every request goes through the tenant's guarded fetch where there is one.
+ */
+export function makeDeployments(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Deployments | null {
+  const section = config.deployments;
+  if (!section) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return section.kind === 'gitlab'
+      ? GitLabDeployments.fromEnv(section, env, options)
+      : GitHubDeployments.fromEnv(section, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof DeploymentsConfigError) {
+      throw new ConfigError(`${error.message} (deployments.${error.setting})`);
     }
     throw error;
   }

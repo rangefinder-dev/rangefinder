@@ -1,6 +1,6 @@
 # First contact with real services
 
-Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, Confluence, Prometheus, Grafana and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, the GitHub and GitLab deployments APIs, Confluence, Prometheus, Grafana and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
 
 > **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
 
@@ -73,6 +73,20 @@ Use the one you have ([github.md](github.md), [gitlab.md](gitlab.md), [bitbucket
 | Pointed somewhere else (redirect)                    | A repository that was renamed or moved: use its new name. A self-managed address that redirects: use the final one | `sourceControl.repos`, `apiUrl` or `baseUrl` |
 | A web page, not data                                 | A sign-in page or proxy is in front of a self-managed host                                                         | `sourceControl.apiUrl` or `baseUrl`          |
 | Rate limited, with a time                            | Wait. For GitHub the time comes from the rate limit headers                                                        | none                                         |
+
+## Step 3b. Deployments (only if `deployments` is set)
+
+With `deployments` set to GitHub or GitLab ([deployments.md](deployments.md)), a "Deployments" section appears. Use a token that can read deployments and nothing more. It only reads. Expect, for each repository you listed: "the token can read its deployments", and the environments that repository has. If none of the listed repositories has an environment named in `productionEnvironments`, it says so: that is usually a spelling ("prod" for "production"), and until it is corrected nothing counts as production.
+
+| What the check says                               | What it usually is                                                                                                 | Setting                                    |
+| :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------- | :----------------------------------------- |
+| The token may not read its deployments            | A fine-grained GitHub token without "Deployments: read" on the repository, or a GitLab token without `read_api`    | `deployments.tokenEnv`                     |
+| No such repository (or project) for this token    | Misspelt, or the token cannot see it (the services say the same for both)                                          | `deployments.repos`                        |
+| Its environments could not be listed              | Listing environments may need more of the token than listing deployments does. Reading deployments is not affected | the token                                  |
+| No listed repository has an environment named ... | The environment is called something else here                                                                      | `deployments.productionEnvironments`       |
+| Pointed somewhere else (redirect), or a web page  | A repository that was renamed or moved, or a sign-in page or proxy in front of a self-managed service              | `deployments.repos`, `apiUrl` or `baseUrl` |
+
+Then open "What changed" for 7 days and look for lines that say "read from GitHub deployments" (or GitLab). A shape that differs (a state it does not know, a time that looks wrong, a link that is not the run) is the likeliest thing to find: send back the state words and the line, not the token.
 
 ## Step 4. Confluence (only if you use Specify)
 

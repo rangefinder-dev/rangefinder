@@ -2,6 +2,10 @@ import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import {
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
+} from '@rangefinder-dev/adapter-deployments';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
@@ -26,11 +30,18 @@ import { z } from 'zod';
  * setting is, never what it holds.
  */
 
-export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'notifier' | 'observability';
+export type BackendCategory =
+  | 'tracker'
+  | 'sourceControl'
+  | 'documents'
+  | 'deployments'
+  | 'notifier'
+  | 'observability';
 export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'tracker',
   'sourceControl',
   'documents',
+  'deployments',
   'notifier',
   'observability',
 ];
@@ -448,6 +459,78 @@ const CONFLUENCE: Registered = {
   },
 };
 
+const PRODUCTION_ENVIRONMENTS_FIELD: BackendField = {
+  path: 'productionEnvironments',
+  label: 'Environments that are production, one on each line',
+  type: 'lines',
+  required: false,
+  help: 'By the name the service gives them, such as production. Only these count in the DORA measures and in what changed. Left empty, production.',
+};
+
+const GITHUB_DEPLOYMENTS: Registered = {
+  id: 'github',
+  name: 'GitHub deployments',
+  status: 'available',
+  schema: GitHubDeploymentsConfigSchema,
+  fields: [
+    {
+      path: 'apiUrl',
+      label: 'GitHub API address',
+      type: 'address',
+      required: true,
+      help: 'https://api.github.com for github.com. For GitHub Enterprise, its API address.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitHub token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A token that can read deployments: for a fine-grained token, "Deployments: read" and "Metadata: read" on these repositories; for a classic one, repo (or public_repo).`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As owner/name, such as acme/claims-service. Any other repository is never asked about.',
+    },
+    PRODUCTION_ENVIRONMENTS_FIELD,
+  ],
+  example: { kind: 'github', tokenEnv: 'EXAMPLE_GITHUB_DEPLOYMENTS_TOKEN', repos: ['example/service'] },
+};
+
+const GITLAB_DEPLOYMENTS: Registered = {
+  id: 'gitlab',
+  name: 'GitLab deployments',
+  status: 'available',
+  schema: GitLabDeploymentsConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'GitLab API address',
+      type: 'address',
+      required: true,
+      help: 'https://gitlab.com/api/v4 for gitlab.com. For a self-managed GitLab, its own address ending in /api/v4.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitLab token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal, project or group access token with the read_api scope, of an account that can read these projects' environments (Reporter or above).`,
+    },
+    {
+      path: 'repos',
+      label: 'Projects, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As group/project or group/subgroup/project. Any other project is never asked about.',
+    },
+    PRODUCTION_ENVIRONMENTS_FIELD,
+  ],
+  example: { kind: 'gitlab', tokenEnv: 'EXAMPLE_GITLAB_DEPLOYMENTS_TOKEN', repos: ['example/group/service'] },
+};
+
 const URL_ENV_FIELD: BackendField = {
   path: 'urlEnv',
   label: 'Name of the secret that holds the webhook address',
@@ -592,6 +675,16 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
     // "None" here is not a config kind: it means the section is left out, so it has no schema.
     kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, CONFLUENCE],
   },
+  deployments: {
+    name: 'Where deployments are read from',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [
+      { id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] },
+      GITHUB_DEPLOYMENTS,
+      GITLAB_DEPLOYMENTS,
+    ],
+  },
   notifier: {
     name: 'Where posts go',
     absentWhenNone: false,
@@ -647,6 +740,7 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
     tracker: REGISTRY.tracker.kinds,
     sourceControl: REGISTRY.sourceControl.kinds,
     documents: REGISTRY.documents.kinds,
+    deployments: REGISTRY.deployments.kinds,
     notifier: REGISTRY.notifier.kinds,
     observability: REGISTRY.observability.kinds,
   };

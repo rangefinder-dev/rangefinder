@@ -61,6 +61,7 @@ export const TenantSettingsSchema = z.object({
   secrets: z.array(SecretUseSchema),
   statusStages: z.array(z.string()).default([]),
   /** What can be chosen for each of tracker, sourceControl, documents, notifier and observability. */
+  /** What can be chosen for each of tracker, sourceControl, documents, deployments and notifier. */
   backends: z.record(z.string(), BackendCategorySchema).default({}),
   vault: z.boolean(),
 });

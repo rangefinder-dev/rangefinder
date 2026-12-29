@@ -44,6 +44,9 @@
       "path": "../adapter-observability"
     },
     {
+      "path": "../adapter-deployments"
+    },
+    {
       "path": "../adapter-identity-proxy"
     },
     {

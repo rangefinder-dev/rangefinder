@@ -77,4 +77,47 @@ describe('the deployment board', () => {
     expect(screen.getByText(/Grouped by fix version/)).toBeVisible();
     expect(screen.getByText(/2 tasks are still being built/)).toBeVisible();
   });
+
+  it('shows what a source of deployments reports for the version beside the board, as read and with where it is from, and moves no card', async () => {
+    const read = {
+      source: 'GitHub deployments',
+      words:
+        "Read from GitHub deployments (the last 30 days). The columns above are the tracker's and are not changed by this.",
+      deployments: [
+        {
+          repo: 'example/service',
+          environment: 'production',
+          ref: 'v2026.11',
+          sha: 'abcdef0',
+          state: 'success',
+          at: '2026-12-08T09:30:00.000Z',
+          url: 'https://ci.example/run/1',
+        },
+      ],
+    };
+    mockFetch().mockImplementation(async () => jsonResponse(200, { ...board, read }));
+    render(
+      <ModulesContext.Provider
+        value={{ plan: false, review: false, boardSummary: true, release: true } as never}
+      >
+        <MemoryRouter initialEntries={['/deployment']}>
+          <Routes>
+            <Route path="/deployment" element={<DeploymentBoardPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+    const section = await screen.findByRole('region', { name: 'Read from GitHub deployments' });
+    expect(within(section).getByText(/are not changed by this/)).toBeVisible();
+    expect(within(section).getByRole('link', { name: 'example/service' })).toHaveAttribute(
+      'href',
+      'https://ci.example/run/1',
+    );
+    expect(
+      within(section).getByText(/to production: succeeded 2026-12-08 09:30 UTC \(v2026.11, abcdef0\)/),
+    ).toBeVisible();
+    // The card is where the tracker puts it.
+    const cell = screen.getByRole('list', { name: 'Blocking this deployment, Ready to deploy' });
+    expect(within(cell).getByText('CLAIM-6')).toBeVisible();
+  });
 });
