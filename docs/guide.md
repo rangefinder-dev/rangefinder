@@ -2,7 +2,19 @@
 
 This guide follows one slice from the board to a reviewed pull request, then covers the daily ritual. It assumes someone has already set Rangefinder up; if that is you, start with [Set it up](#set-it-up).
 
-Rangefinder points things out. It never approves, blocks or merges, and it never moves a ticket by itself: where your deployment allows it, you can move your own work from the boards, as yourself ([moves.md](moves.md)): slices and, on the Upstream board, features, by dragging a card onto a column (an empty one too) or with its Move button. The card is drawn in its new place at once and put back if the move is refused. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
+Rangefinder points things out. It never approves or merges a pull request, it never blocks a merge or a deployment, and it never moves a ticket by itself: where your deployment allows it, you can move your own work from the boards, as yourself ([moves.md](moves.md)): slices and, on the Upstream board, features, by dragging a card onto a column (an empty one too) or with its Move button. The card is drawn in its new place at once and put back if the move is refused. Where it writes at all, it leaves a comment or creates the tasks of a plan you approved, and only when you ask it to.
+
+## What Rangefinder does and does not do to your work
+
+Short answers, so that "never" is not read as wider than it is. Where it says built, a person does it, as themselves, and Rangefinder records it.
+
+| What                                      | Status               | In plain words                                                                                                                                                                                                                                                                               |
+| :---------------------------------------- | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Move a ticket                             | Built, on conditions | With `tracker.moves` switched on, a signed-in person moves their own work from the boards (slices, and features on the Upstream board), with their own Jira account. Jira Cloud only: refused for Jira Server and Azure Boards. Never by a schedule, a model or a rule: [moves.md](moves.md) |
+| Gate comment                              | Built, advisory      | A move that breaks a rule asks for a comment and then goes ahead. The comment is recorded on the ticket and in the gate log. It never prevents anything: [moves.md](moves.md), "Gates"                                                                                                       |
+| Approve a plan, record a release decision | Built, recorded      | A person approves a plan; the approval is recorded with the plan's hash and the tasks are then created as that person. A release owner records a release decision as a note on the slice: [plan-check.md](plan-check.md), [release.md](release.md)                                           |
+| Approve or merge a pull request           | Not built            | The review publishes comments only, as the signed-in person. Nothing approves, requests changes or merges. Whether it should is an open question for the owner, not a promise: [review.md](review.md)                                                                                        |
+| Block a merge or a deployment             | Not built            | Gates advise. Nothing sets a failing status check or refuses a deployment. Whether it should is an open question for the owner, not a promise                                                                                                                                                |
 
 ## The words
 

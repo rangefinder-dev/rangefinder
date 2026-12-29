@@ -14,7 +14,7 @@
 #      shown beside it on the slice's page: [CLAIM-1-E1@8b78ae]. Tests with no tag are counted, not read.
 #
 # What it does: reads the JUnit files and writes ONE note on the slice's ticket (its evidence for
-# that environment) and one line in its gate log, as the tracker account. It moves no ticket,
+# that environment) and one line in its gate log, as the tracker account. This step moves no ticket,
 # switches no flag and decides nothing. It passes whatever the tests did: failing the build is the
 # test step's job.
 #
