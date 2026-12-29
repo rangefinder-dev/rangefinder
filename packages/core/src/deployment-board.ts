@@ -113,6 +113,63 @@ export function deploymentCanGo(
   };
 }
 
+// --- deployments read from a source ---
+
+/**
+ * How a deployment read from a source stands. `success` and `failure` are the source's last word;
+ * `in-progress` and `queued` are not yet finished; `inactive` was superseded by a later one;
+ * `cancelled` was stopped;
+ * `unknown` is a state the source gave that is not understood.
+ */
+export const DEPLOYMENT_STATES = [
+  'success',
+  'failure',
+  'in-progress',
+  'queued',
+  'inactive',
+  'cancelled',
+  'unknown',
+] as const;
+export type DeploymentState = (typeof DEPLOYMENT_STATES)[number];
+export const DEPLOYMENT_STATE_WORDS: Record<DeploymentState, string> = {
+  success: 'succeeded',
+  failure: 'failed',
+  'in-progress': 'in progress',
+  queued: 'queued',
+  inactive: 'superseded',
+  cancelled: 'cancelled',
+  unknown: 'in a state not understood',
+};
+
+/**
+ * One deployment as a source of deployments (GitHub's, GitLab's) reports it: read, never recorded
+ * by a person here. It names no person.
+ */
+export const ReadDeploymentSchema = z.strictObject({
+  repo: z.string().min(1).max(300),
+  environment: z.string().min(1).max(200),
+  ref: z.string().max(255),
+  /** The first characters of the commit, as people write them. */
+  sha: z.string().max(64),
+  state: z.enum(DEPLOYMENT_STATES),
+  /** When it finished where the source says, else when it began. */
+  at: z.iso.datetime(),
+  /** Where to read more: an https address, or null. */
+  url: LinkUrlSchema.nullable(),
+});
+export type ReadDeployment = z.infer<typeof ReadDeploymentSchema>;
+
+/** A fix version is named by a deployment's ref when the ref is the version's name, or the name with a leading "v". */
+export function refNamesVersion(ref: string, versionName: string): boolean {
+  const norm = (text: string): string =>
+    text
+      .trim()
+      .replace(/^refs\/tags\//, '')
+      .replace(/^v(?=\d)/i, '')
+      .toLowerCase();
+  return ref.trim() !== '' && versionName.trim() !== '' && norm(ref) === norm(versionName);
+}
+
 // --- the HTTP contract ---
 
 export const MAX_DEPLOYMENT_CARDS = MAX_RELEASE_TICKETS;
@@ -164,6 +221,21 @@ export const DeploymentBoardResponseSchema = z.strictObject({
   /** Advice lines about the deployment itself, from what plans record. Never a stop. */
   advice: z.array(z.string().max(600)).max(5).default([]),
   notes: z.array(z.string().max(600)).max(20),
+  /**
+   * Beside the board, where a source of deployments is connected: the deployments it reports whose
+   * ref names this fix version. Shown as read, and never moves a card or changes a column: the
+   * columns are the tracker's. Absent where no source is connected.
+   */
+  read: z
+    .strictObject({
+      /** What it was read from, such as "GitHub deployments". */
+      source: z.string().min(1).max(100),
+      /** What this says about the board, and where it differs from what the tracker records. */
+      words: z.string().max(600),
+      deployments: z.array(ReadDeploymentSchema).max(50),
+    })
+    .nullable()
+    .optional(),
 });
 export type DeploymentBoardResponse = z.infer<typeof DeploymentBoardResponseSchema>;
 

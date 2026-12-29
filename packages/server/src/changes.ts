@@ -7,6 +7,7 @@ import {
   changesCannotSee,
   changeWindowDays,
   changeWindowStart,
+  DEPLOYMENT_STATE_WORDS,
   type Feature,
   MAX_CHANGE_TEXT,
   orderChanges,
@@ -20,6 +21,7 @@ import {
   isRepo,
   MAX_MENTION_KEYS,
   PortUnavailableError,
+  readsDeployments,
 } from '@rangefinder-dev/ports';
 import { readFlagName } from './flag-name.js';
 import { FLAG_SERVICE_READS_AT_ONCE, MAX_FLAG_HISTORIES } from './flag-service-view.js';
@@ -86,7 +88,10 @@ export class FreshAsks {
   }
 }
 
-type ChangesDeps = Pick<Deps, 'tracker' | 'config' | 'clock' | 'sourceControl' | 'releases' | 'flags'> &
+type ChangesDeps = Pick<
+  Deps,
+  'tracker' | 'config' | 'clock' | 'sourceControl' | 'releases' | 'flags' | 'deployments'
+> &
   Pick<Partial<Deps>, 'flagService'>;
 
 /** How many repos are searched for merges. More, and the answer says how many were not. */
@@ -258,6 +263,49 @@ export async function buildChanges(
     }
   }
 
+  // --- deployments, read from the service the config names (GitHub, GitLab), where there is one ---
+  const deployed = readsDeployments(deps.deployments) ? deps.deployments : null;
+  let deploymentsRead = false;
+  if (deployed) {
+    try {
+      const read = await deployed.listFacts({ since });
+      deploymentsRead = true;
+      let elsewhere = 0;
+      for (const fact of read.facts) {
+        if (!fact.production) {
+          elsewhere += 1;
+          continue;
+        }
+        if (!inWindow(fact.at)) continue;
+        lines.push({
+          at: new Date(fact.at).toISOString(),
+          kind: 'deployment',
+          // Said as read: the source is named on the line, and no person is.
+          what: cut(
+            `Deployment to ${fact.environment} ${DEPLOYMENT_STATE_WORDS[fact.state]}, read from ${deployed.source}: ${fact.repo} ${fact.ref}${fact.sha ? ` (${fact.sha})` : ''}`,
+          ),
+          about: null,
+          url: fact.url,
+        });
+      }
+      notes.push(...read.notes.slice(0, 5).map((note) => cut(note)));
+      notes.push(
+        `Deployments are read from ${deployed.source}. A deployment and a release marked in the tracker may be the same event: both are listed, and neither replaces the other.`,
+      );
+      if (elsewhere > 0) {
+        notes.push(
+          `${elsewhere} deployment${elsewhere === 1 ? '' : 's'} to an environment not named as production ${elsewhere === 1 ? 'is' : 'are'} not listed.`,
+        );
+      }
+      if (team !== null) {
+        notes.push("Deployments are the whole project's: they are listed whichever team is chosen.");
+      }
+    } catch (error) {
+      if (!unavailable(error)) throw error;
+      notes.push(`${deployed.source} could not be read, so deployments are not listed.`);
+    }
+  }
+
   // --- recorded flag steps: read from the slices, the most lately changed first ---
   if (deps.config.modules.release === true && deps.flags) {
     const flags = deps.flags;
@@ -337,7 +385,10 @@ export async function buildChanges(
     historyHeldMinutes: heldMinutes,
     lines: ordered.lines,
     notShown: ordered.notShown,
-    cannotSee: changesCannotSee(deps.flagService?.name ?? null),
+    cannotSee: changesCannotSee(
+      deployed && deploymentsRead ? deployed.source : null,
+      deps.flagService?.name ?? null,
+    ),
     notes: [...sooner, ...notes].slice(0, 20),
   };
 }

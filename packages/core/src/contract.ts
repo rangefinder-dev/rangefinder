@@ -67,6 +67,8 @@ export const MeResponseSchema = z.object({
   signOut: z.literal(true).optional(),
   /** Present, and true, only where the config file holds an environment map: the page then has a tab for it. */
   environmentMap: z.literal(true).optional(),
+  /** Present, and true, only where Rangefinder signs its notes (docs/signed-notes.md): a slice's page then says whether they are as written. */
+  noteSigning: z.literal(true).optional(),
   /** Present, and true, only where hand-off to an agent is switched on: a slice's page then offers it. */
   handoff: z.literal(true).optional(),
   /** Present, and true, only where hand-off to a cloud-agents run is switched on: a slice's page then offers it. */
@@ -1247,6 +1249,24 @@ export type GateEntry = z.infer<typeof GateEntrySchema>;
 /** A slice's gate log as its page needs it, newest first. */
 export const GateLogResponseSchema = z.object({ entries: z.array(GateEntrySchema) });
 export type GateLogResponse = z.infer<typeof GateLogResponseSchema>;
+
+/**
+ * What was found of the signature of one of Rangefinder's notes (docs/signed-notes.md). It is advice:
+ * whatever it says, the note is shown and used as it always was.
+ */
+export const NoteSignatureStateSchema = z.enum(['signed', 'edited', 'before-signing', 'key-unheld']);
+export type NoteSignatureState = z.infer<typeof NoteSignatureStateSchema>;
+
+/** The signature state of every note of Rangefinder's on a slice's ticket. `enabled` false: signing is not on, and nothing is shown. */
+export const NoteSigningResponseSchema = z.object({
+  enabled: z.boolean(),
+  notes: z.array(
+    z.object({ marker: z.string(), state: NoteSignatureStateSchema, at: z.iso.datetime().nullable() }),
+  ),
+  /** Comments a person wrote with their own connection (gate comments): theirs, never signed. */
+  personal: z.number().int().min(0),
+});
+export type NoteSigningResponse = z.infer<typeof NoteSigningResponseSchema>;
 
 /** What making, editing or deleting a feature or slice answers: the key of the issue it was made on. */
 export const AuthoredResponseSchema = z.object({ key: z.string() });

@@ -29,6 +29,13 @@ import {
   type FakeBitbucketOptions,
   fakeBitbucket,
 } from '../../adapter-bitbucket/src/test-support/fake-bitbucket.ts';
+import {
+  GITHUB_BASE as DEPLOYMENTS_BASE,
+  TOKEN as DEPLOYMENTS_TOKEN,
+  type FakeDeployments,
+  fakeGitHubDeployments,
+  sampleDeployments,
+} from '../../adapter-deployments/src/test-support/fake-deployments.ts';
 // The same stand-ins the unit tests use; see stack.ts.
 import { fakeGitHub, TOKEN as GITHUB_TOKEN } from '../../adapter-github/src/test-support/fake-github.ts';
 import {
@@ -238,6 +245,12 @@ export interface PlatformStack {
   };
   azureReposOf(id: string): FakeAzureRepos | null;
   /**
+   * A fake GitHub deployments API for a tenant (https://api.github.example), with the sample
+   * repositories example/service and example/worker, and its token (a bearer token). Reads only.
+   */
+  fakeDeploymentsFor(id: string): { deployments: FakeDeployments; token: string };
+  deploymentsOf(id: string): FakeDeployments | null;
+  /**
    * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices ready to pick up,
    * and its token (a personal access token, sent as a bearer token).
    */
@@ -327,6 +340,7 @@ export async function startPlatformStack(
   const bitbuckets = new Map<string, FakeBitbucket>();
   const azureBoardsFakes = new Map<string, FakeAzureBoards>();
   const azures = new Map<string, FakeAzureRepos>();
+  const deploymentFakes = new Map<string, FakeDeployments>();
   const jiraServers = new Map<string, FakeJiraServer>();
   releases.push(
     answerOutside((target, init) => {
@@ -376,6 +390,12 @@ export async function startPlatformStack(
         return auth === `Basic ${Buffer.from(`:${AZURE_REPOS_TOKEN}`).toString('base64')}`
           ? azure.fetch(target.href, init)
           : null;
+      return null;
+    }),
+    // A tenant's GitHub deployments, at its own made-up API address, with the token the fake expects as a bearer token.
+    answerOutside((target, init) => {
+      if (target.origin !== DEPLOYMENTS_BASE) return null;
+      for (const [, fake] of deploymentFakes) return fake.fetch(target.href, init);
       return null;
     }),
     // A tenant's Jira Server, at its own made-up address and context path, with the token the fake expects.
@@ -656,6 +676,12 @@ export async function startPlatformStack(
       return { azure, token: AZURE_REPOS_TOKEN };
     },
     azureReposOf: (id) => azures.get(id) ?? null,
+    fakeDeploymentsFor(id) {
+      const deployments = fakeGitHubDeployments(sampleDeployments(new Date()));
+      deploymentFakes.set(id, deployments);
+      return { deployments, token: DEPLOYMENTS_TOKEN };
+    },
+    deploymentsOf: (id) => deploymentFakes.get(id) ?? null,
     fakeJiraServerFor(id) {
       const slice = (key: string) => ({
         key,

@@ -14,6 +14,8 @@ import {
   GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
+  type NoteSigningResponse,
+  NoteSigningResponseSchema,
   type PositionWhysResponse,
   PositionWhysResponseSchema,
   type ReleaseResponse,
@@ -134,6 +136,8 @@ export const api = {
     get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
   getSlicePullRequests: (key: string): Promise<SlicePullRequestsResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
+  getNoteSigning: (key: string): Promise<NoteSigningResponse> =>
+    get(`/api/slices/${encodeURIComponent(key)}/note-signing`, NoteSigningResponseSchema),
   getSliceGateLog: (key: string): Promise<GateLogResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/gate-log`, GateLogResponseSchema),
   /** The board to look across, for the team board. */

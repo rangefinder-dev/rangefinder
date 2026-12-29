@@ -1,6 +1,6 @@
 import { DEFAULT_TENANT_ID } from '@rangefinder-dev/ports';
 import type { Env } from './compose.js';
-import { ConfigError, type RangefinderConfig } from './config.js';
+import { ConfigError, fileStoreOf, type RangefinderConfig } from './config.js';
 
 export { DEFAULT_TENANT_ID };
 
@@ -120,8 +120,8 @@ export class InMemoryTenantRegistry implements TenantRegistry {
       if (host !== undefined) {
         throw new ConfigError(`The host ${host} already belongs to the tenant "${other.id}".`);
       }
-      const path = tenant.config.store?.path;
-      if (path !== undefined && path === other.config.store?.path) {
+      const path = fileStoreOf(tenant.config.store)?.path;
+      if (path !== undefined && path === fileStoreOf(other.config.store)?.path) {
         throw new ConfigError(`The tenants "${other.id}" and "${tenant.id}" must not share a store file.`);
       }
     }
@@ -159,6 +159,9 @@ export function notForSharedHosting(config: RangefinderConfig): string | null {
   if (config.handoff?.cloud?.enabled === true)
     return 'handoff.cloud sends work from the server to an agent service.';
   if (config.plan.serverDraft !== undefined) return 'plan.serverDraft clones into a directory on the server.';
+  if (config.store?.kind === 'postgres') {
+    return "a tenant's own store is a file for now: a store kept in Postgres is for a server with one tenant, or the platform store (docs/design/clustering.md).";
+  }
   return null;
 }
 

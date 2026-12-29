@@ -541,6 +541,7 @@ test('GET returns the backends of every category, each with its status, to an ad
     { kinds: Array<{ id: string; status: string; fields: unknown[] }> }
   >;
   expect(Object.keys(backends).sort()).toEqual([
+    'deployments',
     'documents',
     'flagService',
     'notifier',

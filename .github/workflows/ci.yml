@@ -12,6 +12,22 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A Postgres for the tests of the store kept in Postgres (docs/testing.md). Throwaway: it lives
+    # for this job, holds only what the tests make, and is reached only from this runner.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RANGEFINDER_TEST_POSTGRES_URL: postgres://postgres:ci-only-not-a-secret@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

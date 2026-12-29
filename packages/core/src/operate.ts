@@ -27,13 +27,21 @@ export function changeWindowStart(window: ChangeWindow, now: Date): Date {
 export const MAX_CHANGE_LINES = 200;
 export const MAX_CHANGE_TEXT = 300;
 
-export const CHANGE_KINDS = ['merge', 'release', 'flag-step', 'flag-change', 'released'] as const;
+export const CHANGE_KINDS = [
+  'merge',
+  'release',
+  'flag-step',
+  'flag-change',
+  'released',
+  'deployment',
+] as const;
 export const CHANGE_KIND_WORDS: Record<(typeof CHANGE_KINDS)[number], string> = {
   merge: 'Merge',
   release: 'Release',
   'flag-step': 'Flag step',
   'flag-change': 'Flag change',
   released: 'Moved to Released',
+  deployment: 'Deployment',
 };
 
 /**
@@ -69,18 +77,24 @@ export const CHANGES_CANNOT_SEE = [
 ] as const;
 
 /**
- * What no reading here can see where a flag service IS read: the same list, with the flag
- * service no longer named as unseen, and what is seen of it said instead. A flag switched in the
- * service is listed only for a flag that has a name on a slice here, and only as a time, a kind
- * and an environment: never who, and never in place of what people recorded.
+ * What no reading here can see, where a source of deployments or a flag service is connected. With
+ * deployments, the first line is about what that source does not report. With a flag service, the
+ * flag line no longer names a flag service as unseen, and says what is seen of it instead: a flag
+ * switched in the service is listed only for a flag that has a name on a slice here, and only as a
+ * time, a kind and an environment: never who, and never in place of what people recorded.
  */
-export function changesCannotSee(flagService: string | null): string[] {
-  if (flagService === null) return [...CHANGES_CANNOT_SEE];
-  return CHANGES_CANNOT_SEE.map((line, at) =>
-    at === 1
-      ? `Configuration changed outside these systems: a setting changed by hand, infrastructure, a secret, a database changed directly. A flag switched in ${flagService} is listed only for a flag named on a slice here, and only the most lately changed slices are asked about.`
-      : line,
-  );
+export function changesCannotSee(
+  deploymentsFrom: string | null,
+  flagService: string | null = null,
+): string[] {
+  const lines: string[] = [...CHANGES_CANNOT_SEE];
+  if (deploymentsFrom !== null) {
+    lines[0] = `Deployments: only those reported by ${deploymentsFrom}, to the environments named as production. A deployment made by a tool that does not report there, or to an environment not named as production, is not here.`;
+  }
+  if (flagService !== null) {
+    lines[1] = `Configuration changed outside these systems: a setting changed by hand, infrastructure, a secret, a database changed directly. A flag switched in ${flagService} is listed only for a flag named on a slice here, and only the most lately changed slices are asked about.`;
+  }
+  return lines;
 }
 
 export const ChangesResponseSchema = z.strictObject({
@@ -111,6 +125,7 @@ const ORDER: Record<ChangeLine['kind'], number> = {
   'flag-step': 2,
   'flag-change': 3,
   released: 4,
+  deployment: 5,
 };
 
 /** The lines inside the window, newest first, at most the number one answer lists, and how many are not shown. */

@@ -12,6 +12,7 @@ import {
 } from '@rangefinder-dev/core';
 import {
   NoteMarkerSchema,
+  type NoteVerificationReport,
   PortUnavailableError,
   releasedWindowDays,
   riskOfLabels,
@@ -42,7 +43,7 @@ import {
   title,
   typeOf,
 } from './issues.js';
-import { findOwnNote, readNote } from './notes.js';
+import { findOwnNote, readNote, verifyOwnNotes } from './notes.js';
 import { wikiToText } from './text.js';
 
 const DAY = 86_400_000;
@@ -70,7 +71,28 @@ export class JiraServerTracker implements Tracker {
     this.#config = config;
     this.#client = new JiraServerClient(config, credentials, options);
     this.#now = options.now ?? Date.now;
+    const signer = options.signer;
+    if (signer) {
+      this.verifyNotes = async (sliceKey) => {
+        const key = this.#ownKey(sliceKey);
+        if (!key) return null;
+        const issue = await this.#issue(key, ['issuetype', 'project']);
+        if (!issue || !same(typeOf(issue), this.#config.issueTypes.slice)) return null;
+        const report = await verifyOwnNotes(
+          (path) => this.#client.send('GET', path, undefined, 'null'),
+          key,
+          await this.#me(),
+          signer,
+        ).catch((error: unknown) => {
+          if (error instanceof PortUnavailableError) throw error;
+          throw new PortUnavailableError('tracker', error);
+        });
+        return report === 'gone' ? null : report;
+      };
+    }
   }
+
+  verifyNotes?: (sliceKey: string) => Promise<NoteVerificationReport | null>;
 
   async listSlices(query: SliceQuery): Promise<SliceList> {
     const problems: TrackerProblem[] = [];

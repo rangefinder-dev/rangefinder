@@ -156,7 +156,7 @@ Nothing to migrate. The config file is read as the tenant `default`: no host nam
 - At most 50 tenant runtimes held (`maxHeld`); each holds one SQLite file open and its adapters' small caches.
 - Start-up of a tenant is lazy, so a restart is cheap whatever the number of tenants; scheduled tenants are built at start.
 - Memory per held tenant is a few MB for the app and its caches; with the default cap that is bounded. Measure before raising the cap.
-- One process. Tenants are not spread over several; scaling out means more processes behind a router that sends a host to the same process each time (the writer queue is per process, as before), until a shared lock exists.
+- One process (the way to more than one is designed in [clustering.md](clustering.md); the first part is built and the platform server does not use it yet). Tenants are not spread over several; scaling out means more processes behind a router that sends a host to the same process each time (the writer queue is per process, as before), until a shared lock exists.
 
 ### Out of scope
 

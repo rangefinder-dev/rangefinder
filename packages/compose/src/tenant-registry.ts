@@ -7,7 +7,7 @@ import {
   type TenantRecord,
 } from '@rangefinder-dev/store';
 import type { Env } from './compose.js';
-import { ConfigError, RangefinderConfigSchema } from './config.js';
+import { ConfigError, fileStoreOf, RangefinderConfigSchema } from './config.js';
 import { firstIdentityClash, identityClashMessage, oidcClientKey } from './identity-clash.js';
 import { openConfiguredStore } from './live.js';
 import { envNamesOf, pickEnv, refuseEnv } from './platform-config.js';
@@ -184,7 +184,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
           `The host ${host} of the tenant "${id}" already belongs to the tenant "${one.id}", listed in the platform config file.`,
         );
       }
-      if (storePath !== null && one.config.store?.path === storePath) {
+      if (storePath !== null && fileStoreOf(one.config.store)?.path === storePath) {
         throw new ConfigError(`The tenants "${one.id}" and "${id}" must not share a store file.`);
       }
     }
@@ -270,7 +270,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         status: one.status,
         hosts: one.hosts,
         source: 'config file',
-        storePath: one.config.store?.path ?? null,
+        storePath: fileStoreOf(one.config.store)?.path ?? null,
         carryOverUntil: null,
         requestedBy: null,
         pendingSince: null,
@@ -318,22 +318,23 @@ export class PlatformTenantRegistry implements TenantRegistry {
     }
     const problem = notForSharedHosting(config);
     if (problem) throw new ConfigError(`The tenant "${id}" cannot be served here: ${problem}`);
-    const storePath = config.store?.path ?? null;
+    const fileStore = fileStoreOf(config.store);
+    const storePath = fileStore?.path ?? null;
     this.refuseClash(id, hosts, storePath);
     const sharing = this.identityClash(id, config.identity);
     if (sharing !== null) throw new ConfigError(identityClashMessage(id, sharing));
-    const passEnv = envNamesOf(config).filter((name) => name !== config.store?.keyEnv);
+    const passEnv = envNamesOf(config).filter((name) => name !== fileStore?.keyEnv);
     const refused = refuseEnv(passEnv, { passable: this.#passable, own: this.#ownEnv });
     if (refused) throw new ConfigError(`The tenant "${id}": ${refused}`);
 
     let dataKey: Buffer | null = null;
     let keyFrom: ImportResult['keyFrom'] = 'none';
-    if (config.store) {
-      const given = request.env[config.store.keyEnv];
-      const present = existsSync(config.store.path);
+    if (fileStore) {
+      const given = request.env[fileStore.keyEnv];
+      const present = existsSync(fileStore.path);
       if (given !== undefined && given.trim() !== '') {
         try {
-          dataKey = readKey(given, config.store.keyEnv);
+          dataKey = readKey(given, fileStore.keyEnv);
         } catch (error) {
           throw new ConfigError(
             `${error instanceof Error ? error.message : 'The key is not valid.'} (store.keyEnv)`,
@@ -344,7 +345,7 @@ export class PlatformTenantRegistry implements TenantRegistry {
         keyFrom = 'environment';
       } else if (present) {
         throw new ConfigError(
-          `The store ${config.store.path} exists, so its key is needed: set ${config.store.keyEnv} (store.keyEnv) for this command to the key it uses now.`,
+          `The store ${fileStore.path} exists, so its key is needed: set ${fileStore.keyEnv} (store.keyEnv) for this command to the key it uses now.`,
         );
       } else {
         dataKey = readKey(newKey(), 'tenant key');

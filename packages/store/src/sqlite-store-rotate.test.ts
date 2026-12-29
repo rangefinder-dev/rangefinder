@@ -390,10 +390,14 @@ test('the places that seal a value are counted: a new call to seal() must be reg
   const sealCalls = (file: string) => (readFileSync(join(dir, file), 'utf8').match(/\bseal\(/g) ?? []).length;
   const sources = readdirSync(dir).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
   const others = sources.filter(
-    (name) => !['seal.ts', 'sqlite-store.ts', 'platform-store.ts'].includes(name),
+    (name) => !['seal.ts', 'sqlite-store.ts', 'platform-store.ts', 'pg-store.ts'].includes(name),
   );
   expect(others.map((name) => [name, sealCalls(name)]).filter(([, n]) => n !== 0)).toEqual([]);
   // sqlite-store.ts: set (secret), people.set, the key check made at open, the person value sealed again on read,
   // and in rotateStoreKey: secret, person, key check. Seven. One more means a new sealed value.
   expect(sealCalls('sqlite-store.ts')).toBe(7);
+  // pg-store.ts: the key check of a tenant store and of the platform store, made when the schema is made.
+  // Changing the key of a store kept in Postgres is not built yet (docs/design/clustering.md), and the
+  // commands that would do it refuse a Postgres store. When it is built, it seals these again.
+  expect(sealCalls('pg-store.ts')).toBe(2);
 });

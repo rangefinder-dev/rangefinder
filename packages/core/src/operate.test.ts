@@ -96,7 +96,7 @@ describe('what changed recently', () => {
 
   it('with a flag service read, no longer says a flag switched in one is not seen, and says what is seen of it; nothing else changes', () => {
     expect(changesCannotSee(null)).toEqual([...CHANGES_CANNOT_SEE]);
-    const said = changesCannotSee('LaunchDarkly');
+    const said = changesCannotSee(null, 'LaunchDarkly');
     expect(said).toHaveLength(3);
     expect(said[0]).toBe(CHANGES_CANNOT_SEE[0]);
     expect(said[2]).toBe(CHANGES_CANNOT_SEE[2]);

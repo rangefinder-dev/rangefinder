@@ -353,6 +353,7 @@ function draftOf(setting: Setting): Draft {
     return { one: '', each };
   }
   if (hint.kind === 'secret-name' || hint.kind === 'field-id') return { one: text(value), each: {} };
+  if (hint.kind === 'flag') return { one: value === true ? 'on' : 'off', each: {} };
   return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
 }
 
@@ -472,6 +473,7 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       : { errors: { '': 'Must be a Jira field id such as customfield_10001, or empty for none.' } };
   }
   if (hint.kind === 'secret-name') return { value: draft.one.trim() === '' ? null : draft.one.trim() };
+  if (hint.kind === 'flag') return { value: draft.one === 'on' };
   try {
     return { value: JSON.parse(draft.one) };
   } catch {
@@ -1187,6 +1189,16 @@ function SettingForm({
           </p>
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
+      )}
+      {hint.kind === 'flag' && (
+        <Field label={label} note={notes['']} error={errors['']}>
+          {(wiring) => (
+            <select {...wiring} value={draft.one} onChange={(event) => edit('', event.target.value)}>
+              <option value="off">Off</option>
+              <option value="on">On</option>
+            </select>
+          )}
+        </Field>
       )}
       {hint.kind === 'field-id' && (
         <Field

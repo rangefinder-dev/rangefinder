@@ -1,4 +1,5 @@
 import { type Stage, StageWrittenSchema } from '@rangefinder-dev/core';
+import { NoteSigningConfigSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
 /**
@@ -120,6 +121,11 @@ export const JiraServerConfigSchema = z.strictObject({
   timeoutMs: z.number().int().min(1000).max(120_000).default(15_000),
   /** Writing is off until it is asked for: a note on a slice, and the tasks of an approved plan. */
   writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
+  /**
+   * Where the keys are that sign Rangefinder's notes, and the switch for signing (off unless turned on; the
+   * app may turn it on and off). See docs/signed-notes.md. Left out, notes are never signed.
+   */
+  noteSigning: NoteSigningConfigSchema.optional(),
   /** Not supported for Jira Server: moving and authoring work are Jira Cloud only. */
   moves: z.undefined().optional(),
   authoring: z.undefined().optional(),

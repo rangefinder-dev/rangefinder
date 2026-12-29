@@ -30,7 +30,7 @@ The way to find out is to run the Setup check against your own systems, and read
 ## What it cannot do
 
 - **It holds no work.** Tickets, pull requests and documents live in your systems. If a system is down, the pages say so. There is no copy to fall back on.
-- **Its notes are a record of convenience.** The release decisions, the proof, the flag steps and the plan are kept as comments on tickets. Anyone who may edit comments in Jira can change them. The tracker's history shows that a comment was edited and by whom, and that is all. A signed note, which would let {{name}} tell its own writing from an edit, is a possible later step and is not built.
+- **Its notes are a record of convenience, unless you sign them.** The release decisions, the proof, the flag steps and the plan are kept as comments on tickets. Anyone who may edit comments in Jira can change them. The tracker's history shows that a comment was edited and by whom. Signed notes, which are off until an admin turns them on, let {{name}} say whether a note is still as it wrote it. That is advice, not a lock: it does not stop an edit, and it cannot see an older version put back.
 - **It is one process.** Rate limits and caches are per process. There is no clustered or high-availability mode.
 - **It sends no email.** Sign-up does not email anyone.
 - **It reads no logs, metrics or alerts.** The Operate part works from what people record on tickets and what the tracker and source control hold.

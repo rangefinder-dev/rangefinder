@@ -1,6 +1,15 @@
-import { MAX_NOTE_CHARS, MAX_NOTE_NAME_CHARS, plainText, type TrackerNote } from '@rangefinder-dev/ports';
+import {
+  MAX_NOTE_CHARS,
+  MAX_NOTE_NAME_CHARS,
+  NoteMarkerSchema,
+  type NoteSigner,
+  type NoteVerificationReport,
+  plainText,
+  type TrackerNote,
+  takeSignatureLine,
+} from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { linesOfOwnBody } from './text.js';
+import { linesOfOwnBody, wikiToText } from './text.js';
 
 /*
  * How one of Rangefinder's notes is found among an issue's comments, and read back: a comment by our own
@@ -76,6 +85,8 @@ export async function findOwnNote(
 export function readNote(stored: string[], marker: string): TrackerNote {
   const lines = trimEnd(stored);
   if ((lines.at(-1) ?? '').trimEnd() === noteMarkerLine(marker)) lines.pop();
+  // The signature, if the note has one, is not part of its words.
+  takeSignatureLine(lines);
   let by: string | null = null;
   let added = false;
   const name = (lines.at(-1) ?? '').match(ATTRIBUTION)?.[1];
@@ -86,4 +97,48 @@ export function readNote(stored: string[], marker: string): TrackerNote {
   }
   if (added && lines.at(-1) === '') lines.pop();
   return { text: plainText(lines.join('\n')).slice(0, MAX_NOTE_CHARS), by };
+}
+
+const MARKER_LINE = /^rangefinder:(.+)$/;
+
+/**
+ * What is found of the signature of every note of our own account on one issue: a comment of ours whose
+ * last line is a marker's line. A comment of ours that is no longer in the shape the writer makes (edited
+ * by hand in the editor) is read as edited. 'gone' when the issue is not there. Only reads.
+ */
+export async function verifyOwnNotes(
+  get: (path: string) => Promise<unknown>,
+  issueKey: string,
+  account: string,
+  signer: NoteSigner,
+): Promise<NoteVerificationReport | 'gone'> {
+  const notes: NoteVerificationReport['notes'] = [];
+  let startAt = 0;
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const answer = await get(
+      `/rest/api/2/issue/${encodeURIComponent(issueKey)}/comment?startAt=${startAt}&maxResults=${PAGE}&orderBy=created`,
+    );
+    if (answer === null) return 'gone';
+    const read = CommentsSchema.safeParse(answer);
+    if (!read.success) throw new Error('Jira Server answered with comments in a shape that is not read');
+    for (const comment of read.data.comments) {
+      if (comment.author?.name !== account) continue;
+      const own = linesOfOwnBody(comment.body);
+      const lines = trimEnd(own ?? wikiToText(comment.body).split('\n'));
+      const said = (lines.at(-1) ?? '').trim().match(MARKER_LINE)?.[1];
+      const marker = said === undefined ? undefined : NoteMarkerSchema.safeParse(said).data;
+      if (marker === undefined) continue;
+      // Not in the shape the writer makes: somebody has written over it.
+      notes.push({
+        marker,
+        state: own === null ? 'edited' : signer.verify(issueKey, marker, lines),
+        at: null,
+      });
+    }
+    startAt += read.data.comments.length;
+    if (read.data.comments.length === 0 || (read.data.total !== undefined && startAt >= read.data.total)) {
+      return { on: issueKey, notes, personal: 0 };
+    }
+  }
+  throw new Error('the issue has more comments than can be looked through');
 }

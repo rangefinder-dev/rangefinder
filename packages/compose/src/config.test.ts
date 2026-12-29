@@ -5,7 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { assertSafeToServe, makeFlagService, makeSourceControl, makeTracker } from './compose.js';
+import {
+  assertSafeToServe,
+  makeDeployments,
+  makeFlagService,
+  makeSourceControl,
+  makeTracker,
+} from './compose.js';
 import { ConfigError, diagnosticsSettings, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
@@ -499,4 +505,33 @@ test('diagnostics.retentionDays: 14 days when left out, 1 to 90 whole days when 
     ).toThrow();
   }
   expect(() => RangefinderConfigSchema.parse({ ...valid(), diagnostics: { keepForever: true } })).toThrow();
+});
+
+test('the example deployments config in the repo is valid, builds a source that says what it is, and names its one token', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.deployments.yaml', import.meta.url)));
+  expect(c.deployments?.kind).toBe('github');
+  expect(c.deployments?.repos).toEqual(['your-org/claims-service']);
+  expect(c.deployments?.productionEnvironments).toEqual(['production']);
+  expect(makeDeployments(c, { RANGEFINDER_DEPLOYMENTS_TOKEN: 'a-token' })?.source).toBe('GitHub deployments');
+  // A missing token names the variable and the setting, never a value.
+  expect(() => makeDeployments(c, {})).toThrow(/RANGEFINDER_DEPLOYMENTS_TOKEN.*deployments\.tokenEnv/);
+});
+
+test('deployments are optional and read-only: left out there is none, and a secret pasted in place of a name is refused', () => {
+  const base = {
+    modules: { plan: false, review: false, boardSummary: false },
+    identity: { kind: 'local', user: { id: 'a', name: 'A', email: 'a@example.test' } },
+    tracker: { kind: 'none' },
+  };
+  expect(makeDeployments(RangefinderConfigSchema.parse(base), {})).toBeNull();
+  const pasted = RangefinderConfigSchema.safeParse({
+    ...base,
+    deployments: { kind: 'gitlab', tokenEnv: 'glpat-abc123def456/xyz', repos: ['a/b'] },
+  });
+  expect(pasted.success).toBe(false);
+  const fromGitlab = RangefinderConfigSchema.parse({
+    ...base,
+    deployments: { kind: 'gitlab', tokenEnv: 'GL_DEPLOY', repos: ['a/b/c'] },
+  });
+  expect(makeDeployments(fromGitlab, { GL_DEPLOY: 'x' })?.source).toBe('GitLab deployments');
 });

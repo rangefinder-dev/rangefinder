@@ -232,6 +232,44 @@ const BACKENDS = {
       },
     ],
   },
+  deployments: {
+    id: 'deployments',
+    section: 'deployments',
+    name: 'Where deployments are read from',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'github',
+        name: 'GitHub deployments',
+        status: 'available',
+        fields: [
+          {
+            path: 'apiUrl',
+            label: 'GitHub API address',
+            type: 'address',
+            required: true,
+            help: 'The API address.',
+          },
+          SECRET_NAME('Name of the secret that holds the GitHub token', 'tokenEnv'),
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As owner/name.',
+          },
+          {
+            path: 'productionEnvironments',
+            label: 'Environments that are production, one on each line',
+            type: 'lines',
+            required: false,
+            help: 'By the name the service gives them.',
+          },
+        ],
+      },
+    ],
+  },
   notifier: {
     id: 'notifier',
     section: 'notifier',
@@ -361,6 +399,7 @@ describe('Settings, Connections', () => {
       'Source control',
       'Confluence',
       'Flag service',
+      'Deployments',
       'Chat posts',
       'Admins',
       'Sign-in',
@@ -1038,6 +1077,41 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(sent[1]?.body).toEqual({
       version: 1,
       sections: { notifier: { kind: 'teams', urlEnv: '' } },
+    });
+  });
+
+  it('Deployments can be left out, or read from GitHub: its own settings appear, the environments are optional, and turning it off sends null', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['deployments'] }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const box = await panel('Deployments');
+    expect(within(box).queryByLabelText(/GitHub API address/)).toBeNull();
+    await user.selectOptions(within(box).getByLabelText('Backend'), 'github');
+    await user.type(within(box).getByLabelText('GitHub API address'), 'https://api.github.com');
+    await user.type(
+      within(box).getByLabelText('Name of the secret that holds the GitHub token'),
+      'DEP_TOKEN',
+    );
+    await user.type(within(box).getByLabelText('Repositories, one on each line'), 'acme/service');
+    expect(
+      within(box).getByLabelText('Environments that are production, one on each line (optional)'),
+    ).toBeInTheDocument();
+    await user.click(within(box).getByRole('button', { name: 'Check these settings' }));
+    await user.click(within(box).getByRole('button', { name: 'Save' }));
+    expect(await within(box).findByText('Saved. Deployments is now in use.')).toBeInTheDocument();
+    expect(sent[1]?.body).toEqual({
+      version: 1,
+      sections: {
+        deployments: {
+          kind: 'github',
+          apiUrl: 'https://api.github.com',
+          tokenEnv: 'DEP_TOKEN',
+          repos: ['acme/service'],
+        },
+      },
     });
   });
 

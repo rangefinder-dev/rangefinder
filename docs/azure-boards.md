@@ -96,6 +96,7 @@ Off until `writes.enabled` is set. Then:
 
 - A **note** is one comment on the slice, replaced in place by the same account (a marker on its last line says which), never one by anyone else.
 - **Tasks** of an approved plan are created as child work items of the slice, in the slice's area and iteration, titled and described as plain text, tagged `rf-task-<ref>` (a capital letter in a ref is written `~` and the small letter, since Azure DevOps tags ignore letter case), `repo:<name>` and the risk tier. They start in whatever state Azure Boards gives a new task. A second run finds them by their tag and creates nothing twice.
+- **Signed notes**, where `tracker.noteSigning` names a key and an admin has turned it on: the note carries one more line above its marker, `rangefinder-sig: v1 <key id> <signature>`, and the slice's page says whether it is still as Rangefinder wrote it. A comment of ours that was edited in Azure DevOps's editor, which rewrites its markup, reads as edited. Advice only: see [signed-notes.md](signed-notes.md).
 - **Nothing else.** A work item is never moved, assigned, edited or deleted, and a write is made only when a person asks for it, as that person ("on behalf of ..." is in the text).
 
 ## The Setup check

@@ -37,7 +37,7 @@ Each note is a line of words for whoever reads the ticket, a line asking them to
 
 A note counts only if the tracker's adapter says Rangefinder's own account wrote it (for Jira, see "Writing to Jira" in [jira.md](jira.md)). A note that someone has typed over, or copied from another ticket, holds no data and is ignored.
 
-**This is a record of convenience.** Anyone who may edit comments in Jira can change or delete these notes, and the pages show whatever the notes say. The tracker's history shows that a comment was edited and by whom; it is not proof of what a build or a person recorded here. A signed data line, which would let Rangefinder tell its own writing from an edit, is a possible later step and is not built.
+**This is a record of convenience, unless notes are signed.** Anyone who may edit comments in Jira can change or delete these notes, and the pages show whatever the notes say. The tracker's history shows that a comment was edited and by whom; it is not proof of what a build or a person recorded here. **Signed notes** (off by default; [signed-notes.md](signed-notes.md)) add a signature line to each note Rangefinder writes, so that the slice's page can say whether a note is "written by Rangefinder", "edited since Rangefinder wrote it", "written before signing was on" or "signed with a key that is no longer held". That is advice: it tells you a note was edited, it does not stop the edit, and a note that fails it is still shown and still counts. It cannot see an older valid version put back, or a signature line taken off.
 
 ### Writes are checked, never assumed
 
@@ -238,6 +238,8 @@ When the release flag is recorded and every slice of the release has a Learn dec
 ### The deployment board
 
 `/deployment` is the board of one deployment: its tasks and defects, never slices, in columns by how far each has come (being fixed, ready to deploy, in pre-production, passed pre-production, deployed) and rows by what holds it up (blocking, not proved, dark, proved scope). "Can go" is advice. With `modules.plan` on it adds a line when a plan kept on a slice in the deployment says a task touches stored data or a contract: such a deployment is risky in itself, as a flag does not take it back.
+
+Where `deployments` is set ([deployments.md](deployments.md)), the page also lists, as read from GitHub or GitLab, the deployments whose ref is the fix version's name (with or without a leading "v"), with their environment and state. The columns stay the tracker's: nothing is moved, and where a deployment succeeded and no card is at Deployed (or every card is at Deployed and none succeeded) the page says so and leaves it to a person.
 
 ## Releases
 
