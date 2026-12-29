@@ -14,11 +14,11 @@ Three things Rangefinder could not do shared one need: start a run of a model or
 
 A job is one run of a model or an agent, kept as a row in the store (`agent_jobs`, one store per organisation on a shared server, so one organisation never sees another's). The store is needed: there is no in-memory fallback, because a job that cannot survive a page reload is no use to the person who left.
 
-| Kind              | What it does                                                                                           | Started from                                              |
-| :---------------- | :----------------------------------------------------------------------------------------------------- | :-------------------------------------------------------- |
-| `plan-model-pass` | The plan check's model pass on the plan kept on a slice. Only the model's own findings are kept.        | The slice's page, `POST /api/jobs`                        |
-| `plan-draft`      | The same draft as "Draft a plan", kept as text to read later.                                           | The slice's page, `POST /api/jobs`                        |
-| `document-check`  | Compares one configured document with the code and proposes exact changes.                              | The schedule, or an admin on the Jobs page                |
+| Kind              | What it does                                                                                     | Started from                               |
+| :---------------- | :----------------------------------------------------------------------------------------------- | :----------------------------------------- |
+| `plan-model-pass` | The plan check's model pass on the plan kept on a slice. Only the model's own findings are kept. | The slice's page, `POST /api/jobs`         |
+| `plan-draft`      | The same draft as "Draft a plan", kept as text to read later.                                    | The slice's page, `POST /api/jobs`         |
+| `document-check`  | Compares one configured document with the code and proposes exact changes.                       | The schedule, or an admin on the Jobs page |
 
 A job's states are `queued`, `running`, `done`, `failed` and `cancelled`. A finished job never moves again.
 
@@ -72,12 +72,12 @@ schedule:
   documentCheck: { at: "06:30", days: [mon, tue, wed, thu, fri], timeZone: Australia/Melbourne }
 agentJobs:
   documentCheck:
-    postProposals: false           # tier 2: leave the proposal as a note
+    postProposals: false # tier 2: leave the proposal as a note
     documents:
       - name: Upload design
         link: https://wiki.example.com/pages/12345
-        repos: [web, api]          # names from plan.draft.checkouts
-        ticket: CLAIM-12           # optional: where a proposal may be posted
+        repos: [web, api] # names from plan.draft.checkouts
+        ticket: CLAIM-12 # optional: where a proposal may be posted
 ```
 
 At each due time the schedule starts one `document-check` job for each document. A job:
@@ -103,13 +103,13 @@ The check works only where `plan.draft.checkouts` and an agent that can read rep
 
 ## Settings
 
-| Setting                                  | Tier | Meaning                                                           |
-| :--------------------------------------- | :--- | :---------------------------------------------------------------- |
-| `agentJobs.maxConcurrent`                | 2    | Jobs that run at once (1 to 4).                                   |
-| `agentJobs.retentionDays`                | 2    | Days finished jobs are kept (1 to 90).                            |
-| `agentJobs.paused`                       | 2    | Refuse new jobs.                                                  |
-| `agentJobs.documentCheck.postProposals`  | 2    | Let the scheduled check leave its proposal as a note.             |
-| `agentJobs.maxActive`, `timeoutSeconds`, `limits`, `documentCheck.documents`, `schedule.documentCheck` | 1 | The bounds on cost, and where documents and code are read from, stay in the file. |
+| Setting                                                                                                | Tier | Meaning                                                                           |
+| :----------------------------------------------------------------------------------------------------- | :--- | :-------------------------------------------------------------------------------- |
+| `agentJobs.maxConcurrent`                                                                              | 2    | Jobs that run at once (1 to 4).                                                   |
+| `agentJobs.retentionDays`                                                                              | 2    | Days finished jobs are kept (1 to 90).                                            |
+| `agentJobs.paused`                                                                                     | 2    | Refuse new jobs.                                                                  |
+| `agentJobs.documentCheck.postProposals`                                                                | 2    | Let the scheduled check leave its proposal as a note.                             |
+| `agentJobs.maxActive`, `timeoutSeconds`, `limits`, `documentCheck.documents`, `schedule.documentCheck` | 1    | The bounds on cost, and where documents and code are read from, stay in the file. |
 
 ## Not built
 

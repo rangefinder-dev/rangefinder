@@ -41,7 +41,7 @@ function start(handler: (url: string, init?: RequestInit) => Response, hasPlan =
 describe('runs in the background on a slice', () => {
   it('starts the model pass from the page and lists it', async () => {
     let jobs: unknown[] = [];
-    const { posts } = start((url, init) => {
+    const { posts } = start((_url, init) => {
       if (init?.method === 'POST') {
         jobs = [job()];
         return jsonResponse(202, job());
