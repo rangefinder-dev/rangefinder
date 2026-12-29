@@ -1,4 +1,4 @@
-import { PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import { NoteSigner, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
 import { CONTRACT_ACTOR as ACTOR } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
 import { textToAdf } from './adf.js';
@@ -73,6 +73,7 @@ function make(
   issues: JiraIssue[] = board(),
   overrides: Record<string, unknown> = {},
   options: FakeJiraOptions = {},
+  signer?: NoteSigner,
 ) {
   const fake = fakeJira(
     { features: [], slices: [], tasks: [] },
@@ -89,10 +90,15 @@ function make(
     clock.at += 11_000;
     tracker.forget();
   };
-  const tracker = new JiraTracker(config(overrides), credentials, { fetch: fake.fetch, now: () => clock.at });
+  const tracker = new JiraTracker(config(overrides), credentials, {
+    fetch: fake.fetch,
+    now: () => clock.at,
+    ...(signer ? { signer } : {}),
+  });
   const locks = new StoryLocks();
   const writer = new JiraTrackerWriter(config(overrides), credentials, {
     fetch: fake.fetch,
+    ...(signer ? { signer } : {}),
     stories: {
       groupings: (keys, asked) => tracker.storyGroupings(keys, asked),
       notes: (key) => tracker.sliceNotes(key),
@@ -141,6 +147,22 @@ const lined = (
     `${text}\n\nrangefinder-stories: ${JSON.stringify({ title, under, members, ...(part ? { part } : {}) })}\nRecorded by Rangefinder on behalf of Priya Shah.\nrangefinder:${marker}`,
   );
 const text = (comments: unknown) => JSON.stringify(comments);
+
+describe('a signed note of a slice of stories', () => {
+  test('is read back as it was, still counts for its slice, and verifies on the story it is on', async () => {
+    const signer = new NoteSigner({ id: 'k1', secret: 'a-first-signing-key-of-more-than-32-chars' });
+    const { fake, tracker, writer } = make(board(), {}, {}, signer);
+    await writer.upsertNote('CLAIM-12', say('plan', 'The plan.\nSecond line.'));
+    expect(text(fake.comments('CLAIM-12'))).toContain('rangefinder-sig: v1 k1 ');
+    expect((await tracker.getNote('CLAIM-13', 'plan'))?.text).toBe('The plan.\nSecond line.');
+    const report = await tracker.verifyNotes?.('CLAIM-12');
+    expect(report?.notes.filter((note) => note.marker === 'plan')).toMatchObject([{ state: 'signed' }]);
+    // Written again, replaced in place, still one signed note.
+    await writer.upsertNote('CLAIM-12', say('plan', 'The plan, changed.'));
+    expect((await tracker.getNote('CLAIM-13', 'plan'))?.text).toBe('The plan, changed.');
+    expect(fake.comments('CLAIM-12')).toHaveLength(1);
+  });
+});
 
 describe('the config', () => {
   test('writes and platform stories may be on together', () => {

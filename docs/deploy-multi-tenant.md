@@ -41,6 +41,12 @@ For a deployment that serves several organisations ("tenants") from one containe
 
 The tenants made on the Platform page keep their stores under the directory of `store.path`, so keep `store.path` on `/data` and every store file is on the one volume. A bind mount instead of a named volume must be writable by uid 1000 (`chown 1000:1000 <dir>`), and mode 700 is right. Keep the platform key apart from the volume: a backup of the volume without it cannot be opened.
 
+### One process, and the Postgres store that is being built
+
+The platform runs as **one process**, with its stores as files on one volume, and a deploy must stop the old container before the new one starts (under Coolify, turn rolling updates off for this application: the lock file cannot see a replacement container, as [operations-multi-tenant.md](operations-multi-tenant.md) says). That has not changed.
+
+What has been added is the foundation for more than one process: a store kept in Postgres (`store.kind: postgres`, [settings.md](settings.md)), for a **single-tenant** server for now, and the leases that will replace the lock file. The platform server does not use either yet, so a platform deployment is the same as before, needs no Postgres, and has no new variable or volume. [design/clustering.md](design/clustering.md) says what comes next and what was not tested. The "rolling updates off" requirement is removed in the change that makes it untrue, and is not removed by this one.
+
 ## Environment variables
 
 | Variable                                        | Needed           | Meaning                                                                                                                                                 |

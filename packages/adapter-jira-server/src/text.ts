@@ -7,7 +7,7 @@
 
 const FENCE = '{noformat}';
 
-const inert = (text: string): string => text.replace(/\{noformat\}/gi, '{ noformat}');
+export const inert = (text: string): string => text.replace(/\{noformat\}/gi, '{ noformat}');
 
 /** Plain text as a body of wiki markup that shows it as it is. */
 export const noformat = (text: string): string => `${FENCE}\n${inert(text)}\n${FENCE}`;

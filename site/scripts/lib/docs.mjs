@@ -24,6 +24,7 @@ export const DOC_GROUPS = [
       'gitlab',
       'bitbucket',
       'azure-repos',
+      'deployments',
       'sign-in',
       'oauth',
       'roles',
@@ -39,7 +40,7 @@ export const DOC_GROUPS = [
   },
   {
     title: 'Release, learn and operate',
-    docs: ['release', 'learn', 'operate', 'diagnosis', 'systems', 'documentation'],
+    docs: ['release', 'signed-notes', 'learn', 'operate', 'diagnosis', 'systems', 'documentation'],
   },
   {
     title: 'Many organisations',
@@ -49,11 +50,19 @@ export const DOC_GROUPS = [
       'deploy-multi-tenant',
       'operations-multi-tenant',
       'design/multi-tenancy',
+      'design/clustering',
     ],
   },
   {
     title: 'How it is built',
-    docs: ['architecture', 'security-adapters', 'design/design', 'design/roadmap', 'design/agent-jobs'],
+    docs: [
+      'architecture',
+      'security-adapters',
+      'design/design',
+      'design/roadmap',
+      'design/signed-notes',
+      'design/agent-jobs',
+    ],
   },
 ];
 

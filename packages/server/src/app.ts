@@ -32,6 +32,7 @@ import type {
   HandoffView,
   IncidentPage,
   MeResponse,
+  NoteSigningResponse,
   PackLineResponse,
   PlanCheckResponse,
   PlanContextResponse,
@@ -664,6 +665,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // Only where Rangefinder signs people in itself: the page then offers to sign out.
       ...(signIn ? { signOut: true as const } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
+      ...(c.get('deps').tracker.verifyNotes ? { noteSigning: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
       ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
     }),
@@ -789,6 +791,26 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
     }
     return c.json<GateLogResponse>({ entries: await readSliceGateLog(c.get('deps'), slice.key) });
+  });
+
+  // Whether Rangefinder's own notes on the ticket are as it wrote them (docs/signed-notes.md). Only
+  // reads, and only advice: it never changes what a note says or whether it counts.
+  app.get('/api/slices/:key/note-signing', async (c) => {
+    const key = c.req.param('key');
+    const { tracker } = c.get('deps');
+    const slice = await tracker.getSlice(key);
+    if (!slice) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
+    const report = tracker.verifyNotes ? await tracker.verifyNotes(slice.key) : null;
+    if (report === null) return c.json<NoteSigningResponse>({ enabled: false, notes: [], personal: 0 });
+    return c.json<NoteSigningResponse>({
+      enabled: true,
+      notes: report.notes
+        .map((note) => ({ marker: note.marker, state: note.state, at: note.at }))
+        .sort((x, y) => x.marker.localeCompare(y.marker)),
+      personal: report.personal,
+    });
   });
 
   // Why a slice is where it is in the order: a note on the slice, by a person. See ./position-why.ts.

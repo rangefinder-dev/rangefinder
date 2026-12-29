@@ -46,6 +46,8 @@ The log needs writing to the tracker to be switched on. Without it nothing is re
 
 **One kind of line is not written by Rangefinder's account.** The line for a move that broke a gate is written by the person who made the move, with their own Jira connection, as a note of their own on the ticket (a comment whose last line is `rangefinder:gate-comment`, with one `Gate comment [gate-id] ...` line for each gate). It needs `tracker.moves`, not `tracker.writes`.
 
+**A gate comment is never signed.** With signed notes on ([signed-notes.md](signed-notes.md)), the gate log note Rangefinder keeps is signed like any other note it writes, and the slice's page says whether it is still as written. A gate comment is a person's own comment, written with their own connection, so Rangefinder holds no key to sign it with; the page counts them apart as the person's own.
+
 **A gate comment is a person's own Jira comment, and is trusted as that and no further.** Anyone who can comment on the ticket can write one, under their own Jira name. So from such a comment only its gate-comment lines are read, and every other line is ignored: it cannot put a plan, a review, a release decision or anything else into the log. Who made it is the comment's author as Jira reports it ("author not known" where Jira gives none), never a name written in it, so it cannot claim to be another person's. When is the time Jira says the comment was made, never a time written in it. The slice's page shows these beside the log, in order of time; the walk and the count of gate comments read them; and everything else that goes by the gate log, such as which tasks a plan made, reads only the log Rangefinder keeps itself.
 
 ## What it is not

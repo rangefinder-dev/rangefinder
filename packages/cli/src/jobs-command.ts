@@ -1,7 +1,6 @@
-import { existsSync } from 'node:fs';
-import { type RangefinderConfig, settingSchemas } from '@rangefinder-dev/compose';
+import { openConfiguredStore, type RangefinderConfig } from '@rangefinder-dev/compose';
 import type { JobResult } from '@rangefinder-dev/server';
-import { type JobRecord, openStore, type Store, StoreError } from '@rangefinder-dev/store';
+import type { JobRecord, Store } from '@rangefinder-dev/store';
 import { InputError, type Lines } from './plan-commands.js';
 
 /**
@@ -19,16 +18,13 @@ const who = (job: JobRecord): string => (job.scheduled ? 'the schedule' : job.na
 const pad = (text: string, width: number): string => text.padEnd(width);
 
 /** Opens the store to read, or says why there is nothing to read. Never makes one. */
-function readStore(config: RangefinderConfig): Store | { say: string } {
+function readStore(
+  config: RangefinderConfig,
+  env: Record<string, string | undefined>,
+): Store | { say: string } {
   if (!config.store) return { say: NO_STORE };
-  if (!existsSync(config.store.path)) return { say: NO_JOBS };
-  try {
-    return openStore({ path: config.store.path, key: null, schemas: settingSchemas(), readOnly: true });
-  } catch (error) {
-    // Not made yet, or from before jobs: both are "no jobs", and nothing is changed to find out.
-    if (error instanceof StoreError && error.reason === 'absent') return { say: NO_JOBS };
-    throw error;
-  }
+  // "read" asks for no key, makes nothing and changes nothing; a store not made yet is as if there were none.
+  return openConfiguredStore(config, env, { mode: 'read' }) ?? { say: NO_JOBS };
 }
 
 /** The job a person named: its whole id, or the start of it when only one starts so. */
@@ -99,7 +95,13 @@ function resultLines(result: JobResult): string[] {
 
 export async function jobsCommand(
   config: RangefinderConfig,
-  options: { sub: string | undefined; rest: string[]; json: boolean; now?: () => Date },
+  options: {
+    sub: string | undefined;
+    rest: string[];
+    json: boolean;
+    env?: Record<string, string | undefined>;
+    now?: () => Date;
+  },
 ): Promise<Lines> {
   const { sub, rest } = options;
   if (sub !== 'list' && sub !== 'show' && sub !== 'cancel') {
@@ -110,7 +112,7 @@ export async function jobsCommand(
   if (sub === 'list' && rest.length > 0) throw new InputError('jobs list takes no arguments.');
   if (sub !== 'list' && rest.length !== 1) throw new InputError(`jobs ${sub} needs exactly one job id.`);
 
-  const store = readStore(config);
+  const store = readStore(config, options.env ?? process.env);
   if ('say' in store) return { out: [store.say], err: [] };
   try {
     if (sub === 'list') {
@@ -167,7 +169,9 @@ export async function jobsCommand(
       return { out: [`The job is ${job.state} already: nothing to cancel.`], err: [] };
     }
     store.close();
-    const writer = openStore({ path: config.store?.path ?? '', key: null, schemas: settingSchemas() });
+    // The server's own way of opening (the key is asked for, as it is of the server): only a cancel writes.
+    const writer = openConfiguredStore(config, options.env ?? process.env);
+    if (!writer) return { out: [NO_JOBS], err: [] };
     try {
       const done = writer.jobs.cancel(
         job.id,

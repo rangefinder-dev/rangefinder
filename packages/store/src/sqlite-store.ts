@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { Db } from './db.js';
 import { open, seal } from './seal.js';
 import {
   type Actor,
@@ -246,14 +247,14 @@ function issuesOf(error: {
   });
 }
 
-class SqliteStore implements Store {
+export class SqliteStore implements Store {
   readonly #schemas: SettingSchemas;
   readonly #key: Buffer | null;
   readonly #readOnly: boolean;
   readonly #now: () => Date;
-  #db: DatabaseSync | null;
+  #db: Db | null;
 
-  constructor(db: DatabaseSync, options: OpenStoreOptions) {
+  constructor(db: Db, options: OpenStoreOptions) {
     this.#db = db;
     this.#schemas = options.schemas;
     this.#key = options.key;
@@ -265,12 +266,12 @@ class SqliteStore implements Store {
     return this.#key !== null;
   }
 
-  #open(): DatabaseSync {
+  #open(): Db {
     if (!this.#db) throw new StoreError('unreadable', 'The store has been closed.');
     return this.#db;
   }
 
-  #read<T>(doing: string, work: (db: DatabaseSync) => T, wait = READ_BUSY_TIMEOUT_MS): T {
+  #read<T>(doing: string, work: (db: Db) => T, wait = READ_BUSY_TIMEOUT_MS): T {
     const db = this.#open();
     try {
       db.exec(`PRAGMA busy_timeout = ${wait}`);
@@ -286,7 +287,7 @@ class SqliteStore implements Store {
    * so of two writers the second waits and then sees what the first left: neither change is lost
    * from the history, and each records the value it really replaced.
    */
-  #write<T>(doing: string, work: (db: DatabaseSync) => T): T {
+  #write<T>(doing: string, work: (db: Db) => T): T {
     if (this.#readOnly) throw new StoreError('read-only', 'The store was opened for reading only.');
     return this.#read(
       doing,
@@ -310,7 +311,7 @@ class SqliteStore implements Store {
   }
 
   #record(
-    db: DatabaseSync,
+    db: Db,
     entry: {
       at: string;
       by: Actor;
@@ -717,7 +718,7 @@ class SqliteStore implements Store {
         if (all >= use.perDay) return { ok: false as const, limit: 'all' as const };
         db.prepare(
           `INSERT INTO usage (what, day, who, count) VALUES (?, ?, ?, 1)
-           ON CONFLICT (what, day, who) DO UPDATE SET count = count + 1`,
+           ON CONFLICT (what, day, who) DO UPDATE SET count = usage.count + 1`,
         ).run(use.what, use.day, who);
         return { ok: true as const };
       }),
@@ -942,7 +943,7 @@ const legacyPersonSealedAs = (who: string, purpose: PersonPurpose): string => `p
 /** A person as the counts keep them: a hash of exactly what the identity provider gave, so nothing of them is kept. */
 const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');
 
-function usageOf(db: DatabaseSync, what: string, day: string, who: string): { person: number; all: number } {
+function usageOf(db: Db, what: string, day: string, who: string): { person: number; all: number } {
   const person = db
     .prepare('SELECT count AS n FROM usage WHERE what = ? AND day = ? AND who = ?')
     .get(what, day, who);
@@ -1530,3 +1531,11 @@ export function rotateStoreKey(options: RotateStoreKeyOptions): StoreKeyRotation
     }
   }
 }
+
+/** What the Postgres store (pg-store.ts) shares with this one: the same tables, and the same proof of the key. */
+export const SHARED_WITH_POSTGRES = {
+  tables: TABLES,
+  tablesSince: TABLES_SINCE,
+  keyCheck: KEY_CHECK,
+  migrations: MIGRATIONS,
+} as const;

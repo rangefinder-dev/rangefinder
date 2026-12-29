@@ -70,11 +70,12 @@ The "What changed" tab (`/changes`) and `GET /api/changes?window=24h|3d|7d&team=
 | Release           | The tracker's versions marked released on a day the window touches.                                                                                                                                     |
 | Flag step         | The flag steps people recorded on the slices ([release.md](release.md)), each with the flag's one name where one is known ("Flag claims.photo-upload recorded as off"). Only with `modules.release` on. |
 | Moved to Released | The tracker's own record of status changes.                                                                                                                                                             |
+| Deployment        | Only where `deployments` is set ([deployments.md](deployments.md)): a deployment to an environment named as production, read from GitHub or GitLab, with its state and "read from ..." on the line.     |
 
 Each line says **when, what, and the slice or feature in plain words, with a link out**: "Merged to main in insurer/claims-service: pull request #17, ... CLAIM-11, a task of Claim for one item (CLAIM-1), part of Make a claim". A pull request opens in source control; a slice and a release open their page here.
 
 - **No people.** Who merged, who recorded a step and what they wrote in its note are read with each item and left behind. A line has no field for a person, and a test holds that.
-- **It says what it cannot see**, on the page and in the copy, every time: deployments (Rangefinder is told of none); configuration changed outside these systems (a setting changed by hand, a flag switched in a flag service, infrastructure, a secret, a database changed directly); and merges that name no slice or task, because a merge is found by the ticket key it names.
+- **It says what it cannot see**, on the page and in the copy, every time: deployments (Rangefinder is told of none, unless `deployments` is set: then only those GitHub or GitLab reports, to the environments named as production, and a line says it was "read from GitHub deployments", see [deployments.md](deployments.md)); configuration changed outside these systems (a setting changed by hand, a flag switched in a flag service, infrastructure, a secret, a database changed directly); and merges that name no slice or task, because a merge is found by the ticket key it names.
 - **A source that is not connected costs its own kind only.** With source control not connected, or not answering, the releases, flag steps and moves still show, and a note says merges are not listed. The same holds for each of the others.
 - **Team.** The team chosen in the header: its slices' merges, flag steps and moves. Releases are the whole project's and are listed whichever team is chosen, and a note says so.
 - **Copy as Markdown** puts the same lines, in the same order, on the clipboard, with what it cannot see. Text from the tracker and from source control is escaped.
@@ -190,7 +191,7 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 - **Logs and measures are not read.** A first diagnosis shows the errors a person pastes and nothing from a log, a metric or an alert.
 - **A scheduled document check, on some agents.** Built for a command agent that reads the checked-out repos (see [documentation.md](documentation.md#checking-a-document-on-a-schedule)). Not built for the server-clone and `api` agents.
 - **A flag service.** A flag switched in one is not seen; only the steps recorded through Rangefinder are.
-- Deployments are not read: the `Deployments` port has no adapter.
+- Deployments are read only from GitHub or GitLab, where `deployments` is set ([deployments.md](deployments.md)): a deployment made by a tool that does not report there is not here, and a deployment is not matched to the slices it carried.
 - Rangefinder creates no incident and no toil item: each is made in the tracker.
 - An incident's gate comments are not counted in the report, and the summary posted to chat says nothing of incidents closed with nothing recorded: both are on the walk in the app.
 - Nothing links an incident to the merges or flag steps near it: "What changed" is read beside it, by a person.

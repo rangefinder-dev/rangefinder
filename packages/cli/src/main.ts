@@ -328,6 +328,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           sub: rest[0],
           rest: rest.slice(1),
           json: values.json,
+          env: io.env,
           ...(io.clock ? { now: () => io.clock?.now() ?? new Date() } : {}),
         }),
       );

@@ -4,6 +4,11 @@ import { AzureBoardsTracker, AzureBoardsTrackerWriter } from '@rangefinder-dev/a
 import { AzureReposSourceControl } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
+import {
+  DeploymentsConfigError,
+  GitHubDeployments,
+  GitLabDeployments,
+} from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
@@ -98,6 +103,9 @@ import type {
 } from '@rangefinder-dev/ports';
 import {
   type GithubUserAuth,
+  NoteKeyError,
+  NoteSigner,
+  type NoteSigningConfig,
   noteAttribution,
   plainText,
   structuredNoteText,
@@ -191,8 +199,11 @@ export interface Deps {
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
-   * Where deployments to production are recorded, for the DORA measures. There is no adapter yet,
-   * so nothing composes one: absent, every DORA measure says n/a and what it would need.
+   * Where deployments to production come from, for the DORA measures, what changed and the
+   * deployment board. Deployments read from GitHub or GitLab where the config has a `deployments`
+   * section (they say what they were read from: `source`); else the tracker's released fix versions
+   * where `release.deploymentMeaning` is deployment (a person's record); else absent, and every
+   * DORA measure says n/a and what it would need.
    */
   deployments?: Deployments | null;
 }
@@ -231,9 +242,14 @@ export function compose(
     trackerAuthoring,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true
-      ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
-      : {}),
+    ...(config.modules.release === true ? { releases, releaseRecords, flags, releaseFlags } : {}),
+    // Read from a service where the config says so, and then in place of the fix versions' dates:
+    // the reports say which (`source`). Otherwise as before.
+    ...(() => {
+      const read = makeDeployments(config, env, outbound);
+      const chosen = read ?? (config.modules.release === true ? deployments : null);
+      return chosen ? { deployments: chosen } : {};
+    })(),
     agent: makeAgent(config, env, 'agent', outbound),
     // Only where the config switches it on: with it off this is not there at all, as before.
     ...(config.handoff?.cloud?.enabled === true
@@ -781,7 +797,8 @@ function makeBareTracker(
     case 'azure-boards': {
       const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
       // Every call goes through the tenant's guarded fetch where there is one.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       return {
         tracker: new AzureBoardsTracker(tracker, credentials, through),
         // Azure Boards has no release object here: a release is the state a work item reaches (docs/azure-boards.md).
@@ -799,7 +816,8 @@ function makeBareTracker(
     case 'jira-server': {
       const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
       // Every call goes through the tenant's guarded fetch where there is one.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       return {
         tracker: new JiraServerTracker(tracker, credentials, through),
         // Releases here are Jira Cloud's versions API; a release is the status an issue reaches (docs/jira-server.md).
@@ -820,7 +838,8 @@ function makeBareTracker(
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
       // With controls, every call to the site goes through the tenant's guarded fetch; without, the global one, as before.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       const reader = new JiraTracker(tracker, credentials, through);
       // One act on a slice at a time: a move and the writing of a note hold the same stories.
       const locks = new StoryLocks();
@@ -1042,6 +1061,32 @@ function makeGithubUserAuth(
   });
 }
 
+/**
+ * The signer for a tracker's notes: null unless the file names keys and signing is on (the app may
+ * turn it on and off). A key that is named and not there, or too short to be one, stops the build with
+ * words that name the variable and never what it holds.
+ */
+export function makeNoteSigner(
+  signing: NoteSigningConfig | undefined,
+  env: Env,
+  setting = 'tracker.noteSigning',
+): NoteSigner | null {
+  if (!signing?.enabled) return null;
+  const read = (name: string, path: string): string => secret(env, name, `${setting}.${path}`);
+  try {
+    return new NoteSigner(
+      { id: signing.keyId, secret: read(signing.keyEnv, 'keyEnv') },
+      signing.previous.map((one, row) => ({
+        id: one.id,
+        secret: read(one.keyEnv, `previous.${row}.keyEnv`),
+      })),
+    );
+  } catch (error) {
+    if (error instanceof NoteKeyError) throw new ConfigError(`${error.message} (${setting})`);
+    throw error;
+  }
+}
+
 function secret(env: Env, name: string, setting: string): string {
   const value = env[name];
   if (!value) throw new ConfigError(`The environment variable ${name} (named by ${setting}) is not set.`);
@@ -1064,6 +1109,31 @@ export function makeNotifier(
     // The adapter's message names the variable and never the address, which is itself the secret.
     if (error instanceof WebhookConfigError || error instanceof TeamsConfigError) {
       throw new ConfigError(`${error.message} (notifier.urlEnv)`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Deployments read from the service the `deployments` section names, or null where it has none.
+ * Read-only, and every request goes through the tenant's guarded fetch where there is one.
+ */
+export function makeDeployments(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Deployments | null {
+  const section = config.deployments;
+  if (!section) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return section.kind === 'gitlab'
+      ? GitLabDeployments.fromEnv(section, env, options)
+      : GitHubDeployments.fromEnv(section, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof DeploymentsConfigError) {
+      throw new ConfigError(`${error.message} (deployments.${error.setting})`);
     }
     throw error;
   }

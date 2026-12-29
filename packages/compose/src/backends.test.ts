@@ -7,8 +7,9 @@ import {
   registeredBackends,
   registryWithPlannedKind,
 } from './backends.js';
-import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
+import { makeDeployments, makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
 import {
+  DeploymentsBackendSchema,
   DocumentsBackendSchema,
   NotifierBackendSchema,
   RangefinderConfigSchema,
@@ -20,6 +21,7 @@ const SCHEMAS = {
   tracker: TrackerBackendSchema,
   sourceControl: SourceControlBackendSchema,
   documents: DocumentsBackendSchema,
+  deployments: DeploymentsBackendSchema,
   notifier: NotifierBackendSchema,
 } as const;
 
@@ -65,7 +67,7 @@ test('the kinds the config schema accepts are exactly the available kinds the re
   }
 });
 
-test('an available kind has a schema (or is documents "none", which is no section) and is wired in', () => {
+test('an available kind has a schema (or is "none" of a part that may be left out, which is no section) and is wired in', () => {
   for (const category of BACKEND_CATEGORIES) {
     for (const kind of registeredBackends()[category]) {
       if (kind.status === 'planned') {
@@ -74,7 +76,7 @@ test('an available kind has a schema (or is documents "none", which is no sectio
         expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
         continue;
       }
-      if (category === 'documents' && kind.id === 'none') continue;
+      if ((category === 'documents' || category === 'deployments') && kind.id === 'none') continue;
       expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
       if (kind.id === 'none') continue;
       expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
@@ -88,7 +90,9 @@ test('an available kind has a schema (or is documents "none", which is no sectio
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : makeNotifier(config, ENV);
+              : category === 'deployments'
+                ? makeDeployments(config, ENV)
+                : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }

@@ -26,6 +26,7 @@ After the first release: per-user sign-in, then the later modules in design sect
 - The model platform adapter is a generic "run this command" adapter, so no agent harness is named in the code.
 - The gate log is one running note on the slice's ticket, shown on the slice's page: plans submitted and approved, reviews left and decisions on their findings. It is best effort and anyone who may edit the note can change it, so it is a record of convenience, not an audit trail. What each gate flagged is not in it, only the counts. See [gate-log.md](../gate-log.md).
 - **Agent dispatch is built, narrowly.** "Hand to agent" exists for your own machine only: a git worktree of your checkout, your own agent started there (or the pack written for you to paste), and never a push, a pull request, a ticket move or a merge. See [handoff.md](../handoff.md). The first diagnosis of an incident is built with no model and asks one only on a press ([diagnosis.md](../diagnosis.md)). **Agent jobs** are built too: a run of a model or an agent started from the page, a timer or an admin, left, and collected later, cancellable, with budgets ([agent-jobs.md](agent-jobs.md)). Real agent presets remain untried.
+- **Signed notes are built, as advice.** Each note Rangefinder writes can carry an HMAC signature over its ticket, its kind and its words, and the slice's page says whether it is still as written. Off by default, and it never hides or blocks a note. See [signed-notes.md](signed-notes.md).
 
 ## Decisions made while planning
 

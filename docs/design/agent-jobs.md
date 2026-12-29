@@ -56,7 +56,7 @@ Finished jobs, and what they found, are kept for `agentJobs.retentionDays` (defa
 
 A job is owned by the server process that started it. When a server starts, every job that is `queued` or `running` and belongs to another process is marked `failed` with a fixed sentence saying the server stopped or restarted and the job was **not run again**. A job is never retried silently: a person starts it again if it is still wanted.
 
-This assumes one server process per store. With several processes over one store (clustering), a starting process would wrongly fail another's running job; that needs a heartbeat on each running job. It is not built, and it is the first thing to do when the store moves off a file.
+This assumes one server process per store. With several processes over one store (clustering), a starting process would wrongly fail another's running job; that needs a heartbeat on each running job. The table is in the Postgres store too (the same columns), but nothing has run jobs from two processes over one Postgres schema: that is not built, and it is the first thing to do before running several processes ([clustering.md](clustering.md)).
 
 ## Who may do what
 
