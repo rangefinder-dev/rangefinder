@@ -11,6 +11,12 @@ import { PlatformLimits } from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
 import {
+  TOKEN as AZURE_BOARDS_TOKEN,
+  azureBoardsSeed,
+  type FakeAzureBoards,
+  fakeAzureBoards,
+} from '../../adapter-azure-boards/src/test-support/fake-azure-boards.ts';
+import {
   TOKEN as BITBUCKET_TOKEN,
   type FakeBitbucket,
   type FakeBitbucketOptions,
@@ -199,6 +205,12 @@ export interface PlatformStack {
     token: string;
   };
   bitbucketOf(id: string): FakeBitbucket | null;
+  /**
+   * A fake Azure Boards for a tenant (https://devops.example/example-org, project "Claims Project"), with two
+   * slices in build, and its token (a personal access token, sent as a Basic credential).
+   */
+  fakeAzureBoardsFor(id: string): { azureBoards: FakeAzureBoards; token: string };
+  azureBoardsOf(id: string): FakeAzureBoards | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -281,6 +293,7 @@ export async function startPlatformStack(
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
   const gitlabs = new Map<string, FakeGitLab>();
   const bitbuckets = new Map<string, FakeBitbucket>();
+  const azureBoardsFakes = new Map<string, FakeAzureBoards>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -310,6 +323,15 @@ export async function startPlatformStack(
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       for (const [, bitbucket] of bitbuckets)
         return auth === `Bearer ${BITBUCKET_TOKEN}` ? bitbucket.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Azure Boards, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      const expected = `Basic ${Buffer.from(`:${AZURE_BOARDS_TOKEN}`).toString('base64')}`;
+      for (const [, fake] of azureBoardsFakes)
+        return auth === expected ? fake.fetch(target.href, init) : null;
       return null;
     }),
     // The provider a tenant admin may point sign-in at from the Settings page.
@@ -552,6 +574,27 @@ export async function startPlatformStack(
       return { bitbucket, token: BITBUCKET_TOKEN };
     },
     bitbucketOf: (id) => bitbuckets.get(id) ?? null,
+    fakeAzureBoardsFor(id) {
+      const slice = (key: string) => ({
+        key,
+        title: `Slice of ${id}: ${key}`,
+        stage: 'in-build' as const,
+        featureKey: null,
+        owningTeam: 'claims',
+        intent: '',
+        examples: [],
+        blockers: [],
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        rank: null,
+      });
+      const azureBoards = fakeAzureBoards(
+        azureBoardsSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+        { pageSize: 100, now: () => Date.parse('2026-11-23T00:00:00.000Z') },
+      );
+      azureBoardsFakes.set(id, azureBoards);
+      return { azureBoards, token: AZURE_BOARDS_TOKEN };
+    },
+    azureBoardsOf: (id) => azureBoardsFakes.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
     prepare,

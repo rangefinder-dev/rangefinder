@@ -16,6 +16,7 @@ export const DOC_GROUPS = [
       'first-contact',
       'settings',
       'jira',
+      'azure-boards',
       'jira-setup',
       'jira-bootstrap',
       'github',

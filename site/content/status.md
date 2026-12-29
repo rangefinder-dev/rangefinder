@@ -8,13 +8,14 @@ summary: What has been tested, what has not, and what {{name}} cannot do. Read t
 
 ## Everything so far was tested against stand-ins
 
-Each part that talks to another system was built and tested against a stand-in written by the same people: a fake Jira, a fake GitHub, a fake GitLab, a fake Bitbucket, a fake Confluence, a fake sign-in provider. The tests are many, and the pages you see here were captured from the app running on sample data held in memory.
+Each part that talks to another system was built and tested against a stand-in written by the same people: a fake Jira, a fake GitHub, a fake GitLab, a fake Bitbucket, a fake Azure DevOps, a fake Confluence, a fake sign-in provider. The tests are many, and the pages you see here were captured from the app running on sample data held in memory.
 
 That is not the same as working against the real thing.
 
 | Part                                 | What was checked                                                                                  | What was not                                                                                                                                                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Jira Cloud                           | The requests and answers the adapter uses, against a stand-in built from Jira's documented shapes | A real Jira site. Several answer shapes were written from memory of the REST API and are marked as unverified in [the Jira doc](doc:jira). Rank reading and the Jira bootstrap script are in this group |
+| Azure Boards                         | Reads of slices, tasks, notes and links, and writing a note and tasks, against a stand-in         | A real Azure DevOps. The doc opens with a warning that every API shape was written from memory                                                                                                          |
 | GitHub                               | Reads of pull requests, checks and comments, and writing a review, against a stand-in             | The real GitHub API, including acting as a GitHub App                                                                                                                                                   |
 | GitLab and Bitbucket Cloud           | Everything, against a stand-in                                                                    | A real GitLab or Bitbucket. Both docs open with a warning that every API shape was written from memory                                                                                                  |
 | Confluence                           | Reading linked pages, against a stand-in                                                          | A real Confluence                                                                                                                                                                                       |
@@ -31,7 +32,7 @@ The way to find out is to run the Setup check against your own systems, and read
 - **Its notes are a record of convenience.** The release decisions, the proof, the flag steps and the plan are kept as comments on tickets. Anyone who may edit comments in Jira can change them. The tracker's history shows that a comment was edited and by whom, and that is all. A signed note, which would let {{name}} tell its own writing from an edit, is a possible later step and is not built.
 - **It is one process.** Rate limits and caches are per process. There is no clustered or high-availability mode.
 - **It sends no email.** Sign-up does not email anyone.
-- **Some backends are listed and not built:** Azure Repos, Azure Boards, and Jira Server and Data Center. The settings page lists them as "Not available yet" and the server refuses them.
+- **Some backends are listed and not built:** Azure Repos, and Jira Server and Data Center. The settings page lists them as "Not available yet" and the server refuses them.
 - **It reads no logs, metrics or alerts.** The Operate part works from what people record on tickets and what the tracker and source control hold.
 - **It does not read your linked documents.** It keeps the link and a line a person recorded, and reminds people when the line is old.
 - **It has no pricing, plans or hosted service.** There is nothing to buy. You run it.

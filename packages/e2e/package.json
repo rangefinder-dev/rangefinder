@@ -21,6 +21,7 @@
     "@rangefinder-dev/adapter-confluence": "workspace:*",
     "@rangefinder-dev/adapter-github": "workspace:*",
     "@rangefinder-dev/adapter-gitlab": "workspace:*",
+    "@rangefinder-dev/adapter-azure-boards": "workspace:*",
     "@rangefinder-dev/adapter-bitbucket": "workspace:*",
     "@rangefinder-dev/adapter-jira": "workspace:*",
     "jose": "^6.2.18"

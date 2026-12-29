@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
+import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
@@ -53,6 +54,7 @@ export const TrackerBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,
   MemoryTrackerConfigSchema,
   JiraTrackerConfigSchema,
+  AzureBoardsConfigSchema,
 ]);
 export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,

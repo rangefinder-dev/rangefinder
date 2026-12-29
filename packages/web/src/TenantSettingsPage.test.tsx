@@ -806,7 +806,6 @@ describe('Settings, Connections: choosing a backend', () => {
     await user.selectOptions(choice, 'azure-repos');
     expect(choice).toHaveValue('none');
     const work = await panel('Jira');
-    expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
     expect(
       within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
     ).toBeDisabled();

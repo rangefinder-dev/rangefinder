@@ -2867,3 +2867,48 @@ test('the adoption section gives the share of slices with no owning team from th
   expect(adoption.lines.join('\n')).toMatch(/Not yet: 3 of 23 slices read \(13%\) have no owning-team value/);
   expect(adoption.lines.join('\n')).toMatch(/To fix: Set the owning-team field/);
 });
+
+const azureBoards = (extra: Record<string, unknown> = {}) => ({
+  kind: 'azure-boards',
+  baseUrl: 'https://dev.azure.com/example-org',
+  project: 'Claims',
+  tokenEnv: 'AZ_TOKEN',
+  ...extra,
+});
+
+test('Azure Boards is named in the Setup check, with the project, the address and the variable that holds the token', async () => {
+  const report = await checkSetup(parts(config({ tracker: azureBoards() })));
+  const text = section(report, 'tracker').lines.join('\n');
+  expect(text).toContain(
+    'The tracker is Azure Boards, project Claims, at https://dev.azure.com/example-org.',
+  );
+  expect(text).toContain('The token is read from AZ_TOKEN.');
+  expect(text).toContain('Writes are off (tracker.writes.enabled)');
+  expect(text).not.toContain('projectKey');
+});
+
+test.each([
+  ['Azure DevOps answered 401', /refused the personal access token/, /AZ_TOKEN/],
+  ['Azure DevOps answered 403', /would not allow this/, /Work Items \(Read\)/],
+  ['Azure DevOps answered 404', /nothing answers/, /tracker\.project/],
+  ['Azure DevOps answered 400', /rejected the query/, /tracker\.types/],
+])(
+  'an Azure Boards outage (%s) is explained in Azure words, naming the variable and never the token',
+  async (cause, message, fix) => {
+    const failing = {
+      ...new InMemoryTracker(sampleData()),
+      listSlices: async () => {
+        throw down('tracker', cause);
+      },
+    } as unknown as InMemoryTracker;
+    const report = await checkSetup(
+      parts(config({ tracker: azureBoards() }), {
+        tracker: () => ({ tracker: failing, trackerWriter: null }),
+      }),
+    );
+    const problem = section(report, 'tracker').problems[0];
+    expect(problem?.message).toMatch(message);
+    expect(problem?.fix).toMatch(fix);
+    expect(JSON.stringify(problem)).not.toMatch(/Jira/);
+  },
+);
