@@ -6,7 +6,7 @@ summary: Who can write, where secrets live, what the walls are, and what is not 
 
 ## The central rule
 
-{{name}} holds no ticket, document or code data of its own. It reads your tracker, your document store and your source control. It writes only as a signed-in person, with that person's own credential, after an explicit act. It never approves, merges or moves anything on its own.
+{{name}} holds no ticket, document or code data of its own. It reads your tracker, your document store and your source control. It writes only as a signed-in person, with that person's own credential, after an explicit act. It never approves or merges a pull request, and never moves a ticket by itself (a signed-in person can move their own work where the config allows it, Jira Cloud only).
 
 ## Identity
 

@@ -2,7 +2,7 @@
 
 The daily ritual in the book is to walk the board from the right: not person by person, but what is closest to done and what is stuck. This module gives the stand-up that reading, in the app and as a short chat message.
 
-It points things out. It never moves a ticket by itself, and it never names or ranks a person.
+It points things out. The walk never moves a ticket and never names or ranks a person. (A signed-in person can move their own work from the boards where `tracker.moves` allows it, Jira Cloud only: [moves.md](moves.md).)
 
 ## Turn it on
 
