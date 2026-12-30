@@ -1,7 +1,11 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  isSecretName,
+  MAX_SECRET_VALUE_BYTES,
+  MAX_SECRETS,
   newKey,
+  openStore,
   PlatformConflictError,
   type PlatformStore,
   readKey,
@@ -13,6 +17,14 @@ import type { Env } from './compose.js';
 import { asciiLower, ConfigError, type RangefinderConfig, RangefinderConfigSchema } from './config.js';
 import { identityClashMessage } from './identity-clash.js';
 import {
+  isTenantLimit,
+  MAX_TENANT_LIMIT,
+  type PlatformLimits,
+  parseTenantLimits,
+  type TenantLimitOverride,
+  type TenantUsage,
+} from './limits.js';
+import {
   isAuditStore,
   type PlatformAuditEntry,
   type PlatformAuditLog,
@@ -21,6 +33,7 @@ import {
   type PlatformAuditStats,
 } from './platform-audit.js';
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
+import { settingSchemas } from './settings.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import { type DataKeyRotation, type RotationStep, rotateTenantDataKey } from './tenant-key-rotation.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
@@ -136,7 +149,40 @@ export const CreateTenantSchema = z.strictObject({
   identity: z.record(z.string(), z.unknown()),
   /** The rest of the tenant's config (modules, tracker, source control and so on), as in a config file. Left out, no module is on and there is no tracker. */
   config: z.record(z.string(), z.unknown()).default({}),
+  /**
+   * Secrets written into the tenant's own vault as it is made, by name (the name a setting names,
+   * such as `tokenEnv: ACME_JIRA_TOKEN`): write-only, sealed with the tenant's own data key, never
+   * shown again. Each is kept for the purpose "other", the one connections read.
+   */
+  secrets: z.record(z.string(), z.string().min(1)).optional(),
 });
+
+/** The limits a platform admin sets for one tenant. A number sets it; null takes that one back to the platform's. */
+export const TenantLimitsSchema = z
+  .strictObject({
+    requestsPerMinute: z.number().int().min(1).max(MAX_TENANT_LIMIT).nullable().optional(),
+    outboundPerHour: z.number().int().min(1).max(MAX_TENANT_LIMIT).nullable().optional(),
+    modelCallsPerDay: z.number().int().min(1).max(MAX_TENANT_LIMIT).nullable().optional(),
+  })
+  .refine((limits) => Object.keys(limits).length > 0, 'says nothing to change');
+
+/** The platform's own numbers: null where that limit is off. */
+export interface PlatformNumbers {
+  requestsPerMinute: number | null;
+  outboundPerHour: number | null;
+  modelCallsPerDay: number | null;
+}
+
+/** One tenant's limits and use, as the platform admin sees them. Numbers only. */
+export interface PlatformTenantUsage extends TenantUsage {
+  id: string;
+  name: string;
+  status: PlatformTenantView['status'];
+  /** What a platform admin set for this tenant; a part left out is the platform's. */
+  limits: TenantLimitOverride;
+  /** The platform's own numbers, null where that limit is off. */
+  platform: PlatformNumbers;
+}
 
 export const EditTenantSchema = z
   .strictObject({
@@ -185,6 +231,8 @@ export interface PlatformAdminOptions {
   /** For the editor a tenant's own admins use (see `settingsFor`): how it checks addresses and the sign-in provider. */
   /** For tests: called between the steps of a change of a data key; a throw is a crash at that step. */
   rotationFault?: (step: RotationStep) => void;
+  /** The running limits: what a tenant has used, and where its own limits are put in force. Left out (a command line with no server): limits are saved and not applied. */
+  limits?: PlatformLimits;
   tenantSettings?: {
     /** Refuses (throws) a host a tenant may not reach, as the platform's deny list does. */
     checkHost?: (host: string) => Promise<void>;
@@ -215,6 +263,13 @@ export function isExpiredPending(
   const since = record.pendingSince === null ? Number.NaN : Date.parse(record.pendingSince);
   return Number.isFinite(since) && since + days * 86_400_000 <= at;
 }
+
+const NO_USAGE: TenantUsage = {
+  requests: { admitted: 0, refused: 0, sinceMs: 0 },
+  outbound: null,
+  models: null,
+  requestsPerMinute: null,
+};
 
 const MISSING = (id: string): PlatformAdminError =>
   new PlatformAdminError('not_found', `There is no tenant "${id}".`);
@@ -257,6 +312,85 @@ export class PlatformAdmin {
 
   async get(id: string): Promise<PlatformTenantView> {
     return this.#view(id);
+  }
+
+  /**
+   * Each tenant's limits and what it has used: counts and numbers only. Requests are counted by
+   * this process since it started; outbound calls and model calls are the budgets' own windows.
+   */
+  async usage(): Promise<{ tenants: PlatformTenantUsage[]; limitsOn: boolean }> {
+    const saved = new Map(
+      this.options.store.allTenantLimits().map((row) => [row.tenantId, parseTenantLimits(row.limits)]),
+    );
+    const live = this.options.limits;
+    const platform: PlatformNumbers = live?.platformNumbers() ?? {
+      requestsPerMinute: null,
+      outboundPerHour: null,
+      modelCallsPerDay: null,
+    };
+    return {
+      limitsOn: live !== undefined,
+      tenants: this.options.registry.summaries().map((summary) => ({
+        id: summary.id,
+        name: summary.name,
+        status: summary.status,
+        ...(live?.usage(summary.id) ?? NO_USAGE),
+        limits: saved.get(summary.id) ?? {},
+        platform,
+      })),
+    };
+  }
+
+  /**
+   * Sets (or, with null, takes back) a tenant's own limits: requests a minute, outbound calls an
+   * hour, model calls a day. They are kept in the platform store and put in force at once where the
+   * server is running. Each applies only where the platform has that limit on, and the platform-wide
+   * ceiling stays above them. Only a tenant kept in the platform store has them.
+   */
+  async setLimits(actor: PlatformActor, id: string, input: unknown): Promise<PlatformTenantUsage> {
+    const parsed = TenantLimitsSchema.safeParse(input);
+    if (!parsed.success)
+      throw new PlatformAdminError('invalid', 'That is not a change of limits.', problemsOf(parsed.error));
+    const record = this.#stored(id);
+    if (record.deletedAt !== null) {
+      throw new PlatformAdminError(
+        'deleted',
+        `The tenant "${id}" is deleted: restore it before changing it.`,
+      );
+    }
+    const kinds = this.options.limits?.kinds();
+    const asked = parsed.data;
+    const refuse = (what: string, on: boolean | undefined): void => {
+      if (on === false) {
+        throw new PlatformAdminError(
+          'invalid',
+          `The platform has no limit on ${what}: there is nothing to set for a tenant.`,
+        );
+      }
+    };
+    if (typeof asked.requestsPerMinute === 'number') refuse('requests', kinds?.requests);
+    if (typeof asked.outboundPerHour === 'number') refuse('outbound calls', kinds?.outbound);
+    if (typeof asked.modelCallsPerDay === 'number') refuse('model calls', kinds?.models);
+    const next: TenantLimitOverride = parseTenantLimits(
+      this.options.store.allTenantLimits().find((row) => row.tenantId === id)?.limits ?? '{}',
+    );
+    for (const key of ['requestsPerMinute', 'outboundPerHour', 'modelCallsPerDay'] as const) {
+      const value = asked[key];
+      if (value === null) delete next[key];
+      else if (value !== undefined && isTenantLimit(value)) next[key] = value;
+    }
+    const empty = Object.keys(next).length === 0;
+    this.options.store.setTenantLimits(id, empty ? null : JSON.stringify(next));
+    this.options.limits?.setTenantLimits(id, empty ? undefined : next);
+    // 0 says "the platform's own number": a limit is never 0.
+    await this.#record(actor, 'tenant.limits-changed', id, {
+      requestsPerMinute: next.requestsPerMinute ?? 0,
+      outboundPerHour: next.outboundPerHour ?? 0,
+      modelCallsPerDay: next.modelCallsPerDay ?? 0,
+    });
+    const view = (await this.usage()).tenants.find((one) => one.id === id);
+    if (!view) throw MISSING(id);
+    return view;
   }
 
   /** Which variable names a tenant made or edited here may name: whole names and prefixes. For the create form. */
@@ -327,11 +461,13 @@ export class PlatformAdmin {
     if (!parsed.success)
       throw new PlatformAdminError('invalid', 'That is not a tenant.', problemsOf(parsed.error));
     const { id, hosts, admins } = parsed.data;
-    const config = this.#insert(parsed.data, {});
+    const config = this.#insert(parsed.data, { by: actor });
     await this.#record(actor, 'tenant.created', id, {
       hosts: hosts.length,
       admins: admins.length,
       identity: config.identity.kind,
+      // How many, never which: the names of a tenant's secrets are its own.
+      secrets: Object.keys(parsed.data.secrets ?? {}).length,
     });
     return this.#view(id);
   }
@@ -456,7 +592,7 @@ export class PlatformAdmin {
   /** Checks and stores a new tenant. No await: the checks and the insert are one step, so two requests cannot both pass. */
   #insert(
     data: z.output<typeof CreateTenantSchema>,
-    extra: { pending?: boolean; createdBy?: string; inviteHash?: string },
+    extra: { pending?: boolean; createdBy?: string; inviteHash?: string; by?: PlatformActor },
   ): RangefinderConfig {
     const { id, hosts, admins, identity } = data;
     if (RESERVED_IDS.includes(id)) {
@@ -485,11 +621,24 @@ export class PlatformAdmin {
         `A settings file from an earlier tenant "${id}" is still on disk. Remove it, or choose another id.`,
       );
     }
-    const passEnv = this.#passEnvOf(config);
+    const secrets = this.#checkedSecrets(data.secrets);
+    // A name written to the vault is read from there first, so it is not one the platform passes.
+    const passEnv = this.#passEnvOf(config, Object.keys(secrets));
+    const dataKey = readKey(newKey(), 'tenant key');
+    let wroteStore = false;
     try {
       this.options.registry.refuseClash(id, hosts, storePath);
       this.#refuseSharedSignIn(id, config.identity);
       mkdirSync(this.options.tenantsDir, { recursive: true, mode: 0o700 });
+      if (Object.keys(secrets).length > 0) {
+        wroteStore = true;
+        this.#writeSecrets(
+          storePath,
+          dataKey,
+          secrets,
+          extra.by ?? { name: 'Platform admin', email: 'platform-admin' },
+        );
+      }
       this.options.store.insert(
         {
           id,
@@ -503,9 +652,11 @@ export class PlatformAdmin {
           ...(extra.createdBy !== undefined ? { createdBy: extra.createdBy } : {}),
           ...(extra.inviteHash !== undefined ? { inviteHash: extra.inviteHash } : {}),
         },
-        readKey(newKey(), 'tenant key'),
+        dataKey,
       );
     } catch (error) {
+      // The settings file was made by this very call and holds nothing else: it goes with the refusal.
+      if (wroteStore) rmSync(storePath, { force: true });
       throw this.#asConflict(error);
     }
     return config;
@@ -778,15 +929,54 @@ export class PlatformAdmin {
    * The variables a tenant's config names, after the rules: never one the platform itself reads, and
    * only those in `platform.passableEnv` (the tenant's own data key is its own and needs no listing).
    */
-  #passEnvOf(config: RangefinderConfig): string[] {
+  #passEnvOf(config: RangefinderConfig, inVault: readonly string[] = []): string[] {
     const own = config.store?.keyEnv;
-    const names = envNamesOf(config).filter((name) => name !== own);
+    const names = envNamesOf(config).filter((name) => name !== own && !inVault.includes(name));
     const problem = refuseEnv(names, {
       passable: this.options.passableEnv ?? [],
       own: [this.options.platformKeyEnv, ...(this.options.ownEnv ?? [])],
     });
     if (problem) throw new PlatformAdminError('invalid_config', problem);
     return names;
+  }
+
+  /** The secrets given at creation, checked: names fit the vault and are not the platform's own, count and size fit. A value never appears in a refusal. */
+  #checkedSecrets(given: Record<string, string> | undefined): Record<string, string> {
+    const secrets = given ?? {};
+    const names = Object.keys(secrets);
+    if (names.length > MAX_SECRETS) {
+      throw new PlatformAdminError('invalid', `A tenant's vault holds at most ${MAX_SECRETS} secrets.`);
+    }
+    for (const name of names) {
+      if (!isSecretName(name)) {
+        throw new PlatformAdminError(
+          'invalid',
+          'A secret name is capital letters, digits and underscores, starting with a letter, at most 100 characters.',
+        );
+      }
+      if (Buffer.byteLength(secrets[name] ?? '', 'utf8') > MAX_SECRET_VALUE_BYTES) {
+        throw new PlatformAdminError(
+          'invalid',
+          `The secret ${name} is longer than ${MAX_SECRET_VALUE_BYTES} bytes.`,
+        );
+      }
+    }
+    const problem = refuseEnv(names, {
+      passable: undefined,
+      own: [this.options.platformKeyEnv, TENANT_STORE_KEY_ENV, ...(this.options.ownEnv ?? [])],
+    });
+    if (problem) throw new PlatformAdminError('invalid', problem);
+    return secrets;
+  }
+
+  /** Makes the tenant's own settings file and writes each secret into its vault, sealed with the tenant's own data key. */
+  #writeSecrets(path: string, dataKey: Buffer, secrets: Record<string, string>, by: PlatformActor): void {
+    const store = openStore({ path, key: dataKey, schemas: settingSchemas() });
+    try {
+      for (const [name, value] of Object.entries(secrets)) store.vault.set(name, value, by, 'other');
+    } finally {
+      store.close();
+    }
   }
 
   /** Refuses a sign-in that another tenant already has (same OpenID Connect issuer and client id). */

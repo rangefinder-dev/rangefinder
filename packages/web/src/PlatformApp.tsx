@@ -5,6 +5,7 @@ import './platform.css';
 import { PlatformAuditPage } from './PlatformAuditPage';
 import { PlatformTenantPage } from './PlatformTenantPage';
 import { PlatformTenantsPage } from './PlatformTenants';
+import { PlatformUsagePage } from './PlatformUsagePage';
 import { PlatformError, platformApi, whyFailed } from './platform-api';
 
 /**
@@ -80,6 +81,9 @@ export function PlatformApp() {
             >
               Tenants
             </Link>
+            <Link to="/usage" aria-current={pathname === '/usage' ? 'page' : undefined}>
+              Usage
+            </Link>
             <Link to="/audit" aria-current={pathname === '/audit' ? 'page' : undefined}>
               Audit log
             </Link>
@@ -124,6 +128,7 @@ export function PlatformApp() {
             <Route path="/" element={<PlatformTenantsPage />} />
             <Route path="/tenants/new" element={<PlatformTenantPage passable={me.passableEnv} />} />
             <Route path="/tenants/:id" element={<PlatformTenantPage passable={me.passableEnv} />} />
+            <Route path="/usage" element={<PlatformUsagePage />} />
             <Route path="/audit" element={<PlatformAuditPage />} />
             <Route
               path="*"

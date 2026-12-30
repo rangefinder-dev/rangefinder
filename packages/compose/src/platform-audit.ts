@@ -53,6 +53,7 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'tenant.admins-changed',
   'tenant.imported',
   'tenant.key-rotated',
+  'tenant.limits-changed',
   'signup.requested',
   'signup.created',
   'signup.approved',

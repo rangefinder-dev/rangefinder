@@ -56,6 +56,12 @@ const ResultSchema = z.discriminatedUnion('kind', [
     diff: z.string(),
     posted: z.union([z.object({ on: z.string() }), z.object({ why: z.string() })]),
   }),
+  z.object({
+    kind: z.literal('solution-design-draft'),
+    design: z.string(),
+    basis: z.array(z.string()),
+    notices: z.array(z.string()),
+  }),
 ]);
 export type JobResultView = z.infer<typeof ResultSchema>;
 const DetailSchema = JobViewSchema.extend({ result: ResultSchema.nullable() });
@@ -93,6 +99,7 @@ export const KIND_WORDS: Record<string, string> = {
   'plan-model-pass': 'Model pass on the plan check',
   'plan-draft': 'Draft of a plan',
   'document-check': 'Document check',
+  'solution-design-draft': 'Draft of a solution design',
 };
 const STATE_WORDS: Record<JobView['state'], string> = {
   queued: 'Waiting to start',
@@ -190,6 +197,29 @@ export function JobResultBody({ id }: { id: string }) {
       </div>
     );
   }
+  if (result.kind === 'solution-design-draft') {
+    return (
+      <div>
+        <p className="muted">
+          A first draft from a model, for you to read and rewrite. It is kept only here: it was not put on the
+          ticket or in any document. Copy what you want into your design document.
+        </p>
+        <textarea readOnly aria-label="The draft design" rows={16} value={result.design} />
+        <CopyDraft text={result.design} />
+        <p className="muted">What the model was given:</p>
+        <ul>
+          {result.basis.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        {result.notices.map((n) => (
+          <p key={n} className="muted">
+            {n}
+          </p>
+        ))}
+      </div>
+    );
+  }
   return (
     <div>
       <p>
@@ -277,7 +307,7 @@ export function SliceJobs({
 
   if (!state) return null;
 
-  const start = async (kind: 'plan-model-pass' | 'plan-draft') => {
+  const start = async (kind: 'plan-model-pass' | 'plan-draft' | 'solution-design-draft') => {
     setBusy(true);
     setFailure(null);
     const got = await sendJobs('/api/jobs', JobViewSchema, { kind, slice: sliceKey });
@@ -312,6 +342,14 @@ export function SliceJobs({
           )}{' '}
           <button type="button" className="button" disabled={busy} onClick={() => void start('plan-draft')}>
             Start a draft and see it later
+          </button>{' '}
+          <button
+            type="button"
+            className="button"
+            disabled={busy}
+            onClick={() => void start('solution-design-draft')}
+          >
+            Draft a solution design
           </button>{' '}
           <span className="muted">
             A run goes on in the server if you close this page: come back and it will be listed here.

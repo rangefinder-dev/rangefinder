@@ -157,6 +157,8 @@ Commands:
   tenants approve <id>         Approve a tenant that someone asked for through sign-up and that waits (needs --platform)
   tenants reject <id>          Turn it down: it is removed and its address is free again (needs --platform)
   tenants expire               Remove sign-ups that waited longer than signup.pendingTtlDays for approval (needs --platform)
+  tenants usage                Print each tenant's outbound and model budgets (used of limit) and the limits set
+                               for it (needs --platform). Set limits from the platform admin page
   tenants suspend <id>         Make a tenant answer 503 until it is resumed. Keeps all its data
   tenants resume <id>          Let a suspended tenant answer again
   tenants rotate-key           Seal every tenant's data key again under a new platform key, in one transaction,

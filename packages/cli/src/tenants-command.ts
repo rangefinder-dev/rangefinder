@@ -17,6 +17,7 @@ import {
   PlatformAdminError,
   type PlatformLimits,
   PlatformTenantRegistry,
+  platformLimitsFromFile,
   platformOwnEnv,
   type TenantRegistry,
   TenantSignup,
@@ -179,6 +180,7 @@ function adminOf(
     env,
     platformKeyEnv: storeConfig.keyEnv,
     ownEnv: platformOwnEnv(opened.platform.file),
+    ...(limits ? { limits } : {}),
     passableEnv: admin.passableEnv,
     // What a tenant's own admins type (addresses, a sign-in provider) is checked as the platform
     // checks every outbound call: the same deny list, and the tenant's own guarded fetch.
@@ -524,6 +526,31 @@ async function rotateTenantKey(
   };
 }
 
+const count = (n: number): string => new Intl.NumberFormat('en').format(n);
+
+/** One line for each tenant: its budgets as used of the limit, and the limits set for it. */
+export function formatUsage(view: Awaited<ReturnType<PlatformAdmin['usage']>>): string[] {
+  const budget = (use: { used: number; limit: number } | null): string =>
+    use ? `${count(use.used)} of ${count(use.limit)}` : 'no limit';
+  const lines = view.tenants.map((row) => {
+    const own = Object.entries(row.limits)
+      .map(([name, value]) => `${name}=${count(value)}`)
+      .join(' ');
+    return [
+      row.id.padEnd(24),
+      row.status.padEnd(10),
+      `outbound ${budget(row.outbound)}`,
+      `models ${budget(row.models)}`,
+      own ? `set for this tenant: ${own}` : 'platform limits',
+    ].join('  ');
+  });
+  return [
+    ...(lines.length === 0 ? ['No tenants.'] : lines),
+    'Outbound calls are counted in an hour, model calls in a day: what the running server last saved (within 30 seconds).',
+    'Requests are counted only in the running server: see the Usage page on the platform admin host.',
+  ];
+}
+
 /** `rangefinder tenants import|list|suspend|resume|rotate-key|rotate-data-key`. Returns lines for stdout and stderr; throws ConfigError. */
 export async function tenantsCommand(input: TenantsInput): Promise<{ out: string[]; err: string[] }> {
   const { sub, rest } = input;
@@ -535,13 +562,14 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     sub !== 'approve' &&
     sub !== 'reject' &&
     sub !== 'expire' &&
+    sub !== 'usage' &&
     sub !== 'rotate-key' &&
     sub !== 'rotate-data-key'
   ) {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, expire, rotate-key or rotate-data-key.',
+        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, expire, usage, rotate-key or rotate-data-key.',
     );
   }
   if (!input.platformPath) {
@@ -566,6 +594,22 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     const opened = openPlatform(input.platformPath, input.env, 'if-set');
     try {
       return { out: formatTenants(opened.stored?.summaries() ?? summariesOf(opened.platform)), err: [] };
+    } finally {
+      opened.close();
+    }
+  }
+  if (sub === 'usage') {
+    if (rest.length > 0) throw new UsageError('tenants usage takes no argument.');
+    const opened = openPlatform(input.platformPath, input.env, 'needed');
+    try {
+      // The limits as the file sets them, with what a platform admin set for single tenants and what
+      // the running server last saved of its budgets. Requests are counted in the server and are not saved.
+      const limits = platformLimitsFromFile(opened.platform.file.limits, undefined, {
+        unsafeAllowPrivateTenantUrls: opened.platform.file.unsafeAllowPrivateTenantUrls,
+      });
+      if (limits && opened.store) limits.restoreFrom(opened.store);
+      const { platformAdmin } = adminOf(opened, input.env, limits);
+      return { out: formatUsage(await platformAdmin.usage()), err: [] };
     } finally {
       opened.close();
     }

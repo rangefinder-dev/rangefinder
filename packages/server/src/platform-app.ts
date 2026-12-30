@@ -343,6 +343,14 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
     });
   });
 
+  // What each tenant has used and may use, and a tenant's own limits. Numbers only.
+  app.get('/platform-api/usage', (c) => act(c, async () => c.json(await admin.usage())));
+  app.put('/platform-api/tenants/:id/limits', async (c) => {
+    const id = idOf(c);
+    if (!id) return notFound(c);
+    return withBody(c, async (body) => c.json({ usage: await admin.setLimits(actorOf(c), id, body) }));
+  });
+
   // Removes the sign-ups that waited longer than signup.pendingTtlDays for approval. Not tied to a tenant.
   app.post('/platform-api/signups/expire', async (c) =>
     act(c, async () => c.json(await admin.expirePending(actorOf(c)))),

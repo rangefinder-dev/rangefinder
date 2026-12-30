@@ -506,9 +506,57 @@ describe('linked documents not checked lately, in the walk', () => {
     expect(within(section).getByText('And 1 more new link.')).toBeVisible();
     expect(
       within(section).getByText(
-        'And 2 more. The links of 3 slices or features were not looked at. A link is overdue when it was last checked more than 90 days ago, or was linked more than 90 days ago and never checked. Rangefinder does not read a link: a person records a check on the slice\u2019s page. This advises: nothing is blocked by it.',
+        'And 2 more. The links of 3 slices or features were not looked at. A link is overdue when it was last checked more than 90 days ago, or was linked more than 90 days ago and never checked. A person records a check on the slice\u2019s page. This advises: nothing is blocked by it.',
       ),
     ).toBeVisible();
+  });
+
+  it('lists the links that do not answer, in the words the server gave, with how many were read, and nothing when all answered', async () => {
+    const reach = {
+      read: 4,
+      notRead: 2,
+      problems: [
+        {
+          key: 'CLAIM-1',
+          on: 'slice',
+          what: 'solution design',
+          name: 'Photo upload',
+          state: 'dead',
+          words: 'The link no longer answers: the page is not there.',
+        },
+        {
+          key: 'CLAIM',
+          on: 'feature',
+          what: 'journey',
+          name: 'wiki.example.com',
+          state: 'redirected',
+          words: 'The link has moved: it now answers from another address.',
+        },
+      ],
+      more: 1,
+    };
+    mockFetch(
+      jsonResponse(200, {
+        ...board,
+        links: { days: 90, lines: [], fresh: [], more: 0, freshMore: 0, notLookedAt: 0, reach },
+      }),
+    );
+    renderBoard();
+    const section = (
+      await screen.findByRole('heading', { name: 'Linked documents not checked lately' })
+    ).closest('section') as HTMLElement;
+    const list = within(section).getByRole('list', { name: 'Links that do not answer' });
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'CLAIM-1: the solution design, Photo upload. The link no longer answers: the page is not there.',
+      'CLAIM (a feature): the journey, wiki.example.com. The link has moved: it now answers from another address.',
+    ]);
+    expect(within(section).getByRole('link', { name: 'CLAIM-1' })).toHaveAttribute('href', '/slices/CLAIM-1');
+    expect(section).toHaveTextContent('And 1 more.');
+    expect(section).toHaveTextContent('Rangefinder read 4 links and left 2 unread');
   });
 
   it('says nothing where the answer carries none, or nothing is listed and everything was looked at', async () => {

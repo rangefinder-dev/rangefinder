@@ -109,7 +109,7 @@ function setup(options: Options = {}) {
   const checkouts = mkdtempSync(join(tmpdir(), 'rf-jobs-'));
   const config: RangefinderConfig = {
     ...base,
-    modules: { ...base.modules, plan: true },
+    modules: { ...base.modules, plan: true, specify: true },
     ...(options.shared
       ? {
           identity: {
@@ -830,4 +830,70 @@ test('with no store the routes say jobs are not available and start nothing', as
   });
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ error: 'jobs_need_store' });
+});
+
+/** A stand-in that answers the solution design prompt, keeping the prompt it was given. */
+const designAgent = (seen: string[] = [], design = '# Design\n\nUse the existing store.'): AgentRuntime => ({
+  run: async ({ prompt }) => {
+    seen.push(prompt);
+    const marker = prompt.match(/"marker": "([0-9a-f]+)"/)?.[1] ?? 'none';
+    return { text: JSON.stringify({ marker, design }) };
+  },
+});
+
+test('a solution design is drafted from the slice, kept as text in the job, and written nowhere', async () => {
+  const seen: string[] = [];
+  const { jobs, deps } = setup({ agent: designAgent(seen) });
+  const notesBefore = {
+    plan: (await deps.tracker.getNote('CLAIM-1', PLAN_MARKER))?.text,
+    approval: (await deps.tracker.getNote('CLAIM-1', PLAN_APPROVAL_MARKER))?.text,
+  };
+  const started = await jobs.start({ kind: 'solution-design-draft', slice: 'CLAIM-1' }, admin());
+  expect(started).toMatchObject({ kind: 'solution-design-draft', subject: 'CLAIM-1' });
+  const done = await until(
+    () => stateOf(jobs, started.id),
+    (job) => job.state === 'done',
+  );
+  expect(done.result).toMatchObject({
+    kind: 'solution-design-draft',
+    design: '# Design\n\nUse the existing store.',
+  });
+  expect((done.result as { basis: string[] }).basis.join(' ')).toContain(
+    'No code and no other document was read',
+  );
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain('<<<BEGIN');
+  expect({
+    plan: (await deps.tracker.getNote('CLAIM-1', PLAN_MARKER))?.text,
+    approval: (await deps.tracker.getNote('CLAIM-1', PLAN_APPROVAL_MARKER))?.text,
+  }).toEqual(notesBefore);
+});
+
+test('a solution design is refused at once without a model, without a store or for a slice that is not there', async () => {
+  const noAgent = setup({ agent: null });
+  await expect(
+    noAgent.jobs.start({ kind: 'solution-design-draft', slice: 'CLAIM-1' }, admin()),
+  ).rejects.toMatchObject({ code: 'job_not_possible' });
+  const noStore = setup({ store: false });
+  await expect(
+    noStore.jobs.start({ kind: 'solution-design-draft', slice: 'CLAIM-1' }, admin()),
+  ).rejects.toMatchObject({ code: 'jobs_need_store' });
+  const fine = setup({ agent: designAgent() });
+  await expect(
+    fine.jobs.start({ kind: 'solution-design-draft', slice: 'NOPE-9' }, admin()),
+  ).rejects.toMatchObject({ code: 'slice_not_found' });
+});
+
+test("a reply without this run's marker is not taken as a design, and the job fails in words", async () => {
+  const lying: AgentRuntime = {
+    run: async () => ({ text: JSON.stringify({ marker: 'forged', design: 'x' }) }),
+  };
+  const { jobs } = setup({ agent: lying });
+  const started = await jobs.start({ kind: 'solution-design-draft', slice: 'CLAIM-1' }, admin());
+  const done = await until(
+    () => stateOf(jobs, started.id),
+    (job) => job.state === 'failed',
+  );
+  expect(done.hasResult).toBe(false);
+  expect(done.reason).toMatch(/nothing that could be read/);
 });

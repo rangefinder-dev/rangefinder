@@ -1,4 +1,9 @@
-import type { PlatformDataKeyRotation, PlatformMe, PlatformTenant } from '@rangefinder-dev/core/model';
+import type {
+  PlatformDataKeyRotation,
+  PlatformMe,
+  PlatformTenant,
+  PlatformTenantUsage,
+} from '@rangefinder-dev/core/model';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { usePageTitle } from './load';
@@ -60,6 +65,20 @@ function Refusal({ error }: { error: unknown }) {
   );
 }
 
+/** Reads "NAME=value" lines. Empty is `{}`; a line that is not one, or a name used twice, is `null`. */
+function readSecrets(text: string): Record<string, string> | null {
+  const found: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    const at = line.indexOf('=');
+    const name = at > 0 ? line.slice(0, at).trim() : '';
+    const value = at > 0 ? line.slice(at + 1).replace(/\r$/, '') : '';
+    if (name === '' || value === '' || Object.hasOwn(found, name)) return null;
+    found[name] = value;
+  }
+  return found;
+}
+
 type Passable = PlatformMe['passableEnv'];
 
 /** Which environment variables a tenant's settings may name: the platform file decides, and an empty list means none. */
@@ -94,6 +113,7 @@ function TenantForm({
   const [admins, setAdmins] = useState('');
   const [identity, setIdentity] = useState('');
   const [settings, setSettings] = useState('');
+  const [secrets, setSecrets] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -106,6 +126,8 @@ function TenantForm({
     const settingsObject = readObject(settings);
     if (identityObject === null) found.identity = 'This is not a JSON object. Check the braces and quotes.';
     if (settingsObject === null) found.settings = 'This is not a JSON object. Check the braces and quotes.';
+    const secretsObject = readSecrets(secrets);
+    if (secretsObject === null) found.secrets = 'Write each secret as NAME=value, one on each line.';
     if (!editing) {
       if (id.trim() === '') found.id = 'Give the tenant an id.';
       if (lines(hosts).length === 0) found.hosts = 'Give at least one host name.';
@@ -126,6 +148,7 @@ function TenantForm({
             admins: lines(admins),
             identity: identityObject,
             config: settingsObject ?? {},
+            ...(secretsObject && Object.keys(secretsObject).length > 0 ? { secrets: secretsObject } : {}),
           }),
         );
       } else {
@@ -200,9 +223,25 @@ function TenantForm({
           />
         </FormField>
       )}
+      {!editing && (
+        <FormField
+          label="Secrets for the tenant's vault, as NAME=value, one on each line"
+          {...(errors.secrets ? { error: errors.secrets } : {})}
+        >
+          <textarea
+            rows={3}
+            value={secrets}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="ACME_JIRA_TOKEN=..."
+            onChange={(event) => setSecrets(event.target.value)}
+          />
+        </FormField>
+      )}
       <p className="muted">
-        Secrets are never typed here. A setting names the environment variable that holds its secret, such as
-        "tokenEnv": "ACME_JIRA_TOKEN", and the variable is set on the server.
+        {editing
+          ? 'Secrets are never typed here once a tenant exists: its own admins set them under Secrets in the app, and no value is ever shown again.'
+          : 'A setting names its secret, such as "tokenEnv": "ACME_JIRA_TOKEN". A secret written above goes into the tenant\'s own vault when it is made, sealed with its own key, and is never shown again. A name not written there is read from the server\'s environment, if the platform lists it.'}
       </p>
       <PassableNote passable={passable} />
       {refused !== null && <Refusal error={refused} />}
@@ -212,6 +251,143 @@ function TenantForm({
         </button>
       </p>
     </form>
+  );
+}
+
+const NUMBER = new Intl.NumberFormat('en', { useGrouping: true });
+
+/**
+ * A tenant's own limits, set by a platform admin, with what it has used. A box left empty means the
+ * platform's number; a box for a limit the platform has off cannot be filled.
+ */
+function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
+  const [usage, setUsage] = useState<PlatformTenantUsage | null>(null);
+  const [fields, setFields] = useState({ requests: '', outbound: '', models: '' });
+  const [said, setSaid] = useState('');
+  const [refused, setRefused] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = useCallback((one: PlatformTenantUsage) => {
+    setUsage(one);
+    setFields({
+      requests: one.limits.requestsPerMinute?.toString() ?? '',
+      outbound: one.limits.outboundPerHour?.toString() ?? '',
+      models: one.limits.modelCallsPerDay?.toString() ?? '',
+    });
+  }, []);
+  useEffect(() => {
+    let current = true;
+    platformApi.usage().then(
+      (all) => {
+        const mine = all.tenants.find((one) => one.id === tenant.id);
+        if (current && mine) show(mine);
+      },
+      () => {
+        if (current) setUsage(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [tenant.id, show]);
+
+  if (!usage) return null;
+  const parse = (text: string): number | null | undefined => {
+    if (text.trim() === '') return null;
+    return /^[0-9]{1,9}$/.test(text.trim()) ? Number(text.trim()) : undefined;
+  };
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    const asked = {
+      requestsPerMinute: parse(fields.requests),
+      outboundPerHour: parse(fields.outbound),
+      modelCallsPerDay: parse(fields.models),
+    };
+    setSaid('');
+    if (Object.values(asked).includes(undefined) || Object.values(asked).includes(0)) {
+      setRefused(new PlatformError(400, 'invalid', 'A limit is a whole number of 1 or more, or left empty.'));
+      return;
+    }
+    setRefused(null);
+    setBusy(true);
+    try {
+      show(
+        await platformApi.setLimits(tenant.id, {
+          ...(usage.platform.requestsPerMinute !== null
+            ? { requestsPerMinute: asked.requestsPerMinute ?? null }
+            : {}),
+          ...(usage.platform.outboundPerHour !== null
+            ? { outboundPerHour: asked.outboundPerHour ?? null }
+            : {}),
+          ...(usage.platform.modelCallsPerDay !== null
+            ? { modelCallsPerDay: asked.modelCallsPerDay ?? null }
+            : {}),
+        }),
+      );
+      setSaid('Saved. The limits apply at once.');
+    } catch (error) {
+      setRefused(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const row = (
+    label: string,
+    key: 'requests' | 'outbound' | 'models',
+    platform: number | null,
+    use: string,
+  ) => (
+    <>
+      <FormField label={label}>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={fields[key]}
+          disabled={platform === null}
+          placeholder={
+            platform === null ? 'The platform has no limit on' : `The platform's: ${NUMBER.format(platform)}`
+          }
+          onChange={(event) => setFields({ ...fields, [key]: event.target.value })}
+        />
+      </FormField>
+      {use && <p className="muted">{use}</p>}
+    </>
+  );
+
+  return (
+    <Panel title="Limits and use">
+      <form onSubmit={(event) => void save(event)} noValidate>
+        {row(
+          'Requests a minute',
+          'requests',
+          usage.platform.requestsPerMinute,
+          `${NUMBER.format(usage.requests.admitted)} let in and ${NUMBER.format(usage.requests.refused)} turned away since the server started.`,
+        )}
+        {row(
+          'Outbound calls an hour',
+          'outbound',
+          usage.platform.outboundPerHour,
+          usage.outbound ? `${NUMBER.format(usage.outbound.used)} used in this window.` : '',
+        )}
+        {row(
+          'Model calls a day',
+          'models',
+          usage.platform.modelCallsPerDay,
+          usage.models ? `${NUMBER.format(usage.models.used)} used in this window.` : '',
+        )}
+        <p className="muted">
+          Leave a box empty to use the platform's number. The platform-wide limits stay above these.
+        </p>
+        <div role="status">{said && <p>{said}</p>}</div>
+        {refused !== null && <Refusal error={refused} />}
+        <p>
+          <button type="submit" className="button" aria-disabled={busy}>
+            Save the limits
+          </button>
+        </p>
+      </form>
+    </Panel>
   );
 }
 
@@ -613,6 +789,7 @@ export function PlatformTenantPage({ passable }: { passable?: Passable } = {}) {
               />
             </Panel>
           )}
+          {tenant.status !== 'pending' && tenant.status !== 'deleted' && <LimitsPanel tenant={tenant} />}
           {tenant.status !== 'pending' && tenant.status !== 'deleted' && <KeysPanel tenant={tenant} />}
           {tenant.status !== 'pending' && (
             <Panel title="Stop, delete or bring back">

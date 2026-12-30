@@ -350,8 +350,8 @@ Not gathered: an "out of scope" list from the sources. Out-of-scope lines are wr
 
 ## Not built
 
-- **A "draft solution design" offer.** A model is not asked to draft a solution design or a design for a slice. The two offers above are questions about what is already written; drafting a design is out of scope for this change.
-- **Reading a linked page.** The links in a slice's shape are never fetched, by the gather or by anything else. To have a page read, give it as a source.
+- **A draft of a design (as opposed to a solution design) from a model.** Only a draft solution design is offered, as a background run ([shape.md](shape.md), "A draft solution design"). The two offers above are questions about what is already written.
+- **Reading a linked page.** The gather never fetches the links in a slice's shape. (Walk the board can call them, only to see whether they still answer, and only where the config lists hosts: [documentation.md](documentation.md#noticing-a-link-that-no-longer-answers); nothing it reads goes to a model.) To have a page read, give it as a source.
 
 ## Not yet proved
 

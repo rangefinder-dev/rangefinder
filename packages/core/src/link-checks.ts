@@ -222,7 +222,34 @@ const BoardLinkLineSchema = z.object({
  * not yet checked, listed apart and more quietly: a link added yesterday is not one neglected
  * for a year. Advice only.
  */
+/**
+ * A link that was read and did not answer as a good page: gone, moved, refusing access or not
+ * reachable. `words` is a fixed sentence.
+ */
+const BoardLinkProblemSchema = z.object({
+  key: z.string().max(100),
+  on: z.enum(['slice', 'feature']),
+  what: z.string().max(40),
+  name: z.string().max(200),
+  state: z.enum(['redirected', 'dead', 'denied', 'unreachable']),
+  words: z.string().max(300),
+});
+
+/** What reading the links found. Present only where `specify.linkReading` lists a host. */
+export const BoardLinkReachSchema = z.object({
+  /** Links that were called. */
+  read: z.number().int().min(0),
+  /** Links left out: past the bound on reads for one view, on a host the config does not list, or refused by the platform. */
+  notRead: z.number().int().min(0),
+  problems: z.array(BoardLinkProblemSchema).max(40),
+  /** How many more problems are not listed. */
+  more: z.number().int().min(0),
+});
+export type BoardLinkReach = z.infer<typeof BoardLinkReachSchema>;
+
 export const BoardLinkChecksSchema = z.object({
+  /** Present only where the config lets Rangefinder read links: which do not answer. Advice. */
+  reach: BoardLinkReachSchema.optional(),
   days: z.number().int(),
   lines: z.array(BoardLinkLineSchema).max(40),
   fresh: z.array(BoardLinkLineSchema).max(40),

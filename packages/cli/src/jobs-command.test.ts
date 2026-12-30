@@ -188,3 +188,34 @@ test('it takes only list, show and cancel, and a job id where one is needed', as
     expect(await run(argv, shell.value), argv.join(' ')).toBe(5);
   }
 });
+
+test('show of a solution design prints the draft with what the model was given and says it is kept nowhere else', async () => {
+  const { env, open } = setup();
+  const store = open();
+  const job = store.jobs.create(
+    { kind: 'solution-design-draft', subject: 'CLAIM-1', who: 'ana', name: 'Ana Lima' },
+    9,
+    at,
+  );
+  store.jobs.start(job?.id ?? '', 'p', at);
+  store.jobs.finish(
+    job?.id ?? '',
+    {
+      state: 'done',
+      result: JSON.stringify({
+        kind: 'solution-design-draft',
+        design: '# Design\n\nUse the existing store.',
+        basis: ['The slice title and examples.'],
+        notices: [],
+      }),
+    },
+    at,
+  );
+  store.close();
+  const shell = io(env);
+  expect(await run(['jobs', 'show', job?.id ?? ''], shell.value)).toBe(0);
+  const text = shell.out.join('\n');
+  expect(text).toContain('not kept anywhere');
+  expect(text).toContain('Given: The slice title and examples.');
+  expect(text).toContain('# Design');
+});

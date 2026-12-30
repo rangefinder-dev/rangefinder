@@ -53,6 +53,7 @@ const ACTION_WORDS: Record<string, string> = {
   'tenant.admins-changed': 'Tenant admins changed',
   'tenant.imported': 'Tenant imported',
   'tenant.key-rotated': 'Tenant key rotated',
+  'tenant.limits-changed': 'Tenant limits changed',
   'signup.requested': 'Sign-up asked for a tenant',
   'signup.created': 'Sign-up made a tenant',
   'signup.approved': 'Sign-up approved',
@@ -88,4 +89,12 @@ export function auditHealthWords(audit: PlatformAuditHealth | undefined): string
       ? 'kept for ever (platform.auditRetentionDays is 0)'
       : `entries older than ${audit.retentionDays} ${audit.retentionDays === 1 ? 'day are' : 'days are'} removed`;
   return `${entries}, ${bytes}, ${oldest}; ${kept}.`;
+}
+
+/** A span in plain words: "45 minutes", "3 hours". */
+export function spanWords(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 90) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  const hours = Math.round(minutes / 60);
+  return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
 }

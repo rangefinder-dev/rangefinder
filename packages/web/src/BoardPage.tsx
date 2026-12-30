@@ -462,7 +462,15 @@ function NamedOff({ names, level }: { names: NonNullable<BoardResponse['names']>
  * what is listed is what people recorded, or did not. Words and links only.
  */
 function LinksNotChecked({ links, level }: { links: BoardLinkChecks; level: Level }) {
-  if (links.lines.length === 0 && links.fresh.length === 0 && links.notLookedAt === 0) return null;
+  const problems = links.reach?.problems ?? [];
+  if (
+    links.lines.length === 0 &&
+    links.fresh.length === 0 &&
+    links.notLookedAt === 0 &&
+    problems.length === 0
+  ) {
+    return null;
+  }
   const where = (line: BoardLinkChecks['lines'][number]) => (
     <>
       <Link to={`/${line.on === 'feature' ? 'features' : 'slices'}/${encodeURIComponent(line.key)}`}>
@@ -475,6 +483,29 @@ function LinksNotChecked({ links, level }: { links: BoardLinkChecks; level: Leve
   return (
     <section>
       <Heading level={level}>Linked documents not checked lately</Heading>
+      {problems.length > 0 && links.reach && (
+        <>
+          <ul className="plain-list" aria-label="Links that do not answer">
+            {problems.map((line) => (
+              <li key={`${line.key}:${line.what}:${line.name}`}>
+                <Link
+                  to={`/${line.on === 'feature' ? 'features' : 'slices'}/${encodeURIComponent(line.key)}`}
+                >
+                  {line.key}
+                </Link>
+                {line.on === 'feature' ? ' (a feature)' : ''}: the {line.what}, {line.name}. {line.words}
+              </li>
+            ))}
+          </ul>
+          <p className="muted">
+            {links.reach.more > 0 && `And ${links.reach.more} more. `}
+            Rangefinder read {links.reach.read} {links.reach.read === 1 ? 'link' : 'links'}
+            {links.reach.notRead > 0 ? ` and left ${links.reach.notRead} unread` : ''}, only on hosts the
+            config lists, with no sign-in. A page that refuses may still be fine for you. This advises:
+            nothing is blocked by it.
+          </p>
+        </>
+      )}
       {links.lines.length > 0 && (
         <ul className="plain-list" aria-label="Links overdue for a check">
           {links.lines.map((line) => (
@@ -492,8 +523,8 @@ function LinksNotChecked({ links, level }: { links: BoardLinkChecks; level: Leve
         {links.notLookedAt > 0 &&
           `The links of ${links.notLookedAt} ${links.notLookedAt === 1 ? 'slice or feature' : 'slices or features'} were not looked at. `}
         A link is overdue when it was last checked more than {links.days} days ago, or was linked more than{' '}
-        {links.days} days ago and never checked. Rangefinder does not read a link: a person records a check on
-        the slice’s page. This advises: nothing is blocked by it.
+        {links.days} days ago and never checked. A person records a check on the slice’s page. This advises:
+        nothing is blocked by it.
       </p>
       {links.fresh.length > 0 && (
         <>
