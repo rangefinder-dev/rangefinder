@@ -590,5 +590,10 @@ export function dueLine(due: number): string | null {
 export const LearnReleasedSchema = z.strictObject({
   undecided: ReleasedNotDecidedSchema,
   due: LearnDueSchema,
+  /**
+   * The keys of the due slices whose expectation the person asking wrote: for them alone, so that
+   * the list can say "you wrote this". Left out by a server from before it.
+   */
+  mine: z.array(z.string().min(1).max(100)).max(30).default([]),
 });
 export type LearnReleased = z.infer<typeof LearnReleasedSchema>;

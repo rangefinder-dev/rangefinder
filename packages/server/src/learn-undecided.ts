@@ -39,6 +39,11 @@ export interface ReleasedLearn {
   lines: ExpectationLine[];
   /** When the expectation was last written. Null where there is none. */
   writtenAt: string | null;
+  /**
+   * The name the expectation was written under. Used only to give a person their own reminders:
+   * it is in no answer that lists many slices.
+   */
+  writtenBy: string | null;
   decided: boolean;
   /** True where a note is there and could not be read: what it holds is not known. */
   unreadable: boolean;
@@ -81,12 +86,21 @@ export async function readReleasedLearn(
         reviewOn: expected.note?.reviewOn ?? null,
         lines: expected.note?.lines ?? [],
         writtenAt: expected.note?.at ?? null,
+        writtenBy: expected.note?.by ?? null,
         decided: decided.note !== null,
         unreadable: expected.problem !== null || decided.problem !== null,
       };
     } catch (error) {
       if (!(error instanceof PortUnavailableError)) throw error;
-      return { slice, reviewOn: null, lines: [], writtenAt: null, decided: false, unreadable: true };
+      return {
+        slice,
+        reviewOn: null,
+        lines: [],
+        writtenAt: null,
+        writtenBy: null,
+        decided: false,
+        unreadable: true,
+      };
     }
   });
   return { read, notRead: wanted.length - looked.length };

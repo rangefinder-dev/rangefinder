@@ -54,6 +54,7 @@ import { checkTenant } from './check-tenant.js';
 import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
 import { handoffCommand } from './handoff-command.js';
+import { learnDueCommand } from './learn-command.js';
 import {
   contextCommand,
   InputError,
@@ -136,6 +137,9 @@ Commands:
   roadmap                      Print the roadmap: what is being built now, what is next and what is
                                asked for, in the tracker's order. --markdown prints it to share.
                                Reads only. On with the boards unless modules.roadmap is false
+  learn due                    Print the slices released whose review date has come and that have no
+                               Learn decision, with what each was expected to show. Sends nothing.
+                               Needs modules.release. Reads only
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   tenants import <config>      Take an existing config in as a tenant of a multi-tenant deployment, keeping its
@@ -179,7 +183,7 @@ Options:
   --checkpoint       With "report" and --since: the six whole weeks from that day beside the six before:
                      cycle time, throughput, weeks over a limit, rework, defects and the unplanned share.
                      Report only: no score, and never per person
-  --team <name>      With "slices", "board", "audit", "report", "flow" and "roadmap": the team to show; "*" for every team.
+  --team <name>      With "slices", "board", "audit", "report", "flow", "roadmap" and "learn due": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
                      With "evidence report": the slice the evidence is for
@@ -635,6 +639,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
       });
       emit(lines);
       return lines.writeFailed ? EXIT.input : EXIT.ok;
+    }
+    if (command === 'learn') {
+      if (rest.length !== 1 || rest[0] !== 'due') return usage('learn needs a sub-command: due.');
+      const deps = demoDeps();
+      return emit(
+        await learnDueCommand(deps, { team: chooseTeam(deps.config, values.team), json: values.json }),
+      );
     }
     if (command === 'roadmap') {
       if (rest.length > 0) return usage('roadmap takes no arguments.');
