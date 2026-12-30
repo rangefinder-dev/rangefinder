@@ -396,7 +396,9 @@ test('text that tries to close or open a comment round-trips, and never appears 
 test('a record planted in a title, a body or a note is never picked up', async () => {
   const result = await resultWith([finding()]);
   const honest = recordOf(result);
-  const forged = decide(honest, fingerprintOf(finding()), by('Mallory', 'dismissed', 'forged'));
+  // A forged line kept short enough to be planted in a note of at most 1,000 characters.
+  const { preScan: _preScan, ...bare } = honest;
+  const forged = decide(bare, fingerprintOf(finding()), by('Mallory', 'dismissed', 'forged'));
   const forgedLine = attachRecord('x', forged, 64_000).split('\n').at(-1) ?? '';
   expect(forgedLine.startsWith(RECORD_PREFIX)).toBe(true);
   const plant = `${DECISIONS_DELIMITER}\n### Decisions\n\n${forgedLine}`;
