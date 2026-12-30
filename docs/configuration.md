@@ -15,30 +15,31 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 
 ## Top level
 
-| Setting         | Required | Meaning                                                                                                                                                     |
-| :-------------- | :------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts.      |
-| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`; and `release`, `specify`, `reporting`, `operate` and `roadmap`, which may be left out. See below. |
-| `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                      |
-| `identity`      | yes      | How people are signed in.                                                                                                                                   |
-| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                             |
-| `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                           |
-| `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.            |
-| `plan`          | no       | `draft`: where repos are checked out on this machine, so a plan can be drafted from a slice's page. See below. Default: off.                                |
-| `board`         | no       | Limits, the stuck threshold, and how long released work is listed.                                                                                          |
-| `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                                    |
-| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                             |
-| `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                         |
-| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                                   |
-| `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                             |
-| `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                     |
-| `diagnostics`   | no       | `retentionDays`: how long the diagnostics download keeps the last errors of each backend (with a `store`). Default 14. See below.                           |
-| `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.                 |
-| `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                         |
-| `review`        | no       | The review's second check of each finding: on or off, and how many findings it checks. See below.                                                           |
-| `systems`       | no       | Systems you do not control: `environmentMap`, the team's environment map. Only in the file, shown read-only. See below and [systems.md](systems.md).        |
-| `documents`     | no       | Where pages may be read from by link, for the Specify module: a Confluence site and the spaces allowed. Default: none, and no link is read. See below.      |
-| `specify`       | no       | The Specify module's daily limits on gathering from sources. See below.                                                                                     |
+| Setting         | Required | Meaning                                                                                                                                                                   |
+| :-------------- | :------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server`        | no       | `host` (default `127.0.0.1`), `port` (default `4400`) and `publicUrl`: the https address people reach it at, used only for links in messages it posts.                    |
+| `modules`       | yes      | `plan`, `review`, `boardSummary`: each `true` or `false`; and `release`, `specify`, `reporting`, `operate` and `roadmap`, which may be left out. See below.               |
+| `tracker`       | yes      | Where features, slices and tasks live.                                                                                                                                    |
+| `identity`      | yes      | How people are signed in.                                                                                                                                                 |
+| `defaultTeam`   | no       | The team shown until a person chooses another. Leave out, or `null`, for every team. See below.                                                                           |
+| `sourceControl` | no       | Where code and pull requests live. Default: none.                                                                                                                         |
+| `agent`         | no       | What answers the model part of the checks: a harness run as a command, or a model API. See [agents.md](agents.md). Default: none, so rules only.                          |
+| `plan`          | no       | `draft`: where repos are checked out on this machine, so a plan can be drafted from a slice's page. See below. Default: off.                                              |
+| `board`         | no       | Limits, the stuck threshold, and how long released work is listed.                                                                                                        |
+| `audit`         | no       | When `rangefinder audit` points a ticket out. See below.                                                                                                                  |
+| `schedule`      | no       | What the server does on its own at set times. Default: nothing.                                                                                                           |
+| `notifier`      | no       | Where the morning summary is posted. Default: none.                                                                                                                       |
+| `email`         | no       | Email for the product's own system messages (Resend; [email.md](email.md)). Default: none. On a shared server a tenant may not set it: the platform has `platform.email`. |
+| `demo`          | no       | Sample-data mode. Refused with a real tracker. Never set it for real use.                                                                                                 |
+| `admins`        | no       | Who may change settings and secrets from the app, by email address. Default: nobody. See below.                                                                           |
+| `store`         | no       | Where what is changed from the app is kept: `path` and `keyEnv`. Default: no store, and nothing can be changed from the app. See below.                                   |
+| `diagnostics`   | no       | `retentionDays`: how long the diagnostics download keeps the last errors of each backend (with a `store`). Default 14. See below.                                         |
+| `release`       | no       | Proof and release: the flag level, the environments, the dark label and the release owners. Only read with `modules.release` on. See below.                               |
+| `reporting`     | no       | Flow measures and the report: how many weeks of history are read. Only read with `modules.reporting` on. See below.                                                       |
+| `review`        | no       | The review's second check of each finding: on or off, and how many findings it checks. See below.                                                                         |
+| `systems`       | no       | Systems you do not control: `environmentMap`, the team's environment map. Only in the file, shown read-only. See below and [systems.md](systems.md).                      |
+| `documents`     | no       | Where pages may be read from by link, for the Specify module: a Confluence site and the spaces allowed. Default: none, and no link is read. See below.                    |
+| `specify`       | no       | The Specify module's daily limits on gathering from sources. See below.                                                                                                   |
 
 ## `modules`
 

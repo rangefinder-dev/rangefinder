@@ -34,6 +34,7 @@ import {
 } from './platform-audit.js';
 import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { settingSchemas } from './settings.js';
+import type { SignupNotices } from './system-mail.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
 import { type DataKeyRotation, type RotationStep, rotateTenantDataKey } from './tenant-key-rotation.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
@@ -217,6 +218,11 @@ export interface PlatformAdminOptions {
   pendingTtlDays?: number;
   /** For tests: the clock, in milliseconds. */
   now?: () => number;
+  /**
+   * Tells the person who asked for a tenant how it went (approved, rejected, expired): see
+   * docs/email.md. Left out: nobody is told. Handing over never waits and never fails.
+   */
+  notices?: SignupNotices;
   /** The platform's environment, only to say which named variables are set. Values are never read out. */
   env?: Env;
   /** The name of the platform key's variable: no tenant may be passed it. */
@@ -519,6 +525,7 @@ export class PlatformAdmin {
     if (!this.options.store.approve(id)) {
       throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
     }
+    this.#tell('approved', record);
     await this.#record(actor, 'signup.approved', id, {});
     return this.#view(id);
   }
@@ -529,8 +536,23 @@ export class PlatformAdmin {
     if (record.status !== 'pending' || record.deletedAt !== null || !this.options.store.discardPending(id)) {
       throw new PlatformAdminError('not_pending', `The tenant "${id}" is not waiting for approval.`);
     }
+    this.#tell('rejected', record);
     await this.#record(actor, 'signup.rejected', id, {});
     return { id, rejected: true };
+  }
+
+  /**
+   * Tells the person who asked for this tenant (the address they signed up with, never anything
+   * else) what became of it. A tenant a platform admin made has no such person and nothing is sent.
+   */
+  #tell(what: keyof SignupNotices, record: { id: string; hosts: string[]; createdBy: string | null }): void {
+    const notices = this.options.notices;
+    if (!notices || record.createdBy === null) return;
+    try {
+      notices[what](record.createdBy, { id: record.id, host: record.hosts[0] ?? '' });
+    } catch {
+      // Telling is a courtesy: whatever it does, the act itself is done.
+    }
   }
 
   /** Whether waiting sign-ups expire here (`pendingTtlDays` is set). */
@@ -569,6 +591,8 @@ export class PlatformAdmin {
       if (!this.isExpiredPending(record)) continue;
       if (!this.options.store.discardPending(record.id)) continue;
       expired.push(record.id);
+      // The one message that follows a schedule: the person is told that their request ended.
+      this.#tell('expired', record);
       try {
         await this.options.audit.record({
           by,

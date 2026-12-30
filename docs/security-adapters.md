@@ -121,3 +121,17 @@ Checked against the stand-in for GitHub ([pr-actions.md](pr-actions.md)); the re
 - Merging and the commit status were run only against the stand-in for GitHub; see [pr-actions.md](pr-actions.md).
 - The GitHub Actions changes ran only as CI on this pull request: the tag check in `release.yml` runs only when a tag is pushed.
 - `minimumReleaseAge` and `onlyBuiltDependencies` are pnpm 10 settings from its documentation; a clean `--frozen-lockfile` install with them was run offline and passed.
+
+## Email: Resend (added later)
+
+Checked in the same way as the others, against stand-ins (a recording `fetch` and a fake mailer) written from memory of Resend's API (see [email.md](email.md) and [design/email.md](design/email.md) for what is unverified). This is the first adapter that sends something to a person outside the product, so its rules are stated plainly:
+
+- **To whom.** Only to the address a person gave this product's sign-up form (their verified sign-in address), or, for `rangefinder email test`, the one address the admin typed. The port takes one plain address: a list, a name part (`Ada <ada@...>`), a line break or a control character is refused before any request, and so is a subject with a line break (a header injection). No ticket, document, page or model output is ever a recipient, a subject or a word of a message: the templates are fixed, and the only values put in them are the tenant's checked address (lower case letters, digits, hyphens) and its host. The organisation's name, which is free text, is not used. A test reads the source and names the few files that may use the mail layer at all.
+- **What is sent.** Plain text. No html is built, no attachment exists in the port, no tracking pixel, and no link except the tenant's own host in the approval message.
+- **Credential.** A key named by an environment variable (the platform's own variable: a tenant cannot be passed it), checked to be one printable token, sent only as a bearer key to the one fixed address `https://api.resend.com/emails` with `redirect: 'error'`, a timeout and a cap on the request body. The address is not a setting. Every error says what kind of thing went wrong and quotes nothing: not the key, not an address, not what Resend said, and the answer's body is never read. The key, bare and as a bearer value, is among the values the Setup check never prints. The platform audit log records no email.
+- **Tenant guard.** The call goes through the platform's guarded fetch (the deny list and a connection pinned to the address that was checked), with no tenant's budget.
+- **One attempt.** Never a retry: a send that timed out may have gone, and a second one would mail a person twice.
+- **Limits.** Per address (aliases folded as the sign-up quota folds them), per tenant, a daily cap, and no repeat of the same message to the same address in a day. They are kept in the process: a restart forgets them (said in the docs).
+- **Never blocks.** A refusal is a value, not an error; sending is handed over and not waited for. A failure is a line in the platform health and the log.
+- **Schedules.** The only scheduled path that sends is the hourly removal of expired sign-ups, which sends the expiry notice. Said plainly in [email.md](email.md).
+- **Not done.** A sender of a tenant's own, another provider, bounce and complaint handling, a persistent record of what was sent, and a check that the key works without sending (Resend is not known to have a read-only call that works for every key).

@@ -13,6 +13,7 @@ import {
   reservedSlugsOf,
   slugProblem,
 } from './signup-config.js';
+import type { SignupNotices } from './system-mail.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
 
 /**
@@ -75,6 +76,8 @@ export interface SignupOptions {
   env?: Env;
   /** Host names that are the platform's own (the admin host, the sign-up host): their labels are reserved. */
   platformHosts: readonly string[];
+  /** Tells the person their request was received (docs/email.md). Left out: nobody is told. It never waits and never fails. */
+  notices?: SignupNotices;
   logError?: (line: string) => void;
 }
 
@@ -221,6 +224,13 @@ export class TenantSignup {
         throw new SignupError('invite_wrong', 'That invitation code has been used.');
       }
       throw error;
+    }
+    if (pending) {
+      try {
+        this.#o.notices?.received(email, { id: view.id, host: view.hosts[0] ?? this.hostOf(slug) });
+      } catch {
+        // A message that cannot be handed over never undoes a sign-up.
+      }
     }
     if (!pending) {
       try {

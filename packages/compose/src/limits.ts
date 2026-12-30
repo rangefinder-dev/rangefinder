@@ -913,6 +913,16 @@ export class PlatformLimits {
     if (deny) await assertPublicHost(host, deny);
   }
 
+  /**
+   * The fetch the platform's own calls go through (system email): the deny list and the pinned
+   * connection, and no tenant's budget. Undefined where no deny list applies (the global fetch is then used).
+   */
+  platformFetch(): typeof fetch | undefined {
+    const deny = this.#config.denyPrivate;
+    if (!deny) return undefined;
+    return guardedFetch({ key: '(platform)', deny, pin: this.#config.pinConnections });
+  }
+
   /** What a tenant's adapters are held to, or undefined when nothing applies to it. */
   outboundFor(tenantId: string): OutboundControls | undefined {
     if (!this.#applies(tenantId)) return undefined;

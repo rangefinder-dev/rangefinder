@@ -56,6 +56,9 @@
       "path": "../adapter-jira"
     },
     {
+      "path": "../adapter-mailer-resend"
+    },
+    {
       "path": "../adapter-memory"
     },
     {

@@ -53,6 +53,7 @@ import { describeSettings, exportSettings } from './check-settings.js';
 import { checkTenant } from './check-tenant.js';
 import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
+import { EmailUsageError, emailCommand } from './email-command.js';
 import { handoffCommand } from './handoff-command.js';
 import { jobsCommand } from './jobs-command.js';
 import { learnDueCommand } from './learn-command.js';
@@ -167,6 +168,9 @@ Commands:
   tenants rotate-data-key <id> Change one tenant's own data key: seal what its store holds under a new one, in one
                                transaction, then make it current (needs --platform; the tenant must be suspended
                                or the server stopped). --dry-run counts what would be sealed and changes nothing
+  email test --to ADDRESS      Send ONE fixed test message through the configured email sender (email, or
+                               platform.email with --platform), to the address you typed, and say whether the
+                               provider took it. Only when you run it. Never prints the key or the address
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
   serve                        Start the web app and API
@@ -179,6 +183,7 @@ Options:
                      $RANGEFINDER_PLATFORM). "serve" uses it in place of --config; "tenants" needs it
   --tenant <id>      With "check": check one tenant of the platform (--platform), as its Setup check page
                      does: reads only, through the tenant's own guarded fetch, never sends the agent a prompt
+  --to <address>     With "email test": the one address to send the test message to
   --id <id>          With "tenants import": the new tenant's id (lower case letters, digits, hyphens)
   --host <name>      With "tenants import": a host name for the tenant. Repeatable
   --name <text>      With "tenants import": a display name for the tenant (default: the id)
@@ -320,6 +325,26 @@ export async function run(argv: string[], io: Io): Promise<number> {
         );
       } catch (error) {
         if (error instanceof UsageError) return usage(error.message);
+        throw error;
+      }
+    }
+    if (command === 'email') {
+      const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
+      if (rest.length > 1) return usage('email has one sub-command: test.');
+      const usePlatform = platformPath !== undefined && (values.platform !== undefined || !given);
+      try {
+        return emit(
+          await emailCommand({
+            sub: rest[0],
+            to: values.to,
+            // A platform file names its own sender; a config file is read only without one.
+            config: usePlatform || !given ? null : loadConfig(given),
+            platformPath: usePlatform ? platformPath : undefined,
+            env: io.env,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof EmailUsageError) return usage(error.message);
         throw error;
       }
     }
@@ -902,6 +927,7 @@ function parse(argv: string[]) {
       config: { type: 'string' },
       platform: { type: 'string' },
       tenant: { type: 'string' },
+      to: { type: 'string' },
       id: { type: 'string' },
       host: { type: 'string', multiple: true },
       name: { type: 'string' },

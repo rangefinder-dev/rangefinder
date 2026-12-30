@@ -15,6 +15,7 @@ import {
   RangefinderConfigSchema,
   readConfigData,
 } from './config.js';
+import { EmailConfigSchema } from './email-config.js';
 import { firstIdentityClash, identityClashMessage } from './identity-clash.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
 import { SignupConfigSchema } from './signup-config.js';
@@ -89,6 +90,12 @@ export const PlatformAdminConfigSchema = z
      * most once an hour, and when the server starts). 0 keeps them for ever. Default 365.
      */
     auditRetentionDays: z.number().int().min(0).max(36_500).default(365),
+    /**
+     * The platform's own sender of system email (docs/email.md): sign-up received, approved,
+     * rejected and expired. One sender for the platform; a tenant has none of its own yet.
+     * Left out (or kind "none"): nothing is sent.
+     */
+    email: EmailConfigSchema.optional(),
   })
   .superRefine((admin, ctx) => {
     if (admin.identity.kind === 'oidc' && admin.identity.redirectUri === undefined) {

@@ -7,6 +7,7 @@ import {
   PlatformAdmin,
   PlatformTenantRegistry,
   SignupConfigSchema,
+  type SignupNotices,
   TenantSignup,
 } from '@rangefinder-dev/compose';
 import { newKey, openPlatformStore, readKey } from '@rangefinder-dev/store';
@@ -49,6 +50,7 @@ export function harness(
   signupOver: Record<string, unknown> = {},
   appOver: Partial<SignupAppOptions> = {},
   env: Record<string, string> = {},
+  notices?: SignupNotices,
 ): Harness {
   const dir = mkdtempSync(join(tmpdir(), 'rf-signup-app-'));
   const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(newKey(), 'K') });
@@ -63,6 +65,7 @@ export function harness(
     signupHost: SIGNUP_HOST,
     env,
     platformKeyEnv: 'RF_PLATFORM_KEY',
+    ...(notices ? { notices } : {}),
   });
   const config = enabledSignup(
     SignupConfigSchema.parse({
@@ -85,6 +88,7 @@ export function harness(
     audit,
     env,
     platformHosts: [ADMIN_HOST, SIGNUP_HOST],
+    ...(notices ? { notices } : {}),
     logError: (line) => errors.push(line),
   });
   const handoff = new PlatformHandoff(SECRET, { now: () => clock.now });

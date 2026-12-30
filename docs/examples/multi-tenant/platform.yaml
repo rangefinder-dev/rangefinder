@@ -47,7 +47,12 @@ platform:
     jwksUrl: https://idp.example/platform/keys
     issuer: https://idp.example/platform
     audience: rangefinder-platform
-
+  # Email for the product's own messages about a sign-up (received, approved, rejected, expired).
+  # Optional and off unless set; docs/email.md. The Resend request shape is from memory and untried.
+  # email:
+  #   kind: resend
+  #   keyEnv: RESEND_API_KEY          # the NAME of the variable that holds the key
+  #   from: noreply@mail.rf.example   # on a domain verified with Resend
 # Self-service sign-up (optional, OFF by default): a person visits the sign-up host, signs in through
 # the platform identity above, names their organisation and gets a tenant of their own with
 # themselves as its first admin. Needs "store" and "platform" above. It is the operator's job to
