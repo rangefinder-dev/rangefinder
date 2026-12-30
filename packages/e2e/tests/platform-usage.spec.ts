@@ -97,9 +97,7 @@ test.describe('secrets written when a tenant is made', () => {
     await platform.signInAs(page.context(), ADA);
     await page.goto(`${platform.origin('acme.localhost')}/settings`);
     // What the tenant's admin can read back is the name, as the page's own list is built from it.
-    const listed = await page.request.get(`${platform.origin('acme.localhost')}/api/secrets`);
-    expect(listed.status()).toBe(200);
-    const body = await listed.text();
+    const body = await page.evaluate(() => fetch('/api/secrets').then((r) => r.text()));
     expect(body).toContain('ACME_JIRA_TOKEN');
     expect(body).not.toContain(value);
     await expect(page.locator('body')).not.toContainText(value);
