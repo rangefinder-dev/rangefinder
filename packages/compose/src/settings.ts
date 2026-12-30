@@ -21,6 +21,7 @@ import type {
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
 import {
+  AgentJobsConfigSchema,
   MemberDomainsSchema,
   MemberEmailsSchema,
   operateSettings,
@@ -114,6 +115,7 @@ function define<S extends z.ZodType>(entry: {
 // the file can never disagree about what a value may be.
 const board = BoardSummaryFileSchema.shape;
 const jira = RangefinderConfigSchema.shape.tracker.options[2].shape;
+const jobs = AgentJobsConfigSchema.shape;
 
 /**
  * Every column, each a number or null. The file may leave columns out and take the book's
@@ -533,6 +535,56 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, gitSecret) =>
       config.plan.serverDraft
         ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, gitSecret } } }
+        : config,
+  }),
+  define({
+    key: 'agentJobs.maxConcurrent',
+    label: 'Jobs that run at once',
+    description:
+      'How many runs of a model or an agent (the plan check, a long draft, the scheduled document check) go at once. The rest wait their turn. The daily limits and the time one may take are the config file\u2019s.',
+    schema: jobs.maxConcurrent,
+    read: (config) => ({ value: config.agentJobs.maxConcurrent }),
+    write: (config, maxConcurrent) => ({ ...config, agentJobs: { ...config.agentJobs, maxConcurrent } }),
+  }),
+  define({
+    key: 'agentJobs.retentionDays',
+    label: 'Days a finished job is kept',
+    description:
+      'How long a finished job, with what it found, stays in the jobs list. A draft kept here is only a draft: it is gone after this many days.',
+    schema: jobs.retentionDays,
+    read: (config) => ({ value: config.agentJobs.retentionDays }),
+    write: (config, retentionDays) => ({ ...config, agentJobs: { ...config.agentJobs, retentionDays } }),
+  }),
+  define({
+    key: 'agentJobs.paused',
+    label: 'Pause new jobs',
+    description:
+      'True stops any new job from being started, by a person or by the schedule. What is running is let finish. For a day the model must not be called.',
+    schema: jobs.paused,
+    hint: { kind: 'flag' },
+    read: (config) => ({ value: config.agentJobs.paused }),
+    write: (config, paused) => ({ ...config, agentJobs: { ...config.agentJobs, paused } }),
+  }),
+  define({
+    key: 'agentJobs.documentCheck.postProposals',
+    label: 'Scheduled document check posts its proposal',
+    description:
+      'True lets the scheduled check of a document against the code leave what it found as a note on the document\u2019s ticket, as a suggestion with the changes shown, where the tracker may be written to. Off, the proposal stays in the jobs list. It never changes the document.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.agentJobs.documentCheck
+        ? { value: config.agentJobs.documentCheck.postProposals }
+        : { whyNot: 'No document check is set up here: agentJobs.documentCheck is not in the config file.' },
+    write: (config, postProposals) =>
+      config.agentJobs.documentCheck
+        ? {
+            ...config,
+            agentJobs: {
+              ...config.agentJobs,
+              documentCheck: { ...config.agentJobs.documentCheck, postProposals },
+            },
+          }
         : config,
   }),
   define({
