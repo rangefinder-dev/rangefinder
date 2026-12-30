@@ -1,3 +1,4 @@
+export * from './agent-dispatch-contract.js';
 export * from './documents-contract.js';
 export * from './fixed-clock.js';
 export * from './hostile-responses.js';

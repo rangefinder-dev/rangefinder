@@ -171,6 +171,47 @@ export function SliceCloudHandoff({
           {view.problem.words}
         </p>
       )}
+      {view.space !== undefined && view.space !== null && (
+        <section aria-label="The slice's space in cloud-agents">
+          <h3>The slice’s space in cloud-agents</h3>
+          <p data-testid="cloud-space-state">{view.space.words}</p>
+          {view.space.url !== null && (
+            <p>
+              <a href={view.space.url} target="_blank" rel="noopener noreferrer">
+                Open the space in cloud-agents
+              </a>
+            </p>
+          )}
+          {view.space.planSaved && (
+            <p className="muted" data-testid="cloud-space-plan">
+              The slice’s approved plan was saved there as draft {view.space.planVersion}
+              {view.space.planHash !== null && (
+                <>
+                  {' '}
+                  (plan <span className="key">{view.space.planHash.slice(0, 12)}</span>)
+                </>
+              )}
+              . Approving it there is the space owner’s own act; Rangefinder cannot.
+              {view.space.planApproved ? ' It is approved there.' : ''}
+              {view.space.planChanged
+                ? ' The approved plan has changed since: it is not saved there again by itself.'
+                : ''}
+            </p>
+          )}
+          {run === null && view.space.id !== null && (
+            <p>
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() => act(`${base(sliceKey)}/check`, taskBody)}
+              >
+                Check on the space
+              </button>
+            </p>
+          )}
+        </section>
+      )}
       {run !== null && (
         <section aria-label="The latest cloud run">
           <h3>The latest cloud run</h3>

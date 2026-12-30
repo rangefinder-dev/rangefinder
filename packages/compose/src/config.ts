@@ -289,9 +289,28 @@ function realishSync(path: string): string {
  * Off unless `enabled` is true, and independent of the local hand-off above: either, both or
  * neither may be on.
  */
+export const HandoffCloudSpacesSchema = z.strictObject({
+  /**
+   * One space in cloud-agents per slice, named by its ticket key, with one session per task inside it.
+   * The slice's approved plan is saved there as a DRAFT, and the person who owns the space in
+   * cloud-agents approves it there (docs/design/cloud-spaces.md). Needs a cloud-agents that lets a
+   * hand-off token use spaces (docs/design/cloud-agents-requirements.md). Off unless set.
+   */
+  enabled: z.boolean().default(false),
+  /**
+   * Also let a slice's PLAN DRAFT be asked of a read-only `planner` session in the space, in place
+   * of a local agent. What comes back is read as text and checked exactly as a local draft is.
+   * Needs `enabled`. Off unless set.
+   */
+  planDraft: z.boolean().default(false),
+});
+export type HandoffCloudSpacesConfig = z.infer<typeof HandoffCloudSpacesSchema>;
+
 export const HandoffCloudConfigSchema = z.strictObject({
   enabled: z.boolean().default(false),
   ...CloudAgentsConfigSchema.shape,
+  /** Cloud spaces. Left out, a hand-off makes one plain session per task, as it always did. */
+  spaces: HandoffCloudSpacesSchema.optional(),
   /**
    * The repos that may be handed to the cloud, by the names a task's repo carries, each with the
    * https address cloud-agents clones it from. A repo not listed is refused with a plain reason.
@@ -1047,6 +1066,21 @@ export const RangefinderConfigSchema = z
         path: ['handoff', 'cloud', 'repos'],
         message:
           'needs at least one repo: name each repo that may be handed to the cloud, with the https address cloud-agents clones it from',
+      });
+    }
+    if (cloud?.spaces?.planDraft === true && cloud.spaces.enabled !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['handoff', 'cloud', 'spaces', 'planDraft'],
+        message:
+          'needs handoff.cloud.spaces.enabled: a plan draft is asked of a planner session inside the slice’s space',
+      });
+    }
+    if (cloud?.spaces?.enabled === true && cloud.enabled !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['handoff', 'cloud', 'spaces', 'enabled'],
+        message: 'needs handoff.cloud.enabled: spaces are part of handing work to the cloud',
       });
     }
     const handoff = config.handoff;

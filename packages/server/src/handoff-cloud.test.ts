@@ -137,9 +137,9 @@ test('the ticket says a run started before the pack is sent, so a run is never o
   const w = world();
   let seen: string | null = 'not read';
   const send = w.dispatch.sendMessage.bind(w.dispatch);
-  w.dispatch.sendMessage = async (id, text) => {
+  w.dispatch.sendMessage = async (id, text, actor) => {
     seen = (await w.deps.tracker.getNote('CLAIM-2', 'handoff'))?.text ?? null;
-    return send(id, text);
+    return send(id, text, actor);
   };
   await started(w);
   expect(seen).toMatch(/handed to a cloud-agents run/);
@@ -607,7 +607,7 @@ test('/api/me says cloud hand-off is on only where it is', async () => {
 
 // ── what this file cannot do ──────────────────────────────────────────────────────────────
 
-test('the cloud hand-off reaches nothing that makes proof or readiness, and does only the three things the port allows', () => {
+test('the cloud hand-off reaches nothing that makes proof or readiness, and does only what the port allows: a run, and a space with a plan DRAFT, and never an approval', () => {
   const source = readFileSync(fileURLToPath(new URL('./handoff-cloud.ts', import.meta.url)), 'utf8');
   const imports = [...source.matchAll(/from '([^']+)'/g)].map((m) => m[1] ?? '');
   for (const forbidden of [
@@ -623,7 +623,17 @@ test('the cloud hand-off reaches nothing that makes proof or readiness, and does
     ).toEqual([]);
   }
   const calls = [...source.matchAll(/dispatch\.(\w+)\(/g)].map((m) => m[1]);
-  expect(new Set(calls)).toEqual(new Set(['createSession', 'sendMessage', 'readSummary']));
+  expect(new Set(calls)).toEqual(
+    new Set([
+      'createSession',
+      'sendMessage',
+      'readSummary',
+      'createSpace',
+      'saveSpacePlanDraft',
+      'readSpace',
+      'spaceUrl',
+    ]),
+  );
   // No method of source control or of moving a ticket is reached from here.
   expect(source).not.toMatch(
     /trackerMoves|sourceControl|\.merge\(|\.approve\(|openPullRequest|git push|pushBranch/,

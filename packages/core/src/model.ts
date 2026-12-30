@@ -7,6 +7,7 @@ export * from './capitalisation.js';
 export * from './checkpoint.js';
 export * from './claimed.js';
 export * from './cloud-handoff.js';
+export * from './cloud-spaces.js';
 export * from './contract.js';
 export * from './copy-prompts.js';
 export * from './decision-records.js';

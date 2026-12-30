@@ -5,8 +5,10 @@ import {
   type HandoffLine,
   type HandoffRecord,
   HandoffRecordSchema,
+  type HandoffSpace,
   handoffLineWords,
   type User,
+  withHandoffSpace,
 } from '@rangefinder-dev/core';
 import {
   type DamagedNote,
@@ -75,12 +77,18 @@ export async function readHandoff(reader: NoteReader, sliceKey: string): Promise
   }
   lines.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   const over = Math.max(0, lines.length - 40);
+  // One space per slice. Where several notes name one, the first made is the slice's.
+  const space = records
+    .flatMap((record) => (record.space === undefined ? [] : [record.space]))
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))[0];
   return {
     state: 'read',
     record: {
       ...first,
+      version: space === undefined ? 1 : 2,
       lines: lines.slice(over),
       dropped: Math.max(...records.map((record) => record.dropped ?? 0)) + over || undefined,
+      ...(space === undefined ? {} : { space }),
     } as HandoffRecord,
     damaged,
   };
@@ -113,25 +121,28 @@ function fitted(record: HandoffRecord): { record: HandoffRecord; text: string } 
 type WriteDeps = Pick<Deps, 'tracker' | 'trackerWriter'>;
 
 /**
- * Adds one line, for a signed-in person's explicit act. Answers with the record as it then
- * stands; null when the slice is not there. Rejects with NoteUnreadableError (or NoteOfAnotherError)
- * where a note is there that cannot be read, and with NoteNotKeptError when the line did not stay.
+ * One change to the note, made the way every change to a note is: read, change, write, read back to see it
+ * stayed. `baseline` is read once, from the first reading, and `done` says whether the change is in the
+ * record (so a write made by an earlier attempt that is still there is not made twice).
  */
-export async function appendHandoff(
+interface NoteChange {
+  baseline(record: HandoffRecord | null): number;
+  done(record: HandoffRecord | null, baseline: number): boolean;
+  apply(held: HandoffRecord | null): HandoffRecord;
+}
+
+async function changeHandoff(
   deps: WriteDeps,
   sliceKey: string,
-  added: HandoffLine,
+  change: NoteChange,
   actor: User,
 ): Promise<HandoffRecord | null> {
   const writer = deps.trackerWriter;
   if (!writer) return null;
-  const mine = JSON.stringify(added);
-  const count = (record: HandoffRecord | null): number =>
-    (record?.lines ?? []).filter((one) => JSON.stringify(one) === mine).length;
   let before: number | null = null;
   const spare: string[] = [];
   let triedBeside = false;
-  const kept = await oneAtATime(`${sliceKey}\u0001${HANDOFF_MARKER}`, () =>
+  return oneAtATime(`${sliceKey}\u0001${HANDOFF_MARKER}`, () =>
     keepVerified<HandoffRecord>({
       read: async () => {
         deps.tracker.forgetNotes?.();
@@ -150,20 +161,83 @@ export async function appendHandoff(
         for (const one of held.state === 'read' ? held.damaged : besides) {
           if (one.id !== undefined) spare.push(one.id);
         }
-        before ??= count(record);
+        before ??= change.baseline(record);
         return record;
       },
       write: async (held) => {
         // Written already by an earlier attempt and still there: nothing to add.
-        if (count(held) > (before ?? 0)) return true;
-        const { text } = fitted(addHandoffLine(held, sliceKey, added));
+        if (change.done(held, before ?? 0)) return true;
+        const { text } = fitted(change.apply(held));
         return (
           (await writer.upsertNote(sliceKey, { marker: HANDOFF_MARKER, text, actor, union: true, spare })) !==
           null
         );
       },
-      holds: (back) => count(back) > (before ?? 0),
+      holds: (back) => change.done(back, before ?? 0),
     }),
   );
-  return kept;
+}
+
+/**
+ * Adds one line, for a signed-in person's explicit act. Answers with the record as it then
+ * stands; null when the slice is not there. Rejects with NoteUnreadableError (or NoteOfAnotherError)
+ * where a note is there that cannot be read, and with NoteNotKeptError when the line did not stay.
+ */
+export async function appendHandoff(
+  deps: WriteDeps,
+  sliceKey: string,
+  added: HandoffLine,
+  actor: User,
+): Promise<HandoffRecord | null> {
+  const mine = JSON.stringify(added);
+  const count = (record: HandoffRecord | null): number =>
+    (record?.lines ?? []).filter((one) => JSON.stringify(one) === mine).length;
+  return changeHandoff(
+    deps,
+    sliceKey,
+    {
+      baseline: count,
+      done: (record, baseline) => count(record) > baseline,
+      apply: (held) => addHandoffLine(held, sliceKey, added),
+    },
+    actor,
+  );
+}
+
+/** Thrown when the note already remembers another space for the slice: this one is not written over it. */
+export class SpaceAlreadyRememberedError extends Error {
+  constructor(readonly remembered: string) {
+    super('the hand-off note already names a space for this slice');
+    this.name = 'SpaceAlreadyRememberedError';
+  }
+}
+
+/**
+ * Remembers the slice's space in the note (version 2), or adds its saved plan draft to the one already
+ * remembered, for a signed-in person's explicit act. The lines are as they were. A different space already
+ * remembered is never written over: SpaceAlreadyRememberedError.
+ */
+export async function rememberHandoffSpace(
+  deps: WriteDeps,
+  sliceKey: string,
+  space: HandoffSpace,
+  actor: User,
+): Promise<HandoffRecord | null> {
+  const same = (record: HandoffRecord | null): boolean =>
+    record?.space?.id === space.id && JSON.stringify(record.space.plan) === JSON.stringify(space.plan);
+  return changeHandoff(
+    deps,
+    sliceKey,
+    {
+      baseline: () => 0,
+      done: (record) => same(record),
+      apply: (held) => {
+        if (held?.space !== undefined && held.space.id !== space.id) {
+          throw new SpaceAlreadyRememberedError(held.space.id);
+        }
+        return withHandoffSpace(held, sliceKey, space);
+      },
+    },
+    actor,
+  );
 }

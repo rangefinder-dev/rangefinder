@@ -70,6 +70,7 @@ import {
   CloudHandoffCheckSchema,
   CloudHandoffStartSchema,
   type CloudHandoffView,
+  type CloudPlanDraftView,
   DEFAULT_LINK_CHECK_DAYS,
   DecisionFactsActSchema,
   DiagnosisRequestSchema,
@@ -136,6 +137,7 @@ import {
   checkSectionsFor,
   checkSymptomsFor,
 } from './check-routes.js';
+import { checkCloudPlanDraft, readCloudPlanDraftView, startCloudPlanDraft } from './cloud-plan-draft.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
 import { diagnosticsFor, type ErrorJournal, journalFor } from './diagnostics.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
@@ -1345,6 +1347,27 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ),
     );
   });
+
+  // A plan draft asked of a read-only planner session in the slice's cloud space, off unless
+  // handoff.cloud.spaces.planDraft is set. What comes back is checked as a local draft is, and kept nowhere.
+  app.use('/api/slices/:key/cloud-plan-draft*', async (c, next) => {
+    if (c.req.method !== 'GET' && fromAnotherSite(c))
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    await next();
+  });
+  app.get('/api/slices/:key/cloud-plan-draft', async (c) =>
+    c.json<CloudPlanDraftView>(await readCloudPlanDraftView(c.get('deps'), c.req.param('key'))),
+  );
+  app.post('/api/slices/:key/cloud-plan-draft', async (c) =>
+    c.json<CloudPlanDraftView>(
+      await startCloudPlanDraft(c.get('deps'), c.req.param('key'), c.get('user'), cloudOptions()),
+    ),
+  );
+  app.post('/api/slices/:key/cloud-plan-draft/check', async (c) =>
+    c.json<CloudPlanDraftView>(
+      await checkCloudPlanDraft(c.get('deps'), c.req.param('key'), c.get('user'), cloudOptions()),
+    ),
+  );
 
   // The rules' view of a plan in a text. Nothing is kept or logged, so it needs no writing.
   app.post('/api/slices/:key/plan/check', async (c) => {
