@@ -296,3 +296,75 @@ describe('the default tenant', () => {
     expect(fakes.get('default')?.posted[0]?.tenant).toBe('default');
   });
 });
+
+describe('the scheduled document check, per tenant', () => {
+  const document = { name: 'Upload design', link: 'https://wiki.example.com/x', repos: ['web'] };
+  const tenantWithCheck = (id: string): Tenant => {
+    const base = tenantOf(id, { scheduled: false });
+    return {
+      ...base,
+      config: {
+        ...base.config,
+        schedule: { documentCheck: { ...MELBOURNE, days: [...MELBOURNE.days] } },
+        agentJobs: {
+          ...base.config.agentJobs,
+          documentCheck: { documents: [document], postProposals: false },
+        },
+      },
+    };
+  };
+
+  test('a tenant with only the document check is built at start, and asks its own runner for each document, as itself', async () => {
+    const asked: Array<{ tenant: string; kind: string; document?: string; actor: unknown }> = [];
+    tenants = [tenantWithCheck('acme'), tenantOf('initech', { scheduled: false })];
+    host = createTenantHost({
+      resolver,
+      registry,
+      build: (tenant) => {
+        const runtime = build(tenant);
+        const jobs = {
+          start: async (request: { kind: string; document?: string }, actor: unknown) => {
+            asked.push({ tenant: currentTenantId(), ...request, actor });
+            return {};
+          },
+        };
+        return { ...runtime, jobs: jobs as unknown as NonNullable<TenantRuntime['jobs']> };
+      },
+      background: scheduleBackground({ log: (line) => void lines.push(line) }),
+      logError: (error) => void errors.push(error),
+    });
+    await host.start();
+    expect(host.running()).toEqual(['acme']);
+    await pass(2 * HOUR);
+    // Nobody asked: the schedule is no person, and it is the tenant's own scope that runs.
+    expect(asked).toEqual([
+      { tenant: 'acme', kind: 'document-check', document: 'Upload design', actor: null },
+    ]);
+    expect(
+      lines
+        .filter((line) => line.includes('document check'))
+        .every((line) => line.startsWith('[tenant acme] ')),
+    ).toBe(true);
+    await pass(24 * HOUR);
+    expect(asked).toHaveLength(2);
+  });
+
+  test('both schedules are stopped when the tenant is', async () => {
+    const stopped: string[] = [];
+    const base = tenantWithCheck('acme');
+    const tenant: Tenant = {
+      ...base,
+      config: {
+        ...base.config,
+        schedule: { ...base.config.schedule, boardSummary: { ...MELBOURNE, days: [...MELBOURNE.days] } },
+      },
+    };
+    const runtime = build(tenant);
+    const started = scheduleBackground({ setTimer: () => () => void stopped.push('stopped') }).start(tenant, {
+      ...runtime,
+      jobs: { start: async () => ({}) } as unknown as NonNullable<TenantRuntime['jobs']>,
+    });
+    started?.stop();
+    expect(stopped).toHaveLength(2);
+  });
+});

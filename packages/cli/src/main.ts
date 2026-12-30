@@ -54,6 +54,7 @@ import { checkTenant } from './check-tenant.js';
 import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
 import { handoffCommand } from './handoff-command.js';
+import { jobsCommand } from './jobs-command.js';
 import { learnDueCommand } from './learn-command.js';
 import {
   contextCommand,
@@ -142,6 +143,11 @@ Commands:
   learn due                    Print the slices released whose review date has come and that have no
                                Learn decision, with what each was expected to show. Sends nothing.
                                Needs modules.release. Reads only
+  jobs list                    List the runs of a model or an agent that a server started and keeps in its store
+                               (the plan check's model pass, a long draft, the scheduled document check)
+  jobs show <id>               Print one: where it stands and, when done, what it found. Reads only
+  jobs cancel <id>             Cancel one that waits or runs (the server stops it within seconds). The only
+                               thing the jobs commands write; they never start a job
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   tenants import <config>      Take an existing config in as a tenant of a multi-tenant deployment, keeping its
@@ -321,6 +327,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return emit(exportSettings(liveFor(loadConfig(given ?? DEMO_CONFIG)).settings()));
     }
 
+    if (command === 'jobs') {
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      return emit(
+        await jobsCommand(loadConfig(given ?? DEMO_CONFIG), {
+          sub: rest[0],
+          rest: rest.slice(1),
+          json: values.json,
+          env: io.env,
+          ...(io.clock ? { now: () => io.clock?.now() ?? new Date() } : {}),
+        }),
+      );
+    }
     if (command === 'context') {
       const [sliceKey, ...extra] = rest;
       if (!sliceKey || extra.length > 0) return usage('context needs exactly one slice key.');

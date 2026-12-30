@@ -190,7 +190,7 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 ## Not built
 
 - **Logs are not read.** A first diagnosis shows the errors a person pastes and nothing from a log. Alerts and measures are read only where `observability` is set ([observability.md](observability.md)), and only the alerts the service lists as firing and the measures an admin wrote. The release board shows no measures after a release.
-- **A scheduled document check.** Comparing a document with the code on a schedule needs agent dispatch on a timer, which Rangefinder does not have.
+- **A scheduled document check, on some agents.** Built for a command agent that reads the checked-out repos (see [documentation.md](documentation.md#checking-a-document-on-a-schedule)). Not built for the server-clone and `api` agents.
 - **A flag service, unless one is connected.** A flag switched in one is not seen; only the steps recorded through Rangefinder are. With `flagService` set ([launchdarkly.md](launchdarkly.md)), "What changed recently" also lists the changes in the service's own history for the flags that slices here name, as "Flag change" lines (a time, a kind, an environment, never who), marked as read from the service. Only the flags of the slices changed most lately are asked about (at most 40 slices and 30 flags), and a flag with no name on a slice is not asked about. What the service says never replaces a recorded step.
 - Deployments are read only from GitHub or GitLab, where `deployments` is set ([deployments.md](deployments.md)): a deployment made by a tool that does not report there is not here, and a deployment is not matched to the slices it carried.
 - Rangefinder creates no incident and no toil item: each is made in the tracker.
