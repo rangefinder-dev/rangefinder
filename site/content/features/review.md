@@ -1,7 +1,7 @@
 ---
 
 title: The review page
-summary: A pull request read for what matters, so people spend their attention there. It never approves and never blocks.
+summary: A pull request read for what matters, so people spend their attention there. It never approves, and blocks nothing unless a team chooses to require its optional status.
 ---
 
 [[shot review]]
@@ -28,6 +28,6 @@ Above the findings is a panel of the book's five conditions for merging: the bui
 
 Ranked findings, each tested by a second, separate pass that tries to disprove it before a person sees it. What is disproved is listed apart with the reason, and never silently dropped. At the highest risk tier the second check uses a different model, and a person reviews in any case. Only what the change introduced is raised; what was already there is listed apart.
 
-You can print a review, or leave it on the pull request as comments, as the signed-in person. {{name}} never approves or requests changes.
+You can print a review, or leave it on the pull request as comments, as the signed-in person. {{name}} never approves or requests changes. Where an admin has turned it on, a signed-in person can merge a pull request from its review page, as themselves, with their own GitHub account, after a confirmation of what will merge; and the review's result can be left as a commit status that a team may choose to require. See [merging as yourself](doc:pr-actions).
 
 Read more in [reviewing a pull request](doc:review).

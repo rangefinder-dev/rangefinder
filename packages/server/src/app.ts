@@ -33,6 +33,8 @@ import type {
   HandoffView,
   IncidentPage,
   MeResponse,
+  MergePreview,
+  MergeResponse,
   NoteSigningResponse,
   PackLineResponse,
   PlanCheckResponse,
@@ -77,6 +79,7 @@ import {
   HandoffStartSchema,
   LeftBehindActSchema,
   LinkCheckActSchema,
+  MergeRequestBodySchema,
   OccurrenceActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
@@ -177,6 +180,7 @@ import {
   readPositionWhy,
   writePositionWhy,
 } from './position-why.js';
+import { PrActionError, PrActions } from './pr-actions.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
@@ -437,7 +441,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     }
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
-    if (error instanceof MovesRequestError || error instanceof GithubRequestError) {
+    if (
+      error instanceof MovesRequestError ||
+      error instanceof GithubRequestError ||
+      error instanceof PrActionError
+    ) {
       return c.json(error.body, error.status);
     }
     // The same for making a feature or a slice: a code and a sentence of our own, never Jira's words.
@@ -1102,6 +1110,31 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const targetOf = (c: { req: { param(name: string): string | undefined } }) =>
     reviewTarget(c.req.param('owner') ?? '', c.req.param('rest') ?? '', c.req.param('number') ?? '');
   const REVIEW = '/api/reviews/:owner/:rest{.+}/:number';
+
+  // Merging as the person (docs/pr-actions.md). Under its own address, not under the review's: the
+  // router would otherwise take a greedy "owner/name/number/merge" for the review page of a pull
+  // request numbered "merge". Off, and for anyone who has not connected their own GitHub account,
+  // the answer says so and nothing more. A module that is switched off is not there either.
+  const MERGE = '/api/pr-merge/:owner/:rest{.+}/:number';
+  app.all('/api/pr-merge/*', async (c, next) => {
+    if (!config.modules.review) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+  app.get(MERGE, async (c) => {
+    const target = targetOf(c);
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    return c.json<MergePreview>(await prActions.preview(c.get('deps'), target, c.get('user')));
+  });
+  app.post(MERGE, async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const target = targetOf(c);
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = MergeRequestBodySchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<MergeResponse>(await prActions.merge(c.get('deps'), target, request.data, c.get('user')));
+  });
 
   app.get(REVIEW, async (c) => {
     const target = targetOf(c);
@@ -1815,6 +1848,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   const moves = new Moves(live, { ...options.moves, logError });
   const github = new GithubConnections(live, {
+    logError,
+    ...(options.moves?.now ? { now: options.moves.now } : {}),
+  });
+  const prActions = new PrActions(live, github, {
     logError,
     ...(options.moves?.now ? { now: options.moves.now } : {}),
   });

@@ -1,6 +1,6 @@
 # Reviewing a pull request
 
-The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It publishes comments only: it never approves a pull request, requests changes, merges or blocks (no failing status check), and the people named as reviewers still decide.
+The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It publishes comments only: it never approves a pull request, requests changes or merges one by itself, and the people named as reviewers still decide. Two things are opt-in and off by default ([pr-actions.md](pr-actions.md)): a signed-in person can merge a pull request from this page as themselves, and the review's result can be left as a commit status that a team may choose to require.
 
 ## Run it
 
@@ -133,7 +133,7 @@ The review uses the risk tier of the task the change belongs to ([plan-check.md]
   - **The reviewer was recorded with an account** (picked from the suggestions, or typed as "Tom Okafor (tom-okafor)" or "@tom-okafor"). If that account is among the reviewers, nothing more is said. If it is not, the review points that out: "... is not among this pull request's reviewers (asked, or having reviewed: ...)".
   - **The reviewer was typed as a bare name.** The review never says they are missing. It says both and that it cannot tell: "Named reviewer: Tom Okafor. This pull request's reviewers in source control: tokafor. Rangefinder cannot tell whether that is the same person: the name was typed without an account." A bare name is never matched to an account, not even one spelled the same.
   - The summary comment left on the pull request carries the same wording.
-- **It never blocks, and it never asks anybody for a review.** There is no code that requests a review on GitHub. If the named person should review, ask them there.
+- **It blocks nothing by itself, and it never asks anybody for a review.** Only if an admin turns on the commit status, and a team then requires it in its own branch protection, does a failing review stop a merge, and that rule is the team's own ([pr-actions.md](pr-actions.md)). There is no code that requests a review on GitHub. If the named person should review, ask them there.
 - **Where the pull request cannot be tied to a task with a tier,** the review says so ("could not be tied to a task of an approved plan, so its risk tier is not known") and is exactly what it was before tiers. Where the code host cannot say who reviews, that is said and nothing is pointed out. If the tracker is down the review still runs and a note says the tier is not known.
 - The review screen reads this afresh each time it is opened, so a reviewer asked since the review was run is seen. The summary comment says what was so when the review was run.
 

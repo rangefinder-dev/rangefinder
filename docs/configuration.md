@@ -259,6 +259,16 @@ Runs of a model or an agent that go on in the server: the plan check's model pas
 - `{ "kind": "azure-repos", ... }`: Azure Repos, by personal access token: `baseUrl` (the organisation, such as `https://dev.azure.com/your-organisation`, or a Server collection), `tokenEnv`, `apiVersion` (default `7.1`), `login`, `repos` (as `project/repository`). See [azure-repos.md](azure-repos.md). Its API shapes were written from memory and are not verified against a real Azure DevOps.
 - `{ "kind": "gitlab", ... }`: GitLab (gitlab.com or self-managed), by token: `baseUrl`, `tokenEnv`, `repos` (as `group/project` or `group/subgroup/project`). See [gitlab.md](gitlab.md). Its API shapes were written from memory and are not verified against a real GitLab.
 
+### `prActions`
+
+Merging as a person and the review's commit status, GitHub only: see [pr-actions.md](pr-actions.md). Left out, both are off.
+
+| Setting                 | Meaning                                                                                                                                                                                                             |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `prActions.merges`      | `true` lets a signed-in person who connected their own GitHub account merge a pull request from its review page, as themselves. Default `false`. Tier 2: an admin may change it on the Settings page.               |
+| `prActions.statusCheck` | `true` leaves the review's result on the pull request head as a commit status, `rangefinder/review`, with the deployment's own credential. A team may require it in its branch protection. Default `false`. Tier 2. |
+| `prActions.mergeMethod` | `merge`, `squash` or `rebase`: how a merge is made. Default `merge`. The file's alone.                                                                                                                              |
+
 ## `observability`
 
 Optional, and read only. Left out, nothing is read from a metrics or alerting service. Needs `modules.operate` to be seen, in a first diagnosis ([diagnosis.md](diagnosis.md)). [observability.md](observability.md) has the detail and a complete example is [config/example.observability.yaml](../config/example.observability.yaml). Its API shapes were written from memory and are not verified against a real service.

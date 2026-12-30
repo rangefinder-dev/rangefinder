@@ -25,6 +25,7 @@ import {
   MemberDomainsSchema,
   MemberEmailsSchema,
   operateSettings,
+  prActionsSettings,
   type RangefinderConfig,
   RangefinderConfigSchema,
   ServerDraftModelSchema,
@@ -142,6 +143,8 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
 
 const NOT_GITHUB =
   'It is a setting of the GitHub, GitLab, Bitbucket or Azure Repos connection, and source control here is none of them.';
+const NOT_GITHUB_ONLY =
+  'Rangefinder can do this only on GitHub, and source control here is not GitHub (it is refused for GitLab, Bitbucket Cloud and Azure Repos: docs/pr-actions.md).';
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
@@ -536,6 +539,32 @@ export const SETTINGS: readonly SettingDefinition[] = [
       config.plan.serverDraft
         ? { ...config, plan: { ...config.plan, serverDraft: { ...config.plan.serverDraft, gitSecret } } }
         : config,
+  }),
+  define({
+    key: 'prActions.merges',
+    label: 'Let people merge a pull request from the review page, as themselves',
+    description:
+      'Off by default. When on, a signed-in person who has connected their own GitHub account sees a Merge button on the review page, confirms what will merge, and it is merged with their own account. Rangefinder never merges by itself, never approves, and never skips a branch protection rule.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.sourceControl.kind === 'github'
+        ? { value: prActionsSettings(config).merges }
+        : { whyNot: NOT_GITHUB_ONLY },
+    write: (config, merges) => ({ ...config, prActions: { ...prActionsSettings(config), merges } }),
+  }),
+  define({
+    key: 'prActions.statusCheck',
+    label: 'Publish the review result as a commit status',
+    description:
+      'Off by default. When on, the review result is left on the pull request head as a commit status (success or failure) with the deployment\u2019s own GitHub credential. Rangefinder does not require it: a team may make it required in its own branch protection, and then a failure does block a merge. This is the one place a gate can stop a merge, and only if you choose it.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.sourceControl.kind === 'github'
+        ? { value: prActionsSettings(config).statusCheck }
+        : { whyNot: NOT_GITHUB_ONLY },
+    write: (config, statusCheck) => ({ ...config, prActions: { ...prActionsSettings(config), statusCheck } }),
   }),
   define({
     key: 'agentJobs.maxConcurrent',

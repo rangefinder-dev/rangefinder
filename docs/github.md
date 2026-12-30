@@ -1,6 +1,6 @@
 # Connecting GitHub
 
-Rangefinder reads pull requests and files from the repositories you list, and nothing else. Where it writes, it only ever leaves comments. There is no code in it that approves, requests changes, merges, closes or pushes.
+Rangefinder reads pull requests and files from the repositories you list, and nothing else. Where it writes, it leaves comments. There is no code in it that approves, requests changes, closes or pushes. It can do two more things, both off unless an admin turns them on ([pr-actions.md](pr-actions.md)): merge one pull request as the signed-in person who asks, with their own GitHub account, and leave the review's result as a commit status with the deployment's own credential. It never merges by itself.
 
 ## What you need
 
@@ -112,7 +112,7 @@ One GitHub App does both jobs: it is what Rangefinder acts as (above), and it is
 | 8   | Rangefinder's deployment                     | Give it a store (people's sign-ins are kept there, sealed) and `server.publicUrl`.                                                                                  |
 | 9   | Run `rangefinder check`                      | The Source control section should name the app and the installation. Then sign in from the Connections page.                                                        |
 
-Nothing in this list needs the webhook, the "Issues" permission, or any permission to write code. If the app was made with more than this, take the extras off: an app that cannot merge cannot be made to.
+Nothing in this list needs the webhook, the "Issues" permission, or any permission to write code. If the app was made with more than this, take the extras off. The app itself never merges: a merge is made with a person's own sign-in, not the app's key, so an app with only the permissions above cannot be made to merge. Only if you turn on the review's commit status ([pr-actions.md](pr-actions.md#the-reviews-commit-status)) does the app (or the token) need one more: **Commit statuses** read and write.
 
 ## When it does not work
 
@@ -156,13 +156,17 @@ The adapter is tested against a stand-in for GitHub's API. It has not been run a
 
 ## Letting people connect their own GitHub account
 
-With `userAuth`, each person can sign in with GitHub from the **Connections** page. Rangefinder then keeps that person's own GitHub sign-in, sealed in the store, and can say who is connected, check it, and remove it. Rangefinder keeps and renews the sign-in, and uses it for one thing: when a person runs a review, the **inline findings** are left as a review by that person's own GitHub account, with their own token, and say on whose behalf as before. Someone who has not connected GitHub leaves them as the token or app above, as before.
+With `userAuth`, each person can sign in with GitHub from the **Connections** page. Rangefinder then keeps that person's own GitHub sign-in, sealed in the store, and can say who is connected, check it, and remove it. Rangefinder keeps and renews the sign-in, and uses it for two things: when a person runs a review, the **inline findings** are left as a review by that person's own GitHub account, with their own token, and say on whose behalf as before; and, only where an admin has turned `prActions.merges` on, when that person confirms a merge from a review page, the pull request is merged with their own token ([pr-actions.md](pr-actions.md)). Someone who has not connected GitHub leaves them as the token or app above, as before.
 
 The **summary comment and its record** stay with the configured account. That is deliberate: the record inside it is believed only because the account that owns it wrote it, and a record that anyone's own account could write would be one anyone could forge. So one pull request has one summary, whoever ran the review, and the decisions on findings are written there too.
 
 A person whose sign-in has ended is not quietly given the shared account: the run is refused with "Your GitHub sign-in has ended. Connect again on the Connections page. Nothing was posted." Their token can reach no more than both the app and they may reach, and only the repositories in `repos`.
 
 It uses the **same GitHub App** as above, through its user access tokens. A person's token can do no more than both the app and the person may do.
+
+### Merging with it
+
+The same sign-in is what lets a person merge a pull request from its review page, as themselves, when an admin has turned `prActions.merges` on. A person's token can do no more than both the app and the person may do, so the app's **Pull requests** write permission is what lets a person merge at all, and the person's own rights on the repository still decide. Nothing merges with the app's key. See [pr-actions.md](pr-actions.md).
 
 ### What to add to the app
 

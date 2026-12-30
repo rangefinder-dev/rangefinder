@@ -679,6 +679,31 @@ export const ReportingConfigSchema = z.strictObject({
 export type ReportingConfig = z.infer<typeof ReportingConfigSchema>;
 
 /**
+ * What Rangefinder may do to a pull request (docs/pr-actions.md). Both are off unless somebody turns
+ * them on, and both are tier 2 settings an admin can change on the Settings page. There is no setting
+ * that approves a pull request, and none that makes Rangefinder merge on its own.
+ */
+export const PrActionsConfigSchema = z.strictObject({
+  /**
+   * Lets a signed-in person who has connected their own GitHub account merge a pull request from
+   * the review page, as themselves. Rangefinder itself never merges: see docs/pr-actions.md.
+   */
+  merges: z.boolean().default(false),
+  /**
+   * Leaves the review's result on the pull request's head commit as a commit status, "success" or
+   * "failure", with the deployment's own credential. A team may require it in its own branch
+   * protection; Rangefinder never does. This CHANGES the earlier rule that gates only comment.
+   */
+  statusCheck: z.boolean().default(false),
+  /** How a merge is made. Only in the file: the host's own repository settings may allow fewer. */
+  mergeMethod: z.enum(['merge', 'squash', 'rebase']).default('merge'),
+});
+export type PrActionsConfig = z.infer<typeof PrActionsConfigSchema>;
+/** The pull request actions in use: the file's, or everything off where it says nothing. */
+export const prActionsSettings = (config: { prActions?: PrActionsConfig | undefined }): PrActionsConfig =>
+  config.prActions ?? PrActionsConfigSchema.parse({});
+
+/**
  * The Operate module's settings (docs/operate.md). Only in the config file. Every one has a
  * default, so `modules.operate: true` alone is enough to start.
  */
@@ -882,6 +907,8 @@ export const RangefinderConfigSchema = z
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** Merging as a person, and the review's commit status (docs/pr-actions.md). Left out, both are off. */
+    prActions: PrActionsConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */
     operate: OperateConfigSchema.optional(),
     /** How long the diagnostics download keeps errors (docs/first-contact.md). Left out, 14 days. */

@@ -6,6 +6,7 @@ import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
+import { MergeControl } from './MergeControl';
 import { Notices } from './Notices';
 import { heedNotice } from './slice-shown';
 import { PageHeader } from './ui/PageHeader';
@@ -541,12 +542,14 @@ export function reviewAddress(params: Readonly<Record<string, string | undefined
 }
 
 export function ReviewPage() {
-  const base = `/api/reviews/${reviewAddress(useParams())}`;
+  const address = reviewAddress(useParams());
+  const base = `/api/reviews/${address}`;
   const load = useCallback(() => call(base), [base]);
   const { state, retry } = useLoad(load);
   const [fresh, setFresh] = useState<ReviewPageData | null>(null);
   const [running, setRunning] = useState(false);
   const [runFailure, setRunFailure] = useState<string | null>(null);
+  const [merged, setMerged] = useState<string[] | null>(null);
   const data = fresh ?? (state.status === 'loaded' ? state.data : null);
   usePageTitle(data ? `Review: ${data.pullRequest.title}` : 'Review');
 
@@ -642,6 +645,15 @@ export function ReviewPage() {
 
       <MergeConditions conditions={data.mergeConditions} />
       <CommitPractice practice={data.commitPractice} />
+      <MergeControl
+        address={address}
+        done={merged}
+        onMerged={(said) => {
+          setMerged(said);
+          setFresh(null);
+          retry();
+        }}
+      />
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

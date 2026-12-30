@@ -54,6 +54,8 @@ export interface SeedPullRequest extends PullRequest {
   reviewers?: { requested: string[]; reviewed: string[] };
   /** How each check of the head commit went, by name. Left out, no check results are known. */
   checks?: CheckResult[];
+  /** What a code host says of whether it can merge now (GitHub's `mergeable_state`). Left out: "clean". Used by the stand-ins for hosts only. */
+  mergeableState?: string;
   files: SeedChangedFile[];
   issueComments: SeedComment[];
   reviewComments: SeedComment[];

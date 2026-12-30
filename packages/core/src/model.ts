@@ -42,6 +42,7 @@ export * from './plan.js';
 export * from './platform-contract.js';
 export * from './platform-title.js';
 export * from './position-why.js';
+export * from './pr-actions.js';
 export * from './proof.js';
 export * from './question-age.js';
 export * from './rank.js';

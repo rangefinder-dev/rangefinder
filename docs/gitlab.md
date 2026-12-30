@@ -2,6 +2,8 @@
 
 Rangefinder can read merge requests and files from the GitLab projects you list (gitlab.com or a self-managed GitLab), as an alternative to [GitHub](github.md). It reads, and where it writes it only ever leaves comments. There is no code in it that approves, merges, closes, reopens or pushes.
 
+Merging a pull request as yourself and the review's commit status ([pr-actions.md](pr-actions.md)) are **refused, in words, for GitLab**: they work only with GitHub, and there is no per-person sign-in for GitLab to merge with. This adapter has no code that merges.
+
 > **Not proved against a real GitLab.** Every GitLab API address and answer shape in this adapter was written from memory of GitLab's REST API (v4). It was tested only against a stand-in written by the same hand, so the two can agree with each other and both be wrong. Run `rangefinder check` against your own GitLab first ([Setup check](#the-setup-check)), and expect to find a shape that differs. See [What is not verified](#what-is-not-verified).
 
 ## What you need

@@ -104,8 +104,20 @@ Checked in the same way, against a stand-in written from memory of LaunchDarkly'
 - **A record is never replaced.** What the service says is added as a separate, marked reading. No step is written to a ticket, no stage is set and no card is moved because of it; where it differs from what people recorded, the difference is advice.
 - **Not done.** Nothing is cached, so a busy release page costs one request for each slice's flag (at most 30), against LaunchDarkly's rate limit.
 
+## Merging as a person and the commit status (added later)
+
+Checked against the stand-in for GitHub ([pr-actions.md](pr-actions.md)); the request shapes are from memory of GitHub's REST API and **not tried against a real GitHub**.
+
+- **A merge is only a person's.** `mergePullRequest` is named in the port, the GitHub adapter and `packages/server/src/pr-actions.ts`, and in no other source file; a test reads them all and fails otherwise. No schedule, model path, agent or rule can reach it, and `pr-actions.ts` is imported by the routes alone.
+- **With that person's own credential.** The merge is called only on the copy of the source control made by `actingAs` with the person's own GitHub sign-in. The deployment's token or app is never a fallback: a person who has not connected, or whose sign-in ended, is refused.
+- **No approval, no force, no bypass.** No code sends an approving review (a test reads every source for it). Before asking, the adapter reads the pull request's `mergeable_state` and goes ahead only on `clean`, `has_hooks` or `unstable`, so an administrator's token that GitHub would let past a rule is not used to. The confirmed head commit is sent as `sha`.
+- **Fixed words only.** Every refusal is one of our own phrases. Nothing GitHub sent is repeated, and a token is never in an error, a log or an answer (tests search for it).
+- **The commit status** is written with the deployment's own credential, to one fixed context with fixed words, only when an admin turned it on, and never throws into the review. It needs the Commit statuses write permission and no more. Rangefinder never requires it.
+- **Not done.** Other hosts are refused in words. Nothing is rate limited at GitHub's side beyond twelve asks a minute for one person here.
+
 ## Not verified
 
 - The image was not built or run in the sandbox that made these changes (no container daemon): the read-only filesystem, `cap_drop` and `no-new-privileges` are exercised by CI's image job on the demo (`compose.yaml`), and not at all on Coolify or for `cloudflared`.
+- Merging and the commit status were run only against the stand-in for GitHub; see [pr-actions.md](pr-actions.md).
 - The GitHub Actions changes ran only as CI on this pull request: the tag check in `release.yml` runs only when a tag is pushed.
 - `minimumReleaseAge` and `onlyBuiltDependencies` are pnpm 10 settings from its documentation; a clean `--frozen-lockfile` install with them was run offline and passed.
