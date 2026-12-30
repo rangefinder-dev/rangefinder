@@ -87,7 +87,9 @@ For a proxy kind of sign-in, **Find sign-in details** takes a Cloudflare Access 
 
 **Check against Jira and GitHub** (or GitLab, Bitbucket or Azure Repos) compares the settings in use against what Jira and the code host say now, and points out where they have drifted apart (a status that was renamed, a repo or project that was archived (not on Bitbucket, which has no archiving), renamed, moved or deleted, a main-line branch that is no repo's default, and so on). It reads and reports; it never changes a setting or anything in Jira or GitHub. Route: `GET /api/settings/drift`. Run it again after any change to a workflow or the repo list.
 
-<!-- SETUP CHECK PAGE: another change is adding a "Setup check" page. Describe it here once it has landed (what it checks, where it is in the menu, how it relates to step 11). Do not fill this in from memory. -->
+### 12. The Setup check page
+
+Admins have **Setup check** in the menu under their name and linked from the Settings page. It is `rangefinder check` for someone with no terminal: a card for each part you connected (config, tracker, source control, agent, notifier, identity, settings and store, and where the config turns them on documents, the flag service, deployments, alerts and measures, email, proof and release, reporting and the systems map), each with its own **Check now**. It only reads. Step 11 compares your settings with what the sites hold; the Setup check tries each connection. Run both, and the Setup check again after any change. What it does and does not try is in [settings.md](settings.md#the-setup-check-page).
 
 ## After the walkthrough
 
