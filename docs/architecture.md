@@ -37,6 +37,7 @@ packages/
   adapter-notifier-webhook/  Notifier over an incoming webhook
   adapter-notifier-teams/    Notifier over a Microsoft Teams webhook
   adapter-mailer-resend/     Mailer over Resend's HTTPS API: send one plain message to one address, nothing else
+  telemetry/                 OTLP over HTTP with JSON, written by hand: batching, bounded queues, an attribute allow-list; no OpenTelemetry SDK (docs/design/telemetry.md)
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
   adapter-flags-recorded/    Flags as people record them, a step at a time, on the slice
   adapter-flags-launchdarkly/ A flag service (LaunchDarkly) read beside the record: state per environment, existence and removal, change history. Read-only

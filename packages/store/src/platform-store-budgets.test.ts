@@ -133,6 +133,7 @@ describe('saved budget counts', () => {
     const db = new sqlite.DatabaseSync(path);
     db.exec('DROP TABLE budget_counters');
     db.exec('DROP TABLE tenant_limits');
+    db.exec('DROP TABLE telemetry_exporters');
     db.exec('DELETE FROM migrations WHERE version >= 6');
     db.close();
 
@@ -141,7 +142,7 @@ describe('saved budget counts', () => {
     expect(upgraded.dataKeyOf('acme')?.equals(Buffer.alloc(32, 3))).toBe(true);
     upgraded.saveBudgetCounters('outbound', [{ key: 'acme', windowStart: 5, used: 5 }]);
     expect(upgraded.loadBudgetCounters('outbound')).toHaveLength(1);
-    expect(PLATFORM_SCHEMA_VERSION).toBe(7);
+    expect(PLATFORM_SCHEMA_VERSION).toBe(8);
     // Opening it again changes nothing: the step is not run twice.
     upgraded.close();
     expect(open(path).loadBudgetCounters('outbound')).toHaveLength(1);

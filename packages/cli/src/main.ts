@@ -7,14 +7,23 @@ import {
   composeLive,
   loadConfig as loadConfigFile,
   loadConfigText,
+  makeTelemetryHub,
   openConfiguredStore,
   type PlatformLimits,
   platformLimitsFromFile,
   type RangefinderConfig,
   RangefinderConfigSchema,
+  type TelemetryFile,
+  type TelemetryHub,
+  telemetryRecorder,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
-import { type Clock, PortUnavailableError, SliceStoriesRefusedError } from '@rangefinder-dev/ports';
+import {
+  type AdapterKind,
+  type Clock,
+  PortUnavailableError,
+  SliceStoriesRefusedError,
+} from '@rangefinder-dev/ports';
 import {
   boardLearn,
   boardMessage,
@@ -33,6 +42,7 @@ import {
 import {
   acquireStoreLock,
   newKey,
+  type PlatformStore,
   type Store,
   type StoreLock,
   StoreLockedError,
@@ -75,6 +85,7 @@ import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 import { symptomsCommand } from './symptoms-command.js';
+import { TelemetryUsageError, telemetryCommand } from './telemetry-command.js';
 import { openPlatform, platformDeployment, tenantsCommand, UsageError } from './tenants-command.js';
 
 export interface Io {
@@ -171,6 +182,10 @@ Commands:
   email test --to ADDRESS      Send ONE fixed test message through the configured email sender (email, or
                                platform.email with --platform), to the address you typed, and say whether the
                                provider took it. Only when you run it. Never prints the key or the address
+  telemetry test               Send ONE test metric to the collector the file names (telemetry, or
+                               platform.telemetry with --platform) and say in a fixed word whether it was
+                               taken. Only when you run it. Never prints the headers or the path
+  telemetry status             What is set, and with --platform what the platform store recorded of each exporter
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
   serve                        Start the web app and API
@@ -345,6 +360,23 @@ export async function run(argv: string[], io: Io): Promise<number> {
         );
       } catch (error) {
         if (error instanceof EmailUsageError) return usage(error.message);
+        throw error;
+      }
+    }
+    if (command === 'telemetry') {
+      const platformPath = values.platform ?? (io.env.RANGEFINDER_PLATFORM?.trim() || undefined);
+      const usePlatform = platformPath !== undefined && (values.platform !== undefined || !given);
+      try {
+        const result = await telemetryCommand({
+          sub: rest[0],
+          config: usePlatform || !given ? null : loadConfig(given),
+          platformPath: usePlatform ? platformPath : undefined,
+          env: io.env,
+        });
+        emit(result);
+        return result.failed ? EXIT.unavailable : EXIT.ok;
+      } catch (error) {
+        if (error instanceof TelemetryUsageError) return usage(error.message);
         throw error;
       }
     }
@@ -760,6 +792,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
               onError: () => io.err('The budget counts could not be saved or read. They are tried again.'),
             });
           }
+          const made = telemetryFor(opened.platform.file.telemetry, io, opened.store);
           server = await startWithStatic(
             {
               registry: opened.registry,
@@ -776,6 +809,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
             io.env.RANGEFINDER_STATIC_DIR,
             io.env,
             (line) => io.err(line),
+            made,
           );
         } catch (error) {
           counts?.stop();
@@ -791,7 +825,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         throw new ConfigError(`No config given: use --config, RANGEFINDER_CONFIG or ${CONFIG_TEXT_ENV}.`);
       }
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
-      const server = await startWithStatic(loadConfig(given), staticDir, io.env, (line) => io.err(line));
+      const config = loadConfig(given);
+      const made = telemetryFor(config.telemetry, io, null);
+      const server = await startWithStatic(config, staticDir, io.env, (line) => io.err(line), made);
       io.out(`Rangefinder is listening on ${server.url}`);
       return EXIT.ok;
     }
@@ -850,6 +886,32 @@ function limitsPart(file: {
   return made ? { limits: made } : {};
 }
 
+/**
+ * The telemetry hub of a server: where its own metrics, traces and logs go, from the file's section.
+ * A section that is off, or cannot be used (the headers variable is not set), makes a hub that sends
+ * nothing and says so once on stderr; telemetry never stops a server from starting.
+ */
+function telemetryFor(
+  file: TelemetryFile | undefined,
+  io: Io,
+  store: PlatformStore | null,
+): { hub: TelemetryHub; propagateTo: readonly AdapterKind[] } | undefined {
+  if (!file?.enabled) {
+    if (store && file) telemetryRecorder(store).declarePlatform(file, null);
+    return undefined;
+  }
+  const recorder = telemetryRecorder(store);
+  const { hub, platform } = makeTelemetryHub({
+    file,
+    env: io.env,
+    version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
+    onStats: (id, kind, stats) => recorder.onStats(id, kind, stats),
+  });
+  recorder.declarePlatform(file, platform);
+  if (platform && !platform.ok) io.err(`Telemetry is not sent: ${platform.reason}`);
+  return { hub, propagateTo: file.propagateTo };
+}
+
 /** The platform admin, and the public sign-up page, where the platform file names them. */
 function platformPart(
   opened: ReturnType<typeof openPlatform>,
@@ -875,12 +937,14 @@ async function startWithStatic(
   staticDir: string | undefined,
   env: Io['env'],
   log: (line: string) => void,
+  telemetry?: { hub: TelemetryHub; propagateTo: readonly AdapterKind[] },
 ) {
   const version = env.RANGEFINDER_VERSION;
   try {
     return await startServer(config, {
       env,
       log,
+      ...(telemetry ? { telemetryHub: telemetry.hub, telemetryPropagateTo: telemetry.propagateTo } : {}),
       ...(staticDir ? { staticDir } : {}),
       ...(version ? { version } : {}),
     });

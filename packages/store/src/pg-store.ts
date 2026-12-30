@@ -208,10 +208,35 @@ export const PG_PLATFORM_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // The same table as the file's version 8 (platform-store.ts), in Postgres's types.
+    version: 9,
+    sql: `
+      CREATE TABLE telemetry_exporters (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        endpoint_host TEXT NOT NULL,
+        sampling DOUBLE PRECISION NOT NULL,
+        signals TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL,
+        suspended INTEGER NOT NULL DEFAULT 0,
+        suspended_by TEXT,
+        suspended_at TEXT,
+        sent BIGINT NOT NULL DEFAULT 0,
+        dropped BIGINT NOT NULL DEFAULT 0,
+        failed BIGINT NOT NULL DEFAULT 0,
+        attributes_dropped BIGINT NOT NULL DEFAULT 0,
+        last_status TEXT NOT NULL DEFAULT 'not-sent',
+        last_at TEXT
+      );
+    `,
+  },
 ];
 
 /** The newest platform schema version in Postgres (the SQLite file's own is PLATFORM_SCHEMA_VERSION). */
-export const PG_PLATFORM_SCHEMA_VERSION = 8;
+export const PG_PLATFORM_SCHEMA_VERSION = 9;
 
 const MARKER_STORE = 'RFND';
 const MARKER_PLATFORM = 'RFPL';

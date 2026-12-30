@@ -110,13 +110,16 @@ import type {
   TrackerWriter,
 } from '@rangefinder-dev/ports';
 import {
+  type AdapterKind,
   type GithubUserAuth,
   NoteKeyError,
   NoteSigner,
   type NoteSigningConfig,
+  noopTelemetry,
   noteAttribution,
   plainText,
   structuredNoteText,
+  type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
@@ -130,6 +133,7 @@ import { NoTracker } from './no-tracker.js';
 import type { PlatformAdminConfig } from './platform-config.js';
 import { releaseSettings } from './release.js';
 import type { EnabledSignup } from './signup-config.js';
+import { adapterKindOf, DEFAULT_PROPAGATE_TO, measuredOutbound } from './telemetry.js';
 import type { Tenant } from './tenant.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
@@ -239,7 +243,12 @@ export function compose(
 ): Deps {
   // The sample is dated from the clock given, where one is: never from another clock beside it.
   const today = options.today ?? options.clock;
-  const outbound = options.outbound;
+  // Calls to each connected system are counted and timed where telemetry is on (see telemetry.ts).
+  const telemetry = options.telemetry ?? noopTelemetry;
+  const propagateTo = options.propagateTo ?? DEFAULT_PROPAGATE_TO;
+  const kindOf = adapterKindOf;
+  const through = (kind: AdapterKind) => measuredOutbound(kind, options.outbound, telemetry, propagateTo);
+  const outbound = through(kindOf(config.tracker.kind));
   const {
     tracker,
     trackerWriter,
@@ -264,14 +273,14 @@ export function compose(
     // Read from a service where the config says so, and then in place of the fix versions' dates:
     // the reports say which (`source`). Otherwise as before.
     ...(() => {
-      const read = makeDeployments(config, env, outbound);
+      const read = makeDeployments(config, env, through('deployments'));
       const chosen = read ?? (config.modules.release === true ? deployments : null);
       return chosen ? { deployments: chosen } : {};
     })(),
-    agent: makeAgent(config, env, 'agent', outbound),
+    agent: makeAgent(config, env, 'agent', through('agent')),
     // Only where the config switches it on: with it off this is not there at all, as before.
     ...(config.handoff?.cloud?.enabled === true
-      ? { cloudDispatch: makeCloudDispatch(config, env, outbound) }
+      ? { cloudDispatch: makeCloudDispatch(config, env, through('dispatch')) }
       : {}),
     // Only where the config names one: a different model for the second check of a high-tier change.
     ...(config.review.disprove.highTierAgent
@@ -280,18 +289,27 @@ export function compose(
             { ...config, agent: config.review.disprove.highTierAgent },
             env,
             'review.disprove.highTierAgent',
-            outbound,
+            through('agent'),
           ),
         }
       : {}),
-    sourceControl: makeSourceControl(config, env, outbound),
-    githubUserAuth: makeGithubUserAuth(config, env, outbound),
-    notifier: makeNotifier(config, env, outbound),
-    documents: makeDocuments(config, env, outbound),
+    sourceControl: makeSourceControl(config, env, through(kindOf(config.sourceControl.kind))),
+    githubUserAuth: makeGithubUserAuth(config, env, through('github')),
+    notifier: makeNotifier(config, env, through('notifier')),
+    documents: makeDocuments(config, env, through('confluence')),
     // Only where the config names one: with none this is not there at all, as before.
-    ...(config.observability ? { observability: makeObservability(config, env, outbound) } : {}),
-    flagService: makeFlagService(config, env, outbound),
-    ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
+    ...(config.observability
+      ? { observability: makeObservability(config, env, through('observability')) }
+      : {}),
+    flagService: makeFlagService(config, env, through('flags')),
+    ...makeIdentity(
+      config,
+      env,
+      options.tenant,
+      options.carryOverUntil,
+      through('identity'),
+      options.platformSignIn,
+    ),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -308,6 +326,10 @@ export interface ComposeOptions {
   carryOverUntil?: number;
   /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
   outbound?: OutboundControls;
+  /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nowhere, and nothing is measured. */
+  telemetry?: Telemetry;
+  /** The adapter kinds a `traceparent` is sent to. Default: dispatch. */
+  propagateTo?: readonly AdapterKind[];
   /** The sign-in of a tenant whose `identity.kind` is platform: made by the deployment, which holds its secret. */
   platformSignIn?: { identity: Identity; signIn: SignIn | null };
 }

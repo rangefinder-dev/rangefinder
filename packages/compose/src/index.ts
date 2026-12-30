@@ -8,6 +8,14 @@ export {
   resolveCommand,
   resolveEditCommand,
 } from '@rangefinder-dev/adapter-agent-command';
+export {
+  type ExporterSettings,
+  type ExporterStats,
+  OtlpExporter,
+  type SendOutcome,
+  TelemetryConfigError,
+  TelemetryHub,
+} from '@rangefinder-dev/telemetry';
 export * from './admins.js';
 export * from './backends.js';
 export * from './compose.js';
@@ -29,8 +37,11 @@ export * from './settings-export.js';
 export * from './signup.js';
 export * from './signup-config.js';
 export * from './status-map.js';
+export * from './store-telemetry.js';
 export * from './system-mail.js';
 export * from './team.js';
+export * from './telemetry.js';
+export * from './telemetry-record.js';
 export * from './tenant.js';
 export * from './tenant-key-rotation.js';
 export * from './tenant-registry.js';

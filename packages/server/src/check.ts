@@ -10,9 +10,11 @@ import {
   CLAUDE_CODE_FLAGS_READ_FROM,
   ConfigError,
   DEFAULT_SPECIFY_LIMITS,
+  type ExporterStats,
   type RangefinderConfig,
   releaseSettings,
   resolveCommand,
+  resolveExporter,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
@@ -93,6 +95,7 @@ export type CheckSectionName =
   | 'notifier'
   | 'observability'
   | 'email'
+  | 'telemetry'
   | 'identity'
   | 'settings'
   | 'release'
@@ -180,6 +183,11 @@ export interface CheckParts {
   /** The email sender, built on its own so that nothing is sent: only whether it can be made. Left out, it is taken that none is configured. */
   email?(): Mailer | null;
   /**
+   * How the running server's exporter has done: its counters and the last send, as the exporter
+   * keeps them. Left out (the command line has no running server): the last send is not known.
+   */
+  telemetryStatus?(): ExporterStats | null;
+  /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
    * named by `config` is described with no key to hand.
@@ -227,6 +235,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   notifier: 'Notifier',
   observability: 'Alerts and measures',
   email: 'Email',
+  telemetry: 'Telemetry',
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
@@ -2803,6 +2812,54 @@ function checkEmail(parts: CheckParts): CheckSection {
   return section('email', lines, []);
 }
 
+/**
+ * Where telemetry goes and how the last send went. Nothing is sent here, and the collector is not
+ * asked anything: OTLP has no read-only call, so whether it accepts the address and the headers is
+ * NOT KNOWN from this page. What is known is the config (is the header variable set, is the address
+ * allowed) and, on a running server, what the exporter's own last send came to, in one fixed word.
+ * `rangefinder telemetry test` sends one test metric, only when somebody runs it.
+ */
+function checkTelemetry(parts: CheckParts): CheckSection {
+  const file = parts.config.telemetry;
+  if (!file) return section('telemetry', ['No telemetry is set up (telemetry): nothing is sent.'], [], false);
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const resolved = resolveExporter(file, parts.env ?? process.env);
+  const signals = (['metrics', 'traces', 'logs'] as const).filter((name) => file.signals[name]);
+  lines.push(
+    `Telemetry (metrics, traces and logs about Rangefinder itself) goes to ${resolved.host} over OTLP with JSON, ${file.enabled ? 'and is on' : 'but is switched off (telemetry.enabled)'}. Signals: ${signals.join(', ') || 'none'}. Traces sampled: ${Math.round(file.sampling * 100)}%.`,
+  );
+  if (!file.enabled) return section('telemetry', lines, [], true);
+  if (!resolved.ok) {
+    problems.push({
+      message: resolved.reason,
+      fix: 'Set the environment variable named by telemetry.headersEnv (header lines such as "Name: value", or one bearer token), then restart.',
+    });
+  } else if (file.headersEnv) {
+    lines.push(`The headers are read from the environment variable ${file.headersEnv}, which is set.`);
+  }
+  lines.push(
+    'Whether the collector accepts the address and the headers is not known: OTLP has no read-only call, and this page sends nothing. "rangefinder telemetry test" sends one test metric, only when you run it.',
+  );
+  const stats = parts.telemetryStatus?.();
+  if (!stats) {
+    lines.push('The last send is not known here: only a running server keeps it.');
+  } else if (stats.lastAt === null) {
+    lines.push('Nothing has been sent yet since the server started.');
+  } else {
+    lines.push(
+      `Last send: ${stats.lastStatus} at ${stats.lastAt}. Since the server started: ${stats.sent} sent, ${stats.dropped} dropped, ${stats.failed} failed, ${stats.attributesDropped} values left out as not allowed.`,
+    );
+    if (['unreachable', 'timeout', 'rejected', 'server-error', 'refused'].includes(stats.lastStatus)) {
+      problems.push({
+        message: `The last send to the collector failed (${stats.lastStatus}).`,
+        fix: 'Check the address and the headers, and that the collector is up. "rangefinder telemetry test" tries one metric. Telemetry going missing never affects the rest of Rangefinder.',
+      });
+    }
+  }
+  return section('telemetry', lines, problems);
+}
+
 async function checkIdentity(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const lines =
@@ -3174,6 +3231,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     ...(config.observability ? (['observability'] as const) : []),
     // Only where the config sets a sender: without one the report is what it was.
     ...(config.email ? (['email'] as const) : []),
+    // Only where the config has a telemetry section: without one the report is what it was.
+    ...(config.telemetry ? (['telemetry'] as const) : []),
     'identity',
     'settings',
     // Only with the module on: with it off the report is the seven sections it always was.
@@ -3213,6 +3272,8 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkObservability(parts, timeoutMs));
     case 'email':
       return guarded(name, () => checkEmail(parts));
+    case 'telemetry':
+      return guarded(name, () => checkTelemetry(parts));
     case 'identity':
       return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':

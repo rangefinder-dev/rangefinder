@@ -11,7 +11,9 @@ import {
   NOTIFIER_CARD_LIMITS,
   type NotifierCard,
   type NotifierMessage,
+  noopTelemetry,
   PortUnavailableError,
+  type Telemetry,
 } from '@rangefinder-dev/ports';
 import { type AgentJobs, JobsRequestError } from './agent-jobs.js';
 import { type BoardResponse, buildBoard } from './board.js';
@@ -269,6 +271,7 @@ const TOO_LATE_MS = 15 * 60 * 1000;
 
 export interface ScheduleOptions {
   log?: (line: string) => void;
+  telemetry?: Telemetry;
   /** Runs `fn` after `ms`; returns a way to cancel. For tests. */
   setTimer?: (fn: () => void, ms: number) => () => void;
   /**
@@ -280,6 +283,8 @@ export interface ScheduleOptions {
 
 interface TimerOptions {
   log?: (line: string) => void;
+  /** Counts each run and how it ended (docs/telemetry.md). Left out: nothing is measured. */
+  telemetry?: Telemetry;
   /** Runs `fn` after `ms`; returns a way to cancel. For tests. */
   setTimer?: (fn: () => void, ms: number) => () => void;
 }
@@ -330,8 +335,33 @@ function atEachDueTime(
       const late = now.getTime() - due.getTime();
       // Move on before doing anything, so no path can fire for the same time twice.
       due = nextRun(now, spec);
-      if (late > TOO_LATE_MS) log(`Scheduled ${what} skipped: its time had long passed.`);
-      else await fire();
+      const telemetry = options.telemetry ?? noopTelemetry;
+      const schedule =
+        what === 'board summary' ? 'summary' : what === 'document check' ? 'document-check' : 'other';
+      if (late > TOO_LATE_MS) {
+        log(`Scheduled ${what} skipped: its time had long passed.`);
+        telemetry.count('rangefinder.schedule.runs', 1, {
+          'rangefinder.schedule': schedule,
+          'rangefinder.outcome': 'skipped',
+        });
+      } else {
+        const span = telemetry.startSpan('rangefinder.schedule.run', { 'rangefinder.schedule': schedule });
+        let outcome: 'ok' | 'error' = 'ok';
+        try {
+          await telemetry.within(span, fire);
+        } catch (error) {
+          outcome = 'error';
+          throw error;
+        } finally {
+          span.setAttribute('rangefinder.outcome', outcome);
+          span.setStatus(outcome === 'ok' ? 'ok' : 'error');
+          span.end();
+          telemetry.count('rangefinder.schedule.runs', 1, {
+            'rangefinder.schedule': schedule,
+            'rangefinder.outcome': outcome,
+          });
+        }
+      }
     }
     arm();
   };

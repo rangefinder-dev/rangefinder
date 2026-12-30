@@ -153,6 +153,9 @@ export function notForSharedHosting(config: RangefinderConfig): string | null {
   if (config.email !== undefined && config.email.kind !== 'none') {
     return 'email sends from a key the server holds: a tenant has no sender of its own yet (the platform has one, platform.email).';
   }
+  if (config.telemetry !== undefined) {
+    return "telemetry is the platform's (platform.telemetry); a tenant points its own at a collector under Settings, not in its file.";
+  }
   if (config.identity.kind === 'local') return 'local identity makes everyone one person.';
   if (config.plan.draft !== undefined) return 'plan.draft works in checkouts on the server itself.';
   if (config.handoff?.enabled === true) return 'handoff starts an agent on the server itself.';

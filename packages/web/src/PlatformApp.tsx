@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import './platform.css';
 import { PlatformAuditPage } from './PlatformAuditPage';
+import { PlatformTelemetryPage } from './PlatformTelemetryPage';
 import { PlatformTenantPage } from './PlatformTenantPage';
 import { PlatformTenantsPage } from './PlatformTenants';
 import { PlatformUsagePage } from './PlatformUsagePage';
@@ -84,6 +85,9 @@ export function PlatformApp() {
             <Link to="/usage" aria-current={pathname === '/usage' ? 'page' : undefined}>
               Usage
             </Link>
+            <Link to="/telemetry" aria-current={pathname === '/telemetry' ? 'page' : undefined}>
+              Telemetry
+            </Link>
             <Link to="/audit" aria-current={pathname === '/audit' ? 'page' : undefined}>
               Audit log
             </Link>
@@ -129,6 +133,7 @@ export function PlatformApp() {
             <Route path="/tenants/new" element={<PlatformTenantPage passable={me.passableEnv} />} />
             <Route path="/tenants/:id" element={<PlatformTenantPage passable={me.passableEnv} />} />
             <Route path="/usage" element={<PlatformUsagePage />} />
+            <Route path="/telemetry" element={<PlatformTelemetryPage />} />
             <Route path="/audit" element={<PlatformAuditPage />} />
             <Route
               path="*"

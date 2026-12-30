@@ -7,13 +7,15 @@ import {
   type PlatformLimits,
   type RangefinderConfig,
   SingleTenantResolver,
+  type TelemetryHub,
   type Tenant,
   type TenantRegistry,
   type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
-import type { Identity, SignIn } from '@rangefinder-dev/ports';
+import type { AdapterKind, Identity, SignIn } from '@rangefinder-dev/ports';
 import type { AppOptions } from './app.js';
 import type { PlatformHealthSource } from './platform-app.js';
+import { attachTelemetry } from './telemetry-wiring.js';
 import { scheduleBackground } from './tenant-background.js';
 import { buildTenantRuntime, createTenantHost, type TenantHost } from './tenants.js';
 
@@ -52,6 +54,14 @@ export interface StartOptions extends AppOptions {
   env?: Record<string, string | undefined>;
   /** Where the server says what it is doing on its own, such as a scheduled summary. One line each. */
   log?: (line: string) => void;
+  /**
+   * Where the server's own metrics, traces and logs go (docs/telemetry.md). Made by the caller from
+   * the config (`makeTelemetryHub`); started when the server listens and flushed when it closes.
+   * Left out: nothing is measured.
+   */
+  telemetryHub?: TelemetryHub;
+  /** The adapter kinds a `traceparent` is sent to. Default: the hand-off integration. */
+  telemetryPropagateTo?: readonly AdapterKind[];
 }
 
 /** The platform admin's app, and the one host it answers on (see `createPlatformApp`). */
@@ -133,7 +143,7 @@ export function assertRoomForScheduled(
   }
 }
 
-async function startTenants(serving: TenantServing, options: StartOptions): Promise<RunningServer> {
+async function startTenants(serving: TenantServing, given: StartOptions): Promise<RunningServer> {
   // Every tenant is checked as the single-tenant server checks its config, before anything listens.
   const listed = await serving.registry.list();
   for (const tenant of listed) {
@@ -144,8 +154,22 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
       );
     }
   }
+  assertRoomForScheduled(listed, serving.maxHeld ?? DEFAULT_MAX_HELD, scheduleBackground().wanted);
+  const attached = given.telemetryHub
+    ? attachTelemetry(given.telemetryHub, {
+        log: given.log,
+        registry: serving.registry,
+        limits: serving.limits,
+      })
+    : null;
+  const options: StartOptions = attached?.log ? { ...given, log: attached.log } : given;
+  const telemetry = given.telemetryHub
+    ? {
+        hub: given.telemetryHub,
+        ...(given.telemetryPropagateTo ? { propagateTo: given.telemetryPropagateTo } : {}),
+      }
+    : undefined;
   const background = scheduleBackground(options.log ? { log: options.log } : {});
-  assertRoomForScheduled(listed, serving.maxHeld ?? DEFAULT_MAX_HELD, background.wanted);
   const platform = serving.platform;
   const tenants: TenantHost = createTenantHost({
     resolver: new HostTenantResolver(serving.registry),
@@ -168,6 +192,7 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
         options.log,
         serving.limits,
         serving.signup,
+        telemetry,
       );
     },
     ...(serving.maxHeld ? { maxHeld: serving.maxHeld } : {}),
@@ -198,6 +223,7 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
               new Promise<void>((done, fail) =>
                 server.close(async (error) => {
                   await tenants.close();
+                  await attached?.close();
                   serving.onClose?.();
                   if (error) fail(error);
                   else done();
@@ -208,20 +234,35 @@ async function startTenants(serving: TenantServing, options: StartOptions): Prom
     });
     server.on('error', async (error) => {
       await tenants.close();
+      await attached?.close();
       serving.onClose?.();
       reject(describeListenError(error, host, port));
     });
   });
 }
 
-async function startSingle(config: RangefinderConfig, options: StartOptions): Promise<RunningServer> {
+async function startSingle(config: RangefinderConfig, given: StartOptions): Promise<RunningServer> {
   assertSafeToServe(config);
+  const attached = given.telemetryHub ? attachTelemetry(given.telemetryHub, { log: given.log }) : null;
+  const options: StartOptions = attached?.log ? { ...given, log: attached.log } : given;
+  const telemetry = given.telemetryHub
+    ? {
+        hub: given.telemetryHub,
+        ...(given.telemetryPropagateTo ? { propagateTo: given.telemetryPropagateTo } : {}),
+      }
+    : undefined;
   // The store is opened here, before anything listens: one that is configured and cannot be used
   // (no key, the wrong key, a damaged or foreign file) stops start-up with a ConfigError that says so.
   // The config file is the one "default" tenant: every request is its, and is answered through
   // the same path a tenant of a multi-tenant deployment is.
   const tenant = defaultTenant(config, options.env);
-  const runtime = buildTenantRuntime(tenant, options, options.log);
+  let runtime: ReturnType<typeof buildTenantRuntime>;
+  try {
+    runtime = buildTenantRuntime(tenant, options, options.log, undefined, undefined, telemetry);
+  } catch (error) {
+    await attached?.close();
+    throw error;
+  }
   const { live } = runtime;
   const tenants = createTenantHost({
     resolver: new SingleTenantResolver(tenant),
@@ -253,7 +294,8 @@ async function startSingle(config: RangefinderConfig, options: StartOptions): Pr
               return new Promise<void>((done, fail) =>
                 server.close((error) => {
                   // Stops the schedule first, then closes the store (closing twice is harmless).
-                  void tenants.close().finally(() => {
+                  void tenants.close().finally(async () => {
+                    await attached?.close();
                     live.close();
                     if (error) fail(error);
                     else done();
@@ -266,6 +308,7 @@ async function startSingle(config: RangefinderConfig, options: StartOptions): Pr
     });
     server.on('error', (error) => {
       live.close();
+      void attached?.close();
       reject(describeListenError(error, host, port));
     });
   });

@@ -37,6 +37,7 @@ export const alias = {
   '@rangefinder-dev/adapter-mailer-resend': pkg('adapter-mailer-resend'),
   '@rangefinder-dev/adapter-notifier-webhook': pkg('adapter-notifier-webhook'),
   '@rangefinder-dev/adapter-notifier-teams': pkg('adapter-notifier-teams'),
+  '@rangefinder-dev/telemetry': pkg('telemetry'),
   '@rangefinder-dev/review': pkg('review'),
   '@rangefinder-dev/store': pkg('store'),
   '@rangefinder-dev/checkouts': pkg('checkouts'),

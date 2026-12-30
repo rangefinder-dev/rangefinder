@@ -498,10 +498,15 @@ export function guardedFetch(options: {
    * (see `pinnedFetch`). `false` goes back to check-then-connect with the global fetch.
    */
   pin?: PinOptions | boolean | undefined;
+  /** Told when the budget refused a call (for telemetry: a count, nothing more). */
+  onBudgetRefused?: () => void;
 }): typeof fetch {
   const spend = () => {
     const verdict = options.budget?.spend(options.key);
-    if (verdict && !verdict.ok) throw new OutboundRefused('The outbound request budget is used up.');
+    if (verdict && !verdict.ok) {
+      options.onBudgetRefused?.();
+      throw new OutboundRefused('The outbound request budget is used up.');
+    }
   };
   const pinned =
     options.deny && !options.inner && options.pin !== false
@@ -517,10 +522,16 @@ export function guardedFetch(options: {
 }
 
 /** A model runtime that counts each call against a budget, and refuses once it is used up. */
-export function budgetedAgent(agent: AgentRuntime, budget: Budget, key: string): AgentRuntime {
+export function budgetedAgent(
+  agent: AgentRuntime,
+  budget: Budget,
+  key: string,
+  onRefused?: () => void,
+): AgentRuntime {
   const spend = () => {
     const verdict = budget.spend(key);
     if (!verdict.ok) {
+      onRefused?.();
       throw new PortUnavailableError(
         'agent',
         new AgentFailure('limits', 'The model-call budget for this organisation is used up for now.'),
@@ -867,15 +878,29 @@ export class PlatformLimits {
     return tenantId !== DEFAULT_TENANT_ID || this.#config.includeDefaultTenant === true;
   }
 
+  /**
+   * Told each time a limit refuses something, with the tenant it was for where there is one. For
+   * telemetry: a fixed word and an id, never a request. Set by the server; left out, nothing happens.
+   */
+  onRefused:
+    | ((what: 'rate' | 'quota' | 'outbound' | 'model' | 'host', tenantId: string | null) => void)
+    | undefined;
+
   /** A request for a tenant that was found. Checked before anything is built or run for it. */
   admit(tenantId: string): RateVerdict {
     // The platform-wide limit is checked for every tenant it is set for, the default included.
     if (this.#applies(tenantId) || this.#config.platformRequests) {
       const limiter = this.#ownBuckets.get(tenantId) ?? this.#tenantRequests;
       const own = this.#applies(tenantId) ? limiter?.take(tenantId) : undefined;
-      if (own && !own.ok) return this.#count(tenantId, own);
+      if (own && !own.ok) {
+        this.onRefused?.('rate', tenantId);
+        return this.#count(tenantId, own);
+      }
       const all = this.#platformRequests?.take('platform');
-      if (all && !all.ok) return this.#count(tenantId, all);
+      if (all && !all.ok) {
+        this.onRefused?.('rate', tenantId);
+        return this.#count(tenantId, all);
+      }
       return this.#count(tenantId, { ok: true });
     }
     return { ok: true };
@@ -883,7 +908,9 @@ export class PlatformLimits {
 
   /** A request on the platform admin host. */
   admitPlatformAdmin(): RateVerdict {
-    return this.#platformAdmin?.take('platform-admin') ?? { ok: true };
+    const verdict = this.#platformAdmin?.take('platform-admin') ?? { ok: true as const };
+    if (!verdict.ok) this.onRefused?.('rate', null);
+    return verdict;
   }
 
   /**
@@ -892,8 +919,13 @@ export class PlatformLimits {
    */
   unknownHostBlocked(host: string): RateVerdict {
     const all = this.#unknownAll?.peek('unknown');
-    if (all && !all.ok) return all;
-    return this.#unknownHost?.peek(host.toLowerCase()) ?? { ok: true };
+    if (all && !all.ok) {
+      this.onRefused?.('host', null);
+      return all;
+    }
+    const one = this.#unknownHost?.peek(host.toLowerCase()) ?? { ok: true as const };
+    if (!one.ok) this.onRefused?.('host', null);
+    return one;
   }
 
   /** A request on a host that is no tenant's. */
@@ -935,8 +967,10 @@ export class PlatformLimits {
         budget: this.#outbound,
         deny,
         pin: this.#config.pinConnections,
+        onBudgetRefused: () => this.onRefused?.('outbound', tenantId),
       }),
-      wrapAgent: (agent) => (models ? budgetedAgent(agent, models, tenantId) : agent),
+      wrapAgent: (agent) =>
+        models ? budgetedAgent(agent, models, tenantId, () => this.onRefused?.('model', tenantId)) : agent,
     };
   }
 }
