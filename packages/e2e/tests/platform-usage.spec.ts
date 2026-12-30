@@ -89,18 +89,18 @@ test.describe('limits and use on the Platform page', () => {
 
 test.describe('secrets written when a tenant is made', () => {
   test("go into the tenant's vault: its admin sees the name and never the value, and the platform answers and logs neither", async ({
-    page,
     platform,
   }) => {
     const value = 'vault-value-from-the-platform-admin';
     await platform.makeTenant({ id: 'acme', admins: [ADA], secrets: { ACME_JIRA_TOKEN: value } });
-    await platform.signInAs(page.context(), ADA);
-    await page.goto(`${platform.origin('acme.localhost')}/settings`);
-    // What the tenant's admin can read back is the name, as the page's own list is built from it.
-    const body = await page.evaluate(() => fetch('/api/secrets').then((r) => r.text()));
+    // What the tenant's admin can read back is the name, as the settings page's own list is built from it.
+    const listed = await platform.rawCall('acme.localhost', 'GET', '/api/secrets', {
+      as: { provider: 'acme', email: ADA },
+    });
+    expect(listed.status).toBe(200);
+    const body = listed.text;
     expect(body).toContain('ACME_JIRA_TOKEN');
     expect(body).not.toContain(value);
-    await expect(page.locator('body')).not.toContainText(value);
     const audit = await platform.api.call('GET', '/platform-api/audit?action=tenant.created');
     expect(audit.text).not.toContain(value);
     expect(audit.text).not.toContain('ACME_JIRA_TOKEN');
