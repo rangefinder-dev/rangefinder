@@ -69,6 +69,31 @@ describe('the config for Specify', () => {
       parse({ specify: { linksCheckedWithinDays: null } }).data?.specify?.linksCheckedWithinDays,
     ).toBeNull();
     expect(parse({ specify: { linksCheckedWithinDays: 0 } }).success).toBe(false);
+    // Reading links: off unless hosts are listed, only exact host names, bounded.
+    expect(parse({ specify: {} }).data?.specify?.linkReading).toBeUndefined();
+    expect(
+      parse({ specify: { linkReading: { hosts: ['Wiki.Example.COM'] } } }).data?.specify?.linkReading,
+    ).toEqual({
+      hosts: ['wiki.example.com'],
+      timeoutSeconds: 5,
+      maxBytes: 65_536,
+      maxLinks: 20,
+      cacheMinutes: 60,
+    });
+    for (const bad of [
+      { hosts: ['wiki.example.com:8443'] },
+      { hosts: ['https://wiki.example.com'] },
+      { hosts: ['wiki.example.com/page'] },
+      { hosts: ['*.example.com'] },
+      { hosts: ['localhost'] },
+      { hosts: ['wiki.example.com'], timeoutSeconds: 0 },
+      { hosts: ['wiki.example.com'], timeoutSeconds: 31 },
+      { hosts: ['wiki.example.com'], maxBytes: 10_000_000 },
+      { hosts: ['wiki.example.com'], maxLinks: 500 },
+      { hosts: ['wiki.example.com'], follow: true },
+    ]) {
+      expect(parse({ specify: { linkReading: bad } }).success, JSON.stringify(bad)).toBe(false);
+    }
     for (const bad of [
       { documents: { ...documents, kind: 'sharepoint' } },
       { documents: { ...documents, allowedSpaces: [] } },

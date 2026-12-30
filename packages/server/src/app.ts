@@ -134,6 +134,7 @@ import { checkCloudHandoff, readCloudHandoffView, startCloudHandoff } from './ha
 import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
+import { makeLinkReader } from './link-reach.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { type OnboardingResponse, offerOnboarding, onboardingFor } from './onboarding.js';
 import { DraftGate, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
@@ -830,6 +831,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<PositionWhysResponse>(await positionWhysFor(c.get('deps'), keys));
   });
 
+  // Reading what linked documents point at: only where the file lists hosts, through the tenant's
+  // guarded fetch where it has one. One reader for the app, so that what it learned is kept a while.
+  const reading = config.specify?.linkReading;
+  const linkReading =
+    reading && reading.hosts.length > 0
+      ? {
+          reader: makeLinkReader({
+            hosts: reading.hosts,
+            fetch: (input, init) => (live.outbound?.fetch ?? fetch)(input, init),
+            timeoutMs: reading.timeoutSeconds * 1000,
+            maxBytes: reading.maxBytes,
+            cacheMs: reading.cacheMinutes * 60_000,
+          }),
+          maxLinks: reading.maxLinks,
+        }
+      : undefined;
+
   /** The walk-the-board summary as the board page and the chat message are both made from it. */
   const drawBoard = async (c: Context<Env>): Promise<BoardResponse> => {
     const deps = c.get('deps');
@@ -850,7 +868,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // Linked documents never checked against the code, or not lately. Only with Specify on
       // and the number of days set: off, nothing is read for it.
       ...(config.modules.specify === true && linkCheckDays !== null
-        ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
+        ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays, linkReading) }
         : {}),
       // With moves on, the walk also points out the slices sitting past a gate with no comment
       // recorded: what was moved in Jira itself. With moves off there are no gates at all.

@@ -575,6 +575,40 @@ export const SpecifyConfigSchema = z.strictObject({
    */
   linksCheckedWithinDays: z.number().int().min(1).max(3650).nullable().default(DEFAULT_LINK_CHECK_DAYS),
   /**
+   * Reading what the linked documents point at, so that Walk the board can say which no longer
+   * answer, moved, or refuse access. Off unless `hosts` lists at least one: only those exact host
+   * names are ever called, over https, read-only, through the tenant's guarded fetch where there is
+   * one. Needs `linksCheckedWithinDays` to be a number. Only in the file.
+   */
+  linkReading: z
+    .strictObject({
+      hosts: z
+        .array(
+          z
+            .string()
+            .transform(asciiLower)
+            .pipe(
+              z
+                .string()
+                .regex(
+                  /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/,
+                  'must be a host name, lower case, with no port and no path',
+                ),
+            ),
+        )
+        .max(50)
+        .default([]),
+      /** How long one call may take. */
+      timeoutSeconds: z.number().int().min(1).max(30).default(5),
+      /** Most bytes of an answer that are read (for its title). */
+      maxBytes: z.number().int().min(1024).max(262_144).default(65_536),
+      /** Most distinct links one view of the walk reads; the rest are counted as not read. */
+      maxLinks: z.number().int().min(1).max(50).default(20),
+      /** How long an answer is kept before the link is asked again. */
+      cacheMinutes: z.number().int().min(1).max(1440).default(60),
+    })
+    .optional(),
+  /**
    * How many days an open question may wait before the page points it out (the book's chapter 18:
    * a proxy owner who must ask someone not in the room). Advice only. `null`, the default, is off:
    * the age of each question is still shown. Only in the file.

@@ -30,7 +30,7 @@ Where an organisation calls the work before delivery "discovery", it maps onto f
 
 - **A link is an address and an optional short label.** The address is at most 500 characters and the label is one line of at most 80.
 - **Only `https:` addresses**, by the rule every link out of Rangefinder goes by: absolute, https, no user name in it, nothing a parser would have to repair, and a host that reads as what it is. Anything else is refused whole, with nothing written.
-- **Links are shown, never fetched.** Nothing reads what a link points at: not the server, not the page, not a model. No request is made to a link's host, and the document store (`documents`, Confluence) is never asked about one. A link to a Confluence page is a link like any other.
+- **Links are shown, and read only to see whether they still answer.** Nothing reads what is in a link: not the page, not a model. The slice's page makes no request to a link's host. Walk the board does, and only where `specify.linkReading` lists the host, to notice a link that moved, is gone or refuses access ([documentation.md](documentation.md#noticing-a-link-that-no-longer-answers)). The document store (`documents`, Confluence) is never asked about one. A link to a Confluence page is a link like any other.
 - **On the page a link opens in a new tab** and says so, and its label is shown as text, never as markup.
 - **A slice with no design says so in a line.** In place of a link, the shape may hold one line (at most 300 characters) saying why none is needed: "No user interface: a nightly job." The same for the solution design. A slice has the link or the line, never both: setting one takes the other away.
 
@@ -175,7 +175,7 @@ Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1`
 
 - **A "draft solution design" offer from a model.** Rangefinder asks no model to draft a solution design, a design or a decision record. The Shape section and the feature's page offer a prompt to copy into your own agent instead ([documentation.md](documentation.md), "Prompts to copy").
 - **A gate on the shaping limit.** It advises only.
-- **Reading a link.** No page behind a link is fetched, checked or summarised, and a link that no longer answers is not noticed.
+- **Reading a link beyond whether it answers.** Where the config lists hosts (`specify.linkReading`), Walk the board notices a link that moved, is gone or refuses access ([documentation.md](documentation.md#noticing-a-link-that-no-longer-answers)). No page behind a link is summarised, compared with the code or read by this page, and without that setting nothing is fetched.
 - **Recognising spikes and enabling work anywhere but Jira and the sample data.**
 - **A time box on a spike.** Rangefinder knows that a ticket is a spike, not how long it was given or whether that has run out.
 - **Not yet proved:** like the rest of the Jira adapter, writing a note on an epic and reading work of another issue type are tested against a stand-in and have not been run against a real site.
