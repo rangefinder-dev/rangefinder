@@ -27,6 +27,6 @@ A platform can let people make a tenant of their own. The person signs in throug
 
 Behind a proxy, set the number of trusted proxy hops, or every visitor shares one set of limits. The server notices when this looks wrong and says so.
 
-No email is sent. A tenant made this way is not connected to anything: its first admin does that in the app. See [choose your backends](/features/backends/).
+No email is needed to verify anyone. Where a platform admin sets up Resend, the person is told by a short fixed message that their request was received, approved, rejected or expired ([email](doc:email)); otherwise nothing is sent. A tenant made this way is not connected to anything: its first admin does that in the app. See [choose your backends](/features/backends/).
 
 Read more in [self-service sign-up](doc:multi-tenancy#self-service-sign-up).

@@ -139,6 +139,17 @@ It cannot say whether the client id, client secret and redirect address are righ
 | An endpoint is not https                        | Rangefinder refuses it                                                                                                  | the provider      |
 | No S256 among the code challenge methods        | PKCE is required                                                                                                        | the provider      |
 
+## Step 6b. Email: Resend (only if you set `email`, or `platform.email` on a shared server)
+
+The "Email" section (a single-tenant check; on a shared server read the platform health panel instead) checks only that the key's variable is set and looks like a key, and that the sender address is set. It sends nothing and asks Resend nothing, so **whether Resend accepts the key and the sender is "not known"**. Find out by sending one message, by hand:
+
+```bash
+rangefinder email test --to you@example.com            # with --config, or the config in RANGEFINDER_CONFIG
+rangefinder email test --platform platform.yaml --to you@example.com
+```
+
+Expect: "The test message was accepted by the email provider", then a short message in your inbox. If it says the provider did not accept the key, check the key's variable and that it is a key allowed to send; if it says the provider refused the message, check that the sender's domain is verified with Resend ([email.md](email.md)). The command prints neither the key nor your address, and nothing quotes what Resend said. Nothing else runs it: it is only ever a person at a terminal.
+
 ## Step 7. Sign in and look at a board
 
 Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached" (or "Source control could not be reached"), it also says where to look: an admin opens **Setup check** in the menu to read which part failed and what to fix, and anyone else is told to ask one. The page that says "Rangefinder could not be reached" means the server itself did not answer, so there is no Setup check to open: check it is running.
@@ -189,6 +200,7 @@ These probes and wordings are from memory of each service and have only been run
 - Confluence: `GET /wiki/api/v2/spaces?keys=...` and its `results`.
 - Prometheus: `GET /api/v1/alerts`, `/api/v1/query` and `/api/v1/query_range`, and their `data.alerts` and `data.result`. Grafana: `GET /api/prometheus/grafana/api/v1/rules` (and the state words of its alert instances) and `/api/search?type=dash-db`.
 - LaunchDarkly: the flag and audit log shapes, the `Authorization` header without a scheme, and `GET /api/v2/projects/{key}?expand=environments`. How a flag's targeting becomes a rung is a heuristic of this adapter's, not an answer LaunchDarkly gives.
+- Resend: `POST https://api.resend.com/emails` with a bearer key and a JSON body of `from`, `to` (a list), `subject`, `text`, `html` and `reply_to`, and the meaning given to the answer's status number (401 and 403 the key, 429 slow down, 5xx unavailable). Nothing in Resend's answer is read.
 - OpenID Connect: the discovery fields, which are those of the OpenID Connect Discovery standard.
 
 Where one is wrong, the check says "not known" or "not checked" and reading carries on. It never fails a setup that otherwise works. That difference is what to send back.

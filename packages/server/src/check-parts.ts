@@ -4,6 +4,7 @@ import {
   identityProbe,
   makeDeployments,
   makeFlagService,
+  makeMailer,
   type OutboundControls,
   openConfiguredStore,
   type RangefinderConfig,
@@ -67,6 +68,7 @@ export function checkParts(
       compose({ ...bare, observability: config.observability }, env, options).observability ?? null,
     flagService: () => makeFlagService(config, env, outbound),
     deployments: () => makeDeployments(config, env, outbound),
+    email: () => makeMailer(config.email, env, 'email', outbound ? { fetch: outbound.fetch } : {}),
     tracker: () => compose({ ...bare, tracker: config.tracker }, env, options),
     sourceControl: () =>
       compose({ ...bare, sourceControl: config.sourceControl }, env, options).sourceControl,
@@ -92,6 +94,7 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
   }
   if (config.sourceControl.kind === 'azure-repos') names.push(config.sourceControl.tokenEnv);
   if (config.notifier.kind !== 'none') names.push(config.notifier.urlEnv);
+  if (config.email?.kind === 'resend') names.push(config.email.keyEnv);
   if (config.flagService) names.push(config.flagService.tokenEnv);
   if (config.documents) names.push(config.documents.emailEnv, config.documents.tokenEnv);
   if (config.observability?.tokenEnv) names.push(config.observability.tokenEnv);
@@ -127,6 +130,11 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
     const token = env[config.observability.tokenEnv];
     // Sent as a bearer token.
     if (token) values.push(`Bearer ${token.trim()}`);
+  }
+  if (config.email?.kind === 'resend') {
+    const key = env[config.email.keyEnv];
+    // Sent as a bearer key.
+    if (key) values.push(`Bearer ${key.trim()}`);
   }
   return values;
 }

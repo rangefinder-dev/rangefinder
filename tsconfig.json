@@ -74,6 +74,9 @@
       "path": "packages/reporting"
     },
     {
+      "path": "packages/adapter-mailer-resend"
+    },
+    {
       "path": "packages/adapter-notifier-webhook"
     },
     {

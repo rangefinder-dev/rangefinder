@@ -30,6 +30,7 @@ packages/
   adapter-dispatch-cloud-agents/  AgentDispatch over cloud-agents' HTTPS API: create a session, send the pack,
                              read one summary. No method pushes, opens a PR or merges
   adapter-notifier-webhook/  Notifier over an incoming webhook
+  adapter-mailer-resend/     Mailer over Resend's HTTPS API: send one plain message to one address, nothing else
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
   adapter-flags-recorded/    Flags as people record them, a step at a time, on the slice
   adapter-flags-launchdarkly/ A flag service (LaunchDarkly) read beside the record: state per environment, existence and removal, change history. Read-only

@@ -32,6 +32,10 @@ platform: # the platform admin (below); leave out to manage tenants from the com
   adminHost: platform.rf.example # the one host the platform admin answers on; no tenant may have it
   admins: [pat@example.com] # who may use it, by the address their sign-in gives (letter case is ignored)
   auditRetentionDays: 365 # days the platform audit log keeps entries (default 365; 0 keeps them for ever)
+  email: # optional: tell people what became of their sign-up (email.md). kind resend, keyEnv (a NAME), from
+    kind: resend
+    keyEnv: RESEND_API_KEY
+    from: noreply@rf.example
   identity: # how platform admins sign in: the same kinds as a tenant's identity, with its own provider settings and secrets
     kind: oidc
     issuer: https://login.example
@@ -87,7 +91,7 @@ signup:
     modules: {}
 ```
 
-**Who can sign up.** Anyone the platform's own sign-in (`platform.identity`) lets in, with an email address the provider says is verified. Rangefinder sends no email. The person who signs up is the new tenant's first admin (its `admins`, which stays in the tenant's config, tier 1).
+**Who can sign up.** Anyone the platform's own sign-in (`platform.identity`) lets in, with an email address the provider says is verified. Rangefinder sends the person a short message about their sign-up only where `platform.email` is set up ([email.md](email.md)); otherwise it sends no email. The person who signs up is the new tenant's first admin (its `admins`, which stays in the tenant's config, tier 1).
 
 **The three modes.**
 
@@ -308,7 +312,7 @@ Everything here is checked against fakes and stand-ins: no real identity provide
 ## Known gaps
 
 - **Two tenants may not share a sign-in, but the check looks only at what is configured.** Two tenants with the same OpenID Connect issuer and client id are refused (below). A deployment that already had two such tenants in the platform store is not stopped: the server logs the two ids once at start. Two tenants behind the same trusted proxy or load balancer are not compared, since they name no client of their own.
-- **Waiting sign-ups are removed about hourly, and when someone signs up or a platform admin asks.** There is no email to the person whose sign-up expired.
+- **Waiting sign-ups are removed about hourly, and when someone signs up or a platform admin asks.** The person whose sign-up expired is told by email only where `platform.email` is set up ([email.md](email.md)); that notice is the one email sent on a schedule.
 - **Limits are the platform's, with a tenant's own on top.** They are on by default with `serve --platform` (`limits: off` applies no limits or budgets, and the deny list stays on unless the file says `unsafeAllowPrivateTenantUrls: true`) and do not apply to a single-config deployment. A platform admin can set a tenant's own numbers (see "Limits and use" below); a tenant listed in the platform file cannot have its own. What a tenant spent of its outbound and model budgets is saved to the platform store and survives a restart; two processes on one store are not supported, and the server refuses to start a second. See [operations-multi-tenant.md](operations-multi-tenant.md).
 - **No usage view.** Neither a tenant nor the platform admin can see how much of a limit a tenant has used.
 - **Untried against live systems.** See the next section.

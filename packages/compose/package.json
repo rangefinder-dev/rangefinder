@@ -28,6 +28,7 @@
     "@rangefinder-dev/adapter-jira": "workspace:*",
     "@rangefinder-dev/adapter-memory": "workspace:*",
     "@rangefinder-dev/adapter-notifier-teams": "workspace:*",
+    "@rangefinder-dev/adapter-mailer-resend": "workspace:*",
     "@rangefinder-dev/adapter-notifier-webhook": "workspace:*",
     "@rangefinder-dev/board-summary": "workspace:*",
     "@rangefinder-dev/checkouts": "workspace:*",

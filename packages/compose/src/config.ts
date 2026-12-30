@@ -51,6 +51,7 @@ import {
   MemoryTrackerConfigSchema,
   NoBackendConfigSchema,
 } from './backends.js';
+import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
 
 /**
@@ -849,6 +850,13 @@ export const RangefinderConfigSchema = z
     audit: AuditConfigSchema.prefault({}),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: NotifierBackendSchema.default({ kind: 'none' }),
+    /**
+     * Email (docs/email.md): the sender for the product's own system messages. Resend is the first
+     * provider. Left out: nothing is sent. A single-tenant deployment has no system message to send
+     * yet, so this is for `rangefinder email test` and the Setup check; on a shared server a tenant
+     * may not set it (the platform's own sender is `platform.email`).
+     */
+    email: EmailConfigSchema.optional(),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: SourceControlBackendSchema.default({ kind: 'none' }),
     /** Things the server does on its own at set times. Nothing, unless configured. */

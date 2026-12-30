@@ -51,6 +51,7 @@ import {
   type Documents,
   type FlagService,
   freshReadingsPerMinute,
+  type Mailer,
   type Notifier,
   type Observability,
   PortUnavailableError,
@@ -91,6 +92,7 @@ export type CheckSectionName =
   | 'agent'
   | 'notifier'
   | 'observability'
+  | 'email'
   | 'identity'
   | 'settings'
   | 'release'
@@ -175,6 +177,8 @@ export interface CheckParts {
   deployments?(): Deployments | null;
   /** The alerts and measures adapter, built on its own. Left out, it is taken that none is configured. */
   observability?(): Observability | null;
+  /** The email sender, built on its own so that nothing is sent: only whether it can be made. Left out, it is taken that none is configured. */
+  email?(): Mailer | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -222,6 +226,7 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   agent: 'Agent',
   notifier: 'Notifier',
   observability: 'Alerts and measures',
+  email: 'Email',
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
@@ -2757,6 +2762,37 @@ function checkNotifier(parts: CheckParts): CheckSection {
   return section('notifier', lines, []);
 }
 
+/**
+ * Whether the email sender can be made: the key's variable is set and looks like a key, and a
+ * sender address is set. Nothing is sent and nothing is asked of the provider: Resend is not
+ * known to offer a read-only call that works for every key (a key allowed only to send is refused
+ * by the calls that list things), so whether it accepts this key is NOT KNOWN here, and is said so.
+ * `rangefinder email test --to ADDRESS` sends one message, only when somebody runs it.
+ */
+function checkEmail(parts: CheckParts): CheckSection {
+  const email = parts.config.email;
+  if (!email || email.kind === 'none') {
+    return section('email', ['No email sender is set up (email): nothing is sent.'], [], false);
+  }
+  const lines = [
+    `Email is sent through Resend, from ${email.from}${email.replyTo ? `, with replies to ${email.replyTo}` : ''}. The key is read from the environment variable ${email.keyEnv}.`,
+  ];
+  try {
+    parts.email?.();
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the email sender', 0);
+    return section('email', lines, problem ? [problem] : []);
+  }
+  lines.push(`${email.keyEnv} is set and holds something shaped like a key. The sender address is set.`);
+  lines.push(
+    'Whether Resend accepts the key and the sender address is not known: this page sends nothing, and Resend offers no read-only check that works for every key. "rangefinder email test --to ADDRESS" sends one test message, only when you run it.',
+  );
+  lines.push(
+    'No email is sent on a schedule. A single-tenant deployment sends no system email of its own yet (docs/email.md).',
+  );
+  return section('email', lines, []);
+}
+
 async function checkIdentity(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const lines =
@@ -3126,6 +3162,8 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'notifier',
     // Only where the config names a source of alerts and measures: without one the report is what it was.
     ...(config.observability ? (['observability'] as const) : []),
+    // Only where the config sets a sender: without one the report is what it was.
+    ...(config.email ? (['email'] as const) : []),
     'identity',
     'settings',
     // Only with the module on: with it off the report is the seven sections it always was.
@@ -3163,6 +3201,8 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkNotifier(parts));
     case 'observability':
       return guarded(name, () => checkObservability(parts, timeoutMs));
+    case 'email':
+      return guarded(name, () => checkEmail(parts));
     case 'identity':
       return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':

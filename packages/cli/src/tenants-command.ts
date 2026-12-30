@@ -18,7 +18,9 @@ import {
   type PlatformLimits,
   PlatformTenantRegistry,
   platformLimitsFromFile,
+  platformMail,
   platformOwnEnv,
+  type SystemMail,
   type TenantRegistry,
   TenantSignup,
   type TenantSummary,
@@ -158,7 +160,8 @@ function adminOf(
   opened: OpenedPlatform,
   env: Env,
   limits?: PlatformLimits,
-): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
+  log?: (line: string) => void,
+): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog; mail: SystemMail } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) {
@@ -170,7 +173,19 @@ function adminOf(
   const audit = new FilePlatformAuditLog(platformAuditPath(storeConfig.path), {
     retentionDays: admin.auditRetentionDays,
   });
+  // System email goes out through the same deny list as everything the platform sends. A one-shot
+  // command has no running limits, so it builds the file's own for this one purpose.
+  const guard =
+    limits ??
+    platformLimitsFromFile(opened.platform.file.limits, undefined, {
+      unsafeAllowPrivateTenantUrls: opened.platform.file.unsafeAllowPrivateTenantUrls,
+    });
+  const mail = platformMail(opened.platform.file, env, {
+    fetch: guard?.platformFetch(),
+    ...(log ? { log } : {}),
+  });
   const platformAdmin = new PlatformAdmin({
+    notices: mail,
     store: opened.store,
     registry: opened.stored,
     audit,
@@ -189,7 +204,7 @@ function adminOf(
       fetchFor: (tenantId) => limits?.outboundFor(tenantId)?.fetch,
     },
   });
-  return { platformAdmin, audit };
+  return { platformAdmin, audit, mail };
 }
 
 /**
@@ -225,7 +240,7 @@ export function platformDeployment(
   if (!admin || !storeConfig || !opened.store || !opened.stored) return {};
   const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
-  const { platformAdmin, audit } = adminOf(opened, env, limits);
+  const { platformAdmin, audit, mail } = adminOf(opened, env, limits, log);
   // Entries past the retention go at start as well as on writes, so that a quiet platform is kept to it too.
   audit
     .prune()
@@ -248,7 +263,7 @@ export function platformDeployment(
         signIn,
         access: admin,
         adminHost: admin.adminHost,
-        health: proxyWatch ? { ...health, notes: () => proxyWatch.notes() } : health,
+        health: { ...health, notes: () => [...(proxyWatch?.notes() ?? []), ...mail.notes()] },
         ...(staticDir ? { staticDir } : {}),
         ...(version ? { version } : {}),
         logError: () => log('The platform admin could not do that.'),
@@ -263,6 +278,7 @@ export function platformDeployment(
     registry: opened.stored,
     admin: platformAdmin,
     audit,
+    notices: mail,
     env,
     platformHosts: [admin.adminHost, signupConfig.host],
     logError: log,
@@ -618,12 +634,13 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     if (rest.length > 0) throw new UsageError('tenants expire takes no argument.');
     const opened = openPlatform(input.platformPath, input.env, 'needed');
     try {
-      const { platformAdmin } = adminOf(opened, input.env);
+      const { platformAdmin, mail } = adminOf(opened, input.env);
       try {
         const { expired } = await platformAdmin.expirePending({
           name: 'Command line',
           email: 'command-line',
         });
+        await mail.idle();
         return {
           out: [
             expired.length === 0
@@ -645,11 +662,12 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     if (!id || extra.length > 0) throw new UsageError(`tenants ${sub} needs exactly one tenant id.`);
     const opened = openPlatform(input.platformPath, input.env, 'needed');
     try {
-      const { platformAdmin } = adminOf(opened, input.env);
+      const { platformAdmin, mail } = adminOf(opened, input.env);
       const actor = { name: 'Command line', email: 'command-line' };
       try {
         if (sub === 'approve') {
           await platformAdmin.approve(actor, id);
+          await mail.idle();
           return {
             out: [
               `The tenant "${id}" is approved: it answers from now on. A running server sees this on the next request.`,
@@ -658,6 +676,7 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
           };
         }
         await platformAdmin.reject(actor, id);
+        await mail.idle();
         return { out: [`The tenant "${id}" is rejected and removed. Its address is free again.`], err: [] };
       } catch (error) {
         if (error instanceof PlatformAdminError) throw new ConfigError(error.message);
