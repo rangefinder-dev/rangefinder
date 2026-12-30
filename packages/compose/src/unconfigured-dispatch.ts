@@ -4,6 +4,8 @@ import {
   type DispatchSent,
   dispatchUnavailable,
   type PortUnavailableError,
+  type SpaceReading,
+  type SpaceStatus,
 } from '@rangefinder-dev/ports';
 
 /**
@@ -35,5 +37,25 @@ export class UnconfiguredDispatch implements AgentDispatch {
 
   readSummary(): Promise<CloudSummary> {
     return this.#refuse();
+  }
+
+  createSpace(): Promise<{ spaceId: string; status: SpaceStatus }> {
+    return this.#refuse();
+  }
+
+  saveSpacePlanDraft(): Promise<{ version: string }> {
+    return this.#refuse();
+  }
+
+  readSpace(): Promise<SpaceReading> {
+    return this.#refuse();
+  }
+
+  readPlannerResult(): Promise<{ text: string | null }> {
+    return this.#refuse();
+  }
+
+  spaceUrl(): string | null {
+    return null;
   }
 }

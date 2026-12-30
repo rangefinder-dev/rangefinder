@@ -131,7 +131,7 @@ const no = (code: string, reason: string, status: 404 | 409 = 409) => ({
 });
 
 /** The plan kept on the slice, when a person has approved that very plan. */
-async function approvedPlan(deps: Deps, slice: Slice) {
+export async function approvedPlan(deps: Deps, slice: Slice) {
   const stored = await storedPlan(deps, slice);
   if (stored === null) return null;
   const hash = planHash(stored.plan);

@@ -3,10 +3,14 @@ import { UnconfiguredDispatch } from '@rangefinder-dev/compose';
 import {
   CLOUD_FRESH_MS,
   CLOUD_HANDOFF_PRESET,
+  CLOUD_SPACE_WORDS,
   type CloudHandoffStart,
   type CloudHandoffView,
   type CloudProblemCode,
+  type CloudSpaceState,
+  type CloudSpaceView,
   type CloudSummary,
+  cloudAreaProblem,
   cloudBranchProblem,
   cloudEndOf,
   cloudEndRecorded,
@@ -16,6 +20,8 @@ import {
   type HandoffLine,
   HandoffLineSchema,
   type HandoffRecord,
+  type HandoffSpace,
+  HandoffSpaceSchema,
   handoffBranch,
   handoffGateCommentLine,
   handoffPrompt,
@@ -24,8 +30,11 @@ import {
   MAX_HANDOFF_COMMENT,
   MAX_HANDOFF_REASON,
   onlyCloudLines,
+  planDraftBody,
+  planHash,
   startIsFresh,
   type User,
+  WAITING_FOR_PLAN_APPROVAL,
 } from '@rangefinder-dev/core';
 import {
   DISPATCH_PHRASES,
@@ -35,6 +44,7 @@ import {
 } from '@rangefinder-dev/ports';
 import { recordGate } from './gate-log.js';
 import {
+  approvedPlan,
   contextPackOf,
   gateFor,
   HandoffRequestError,
@@ -47,7 +57,12 @@ import {
   type Target,
   unreadableWords,
 } from './handoff.js';
-import { appendHandoff, readHandoff } from './handoff-notes.js';
+import {
+  appendHandoff,
+  readHandoff,
+  rememberHandoffSpace,
+  SpaceAlreadyRememberedError,
+} from './handoff-notes.js';
 import type { DraftGate } from './plan-draft.js';
 
 /*
@@ -157,6 +172,188 @@ function cloudRefusal(error: unknown): never {
   throw new HandoffRequestError(`cloud_${problem.code}`, slow ? 429 : 502, problem.words);
 }
 
+const KEY = /^[A-Za-z][A-Za-z0-9_]{0,49}-\d{1,12}$/;
+
+/** The spaces settings when cloud spaces are on, else null: a hand-off is then one plain session per task, as it was. */
+const spacesOf = (deps: Deps) => {
+  const cloud = cloudOf(deps);
+  return cloud?.spaces?.enabled === true ? cloud.spaces : null;
+};
+
+const SPACE_GONE =
+  'The space this ticket remembers is not in cloud-agents (it may have been removed there, or made by another token). Rangefinder does not make a second one by itself: put it right in cloud-agents, or correct the hand-off note.';
+
+const stateOfSpace = (status: string): CloudSpaceState =>
+  status === 'planning'
+    ? 'planning'
+    : status === 'active'
+      ? 'active'
+      : status === 'done' || status === 'archived'
+        ? 'closed'
+        : 'unknown';
+
+/** Writes the space on the note, or says in words why the hand-off stops here. The record is checked first: a note that could not be read back would be left alone for good. */
+async function rememberSpace(
+  deps: Deps,
+  sliceKey: string,
+  space: HandoffSpace,
+  actor: User,
+  options: CloudHandoffOptions,
+): Promise<void> {
+  const fits = HandoffSpaceSchema.safeParse(space);
+  if (!fits.success) {
+    throw new HandoffRequestError(
+      'space_not_remembered',
+      409,
+      'The space could not be written on the ticket in a shape that can be read back, so nothing was made in cloud-agents from here.',
+    );
+  }
+  try {
+    await rememberHandoffSpace(deps, sliceKey, fits.data, actor);
+  } catch (error) {
+    options.logError?.(error);
+    if (error instanceof SpaceAlreadyRememberedError) {
+      throw new HandoffRequestError(
+        'space_already_made',
+        409,
+        'Another hand-off has just made a space for this slice. Reload the page and press again: it will use that one.',
+      );
+    }
+    noteRefusal(error);
+    throw new HandoffRequestError(
+      'space_not_remembered',
+      409,
+      `The space ${space.id} exists in cloud-agents but could not be written on the ticket, so a second press would make another. Put it right there, or write the hand-off note by hand.`,
+    );
+  }
+}
+
+interface SeedPlan {
+  hash: string;
+  body: string;
+}
+
+/**
+ * The slice's space: the one the note remembers, or a new one named by the ticket key, written on the note
+ * the moment it is made. With a plan to seed, the approved plan is saved there as a DRAFT once, and its hash
+ * written on the note. Never approves anything: the owner in cloud-agents does.
+ */
+export async function ensureSpace(args: {
+  deps: Deps;
+  dispatch: NonNullable<Deps['cloudDispatch']>;
+  sliceKey: string;
+  record: HandoffRecord | null;
+  seed: SeedPlan | null;
+  actor: User;
+  options: CloudHandoffOptions;
+}): Promise<{ space: HandoffSpace; notes: string[] }> {
+  const { deps, dispatch, sliceKey, seed, actor, options } = args;
+  const notes: string[] = [];
+  let space = args.record?.space;
+  if (space === undefined) {
+    if (!KEY.test(sliceKey)) {
+      throw new HandoffRequestError(
+        'space_name_not_a_key',
+        409,
+        'A space is named by the slice’s ticket key, and this slice’s key is not one cloud-agents’ spaces are named by here.',
+      );
+    }
+    let made: { spaceId: string };
+    try {
+      made = await dispatch.createSpace({ name: sliceKey, sourceRef: sliceKey }, actor);
+    } catch (error) {
+      return cloudRefusal(error);
+    }
+    space = { at: stampOf(deps, options), id: made.spaceId, name: sliceKey };
+    await rememberSpace(deps, sliceKey, space, actor, options);
+  }
+  if (seed !== null && space.plan === undefined) {
+    let saved: { version: string };
+    try {
+      saved = await dispatch.saveSpacePlanDraft(space.id, seed.body, actor);
+    } catch (error) {
+      return cloudRefusal(error);
+    }
+    space = { ...space, plan: { at: stampOf(deps, options), hash: seed.hash, version: saved.version } };
+    await rememberSpace(deps, sliceKey, space, actor, options);
+    notes.push(
+      `The slice’s approved plan was saved in the space as draft ${saved.version}. It is a draft there: the owner of the space approves it in cloud-agents.`,
+    );
+  } else if (seed !== null && space.plan !== undefined && space.plan.hash !== seed.hash) {
+    notes.push(
+      'The slice’s approved plan has changed since it was saved in the space. It is not saved again by itself: the space keeps the draft it has.',
+    );
+  }
+  return { space, notes };
+}
+
+/** Where the space stands now, or the words for why that could not be read. */
+async function readSpaceNow(
+  dispatch: NonNullable<Deps['cloudDispatch']>,
+  spaceId: string,
+): Promise<
+  | { ok: true; state: CloudSpaceState; approvedVersion: string | null }
+  | { ok: false; problem: { code: CloudProblemCode; words: string } }
+> {
+  try {
+    const read = await dispatch.readSpace(spaceId);
+    return { ok: true, state: stateOfSpace(read.status), approvedVersion: read.plan.approvedVersion };
+  } catch (error) {
+    const problem = problemOf(error);
+    if (problem === null) throw error;
+    return { ok: false, problem };
+  }
+}
+
+const NO_SPACE: CloudSpaceView = {
+  state: 'none',
+  words: CLOUD_SPACE_WORDS.none,
+  id: null,
+  name: null,
+  url: null,
+  planSaved: false,
+  planVersion: null,
+  planHash: null,
+  planChanged: false,
+  planApproved: false,
+  plannerDraftOn: false,
+};
+
+/** What a page shows of the slice's space. Reads cloud-agents once when a space is remembered, and changes nothing. */
+async function spaceView(
+  deps: Deps,
+  prepared: Extract<PreparedCloud, { ok: true }>,
+  record: HandoffRecord | null,
+): Promise<{ view: CloudSpaceView; problem: { code: CloudProblemCode; words: string } | null }> {
+  const settings = spacesOf(deps);
+  const plannerDraftOn = settings?.planDraft === true;
+  const space = record?.space;
+  if (space === undefined) return { view: { ...NO_SPACE, plannerDraftOn }, problem: null };
+  const read = await readSpaceNow(prepared.dispatch, space.id);
+  let planChanged = false;
+  if (space.plan !== undefined) {
+    const plan = await approvedPlan(deps, prepared.target.slice);
+    planChanged = plan !== null && planHash(plan) !== space.plan.hash;
+  }
+  const state: CloudSpaceState = read.ok ? read.state : 'unknown';
+  return {
+    view: {
+      state,
+      words: CLOUD_SPACE_WORDS[state],
+      id: space.id,
+      name: space.name,
+      url: prepared.dispatch.spaceUrl(space.id),
+      planSaved: space.plan !== undefined,
+      planVersion: space.plan?.version ?? null,
+      planHash: space.plan?.hash ?? null,
+      planChanged,
+      planApproved: read.ok && read.approvedVersion !== null,
+      plannerDraftOn,
+    },
+    problem: read.ok ? null : read.problem,
+  };
+}
+
 const EMPTY_VIEW = {
   enabled: false,
   available: false,
@@ -232,7 +429,7 @@ export async function readCloudHandoffView(
   if (!prepared.ok) return view;
   const next = nextBranch(record, key, prepared.target.title);
   const gate = await gateFor(deps, prepared.target);
-  const out: CloudHandoffView = {
+  let out: CloudHandoffView = {
     ...view,
     repo: prepared.target.repo,
     branch: next.branch,
@@ -240,6 +437,11 @@ export async function readCloudHandoffView(
     reason: view.reason ?? next.problem,
     gates: gate ? [{ id: gate.id, name: gate.name, reason: gate.reason.slice(0, 300) }] : [],
   };
+  // The slice's space, read once on page open (never in the background), where spaces are on.
+  if (spacesOf(deps) !== null) {
+    const seen = await spaceView(deps, prepared, record);
+    out = { ...out, space: seen.view, ...(seen.problem === null ? {} : { problem: seen.problem }) };
+  }
   const started = lastCloudStart(record, key);
   if (started?.session === undefined) return out;
   const read = extra.summary ? { summary: extra.summary } : await readRun(prepared, started.session, options);
@@ -306,13 +508,78 @@ export async function startCloudHandoff(
   const tooLong = cloudPackProblem(pack);
   if (tooLong !== null) throw new HandoffRequestError('pack_too_large', 409, tooLong);
 
+  // Cloud spaces: everything that can be refused is refused before anything is made in cloud-agents.
+  const spaces = spacesOf(reading);
+  let seed: SeedPlan | null = null;
+  if (spaces !== null) {
+    const areaProblem = cloudAreaProblem(target.repo);
+    if (areaProblem !== null) throw new HandoffRequestError('area_not_accepted', 409, areaProblem);
+    const plan = await approvedPlan(reading, target.slice);
+    if (plan === null) {
+      throw new HandoffRequestError(
+        'plan_not_approved',
+        409,
+        'A cloud space is seeded from the slice’s approved plan, and this slice has none. Approve a plan first, or turn handoff.cloud.spaces.enabled off.',
+      );
+    }
+    const hash = planHash(plan);
+    const text = planDraftBody(plan, hash);
+    if (text.problem !== null) throw new HandoffRequestError('plan_too_large_for_space', 409, text.problem);
+    seed = { hash, body: text.body };
+  }
+
   const place = `cloud-handoff:${target.slice.key}:${key}`;
   options.gate.enter(place);
   try {
+    const notes: string[] = [];
+    let inSpace: { spaceId: string; area: string } | undefined;
+    if (spaces !== null) {
+      const made = await ensureSpace({
+        deps,
+        dispatch,
+        sliceKey: target.slice.key,
+        record,
+        seed,
+        actor,
+        options,
+      });
+      notes.push(...made.notes);
+      const now = await readSpaceNow(dispatch, made.space.id);
+      if (!now.ok) {
+        // Not an error of the hand-off: where the space stands could not be read, so no session is made on a guess.
+        const gone = now.problem.code === 'space_not_found';
+        throw new HandoffRequestError(
+          gone ? 'space_gone' : `cloud_${now.problem.code}`,
+          gone ? 409 : 502,
+          gone ? SPACE_GONE : now.problem.words,
+        );
+      }
+      if (now.state === 'planning') {
+        // The plain state, not an error: the plan is a draft until its owner approves it in cloud-agents.
+        notes.push(`${WAITING_FOR_PLAN_APPROVAL}. No session was made.`);
+        return readCloudHandoffView(deps, sliceKey, request.task, options, { notes });
+      }
+      if (now.state !== 'active') {
+        throw new HandoffRequestError(
+          now.state === 'closed' ? 'space_closed' : 'space_state_unknown',
+          409,
+          CLOUD_SPACE_WORDS[now.state],
+        );
+      }
+      inSpace = { spaceId: made.space.id, area: target.repo };
+    }
     let created: { sessionId: string };
     try {
-      created = await dispatch.createSession({ repoUrl, branch: next.branch });
+      created = await dispatch.createSession(
+        { repoUrl, branch: next.branch, ...(inSpace === undefined ? {} : { space: inSpace }) },
+        actor,
+      );
     } catch (error) {
+      // Read a moment ago as active and refused now: the plan was withdrawn, or the read was stale. Still not an error.
+      if (dispatchFailureOf(error)?.code === 'plan_not_approved') {
+        notes.push(`${WAITING_FOR_PLAN_APPROVAL}. No session was made.`);
+        return readCloudHandoffView(deps, sliceKey, request.task, options, { notes });
+      }
       return cloudRefusal(error);
     }
     const session = created.sessionId;
@@ -328,7 +595,6 @@ export async function startCloudHandoff(
       ...(request.startAnother === true ? { another: true as const } : {}),
       ...(gate !== null ? { gate: { id: gate.id, comment: comment.slice(0, MAX_HANDOFF_COMMENT) } } : {}),
     };
-    const notes: string[] = [];
     try {
       await appendHandoff(deps, target.slice.key, HandoffLineSchema.parse(startedLine), actor);
     } catch (error) {
@@ -351,7 +617,7 @@ export async function startCloudHandoff(
     }
     let confirmed = true;
     try {
-      confirmed = (await dispatch.sendMessage(session, pack)).confirmed;
+      confirmed = (await dispatch.sendMessage(session, pack, actor)).confirmed;
     } catch (error) {
       const problem = problemOf(error);
       if (problem === null) throw error;
@@ -412,6 +678,10 @@ export async function checkCloudHandoff(
   const record = held.state === 'read' ? held.record : null;
   const started = lastCloudStart(record, key);
   if (started?.session === undefined) {
+    // A space is made and no session yet (it was waiting for the plan): reading it is what a check is for.
+    if (spacesOf(sharedNotes(deps)) !== null && record?.space !== undefined) {
+      return readCloudHandoffView(deps, sliceKey, taskKey, options);
+    }
     throw new HandoffRequestError(
       'nothing_to_check',
       409,

@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { CloudAgentsDispatch, classifyRefusal } from './cloud-agents-dispatch.js';
 import { CloudAgentsConfigError, CloudAgentsConfigSchema } from './config.js';
 
+const ACTOR = { id: 'person-1', name: 'A Person', email: 'person@example.com' };
 const TOKEN = 'rf_SECRETtokenVALUE0123456789abcdef';
 const BASE = 'https://agents.example';
 const config = (over: Record<string, unknown> = {}) =>
@@ -96,7 +97,10 @@ test('createSession: one POST, the bearer, the body cloud-agents takes, and no r
     { token: `${TOKEN}\n` },
     { fetch: f.fetch },
   );
-  const created = await d.createSession({ repoUrl: 'https://github.com/acme/web', branch: 'rf/CLAIM-12-x' });
+  const created = await d.createSession(
+    { repoUrl: 'https://github.com/acme/web', branch: 'rf/CLAIM-12-x' },
+    ACTOR,
+  );
   expect(created).toEqual({ sessionId: 'sess_1' });
   const one = f.seen[0];
   expect(one?.url).toBe(`${BASE}/api/sessions`);
@@ -121,7 +125,7 @@ test('createSession: an answer without a usable id is a bad answer', async () =>
       { fetch: fake(() => json(200, body)).fetch },
     );
     const error = await thrown(() =>
-      d.createSession({ repoUrl: 'https://github.com/a/b', branch: 'rf/A-1-x' }),
+      d.createSession({ repoUrl: 'https://github.com/a/b', branch: 'rf/A-1-x' }, ACTOR),
     );
     expect(dispatchFailureOf(error)?.code).toBe('bad_answer');
   }
@@ -145,7 +149,7 @@ test('sendMessage: the pack is the text, no attachment, answered 200 and the str
       ),
   );
   const d = new CloudAgentsDispatch(config(), { token: TOKEN }, { fetch: f.fetch });
-  expect(await d.sendMessage('sess_1', 'the pack')).toEqual({ confirmed: true });
+  expect(await d.sendMessage('sess_1', 'the pack', ACTOR)).toEqual({ confirmed: true });
   await d.settled();
   expect(drained).toBe(true);
   expect(f.seen[0]?.url).toBe(`${BASE}/api/sessions/sess_1/messages`);
@@ -158,7 +162,7 @@ test('sendMessage: no answer in time is unconfirmed, not a failure, and the late
   let release: (r: Response) => void = () => undefined;
   const f = fake(() => new Promise<Response>((resolve) => (release = resolve)));
   const d = new CloudAgentsDispatch(config({ startTimeoutMs: 5 }), { token: TOKEN }, { fetch: f.fetch });
-  expect(await d.sendMessage('sess_1', 'p')).toEqual({ confirmed: false });
+  expect(await d.sendMessage('sess_1', 'p', ACTOR)).toEqual({ confirmed: false });
   release(new Response('x', { status: 200 }));
   await d.settled();
 });
@@ -169,13 +173,13 @@ test('sendMessage: a refusal before the run is thrown with its words, and a drop
     { token: TOKEN },
     { fetch: fake(() => json(409, { error: 'A run is already in progress' })).fetch },
   );
-  expect(dispatchFailureOf(await thrown(() => busy.sendMessage('sess_1', 'p')))?.code).toBe('busy');
+  expect(dispatchFailureOf(await thrown(() => busy.sendMessage('sess_1', 'p', ACTOR)))?.code).toBe('busy');
   const down = new CloudAgentsDispatch(
     config(),
     { token: TOKEN },
     { fetch: fake(() => Promise.reject(new TypeError(`connect failed for ${TOKEN}`))).fetch },
   );
-  const error = await thrown(() => down.sendMessage('sess_1', 'p'));
+  const error = await thrown(() => down.sendMessage('sess_1', 'p', ACTOR));
   expect(dispatchFailureOf(error)?.code).toBe('unreachable');
   expect(everythingSaid(error)).not.toContain(TOKEN);
 });
@@ -220,7 +224,7 @@ test('a session id is checked before it is put in an address', async () => {
   for (const id of ['../admin', 'a/b', 'a?b', '', 'x'.repeat(65), 'a b']) {
     expect(CLOUD_SESSION_ID.test(id), id).toBe(false);
     await thrown(() => d.readSummary(id));
-    await thrown(() => d.sendMessage(id, 'p'));
+    await thrown(() => d.sendMessage(id, 'p', ACTOR));
   }
   expect(f.seen).toEqual([]);
 });
@@ -272,7 +276,7 @@ test('a refusal that echoes the token has it removed everywhere it could be show
       { fetch: fake(() => json(401, { error: said })).fetch },
     );
     const error = await thrown(() =>
-      d.createSession({ repoUrl: 'https://github.com/a/b', branch: 'rf/A-1-x' }),
+      d.createSession({ repoUrl: 'https://github.com/a/b', branch: 'rf/A-1-x' }, ACTOR),
     );
     expect(everythingSaid(error)).not.toContain(TOKEN);
     expect(everythingSaid(error)).not.toContain('SECRETtokenVALUE');

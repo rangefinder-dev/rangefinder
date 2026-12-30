@@ -84,6 +84,8 @@ export const DOC_GROUPS = [
       'design/roadmap',
       'design/signed-notes',
       'design/agent-jobs',
+      'design/cloud-spaces',
+      'design/cloud-agents-requirements',
     ],
   },
 ];

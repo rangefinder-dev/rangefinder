@@ -143,4 +143,68 @@ describe('Hand to the cloud', () => {
     await userEvent.click(button);
     await waitFor(() => expect(posts()).toEqual([{ url: BASE, body: { comment: 'Needed now' } }]));
   });
+
+  it('shows a space that waits for its plan as a plain state with a link, not an error, and a button to check on it', async () => {
+    const space = {
+      state: 'planning',
+      words: 'Waiting for plan approval in cloud-agents. The plan is saved there as a draft.',
+      id: 'abc-123',
+      name: 'CLAIM-2',
+      url: 'https://agents.example/spaces/abc-123',
+      planSaved: true,
+      planVersion: '1',
+      planHash: 'a'.repeat(64),
+      planChanged: false,
+      planApproved: false,
+      plannerDraftOn: false,
+    };
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST' ? jsonResponse(200, view({ space })) : jsonResponse(200, view({ space })),
+    );
+    expect(await screen.findByTestId('cloud-space-state')).toHaveTextContent(
+      'Waiting for plan approval in cloud-agents',
+    );
+    expect(screen.getByRole('link', { name: 'Open the space in cloud-agents' })).toHaveAttribute(
+      'href',
+      'https://agents.example/spaces/abc-123',
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('cloud-space-plan')).toHaveTextContent(/draft 1/);
+    expect(screen.getByTestId('cloud-space-plan')).toHaveTextContent(/Rangefinder cannot/);
+    // There is no button that approves anything: only one that reads.
+    expect(screen.queryByRole('button', { name: /approve/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Check on the space' }));
+    await waitFor(() => expect(posts()).toEqual([{ url: `${BASE}/check`, body: {} }]));
+  });
+
+  it('says so when the approved plan has changed since it was saved, and shows nothing of a space where there is none', async () => {
+    start(() =>
+      jsonResponse(
+        200,
+        view({
+          space: {
+            state: 'active',
+            words: 'The plan is approved in cloud-agents. Task sessions are taken.',
+            id: 'abc-123',
+            name: 'CLAIM-2',
+            url: null,
+            planSaved: true,
+            planVersion: '2',
+            planHash: 'b'.repeat(64),
+            planChanged: true,
+            planApproved: true,
+            plannerDraftOn: false,
+          },
+        }),
+      ),
+    );
+    expect(await screen.findByTestId('cloud-space-plan')).toHaveTextContent(/has changed since/);
+    expect(screen.queryByRole('link', { name: 'Open the space in cloud-agents' })).toBeNull();
+  });
+
+  it('shows no space section where spaces are not on', async () => {
+    start(() => jsonResponse(200, view()));
+    await screen.findByRole('heading', { name: 'Hand to the cloud' });
+    expect(screen.queryByTestId('cloud-space-state')).toBeNull();
+  });
 });

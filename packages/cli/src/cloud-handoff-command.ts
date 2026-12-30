@@ -22,6 +22,15 @@ function summary(view: CloudHandoffView): string[] {
   const run = view.run;
   const out: string[] = [];
   if (view.problem !== null) out.push(`cloud-agents: ${brief(view.problem.words, 600)}`);
+  if (view.space !== undefined && view.space !== null && view.space.state !== 'none') {
+    out.push(`Space in cloud-agents: ${brief(view.space.words, 400)}`);
+    if (view.space.url !== null) out.push(`Space address: ${brief(view.space.url, 300)}`);
+    if (view.space.planSaved) {
+      out.push(
+        `The approved plan is saved there as draft ${brief(view.space.planVersion ?? '', 12)}. The space owner approves it in cloud-agents; Rangefinder does not.`,
+      );
+    }
+  }
   if (run === null) {
     out.push('There is no cloud run of this ticket to show.');
     return out;

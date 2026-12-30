@@ -2536,6 +2536,16 @@ function describeCloudHandoff(parts: CheckParts): { lines: string[]; problems: C
   lines.push(
     `Hand-off to the cloud: on, to ${shown(cloud.baseUrl)}, ${Object.keys(cloud.repos).length} repository(ies). cloud-agents pushes the branch and opens the draft pull request; Rangefinder never does, and the run's proof is shown as captured by the runner, never as verified.`,
   );
+  if (cloud.spaces?.enabled === true) {
+    lines.push(
+      'Cloud spaces: on. A hand-off makes one space in cloud-agents per slice, named by its ticket key, saves the slice’s approved plan there as a draft, and makes one session per task inside it once the space’s owner has approved the plan in cloud-agents. Rangefinder never approves a plan there. cloud-agents must let a hand-off token use spaces (docs/design/cloud-agents-requirements.md); this check does not call it, so it cannot say whether it does.',
+    );
+    lines.push(
+      cloud.spaces.planDraft === true
+        ? 'Cloud spaces: a plan draft may be asked of a read-only planner session in the space. What comes back is read as text and checked as a local draft is.'
+        : 'Cloud spaces: a plan draft is not asked of a cloud planner (handoff.cloud.spaces.planDraft is off).',
+    );
+  }
   const value = (parts.env ?? process.env)[cloud.tokenEnv];
   if (value === undefined || value.trim() === '') {
     problems.push({

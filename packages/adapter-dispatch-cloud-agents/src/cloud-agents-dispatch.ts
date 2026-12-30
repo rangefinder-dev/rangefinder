@@ -1,11 +1,15 @@
-import type { CloudProblemCode, CloudSummary } from '@rangefinder-dev/core';
-import { CLOUD_SESSION_ID, CloudSummarySchema } from '@rangefinder-dev/core';
+import type { CloudProblemCode, CloudSummary, User } from '@rangefinder-dev/core';
+import { CLOUD_SESSION_ID, CLOUD_SPACE_ID, CloudSummarySchema, PLANNER_TAG } from '@rangefinder-dev/core';
 import {
   type AgentDispatch,
   type DispatchSent,
   type DispatchSessionRequest,
+  type DispatchSpaceRequest,
+  dispatchFailureOf,
   dispatchUnavailable,
   PortUnavailableError,
+  type SpaceReading,
+  type SpaceStatus,
   shownLine,
   withoutValues,
 } from '@rangefinder-dev/ports';
@@ -27,6 +31,48 @@ const MAX_SAID = 200;
 
 const CreatedSchema = z.object({ sessionId: z.string().regex(CLOUD_SESSION_ID) });
 
+// The shapes below were read from the cloud-agents source (`CloudAgents.Spaces.Model`, `src/handlers/spaces.l`,
+// `src/ledger/model.l`), never run against a live server. Not strict: a field added later is ignored.
+const SpaceSchema = z.object({ id: z.string().regex(CLOUD_SPACE_ID), status: z.string().max(20) });
+const PlanVersionSchema = z.object({ version: z.string().regex(/^\d{1,9}$/), status: z.string().max(20) });
+const PlanReadSchema = z.object({
+  approved: PlanVersionSchema.nullable(),
+  latest: PlanVersionSchema.nullable(),
+});
+const LedgerReadSchema = z.object({
+  entries: z
+    .array(
+      z.object({
+        kind: z.string().max(40),
+        source: z.string().max(40),
+        origin: z.string().max(40).optional(),
+        detail: z.string().max(100_000),
+        tags: z.array(z.string().max(100)).max(50).optional(),
+        createdSeq: z.string().max(20).optional(),
+      }),
+    )
+    .max(5000),
+});
+const MAX_PLAN_READ_BYTES = 1024 * 1024;
+const MAX_LEDGER_READ_BYTES = 1024 * 1024;
+const SPACE_STATUS_WORDS = new Set<SpaceStatus>(['planning', 'active', 'done', 'archived']);
+
+/** The `code` field cloud-agents puts on its hand-off refusals, as read from its docs and source. Never run live. */
+const BY_CODE: Record<string, CloudProblemCode | undefined> = {
+  handoff_token_expired: 'token_expired',
+  handoff_token_revoked: 'token_revoked',
+  handoff_minter_inactive: 'minter_inactive',
+  handoff_route_not_allowed: 'route_not_allowed',
+  frozen: 'frozen',
+  session_cap: 'session_cap',
+};
+
+/** Where a request is made, so one status can be told apart: a 403 on a space route is not a 403 on a session route. */
+type Reach = 'session' | 'space';
+
+const statusOf = (word: string): SpaceStatus =>
+  SPACE_STATUS_WORDS.has(word as SpaceStatus) ? (word as SpaceStatus) : 'unknown';
+
 /** Seconds from a Retry-After header: digits only, and no more than a day. */
 function retryAfterSeconds(header: string | null): number | undefined {
   if (header === null || !/^\d{1,6}$/.test(header)) return undefined;
@@ -42,8 +88,27 @@ function retryAfterSeconds(header: string | null): number | undefined {
  * recognise gives the plain code of the status, and the sentence only ever picks between words
  * fixed here: it is never shown as it came.
  */
-export function classifyRefusal(status: number, said: string): CloudProblemCode {
+export function classifyRefusal(
+  status: number,
+  said: string,
+  reach: Reach = 'session',
+  code = '',
+): CloudProblemCode {
   const text = said.toLowerCase();
+  // cloud-agents' own machine-readable reason, where it sends one (docs/handoff-token.md): preferred to the sentence.
+  const known = BY_CODE[code];
+  if (known !== undefined) {
+    return known === 'route_not_allowed' && reach === 'space' ? 'spaces_unavailable' : known;
+  }
+  if (reach === 'space') {
+    // The hand-off token's route list today is exact and has no space in it (docs/design/cloud-agents-requirements.md).
+    if (status === 403 && !text.startsWith('frozen') && !text.includes('kill switch'))
+      return 'spaces_unavailable';
+    if (status === 400 && text.includes('feature space')) return 'spaces_unavailable';
+    if (status === 404 && text.includes('space')) return 'space_not_found';
+    if (status === 409 && text.includes('plan not approved')) return 'plan_not_approved';
+    if (status === 409 && text.includes('not accepting')) return 'space_closed';
+  }
   if (status === 401) {
     if (text.includes('expired')) return 'token_expired';
     if (text.includes('revoked')) return 'token_revoked';
@@ -118,15 +183,21 @@ export class CloudAgentsDispatch implements AgentDispatch {
     while (this.#background.size > 0) await Promise.allSettled([...this.#background]);
   }
 
-  async createSession(request: DispatchSessionRequest): Promise<{ sessionId: string }> {
+  async createSession(request: DispatchSessionRequest, _actor: User): Promise<{ sessionId: string }> {
+    if (request.space && !CLOUD_SPACE_ID.test(request.space.spaceId)) {
+      throw dispatchUnavailable('refused', 'the space id is not one cloud-agents would have given');
+    }
     const response = await this.#send('POST', '/api/sessions', {
       body: {
         repoUrl: request.repoUrl,
         branch: request.branch,
         harness: request.harness ?? this.#config.harness ?? '',
         model: request.model ?? this.#config.model ?? '',
+        // Both left out for a plain session: a request that predates spaces sends neither.
+        ...(request.space ? { spaceId: request.space.spaceId, area: request.space.area } : {}),
       },
       timeoutMs: this.#config.timeoutMs,
+      reach: request.space ? 'space' : 'session',
     });
     const created = CreatedSchema.safeParse(await this.#readJson(response, MAX_JSON_BYTES));
     if (!created.success) {
@@ -135,7 +206,7 @@ export class CloudAgentsDispatch implements AgentDispatch {
     return { sessionId: created.data.sessionId };
   }
 
-  async sendMessage(sessionId: string, text: string): Promise<DispatchSent> {
+  async sendMessage(sessionId: string, text: string, _actor: User): Promise<DispatchSent> {
     const path = this.#sessionPath(sessionId, '/messages');
     // The request that starts a run is answered for as long as the run lasts (a stream). It is held
     // open, and read and thrown away, so that the run is not dropped with its connection.
@@ -176,7 +247,118 @@ export class CloudAgentsDispatch implements AgentDispatch {
     return read.data;
   }
 
+  async createSpace(
+    request: DispatchSpaceRequest,
+    _actor: User,
+  ): Promise<{ spaceId: string; status: SpaceStatus }> {
+    const response = await this.#send('POST', '/api/spaces', {
+      body: { name: request.name, sourceRef: request.sourceRef },
+      timeoutMs: this.#config.timeoutMs,
+      reach: 'space',
+    });
+    const made = SpaceSchema.safeParse(await this.#readJson(response, MAX_JSON_BYTES));
+    if (!made.success) {
+      throw dispatchUnavailable('bad_answer', 'cloud-agents did not answer a new space with its id');
+    }
+    return { spaceId: made.data.id, status: statusOf(made.data.status) };
+  }
+
+  async saveSpacePlanDraft(spaceId: string, body: string, _actor: User): Promise<{ version: string }> {
+    const response = await this.#send('POST', this.#spacePath(spaceId, '/plan'), {
+      body: { body },
+      timeoutMs: this.#config.timeoutMs,
+      reach: 'space',
+    });
+    const saved = PlanVersionSchema.safeParse(await this.#readJson(response, MAX_PLAN_READ_BYTES));
+    if (!saved.success) {
+      throw dispatchUnavailable(
+        'bad_answer',
+        'cloud-agents did not answer a saved plan draft with its version',
+      );
+    }
+    return { version: saved.data.version };
+  }
+
+  async readSpace(spaceId: string): Promise<SpaceReading> {
+    const response = await this.#send('GET', this.#spacePath(spaceId, ''), {
+      timeoutMs: this.#config.timeoutMs,
+      reach: 'space',
+    });
+    const space = SpaceSchema.safeParse(await this.#readJson(response, MAX_JSON_BYTES));
+    if (!space.success || space.data.id !== spaceId) {
+      throw dispatchUnavailable(
+        'bad_answer',
+        'cloud-agents answered a space in a shape this adapter does not understand',
+      );
+    }
+    const none: SpaceReading['plan'] = { approvedVersion: null, latestVersion: null, latestStatus: null };
+    let plan = none;
+    try {
+      // The plan route sends every version with its whole text. It can be larger than is worth reading
+      // here, and the space's status already says whether a plan was approved: too large is "not known".
+      const planResponse = await this.#send('GET', this.#spacePath(spaceId, '/plan'), {
+        timeoutMs: this.#config.timeoutMs,
+        reach: 'space',
+      });
+      const read = PlanReadSchema.safeParse(await this.#readJson(planResponse, MAX_PLAN_READ_BYTES));
+      if (read.success) {
+        const latestStatus = read.data.latest?.status;
+        plan = {
+          approvedVersion: read.data.approved?.version ?? null,
+          latestVersion: read.data.latest?.version ?? null,
+          latestStatus:
+            latestStatus === undefined
+              ? null
+              : latestStatus === 'draft' || latestStatus === 'approved' || latestStatus === 'superseded'
+                ? latestStatus
+                : 'unknown',
+        };
+      }
+    } catch (error) {
+      if (!(dispatchFailureOf(error)?.message ?? '').includes('too large')) throw error;
+    }
+    return { status: statusOf(space.data.status), plan };
+  }
+
+  async readPlannerResult(sessionId: string, maxChars: number): Promise<{ text: string | null }> {
+    const response = await this.#send('GET', this.#sessionPath(sessionId, '/ledger'), {
+      timeoutMs: this.#config.timeoutMs,
+    });
+    const read = LedgerReadSchema.safeParse(await this.#readJson(response, MAX_LEDGER_READ_BYTES));
+    if (!read.success) {
+      throw dispatchUnavailable(
+        'bad_answer',
+        'cloud-agents answered a ledger in a shape this adapter does not understand',
+      );
+    }
+    // Only what the agent declared itself, as a note, tagged for this: never an entry the observer or the
+    // ledger made, whatever it says. In the order they were made, joined by a line end.
+    const parts = read.data.entries
+      .filter(
+        (one) =>
+          one.kind === 'note' &&
+          one.source === 'declared' &&
+          (one.origin ?? '') === '' &&
+          (one.tags ?? []).includes(PLANNER_TAG),
+      )
+      .sort((a, b) => Number(a.createdSeq ?? 0) - Number(b.createdSeq ?? 0))
+      .map((one) => one.detail);
+    if (parts.length === 0) return { text: null };
+    return { text: parts.join('\n').slice(0, maxChars) };
+  }
+
+  spaceUrl(spaceId: string): string | null {
+    return CLOUD_SPACE_ID.test(spaceId) ? `${this.#config.baseUrl}/spaces/${spaceId}` : null;
+  }
+
   // ── Requests ────────────────────────────────────────────────────────────────────────────
+
+  #spacePath(spaceId: string, tail: string): string {
+    if (!CLOUD_SPACE_ID.test(spaceId)) {
+      throw dispatchUnavailable('refused', 'the space id is not one cloud-agents would have given');
+    }
+    return `/api/spaces/${spaceId}${tail}`;
+  }
 
   #url(path: string): string {
     return `${this.#config.baseUrl}${path}`;
@@ -202,7 +384,7 @@ export class CloudAgentsDispatch implements AgentDispatch {
   async #send(
     method: 'GET' | 'POST',
     path: string,
-    options: { body?: unknown; timeoutMs: number },
+    options: { body?: unknown; timeoutMs: number; reach?: Reach },
   ): Promise<Response> {
     let response: Response;
     try {
@@ -217,7 +399,7 @@ export class CloudAgentsDispatch implements AgentDispatch {
     } catch (error) {
       throw this.#notReached(error);
     }
-    if (!response.ok) throw await this.#refusal(response);
+    if (!response.ok) throw await this.#refusal(response, options.reach ?? 'session');
     return response;
   }
 
@@ -264,12 +446,16 @@ export class CloudAgentsDispatch implements AgentDispatch {
   // ── Failures ────────────────────────────────────────────────────────────────────────────
 
   /** What a response that is not a success comes to. The token is taken out of anything quoted. */
-  async #refusal(response: Response): Promise<PortUnavailableError> {
+  async #refusal(response: Response, reach: Reach = 'session'): Promise<PortUnavailableError> {
     let said = '';
+    let codeSaid = '';
     try {
       const body = await this.#readJson(response, MAX_ERROR_BYTES, true);
       const fields =
-        typeof body === 'object' && body !== null ? (body as { error?: unknown; message?: unknown }) : {};
+        typeof body === 'object' && body !== null
+          ? (body as { error?: unknown; message?: unknown; code?: unknown })
+          : {};
+      if (typeof fields.code === 'string' && /^[a-z0-9_]{1,60}$/.test(fields.code)) codeSaid = fields.code;
       const text =
         typeof fields.error === 'string'
           ? fields.error
@@ -280,7 +466,7 @@ export class CloudAgentsDispatch implements AgentDispatch {
     } catch {
       said = '';
     }
-    const code = classifyRefusal(response.status, said);
+    const code = classifyRefusal(response.status, said, reach, codeSaid);
     const wait = retryAfterSeconds(response.headers.get('retry-after'));
     return dispatchUnavailable(code, `cloud-agents answered ${response.status}`, {
       status: response.status,

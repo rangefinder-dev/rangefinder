@@ -188,7 +188,11 @@ test('the cloud hand-off calls out through the tenant controls, so a loopback ad
   });
   const deps = compose(config, { ...env, CLOUD_TOKEN: 'rf_abcdefghijklmnop' }, { outbound: controls });
   await deps.cloudDispatch
-    ?.createSession({ repoUrl: 'https://git.example/a/b', branch: 'x' } as never)
+    ?.createSession({ repoUrl: 'https://git.example/a/b', branch: 'x' } as never, {
+      id: 'u',
+      name: 'U',
+      email: 'u@example.com',
+    })
     .catch(() => undefined);
   expect(asked.length).toBeGreaterThan(0);
   expect(asked.every((url) => url.startsWith('http://127.0.0.1:9/'))).toBe(true);
