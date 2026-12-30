@@ -12,6 +12,7 @@ import {
   MAX_TITLE_CHARS,
 } from './findings.js';
 import { LENS_NAMES } from './lenses/index.js';
+import { PreScanSchema, preScanOf } from './prescan.js';
 import { MARKER_PREFIX, neutralise, parseReviewMarker, rulesJudgedSaid } from './render.js';
 import type { ReviewResult } from './review.js';
 import { RISKS } from './risk.js';
@@ -142,6 +143,8 @@ export const ReviewRecordSchema = z
       .optional(),
     /** Whether the change was held against a specification. Left out when the review did not say. */
     specification: z.enum(['used', 'none']).optional(),
+    /** By rule, from the diff: what the change touches and where to look first. Advice only. */
+    preScan: PreScanSchema.optional(),
     /** Which slice the change was tied to, and why. */
     sliceTie: z.string().min(1).max(400).optional(),
     /** For each list above that was cut, how many it holds beyond those kept here. */
@@ -268,6 +271,7 @@ export function recordOf(result: ReviewResult, earlier?: ReviewRecord | null): R
     ...(result.testsChanged?.length
       ? { testsChanged: result.testsChanged.slice(0, MAX_RECORDED_TEST_CHANGES) }
       : {}),
+    preScan: preScanOf(result.classification),
     ...(result.sliceTie ? { sliceTie: result.sliceTie } : {}),
     // What is past the newest of them is counted, and the count is carried from run to run.
     ...notShownIn(

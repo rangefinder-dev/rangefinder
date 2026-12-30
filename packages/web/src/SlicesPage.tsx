@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 import { api } from './api';
+import { MyReviewsDue } from './learn-upstream';
 import { LoadError, Loading, Problems, StagePill, TableRegion, useLoad, usePageTitle } from './load';
 import { NewFeature } from './NewFeature';
 import { NO_OWNING_TEAM } from './no-owning-team';
@@ -357,6 +358,7 @@ export function SlicesPage() {
     <section className="page">
       <PageHeader title="Slices in flight" />
       <NewFeature />
+      <MyReviewsDue />
       {state.status === 'loading' && <Loading>Loading slices</Loading>}
       {state.status === 'failed' && <LoadError error={state.error} onRetry={retry} />}
       {state.status === 'loaded' && <Problems problems={state.data.problems} />}

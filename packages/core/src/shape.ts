@@ -27,6 +27,8 @@ export const MAX_EARLIER_SHAPE_LINKS = 5;
 export const MAX_DECISION_RECORDS = 10;
 /** How many slices' shape notes one request for a board reads. More are counted and not read. */
 export const MAX_SHAPES_READ = 30;
+/** The longest time box a spike may carry, in days. A longer question is a slice. */
+export const MAX_TIME_BOX_DAYS = 30;
 
 const line = (max: number) =>
   z
@@ -71,6 +73,18 @@ const earlier = <T extends readonly [string, ...string[]]>(kinds: T) =>
     .max(MAX_EARLIER_SHAPE_LINKS)
     .optional();
 
+/**
+ * A spike's time box: how many days it was given, from the day the box was set (`startedOn`,
+ * kept when the number of days is changed later). Advice only: nothing is moved when it runs out.
+ */
+export const TimeBoxSchema = z.strictObject({
+  days: z.number().int().min(1).max(MAX_TIME_BOX_DAYS),
+  startedOn: z.iso.date(),
+  by: line(MAX_SHAPE_NAME),
+  at: z.iso.datetime(),
+});
+export type TimeBox = z.infer<typeof TimeBoxSchema>;
+
 /** What the note on a slice holds: read back from a comment people can edit, so strict and bounded. */
 export const ShapeNoteSchema = z
   .strictObject({
@@ -84,6 +98,8 @@ export const ShapeNoteSchema = z
     /** Roles on the slice, as names typed. Not assignees: no report and no roadmap carries them. */
     designer: line(MAX_SHAPE_NAME).optional(),
     technicalLead: line(MAX_SHAPE_NAME).optional(),
+    /** For a spike: the days it was given. Set only for a spike, by a person's act. */
+    timeBox: TimeBoxSchema.optional(),
     /** Who made the last change, and when. */
     by: line(MAX_SHAPE_NAME),
     at: z.iso.datetime(),
@@ -121,6 +137,11 @@ export const ShapeActSchema = z.discriminatedUnion('type', [
     why: line(MAX_SHAPE_NONE_NEEDED).refine(hasVisibleCharacter, 'must say why in words that can be seen'),
   }),
   z.strictObject({ type: z.literal('clear'), what: z.enum(SHAPE_LINK_KINDS) }),
+  z.strictObject({
+    type: z.literal('set-time-box'),
+    days: z.number().int().min(1).max(MAX_TIME_BOX_DAYS),
+  }),
+  z.strictObject({ type: z.literal('clear-time-box') }),
   z.strictObject({
     type: z.literal('set-name'),
     role: z.enum(['designer', 'technical-lead']),
@@ -207,7 +228,21 @@ export function applyShapeAct(
   const next: ShapeNote = { ...base, by: actor.by, at: actor.at };
   let dropped = false;
   let did: string;
-  if (act.type === 'set-name') {
+  if (act.type === 'set-time-box') {
+    if (base.timeBox?.days === act.days) return { ok: false, reason: NOTHING };
+    next.timeBox = {
+      days: act.days,
+      // Changing the days keeps the day the box began: only a new box begins today.
+      startedOn: base.timeBox?.startedOn ?? actor.at.slice(0, 10),
+      by: actor.by,
+      at: actor.at,
+    };
+    did = `the time box is ${act.days} ${act.days === 1 ? 'day' : 'days'}`;
+  } else if (act.type === 'clear-time-box') {
+    if (!base.timeBox) return { ok: false, reason: NOTHING };
+    next.timeBox = undefined;
+    did = 'the time box is taken away';
+  } else if (act.type === 'set-name') {
     const field = act.role === 'designer' ? 'designer' : 'technicalLead';
     const name = act.name.trim();
     if ((base[field] ?? '') === name) return { ok: false, reason: NOTHING };
@@ -341,6 +376,11 @@ export function shapeNoteLines(note: ShapeNote): { summary: string; more: string
       ...part('Solution design', note.solutionDesign, note.solutionDesignNotNeeded),
       ...(note.designer ? [`Designer: ${note.designer}`] : []),
       ...(note.technicalLead ? [`Technical lead: ${note.technicalLead}`] : []),
+      ...(note.timeBox
+        ? [
+            `Time box: ${note.timeBox.days} ${note.timeBox.days === 1 ? 'day' : 'days'} from ${note.timeBox.startedOn}`,
+          ]
+        : []),
       ...earlierLines(note.earlier ?? []),
     ],
   };
@@ -355,6 +395,48 @@ export function featureShapeNoteLines(note: FeatureShapeNote): { summary: string
       ...(note.decisionRecords ?? []).map((one) => `Decision record: ${linkWords(one)}`),
       ...earlierLines(note.earlier ?? []),
     ],
+  };
+}
+
+/** Where a spike stands against its time box, as a page says it. */
+export const TimeBoxStatusSchema = z.object({
+  days: z.number().int().min(1).max(MAX_TIME_BOX_DAYS),
+  startedOn: z.iso.date(),
+  /** Whole days from `startedOn` to today. */
+  elapsedDays: z.number().int().min(0),
+  state: z.enum(['within', 'last-day', 'over']),
+  said: z.string().min(1).max(600),
+});
+export type TimeBoxStatus = z.infer<typeof TimeBoxStatusSchema>;
+
+const dayCount = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
+
+/**
+ * Elapsed against the box, in words, with what to decide when it is over. Pure. Advice only:
+ * nothing is blocked, moved or closed by a box that has run out.
+ */
+export function timeBoxStatus(box: Pick<TimeBox, 'days' | 'startedOn'>, today: string): TimeBoxStatus {
+  const elapsed = Math.max(
+    0,
+    Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${box.startedOn}T00:00:00Z`)) / 86_400_000),
+  );
+  const head = `Time box: ${dayCount(box.days)}, begun ${box.startedOn}. ${dayCount(elapsed)} elapsed.`;
+  if (elapsed > box.days) {
+    return {
+      days: box.days,
+      startedOn: box.startedOn,
+      elapsedDays: elapsed,
+      state: 'over',
+      said: `${head} ${dayCount(elapsed - box.days)} over the box. Decide what the spike has shown, or whether to extend the box. Nothing is stopped or moved by this.`,
+    };
+  }
+  const left = box.days - elapsed;
+  return {
+    days: box.days,
+    startedOn: box.startedOn,
+    elapsedDays: elapsed,
+    state: left === 0 ? 'last-day' : 'within',
+    said: left === 0 ? `${head} Today is the last day of the box.` : `${head} ${dayCount(left)} left.`,
   };
 }
 
@@ -467,6 +549,10 @@ export const ShapeResponseSchema = z.object({
   canWrite: z.boolean(),
   shape: ShapeNoteSchema.nullable(),
   conditions: z.array(ConditionSchema).length(2),
+  /** True for a spike: only a spike carries a time box. Left out by a server from before it. */
+  spike: z.boolean().optional(),
+  /** Where a spike stands against its time box. Null for a spike with no box and for anything else. */
+  timeBox: TimeBoxStatusSchema.nullable().optional(),
   /** The links kept on the slice's feature. Null for a slice with no feature, or one whose feature could not be read. */
   feature: FeatureShapeResponseSchema.nullable(),
   /**

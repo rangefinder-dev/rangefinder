@@ -55,6 +55,7 @@ import { cloudHandoffCommand } from './cloud-handoff-command.js';
 import { diagnoseCommand } from './diagnose-command.js';
 import { handoffCommand } from './handoff-command.js';
 import { jobsCommand } from './jobs-command.js';
+import { learnDueCommand } from './learn-command.js';
 import {
   contextCommand,
   InputError,
@@ -68,7 +69,7 @@ import {
   releasePackCommand,
   releaseShowCommand,
 } from './release-commands.js';
-import { flowCommand, reportCommand } from './reporting-commands.js';
+import { capitalisationCommand, flowCommand, reportCommand } from './reporting-commands.js';
 import { reviewCommand } from './review-command.js';
 import { roadmapCommand } from './roadmap-command.js';
 import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
@@ -134,9 +135,14 @@ Commands:
                                Needs modules.reporting. Reads only
   flow                         Print the flow measures: throughput, cycle time, work in progress,
                                ageing, rework, the DORA five and a forecast. Needs modules.reporting
+  capitalisation               Print where the days in progress went: by slice, by feature and by kind
+                               of work, as a share. Advice only, never by person. Needs modules.reporting
   roadmap                      Print the roadmap: what is being built now, what is next and what is
                                asked for, in the tracker's order. --markdown prints it to share.
                                Reads only. On with the boards unless modules.roadmap is false
+  learn due                    Print the slices released whose review date has come and that have no
+                               Learn decision, with what each was expected to show. Sends nothing.
+                               Needs modules.release. Reads only
   jobs list                    List the runs of a model or an agent that a server started and keeps in its store
                                (the plan check's model pass, a long draft, the scheduled document check)
   jobs show <id>               Print one: where it stands and, when done, what it found. Reads only
@@ -185,7 +191,7 @@ Options:
   --checkpoint       With "report" and --since: the six whole weeks from that day beside the six before:
                      cycle time, throughput, weeks over a limit, rework, defects and the unplanned share.
                      Report only: no score, and never per person
-  --team <name>      With "slices", "board", "audit", "report", "flow" and "roadmap": the team to show; "*" for every team.
+  --team <name>      With "slices", "board", "audit", "report", "flow", "capitalisation", "roadmap" and "learn due": the team to show; "*" for every team.
                      Default: defaultTeam from the config
   --slice <key>      With "review": the slice the change belongs to, when it cannot be found.
                      With "evidence report": the slice the evidence is for
@@ -653,6 +659,20 @@ export async function run(argv: string[], io: Io): Promise<number> {
       });
       emit(lines);
       return lines.writeFailed ? EXIT.input : EXIT.ok;
+    }
+    if (command === 'learn') {
+      if (rest.length !== 1 || rest[0] !== 'due') return usage('learn needs a sub-command: due.');
+      const deps = demoDeps();
+      return emit(
+        await learnDueCommand(deps, { team: chooseTeam(deps.config, values.team), json: values.json }),
+      );
+    }
+    if (command === 'capitalisation') {
+      if (rest.length > 0) return usage('capitalisation takes no arguments.');
+      const deps = demoDeps();
+      return emit(
+        await capitalisationCommand(deps, { team: chooseTeam(deps.config, values.team), json: values.json }),
+      );
     }
     if (command === 'roadmap') {
       if (rest.length > 0) return usage('roadmap takes no arguments.');

@@ -4,6 +4,7 @@ import {
   applyShapeAct,
   FeatureShapeNoteSchema,
   MAX_EARLIER_SHAPE_LINKS,
+  MAX_TIME_BOX_DAYS,
   READY_CONDITION_IDS,
   readyConditions,
   ShapeActSchema,
@@ -11,6 +12,7 @@ import {
   ShapeNoteSchema,
   shapeNoteLines,
   shapeReadyConditions,
+  timeBoxStatus,
 } from './index.js';
 
 const who = (at: string) => ({ by: 'Ana Lima', at });
@@ -296,5 +298,46 @@ describe('the two ready conditions that come from the shape', () => {
         'The shape note on this slice could not be read, so it is not known whether a solution design is linked.',
       ],
     ]);
+  });
+});
+
+describe('a spike time box', () => {
+  const actor = { by: 'Ana Lima', at: '2026-12-01T09:00:00.000Z' };
+
+  it('is set from the day of the act, keeps that day when the days change, and is taken away', () => {
+    const first = applyShapeAct(null, 'CLAIM-15', { type: 'set-time-box', days: 2 }, actor);
+    if (!first.ok) throw new Error('refused');
+    expect(first.note.timeBox).toMatchObject({ days: 2, startedOn: '2026-12-01' });
+    const later = { by: 'Raj Patel', at: '2026-12-02T09:00:00.000Z' };
+    const changed = applyShapeAct(first.note, 'CLAIM-15', { type: 'set-time-box', days: 4 }, later);
+    if (!changed.ok) throw new Error('refused');
+    expect(changed.note.timeBox).toMatchObject({ days: 4, startedOn: '2026-12-01', by: 'Raj Patel' });
+    expect(applyShapeAct(changed.note, 'CLAIM-15', { type: 'set-time-box', days: 4 }, later).ok).toBe(false);
+    const cleared = applyShapeAct(changed.note, 'CLAIM-15', { type: 'clear-time-box' }, later);
+    if (!cleared.ok) throw new Error('refused');
+    expect(cleared.note.timeBox).toBeUndefined();
+    expect(applyShapeAct(cleared.note, 'CLAIM-15', { type: 'clear-time-box' }, later).ok).toBe(false);
+  });
+
+  it('reads elapsed against the box and advises, never more', () => {
+    const box = { days: 3, startedOn: '2026-12-01' };
+    expect(timeBoxStatus(box, '2026-12-01')).toMatchObject({ elapsedDays: 0, state: 'within' });
+    expect(timeBoxStatus(box, '2026-12-01').said).toContain('3 days left');
+    expect(timeBoxStatus(box, '2026-12-04')).toMatchObject({ elapsedDays: 3, state: 'last-day' });
+    const over = timeBoxStatus(box, '2026-12-05');
+    expect(over).toMatchObject({ elapsedDays: 4, state: 'over' });
+    expect(over.said).toContain('1 day over the box');
+    // A day before it began is never negative.
+    expect(timeBoxStatus(box, '2026-11-20').elapsedDays).toBe(0);
+  });
+
+  it('the note line says the box, and a box of 0 or over the maximum is not a box', () => {
+    const made = applyShapeAct(null, 'CLAIM-15', { type: 'set-time-box', days: 1 }, actor);
+    if (!made.ok) throw new Error('refused');
+    expect(shapeNoteLines(made.note).more).toContain('Time box: 1 day from 2026-12-01');
+    expect(ShapeActSchema.safeParse({ type: 'set-time-box', days: 0 }).success).toBe(false);
+    expect(ShapeActSchema.safeParse({ type: 'set-time-box', days: MAX_TIME_BOX_DAYS + 1 }).success).toBe(
+      false,
+    );
   });
 });

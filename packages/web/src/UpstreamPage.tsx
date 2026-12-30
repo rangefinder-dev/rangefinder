@@ -846,6 +846,8 @@ function Board({ board: read }: { board: UpstreamResponse }) {
   const learn = useLearnReleased(releaseOn, query);
   const undecidedLine = learn === null ? null : undecidedWords(learn.undecided.teams);
   const due = learn?.due ?? null;
+  // The reviews this person wrote the expectation for, marked for them alone in the list below.
+  const mineKeys = new Set(learn?.mine ?? []);
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(everyCard)
@@ -1236,7 +1238,7 @@ function Board({ board: read }: { board: UpstreamResponse }) {
         tracker.
       </p>
       {/* The diary: what is due for a Learn review. Only with the release module on. */}
-      {due !== null && <DueForReview due={due} teamQuery={query} />}
+      {due !== null && <DueForReview due={due} teamQuery={query} mine={mineKeys} />}
     </MovesBoard>
   );
 }

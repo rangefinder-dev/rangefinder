@@ -686,3 +686,64 @@ describe('the notes of checks and of decision records do not fill up', () => {
     ]);
   });
 });
+
+describe("a spike's time box", () => {
+  const SPIKE = 'CLAIM-15';
+  const at = (day: string) => ({ now: () => new Date(`${day}T09:00:00.000Z`) });
+
+  test('a spike with no box says so, and a slice is not a spike', async () => {
+    const { read } = setup();
+    expect(await read(SPIKE)).toMatchObject({ spike: true, timeBox: null });
+    expect(await read('CLAIM-2')).toMatchObject({ spike: false, timeBox: null });
+  });
+
+  test('a box is set by a person, counted from that day, and advises when it is over', async () => {
+    const { deps, act, read, notes } = setup();
+    deps.clock = at('2026-12-01');
+    expect((await act({ type: 'set-time-box', days: 2 }, SPIKE)).status).toBe(200);
+    expect(notes(SPIKE)).toHaveLength(1);
+    expect((await read(SPIKE)).timeBox).toMatchObject({
+      days: 2,
+      startedOn: '2026-12-01',
+      elapsedDays: 0,
+      state: 'within',
+    });
+    deps.clock = at('2026-12-03');
+    expect((await read(SPIKE)).timeBox).toMatchObject({ elapsedDays: 2, state: 'last-day' });
+    deps.clock = at('2026-12-06');
+    const over = (await read(SPIKE)).timeBox;
+    expect(over).toMatchObject({ elapsedDays: 5, state: 'over' });
+    expect(over?.said).toContain('3 days over the box');
+    expect(over?.said).toContain('Nothing is stopped or moved');
+  });
+
+  test('changing the days keeps the day the box began, and the box can be taken away', async () => {
+    const { deps, act, read } = setup();
+    deps.clock = at('2026-12-01');
+    await act({ type: 'set-time-box', days: 2 }, SPIKE);
+    deps.clock = at('2026-12-02');
+    await act({ type: 'set-time-box', days: 5 }, SPIKE);
+    expect((await read(SPIKE)).timeBox).toMatchObject({ days: 5, startedOn: '2026-12-01' });
+    expect((await act({ type: 'set-time-box', days: 5 }, SPIKE)).status).toBe(400);
+    expect((await act({ type: 'clear-time-box' }, SPIKE)).status).toBe(200);
+    expect((await read(SPIKE)).timeBox).toBeNull();
+    expect((await act({ type: 'clear-time-box' }, SPIKE)).status).toBe(400);
+  });
+
+  test('a box is refused for a slice that is not a spike, and for days out of range; nothing is kept', async () => {
+    const { act, notes } = setup();
+    const refused = await act({ type: 'set-time-box', days: 2 }, 'CLAIM-2');
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ reason: expect.stringContaining('for a spike') });
+    expect((await act({ type: 'set-time-box', days: 0 }, SPIKE)).status).toBe(400);
+    expect((await act({ type: 'set-time-box', days: 31 }, SPIKE)).status).toBe(400);
+    expect(notes(SPIKE)).toHaveLength(0);
+    expect(notes('CLAIM-2')).toHaveLength(0);
+  });
+
+  test('with writing off the box cannot be set, and the spike still reads', async () => {
+    const { act, read } = setup({ writes: false });
+    expect((await act({ type: 'set-time-box', days: 2 }, SPIKE)).status).toBe(409);
+    expect(await read(SPIKE)).toMatchObject({ canWrite: false, spike: true });
+  });
+});

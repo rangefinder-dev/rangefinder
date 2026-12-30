@@ -394,3 +394,53 @@ describe('a prompt to copy for the solution design', () => {
     expect(posts()).toEqual([]);
   });
 });
+
+describe("a spike's time box", () => {
+  const box = {
+    days: 2,
+    startedOn: '2026-12-01',
+    elapsedDays: 5,
+    state: 'over',
+    said: 'Time box: 2 days, begun 2026-12-01. 5 days elapsed. 3 days over the box.',
+  };
+
+  it('says where a spike stands against its box, and offers no such section for a slice', async () => {
+    start(() => jsonResponse(200, pageOf({ spike: true, timeBox: box })));
+    await heading();
+    expect(await screen.findByRole('heading', { level: 3, name: 'Time box' })).toBeTruthy();
+    expect(screen.getByText(/3 days over the box/)).toBeTruthy();
+    expect(screen.getByText(/nothing is stopped/i)).toBeTruthy();
+  });
+
+  it('a slice has no time box section', async () => {
+    start(() => jsonResponse(200, pageOf({ spike: false, timeBox: null })));
+    await heading();
+    expect(screen.queryByRole('heading', { name: 'Time box' })).toBeNull();
+  });
+
+  it('sets a box only when the button is pressed, sending the days', async () => {
+    const { posts } = start((_url, init) =>
+      init?.method === 'POST'
+        ? jsonResponse(
+            200,
+            pageOf({
+              spike: true,
+              timeBox: {
+                ...box,
+                state: 'within',
+                said: 'Time box: 3 days, begun 2026-12-01. 0 days elapsed. 3 days left.',
+              },
+            }),
+          )
+        : jsonResponse(200, pageOf({ spike: true, timeBox: null })),
+    );
+    await heading();
+    expect(posts()).toEqual([]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a time box' }));
+    await userEvent.type(screen.getByLabelText(/Days given to this spike/), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Keep this time box' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body).toEqual({ type: 'set-time-box', days: 3 });
+    expect(await screen.findByText(/3 days left/)).toBeTruthy();
+  });
+});

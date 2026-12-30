@@ -12,6 +12,7 @@ import {
   MERGE_CONDITION_IDS,
   type MergeCondition,
   mergeConditions,
+  PreScanSchema,
   RecordError,
   RecordedFindingSchema,
   type ReviewDecision,
@@ -129,6 +130,11 @@ export const ReviewPageResponseSchema = z.object({
           earlier: z.number().optional(),
         })
         .default({}),
+      /**
+       * By rule, from the diff and with no model: what the change touches and where to look first.
+       * Null: a review made before it was kept. Advice only.
+       */
+      preScan: PreScanSchema.nullable().default(null),
       /** Which slice the change was tied to, and why: so that a wrong tie can be seen. */
       sliceTie: z.string().nullable().default(null),
       /** Whether the change was held against a specification. Null: a review made before it said. */
@@ -240,6 +246,7 @@ function pageOf(
       specification: record.specification ?? null,
       testsChanged: record.testsChanged ?? [],
       notShown: record.notShown ?? {},
+      preScan: record.preScan ?? null,
       sliceTie: record.sliceTie ?? null,
     },
   };

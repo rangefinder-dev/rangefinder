@@ -1,8 +1,11 @@
 import { stageLabel } from '@rangefinder-dev/board-summary';
 import { type Deps, movesOf, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  type CapitalisationResponse,
+  CapitalisationResponseSchema,
   type CheckpointResponse,
   CheckpointResponseSchema,
+  capitalisation,
   checkpointView,
   compareRank,
   DEFAULT_HISTORY_WEEKS,
@@ -293,6 +296,40 @@ export class Reporting {
       missing: bounded(base.missing),
     };
     return this.#checked(FlowResponseSchema, response, 'the measures');
+  }
+
+  /**
+   * Where the days in progress went, by slice, feature and kind of work: made from the history the
+   * measures already read, so it costs the tracker nothing more. Advice only, never by person.
+   */
+  async capitalisation(deps: ReportingDeps, team: string | null): Promise<CapitalisationResponse> {
+    const base = await this.#base(deps, team);
+    const window = historyWindow(
+      base.now,
+      deps.config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS,
+      base.historyFrom,
+    );
+    const features = new Map<string, string | null>();
+    for (const slice of base.slices ?? []) features.set(slice.key, slice.featureKey);
+    const from = window.from !== null && window.from > base.since ? window.from : base.since;
+    return this.#checked(
+      CapitalisationResponseSchema,
+      {
+        team: team === null ? null : team.slice(0, 200),
+        generatedAt: base.now.toISOString(),
+        capitalisation:
+          base.unknown !== null || base.history === null
+            ? null
+            : capitalisation({
+                history: base.history,
+                featureOf: (key) => features.get(key),
+                from,
+                to: base.now,
+              }),
+        missing: bounded(base.missing),
+      },
+      'the capitalisation report',
+    );
   }
 
   /**

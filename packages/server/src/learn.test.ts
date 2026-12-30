@@ -820,3 +820,40 @@ test('three people raising the flag-removal task at once make one task and one l
     ),
   ).toHaveLength(1);
 });
+
+test('GET /api/learn/mine: a person is reminded of the reviews due for expectations they wrote, and of no one else, with nobody named', async () => {
+  const { app } = await releasedWorld();
+  const as = async (who: string, path = '/api/learn/mine') => {
+    const res = await app.request(path, { headers: { 'x-test-user': who } });
+    // biome-ignore lint/suspicious/noExplicitAny: a response body as it arrived
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const mine = await as('ana');
+  expect(mine.status).toBe(200);
+  expect(mine.body.due.map((one: { key: string }) => one.key)).toEqual(['QUOTE-1']);
+  expect(mine.body.due[0]).toMatchObject({ reviewOn: dayFrom(-10), days: 10 });
+  expect(JSON.stringify(mine.body)).not.toMatch(/Ana Lima/);
+  // Someone who wrote none has nothing: the team's list is not theirs.
+  expect((await as('ben')).body.due).toEqual([]);
+  expect((await as('ben', '/api/learn/due?team=sales')).body.due).toHaveLength(1);
+  // The Upstream page's one call says which of the list are the asker's, and nothing else of who.
+  expect((await as('ana', '/api/learn/released?team=sales')).body.mine).toEqual(['QUOTE-1']);
+  expect((await as('ben', '/api/learn/released?team=sales')).body.mine).toEqual([]);
+  expect(JSON.stringify((await as('ana', '/api/learn/released?team=sales')).body.due)).not.toMatch(/Ana/);
+});
+
+test('a reminder goes when the decision is made, and with the module off there is none; nothing is sent or written', async () => {
+  const { app, post, deps } = await releasedWorld();
+  const before = (deps.trackerWriter as InMemoryTrackerWriter).notes('QUOTE-1').length;
+  const res = await post('/api/slices/QUOTE-1/learn/decision', {
+    decision: 'continue',
+    why: 'Fine.',
+    seen: [{ result: 'met', line: 'Yes.' }],
+  });
+  expect(res.status).toBe(200);
+  const mine = await (await app.request('/api/learn/mine')).json();
+  expect((mine as { due: unknown[] }).due).toEqual([]);
+  // Reading reminders wrote nothing more than the decision itself did.
+  expect((deps.trackerWriter as InMemoryTrackerWriter).notes('QUOTE-1').length).toBe(before + 1);
+  expect((await setup({ module: false }).app.request('/api/learn/mine')).status).toBe(404);
+});

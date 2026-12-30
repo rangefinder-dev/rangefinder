@@ -3,6 +3,7 @@ export * from './accessibility.js';
 export * from './active-slices.js';
 export * from './audit.js';
 export * from './authority.js';
+export * from './capitalisation.js';
 export * from './checkpoint.js';
 export * from './claimed.js';
 export * from './cloud-handoff.js';

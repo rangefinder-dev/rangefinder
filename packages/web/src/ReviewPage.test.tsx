@@ -70,6 +70,39 @@ function start(handler: (url: string, init?: RequestInit) => Response) {
 }
 
 describe('the review screen', () => {
+  it('shows what the change touches before the findings: counts, the files, and where to look first, as text', async () => {
+    const preScan = {
+      rows: [
+        { id: 'contracts', label: 'Public contract or schema files changed', count: 1 },
+        { id: 'guards-removed', label: 'Guards removed', count: 2 },
+      ],
+      size: { files: 12, changedLines: 450, large: true },
+      lookFirst: ['A guard was removed in <b>src/claims/submit.ts</b>.'],
+      lookFirstMore: 3,
+      contracts: { files: ['src/claims/schema.ts'], more: 2 },
+    };
+    start(() => jsonResponse(200, page({}, { preScan })));
+    const section = await screen.findByRole('region', { name: 'Pre-scan' });
+    expect(
+      within(section).getByRole('heading', { level: 2, name: 'Before you open the diff' }),
+    ).toBeVisible();
+    expect(within(section).getByText(/12 files, 450 changed lines/)).toBeVisible();
+    expect(within(section).getByText(/large change for one review/)).toBeVisible();
+    expect(within(section).getByRole('row', { name: /Guards removed 2/ })).toBeVisible();
+    expect(within(section).getByText(/no model/)).toBeVisible();
+    expect(within(section).getByText(/<b>src\/claims\/submit.ts<\/b>/)).toBeVisible();
+    expect(section.querySelector('b')).toBeNull();
+    expect(within(section).getByText('src/claims/schema.ts')).toBeVisible();
+    expect(within(section).getByText(/And 3 more/)).toBeVisible();
+    expect(within(section).getByText(/And 2 more/)).toBeVisible();
+  });
+
+  it('says nothing of a pre-scan for a review that was made before it was kept', async () => {
+    start(() => jsonResponse(200, page()));
+    await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ });
+    expect(screen.queryByRole('region', { name: 'Pre-scan' })).toBeNull();
+  });
+
   it('shows the findings most serious first, each with where it is and what to do, as plain text', async () => {
     start(() => jsonResponse(200, page()));
     expect(await screen.findByRole('heading', { level: 1, name: /CLAIM-12 Backend change/ })).toBeVisible();
