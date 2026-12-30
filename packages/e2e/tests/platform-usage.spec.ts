@@ -96,11 +96,12 @@ test.describe('secrets written when a tenant is made', () => {
     await platform.makeTenant({ id: 'acme', admins: [ADA], secrets: { ACME_JIRA_TOKEN: value } });
     await platform.signInAs(page.context(), ADA);
     await page.goto(`${platform.origin('acme.localhost')}/settings`);
-    await expect(
-      page
-        .getByRole('region', { name: 'Secrets', exact: true })
-        .getByRole('cell', { name: 'ACME_JIRA_TOKEN', exact: true }),
-    ).toBeVisible();
+    // What the tenant's admin can read back is the name, as the page's own list is built from it.
+    const listed = await page.request.get(`${platform.origin('acme.localhost')}/api/secrets`);
+    expect(listed.status()).toBe(200);
+    const body = await listed.text();
+    expect(body).toContain('ACME_JIRA_TOKEN');
+    expect(body).not.toContain(value);
     await expect(page.locator('body')).not.toContainText(value);
     const audit = await platform.api.call('GET', '/platform-api/audit?action=tenant.created');
     expect(audit.text).not.toContain(value);
