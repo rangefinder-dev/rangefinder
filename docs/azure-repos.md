@@ -2,6 +2,8 @@
 
 Rangefinder can read pull requests and files from the Azure Repos repositories you list, as an alternative to [GitHub](github.md), [GitLab](gitlab.md) or [Bitbucket](bitbucket.md). It reads, and where it writes it only ever leaves comments. There is no code in it that votes, approves, completes, abandons or pushes.
 
+Merging a pull request as yourself and the review's commit status ([pr-actions.md](pr-actions.md)) are **refused, in words, for Azure Repos**: they work only with GitHub, and there is no per-person sign-in for Azure Repos to merge with. This adapter has no code that merges.
+
 > **Not proved against a real Azure DevOps.** Every Azure DevOps API address and answer shape in this adapter was written from memory of the Azure DevOps REST API (version 7.1). It was tested only against a stand-in written by the same hand, so the two can agree with each other and both be wrong. Run `rangefinder check` against your own Azure DevOps first ([Setup check](#the-setup-check)), and expect to find a shape that differs. See [What is not verified](#what-is-not-verified).
 
 Azure DevOps Server (on premises) speaks the same API at older versions and is expected to work with `apiVersion` set to what your server supports, but it has not been tried. Only Azure Repos is covered: Azure Boards is a different product.

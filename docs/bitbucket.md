@@ -2,6 +2,8 @@
 
 Rangefinder can read pull requests and files from the Bitbucket Cloud repositories you list, as an alternative to [GitHub](github.md) or [GitLab](gitlab.md). It reads, and where it writes it only ever leaves comments. There is no code in it that approves, declines, merges or pushes.
 
+Merging a pull request as yourself and the review's commit status ([pr-actions.md](pr-actions.md)) are **refused, in words, for Bitbucket Cloud**: they work only with GitHub, and there is no per-person sign-in for Bitbucket Cloud to merge with. This adapter has no code that merges.
+
 > **Not proved against a real Bitbucket.** Every Bitbucket API address and answer shape in this adapter was written from memory of Bitbucket Cloud's REST API 2.0. It was tested only against a stand-in written by the same hand, so the two can agree with each other and both be wrong. Run `rangefinder check` against your own Bitbucket first ([Setup check](#the-setup-check)), and expect to find a shape that differs. See [What is not verified](#what-is-not-verified).
 
 Bitbucket Server and Data Center are a different product with a different API and are **not** covered. Only Bitbucket Cloud is.

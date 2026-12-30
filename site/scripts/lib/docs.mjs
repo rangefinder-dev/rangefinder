@@ -33,7 +33,17 @@ export const DOC_GROUPS = [
   },
   {
     title: 'Plan and build',
-    docs: ['shape', 'specify', 'slicing', 'plan-check', 'handoff', 'agents', 'review', 'gate-log'],
+    docs: [
+      'shape',
+      'specify',
+      'slicing',
+      'plan-check',
+      'handoff',
+      'agents',
+      'review',
+      'pr-actions',
+      'gate-log',
+    ],
   },
   {
     title: 'See the work',

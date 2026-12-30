@@ -47,6 +47,10 @@ export interface FakeGitHubOptions {
   pageSize?: number;
   /** Every list says there is another page, for ever. */
   endless?: boolean;
+  /** What a merge request is answered with when it gets as far as the host: 405 is "not mergeable", 403 "no rights". Left out, the merge is made. */
+  mergeAnswer?: number;
+  /** What a request to leave a commit status is answered with. Left out, it is left. */
+  statusAnswer?: number;
 }
 
 export type Failure =
@@ -80,6 +84,10 @@ export interface FakeGitHub {
     commitId: unknown;
     comments: unknown[];
   }>;
+  /** Every merge request that reached the fake, as sent, with the credential it came with. */
+  merges: Array<{ repo: string; number: number; body: unknown; authorization: string | undefined }>;
+  /** Every commit status left, as sent, with the credential it came with. */
+  statuses: Array<{ repo: string; sha: string; body: unknown; authorization: string | undefined }>;
   /** Every installation token handed out, in order. */
   minted: Array<{ installationId: number; token: string; expiresAt: string }>;
   /** When set, what the fake SAYS a new token's expiry is, whatever it really is. */
@@ -107,7 +115,7 @@ function pullJson(pr: SeedPullRequest, single: boolean) {
     state: pr.state === 'open' ? 'open' : 'closed',
     draft: pr.draft,
     merged_at: pr.state === 'merged' ? ghTime(pr.mergedAt ?? pr.updatedAt) : null,
-    ...(single ? { merged: pr.state === 'merged' } : {}),
+    ...(single ? { merged: pr.state === 'merged', mergeable_state: pr.mergeableState ?? 'clean' } : {}),
     ...(pr.mergeCommitSha !== undefined ? { merge_commit_sha: pr.mergeCommitSha } : {}),
     html_url: pr.url,
     updated_at: ghTime(pr.updatedAt),
@@ -130,6 +138,8 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
   const pageSize = options.pageSize ?? 2;
   const calls: RecordedCall[] = [];
   const reviews: FakeGitHub['reviews'] = [];
+  const merges: FakeGitHub['merges'] = [];
+  const statuses: FakeGitHub['statuses'] = [];
   let failure: Failure | null = null;
   let nextId = 9001;
   const app = options.app;
@@ -255,6 +265,9 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       : {};
     return json(200, items.slice(start, start + size), link);
   }
+
+  let currentAuthorization: string | undefined;
+  const authorizationOf = () => currentAuthorization;
 
   function route(method: string, url: URL, accept: string, body: unknown): Response {
     const path = url.pathname;
@@ -502,6 +515,33 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       return json(200, { id: Number(comment.id) });
     }
 
+    m = rest.match(/^pulls\/(\d+)\/merge$/);
+    if (m && method === 'PUT') {
+      const pr = pull(m[1] ?? '');
+      if (!pr) return notFound();
+      const sent = only('merge', body, ['sha', 'merge_method']);
+      if (!['merge', 'squash', 'rebase'].includes(String(sent.merge_method)))
+        return json(422, { message: 'Validation Failed' });
+      merges.push({ repo: repo.repo, number: pr.number, body, authorization: authorizationOf() });
+      if (options.mergeAnswer !== undefined) return json(options.mergeAnswer, { message: 'refused' });
+      // As on GitHub: a head that moved since the caller looked is a conflict, and nothing is merged.
+      if (sent.sha !== pr.headSha)
+        return json(409, { message: 'Head branch was modified. Review and try the merge again.' });
+      pr.state = 'merged';
+      return json(200, { merged: true, sha: 'f'.repeat(40), message: 'Pull Request successfully merged' });
+    }
+
+    m = rest.match(/^statuses\/([0-9a-f]{40,64})$/);
+    if (m && method === 'POST') {
+      if (!repo.pullRequests.some((pr) => pr.headSha === m?.[1])) return notFound();
+      const sent = only('status', body, ['state', 'context', 'description', 'target_url']);
+      if (!['success', 'failure', 'error', 'pending'].includes(String(sent.state)))
+        return json(422, { message: 'Validation Failed' });
+      statuses.push({ repo: repo.repo, sha: m[1] ?? '', body, authorization: authorizationOf() });
+      if (options.statusAnswer !== undefined) return json(options.statusAnswer, { message: 'refused' });
+      return json(201, { id: nextId++ });
+    }
+
     m = rest.match(/^pulls\/(\d+)\/reviews$/);
     if (m && method === 'POST') {
       const pr = pull(m[1] ?? '');
@@ -629,6 +669,7 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
       const answered = appRoute(method, url, headers, body) ?? installationRefusal(url, headers);
       if (answered) return answered;
     }
+    currentAuthorization = headers.authorization;
     return route(method, url, headers.accept ?? '', body);
   };
 
@@ -636,6 +677,8 @@ export function fakeGitHub(given: SourceControlSeed, options: FakeGitHubOptions 
     fetch: fetchImpl as typeof fetch,
     calls,
     reviews,
+    merges,
+    statuses,
     minted,
     revokeTokens() {
       live.clear();

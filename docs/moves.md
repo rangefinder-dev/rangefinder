@@ -240,6 +240,10 @@ A defect's card has a small **Priority** button. Opening it asks Jira for the pr
 
 The owner's decision, in the owner's words: **"Enforce via adding a comment but never prevent anything actually happening."**
 
+> **One opt-in exception, for pull requests only.** The owner has since allowed an optional commit status on a pull request's head that a team may choose to require in its own branch protection ([pr-actions.md](pr-actions.md#the-reviews-commit-status)). It is off by default, it is a setting an admin turns on, and turning it off removes the effect. It changes nothing about gates on moves: a move is still never refused because of a gate, and the status never auto-blocks anything.
+
+Merging a pull request as the person, with their own GitHub account, is built the same way as a move: off by default, a signed-in person clicks once, with their own credential, never by anything else ([pr-actions.md](pr-actions.md)).
+
 A gate is a named rule that is looked at when a person asks to move a slice (or a slice shown from several stories), or an incident, through Rangefinder. A move that breaks a gate needs the person to add a comment saying why. With the comment, the move goes ahead. That is all a gate does:
 
 - **Rangefinder never prevents a move because of a gate.** There is no refusal for breaking a gate, and there is no setting, in the config file or on the Settings page, that turns a gate into a refusal. A gate in the code has two parts only: whether it is there for a stage, and why a slice breaks it. Tests hold both.

@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { recordReviewGate } from './gate-log.js';
 import { reviewRouteOf } from './review-route.js';
 import { publishInline, ReviewInputError, type ReviewRun, runReview, SUMMARY_MARKER } from './review-run.js';
+import { publishReviewStatus } from './review-status.js';
 
 /** One pull request's review as the screen needs it. Everything in it was read back from the pull request. */
 export const ReviewPageResponseSchema = z.object({
@@ -371,6 +372,7 @@ export async function publishRun(
   }
 
   let created: boolean;
+  let saved: ReviewRecord | null = record;
   try {
     ({ created } = await saveSummary(deps, target, summary, record, actor));
   } catch (error) {
@@ -383,6 +385,7 @@ export async function publishRun(
       ];
     }
     ({ created } = await saveSummary(deps, target, summary, null, actor));
+    saved = null;
     done.push(
       'The review was too long to keep its record on the pull request, so it cannot be decided on in the app.',
     );
@@ -399,6 +402,10 @@ export async function publishRun(
     `Review of ${run.repo}#${run.number} at ${run.pullRequest.headSha.slice(0, 7)}: ${found.length} finding${found.length === 1 ? '' : 's'} (${found.filter((finding) => finding.risk === 'high').length} high)${pass === 'ran' ? '' : pass === 'failed' ? ' (rules only: the model did not answer)' : ' (rules only)'}`,
     actor,
   );
+  // The review's result as a commit status, only where an admin turned that on. After everything else:
+  // the review is already saved, and a status that could not be left is said, not thrown.
+  const statusNotice = await publishReviewStatus(deps, run.pullRequest, saved);
+  if (statusNotice) done.push(statusNotice);
   return done;
 }
 
@@ -423,7 +430,12 @@ export async function runReviewPage(
     ...page,
     route,
     // What the run said, once: the reading of the page may say the same of the tracker again.
-    notices: [...new Set([...run.notes, ...said.filter((line) => /kept|too long|left as it is/.test(line))])],
+    notices: [
+      ...new Set([
+        ...run.notes,
+        ...said.filter((line) => /kept|too long|left as it is|commit status/.test(line)),
+      ]),
+    ],
   };
 }
 
@@ -480,8 +492,10 @@ export async function decideOnFinding(
     `${target.repo}#${target.number}: finding "${brief((title ?? '').replace(/"/g, "'"), 80)}" ${DECIDED[request.decision ?? 'undone']}`,
     actor,
   );
+  // A decision changes the result: where the commit status is on, it is left again.
+  const statusNotice = await publishReviewStatus(deps, pullRequest, record);
   const routed = await reviewRouteOf(deps, pullRequest, guidanceOf(record));
-  return pageOf(
+  const page = pageOf(
     deps,
     pullRequest,
     record,
@@ -489,4 +503,5 @@ export async function decideOnFinding(
     await conditionsOf(deps, pullRequest, record, routed.route),
     await practiceOf(deps, pullRequest),
   );
+  return statusNotice ? { ...page, notices: [...page.notices, statusNotice] } : page;
 }

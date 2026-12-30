@@ -119,8 +119,8 @@ export function homeBody(site) {
   <h2 id="h-never">What ${name} never does</h2>
   <ul class="never-list">
     <li><strong>It never moves a ticket by itself.</strong> A person can move their own work, as themselves, with their own credential, where the config allows it.</li>
-    <li><strong>It never approves or merges.</strong> It shows the conditions. The people on the pull request decide.</li>
-    <li><strong>Its gates comment and never block.</strong> A rule that is broken asks why. Answer, and the move goes ahead.</li>
+    <li><strong>It never approves, and never merges by itself.</strong> It shows the conditions. The people on the pull request decide; where an admin allows it, a person can merge as themselves, with their own GitHub account.</li>
+    <li><strong>Its gates comment and never block.</strong> A rule that is broken asks why. Answer, and the move goes ahead. One opt-in, off by default: a commit status a team may choose to require.</li>
     <li><strong>It keeps no work of its own.</strong> Jira, GitHub and Confluence stay the source of truth. Switch ${name} off and nothing is lost.</li>
   </ul>
 </section>
@@ -210,7 +210,7 @@ export function umbrellaHome(site) {
   <h2 id="h-products">Products</h2>
   <p class="band-lede">Tools that follow the book's way of working. Each has its own pages, docs and status.</p>
   <ul class="ledger">
-    <li><a href="${base}"><span class="l-name">${name}</span><span class="l-desc">The lens that shows what matters in the work: what was asked for, what was built, and where the two do not yet line up. It points things out and never blocks.</span></a></li>
+    <li><a href="${base}"><span class="l-name">${name}</span><span class="l-desc">The lens that shows what matters in the work: what was asked for, what was built, and where the two do not yet line up. It points things out and blocks nothing of its own.</span></a></li>
   </ul>
 </section>
 

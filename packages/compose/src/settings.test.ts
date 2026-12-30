@@ -69,6 +69,8 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
+    'prActions.merges',
+    'prActions.statusCheck',
     'sourceControl.repos',
     'tracker.defects.urgentPriorities',
     'tracker.flaggedField',
@@ -120,6 +122,8 @@ test('every entry reads from a config what it writes to it', () => {
     'plan.serverDraft.repos': { legacy: { url: 'https://git.example.com/acme/legacy' } },
     'plan.serverDraft.gitSecret': 'GIT_TOKEN',
     'onboarding.dismissed': true,
+    'prActions.merges': true,
+    'prActions.statusCheck': true,
     'members.emails': ['ada@acme.example', 'bob@acme.example'],
     'members.domains': ['acme.example'],
   };
@@ -638,4 +642,36 @@ test('the members lists apply only to a tenant that signs in through the platfor
   expect(domains.read(both)).toEqual({ value: ['acme.example'] });
   expect(emails.schema.safeParse(['no at sign']).success).toBe(false);
   expect(domains.schema.safeParse(['@acme.example']).success).toBe(false);
+});
+
+// --- merging as a person and the commit status (docs/pr-actions.md) ---
+
+test('both pull request actions are off unless somebody turns them on, and only mean something on GitHub', () => {
+  const github = base({ sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/web'] } });
+  for (const key of ['prActions.merges', 'prActions.statusCheck']) {
+    expect(find(effectiveConfig(github, none).settings, key)).toMatchObject({ value: false, applies: true });
+  }
+  expect(github.prActions).toBeUndefined();
+  for (const kind of ['none', 'memory']) {
+    const other = base({ sourceControl: { kind } });
+    for (const key of ['prActions.merges', 'prActions.statusCheck']) {
+      expect(find(effectiveConfig(other, none).settings, key)).toMatchObject({ applies: false });
+    }
+  }
+});
+
+test('the merge method is the file’s alone, and is never a setting', () => {
+  expect(SETTING_KEYS).not.toContain('prActions.mergeMethod');
+  const raw = {
+    modules: { plan: false, review: false, boardSummary: true },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+  };
+  expect(() =>
+    RangefinderConfigSchema.parse({ ...raw, prActions: { mergeMethod: 'fast-forward' } }),
+  ).toThrow();
+  expect(
+    RangefinderConfigSchema.parse({ ...raw, prActions: { merges: true, mergeMethod: 'squash' } }).prActions,
+  ).toEqual({ merges: true, statusCheck: false, mergeMethod: 'squash' });
+  expect(RangefinderConfigSchema.parse(raw).prActions).toBeUndefined();
 });
