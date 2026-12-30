@@ -2620,7 +2620,6 @@ export function SettingsPage() {
           { id: 'section-identity', label: 'Find sign-in details' },
           { id: 'section-platform-stories', label: 'Stories that are really tasks' },
           { id: 'section-unlinked', label: 'Slices with no repo link' },
-          { id: 'section-telemetry', label: 'Telemetry' },
           { id: 'section-secrets', label: 'Secrets' },
           { id: 'section-changes', label: 'Changes' },
         ]
