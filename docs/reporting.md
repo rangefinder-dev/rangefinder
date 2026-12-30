@@ -290,9 +290,20 @@ Work the boards recognise beside a slice ([shape.md](shape.md)) is counted apart
 
 The tracker's history says which kind an item is. For Jira that is `tracker.workKinds` ([jira.md](jira.md)); the sample data has one of each.
 
+## Where the days in progress went
+
+Capitalisation by slice: a read-only report of the days work was in progress, as a share, by kind of work, by feature and by slice. It is on the Reporting page (under Flow, "Where the days in progress went"), and `rangefinder capitalisation [--team T] [--json]` prints it. `GET /api/reporting/capitalisation` gives the data.
+
+- **What is counted.** The days a slice, defect, spike or enabling work stood from Planning to In testing (the stages the active-slice limit counts), blocked days included, inside the history window and up to now. A task is not counted. A ticket's days before the window are not in it.
+- **What is shown.** The total; for each kind of work, each feature and each ticket: items, days and its share of the total (a feature is a feature's key, from the slices read; one with no feature known is "no feature known"). At most 50 tickets and 20 features are listed and the rest counted: their days are in every total and share.
+- **Weaker than it looks, said beside it.** Tickets whose beginning the tracker no longer has, slices with no feature known, and that defects are not split by type (the history does not say which type a defect is). With nothing in progress it says "n/a", never nought.
+- **Advice only.** It says where the days went and not what may be capitalised: that is for the people who keep the books. It is of the team's system, never by person, and shows keys and numbers, no titles.
+- **It costs nothing more.** It is made from the history and the slices the measures already read.
+- **Downloads.** The page has "Download the days in progress as text" and as JSON, like the flow measures. There is no CSV: no other report here has one.
+
 ## Not there yet
 
-- **Capitalisation by slice** (days in progress per slice and feature, as a share, by kind of work and defect type): not built. The history has no feature or defect type to split by, and it grows past a small item.
+- **Capitalisation by defect type:** the history has no defect type to split by, so every defect is one kind in the report above.
 - A routing offer from a component: only the repo a defect's title names is read, since a defect has no component field here.
 - Tasks in the history, so the team's throughput in tasks says n/a.
 - A source of deployments beyond GitHub's and GitLab's ([deployments.md](deployments.md)): without `deployments` set, the DORA measures say n/a. A change system or a platform is not read.

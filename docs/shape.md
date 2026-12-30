@@ -147,6 +147,15 @@ They are real work, so the boards show them. They are not slices, so the rules a
 
 The sample data has one of each: `CLAIM-15`, a spike, and `CLAIM-16`, enabling work.
 
+### A spike's time box
+
+A spike is a time-boxed question, so its page in Shape has a **Time box** part: the days the spike was given (1 to 30), set by a person ("Set a time box"), changed or taken away. Only a spike takes one: setting a box on a slice is refused ("A time box is for a spike").
+
+- **Elapsed against the box.** In calendar days (UTC) from the day the box was first set, and kept when the number of days is later changed. "Time box: 2 days, begun 2026-12-01. 1 day elapsed. 1 day left.", "Today is the last day of the box.", and past it "5 days elapsed. 3 days over the box. Decide what the spike has shown, or whether to extend the box. Nothing is stopped or moved by this."
+- **It advises only.** Nothing is blocked, moved or closed when a box runs out, and no gate asks about it. Changing the days is how a person extends it.
+- **How it is kept.** A `timeBox` in the slice's shape note, with who set it and when, and a line "Time box: 2 days from 2026-12-01" for people reading the ticket. A shape note with a time box is not read by a version from before it. The days elapsed are counted from the day the box was set, not from when the spike was claimed or started: that is not read from the history here.
+- It is part of Shape, so with `modules.specify` off there is no time box.
+
 ## What a model is asked
 
 Only through "Gather from sources" ([specify.md](specify.md)), and only as offers a person accepts one at a time:
@@ -158,14 +167,14 @@ The model is given the label and the address of each link, as text. It is never 
 
 ## Routes
 
-| Route                           | What it does                                                                                                                                           |
-| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/shape`    | The slice's shape, the two conditions, its feature's links, and whether it can be kept.                                                                |
-| `POST /api/slices/:key/shape`   | One act: `set-link`, `none-needed`, `clear` (each with `what`: `design` or `solution-design`), or `set-name` (`role`: `designer` or `technical-lead`). |
-| `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                            |
-| `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                              |
-| `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                   |
-| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                  |
+| Route                           | What it does                                                                                                                                                                                                  |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/slices/:key/shape`    | The slice's shape, the two conditions, its feature's links, and whether it can be kept.                                                                                                                       |
+| `POST /api/slices/:key/shape`   | One act: `set-link`, `none-needed`, `clear` (each with `what`: `design` or `solution-design`), `set-name` (`role`: `designer` or `technical-lead`), `set-time-box` (`days`, spikes only) or `clear-time-box`. |
+| `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                                                                                   |
+| `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                                                                                     |
+| `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                                                                          |
+| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                                                                         |
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
@@ -177,5 +186,4 @@ Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1`
 - **A gate on the shaping limit.** It advises only.
 - **Reading a link.** No page behind a link is fetched, checked or summarised, and a link that no longer answers is not noticed.
 - **Recognising spikes and enabling work anywhere but Jira and the sample data.**
-- **A time box on a spike.** Rangefinder knows that a ticket is a spike, not how long it was given or whether that has run out.
 - **Not yet proved:** like the rest of the Jira adapter, writing a note on an epic and reading work of another issue type are tested against a stand-in and have not been run against a real site.

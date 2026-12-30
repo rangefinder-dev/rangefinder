@@ -1,6 +1,8 @@
 import {
   type BoardColumnsResponse,
   BoardColumnsResponseSchema,
+  type CapitalisationResponse,
+  CapitalisationResponseSchema,
   type ChangesResponse,
   ChangesResponseSchema,
   type ChangeWindow,
@@ -185,6 +187,9 @@ export const api = {
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),
+  /** Where the days in progress went: the reporting module's. Advice only, never by person. */
+  getCapitalisation: (teamQuery = ''): Promise<CapitalisationResponse> =>
+    get(`/api/reporting/capitalisation${teamQuery}`, CapitalisationResponseSchema),
   /** The fortnight and the slices passed over: the reporting module's. Never by person. */
   getRituals: (teamQuery = ''): Promise<RitualsResponse> =>
     get(`/api/reporting/rituals${teamQuery}`, RitualsResponseSchema),

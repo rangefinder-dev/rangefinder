@@ -111,6 +111,16 @@ What is read: the slices in Released that were released in the last 180 days, at
   - **It says when it may be incomplete**, in the calendar's own description (the calendar's `DESCRIPTION`): how many slices' notes could not be read, how many were not looked at, how many were left out for their date.
 - **The morning message.** Where a notifier is configured ([board.md](board.md)) and something is due, the walk-the-board message gains one line: "Due for a Learn review: 3 slices released with the review date reached and no decision." The count only: no slice and no person is named.
 
+## Reminders in the app
+
+Where a review date has come, the person who wrote the expectation is reminded in the app and nowhere else. **Nothing is sent**: no email, no push notification, no chat message.
+
+- **On the home page** (Slices), a part "Reviews due" lists the slices whose review date is today or past, with no decision, for expectations the person wrote, each with how long ago the date passed. With none due the part is not there.
+- **On Upstream, in "Due for review"**, the entries the person wrote the expectation for say "You wrote this expectation." for them alone. Everyone else's view of the same list is as it was.
+- **From the command line**, `rangefinder learn due [--team T] [--json]` prints the team's list as the Upstream page shows it (needs `modules.release`; reads only). It has no signed-in person, so it is not filtered to one.
+- **Whose.** "Wrote" is matched on the name the expectation note was written under, which is the person's sign-in name at the time. A person whose name has changed, or two people with one name, may see another's or miss their own. It is a reminder, not a record: the diary above is the list for the team. The shared lists and counts still name nobody, and nothing is counted per person; `GET /api/learn/mine` answers only the person asking, in the shape of the diary.
+- Nothing is read that the diary does not read: one reading of the released slices serves the Upstream page's list and the marks on it.
+
 ## The flag-removal prompt
 
 The flag is removed once the decision is made. When a Learn decision is recorded and the slice's flag is still recorded on the ladder (any step recorded, at whatever rung), the Learn section prompts the person to raise the flag-removal task, with the text to use ready to copy: the flag by its one name (the approved plan's, or the name a person recorded: [release.md](release.md), "The flag's one name"; otherwise "the flag of CLAIM-7"), where the ladder says it stands, the decision, and the review question with what was seen.
@@ -140,6 +150,7 @@ Every route answers 404 with `modules.release` off. Every write is a POST of JSO
 | `GET /api/learn/released?team=`                 | Both of the next two together, from one reading: what the Upstream page asks        |
 | `GET /api/learn/undecided?team=`                | Released and not decided, per team                                                  |
 | `GET /api/learn/due?team=`                      | Due for review, with the expectation beside each                                    |
+| `GET /api/learn/mine`                           | The same, for the expectations the person asking wrote: their own reminders         |
 | `GET /api/learn/reviews.ics?team=&keys=1`       | The review dates as a calendar file                                                 |
 
 Refusals: 400 `bad_request` (with a reason where what was seen does not answer each expectation), 404 `slice_not_found`, 409 `writes_off`, 409 `note_unreadable`, 409 `nothing_to_raise`, 409 `copy_only`, 502 `not_kept` (the note could not be read back as written).
@@ -163,7 +174,7 @@ Slices that are already Released, or already Closed, when this version arrives h
 ## Not built
 
 - Who may record a Learn decision is any signed-in person: see above.
-- No reminder is sent on a review date: the diary is a list and a calendar file.
+- No reminder is sent on a review date: no email, no push, no message. The reminders below are shown in the app, and the diary is a list and a calendar file.
 - The review date is a day, with no time and no time zone: "today" is the day in UTC.
 - Without a flag service connected ([launchdarkly.md](launchdarkly.md)) the prompt does not know when the flag was removed. With one, the prompt says beside the record whether the service still has the flag, or when it was removed (read from its own history), and where no step is recorded but the service shows the flag, the prompt rests on its reading and says so. The service never closes the task or removes anything: it is read only, and the removal is a person's.
 

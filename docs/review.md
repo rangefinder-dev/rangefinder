@@ -192,6 +192,17 @@ There is no way to decide everything at once. A decision names who made it and c
 
 If no review has been left on the pull request yet, or the pull request has moved on since, the screen offers to run it. A run from the screen is the same as `rangefinder review ... --publish`: it leaves the summary and inline comments on the pull request.
 
+### Before you open the diff
+
+At the top of the screen, after "Tests changed", a part called **Before you open the diff** is the pre-scan: what the change touches, by rule, with no model, so the same diff always gives the same answer.
+
+- **Counts:** public contract or schema files changed, production flow files, test files in the behavioural matrix, source files with no changed test of the same name, guards removed, high-risk changes the description does not mention, shortcuts left in with no limit or trigger, and files changed against the description's out-of-scope list. The same counts as the table in the summary comment.
+- **Size:** files and changed lines, and a line saying so when it is a large change for one review.
+- **Where to look first:** the rules' own prompts, at most 10, with a count of any more.
+- **The files behind the counts:** public contracts, production flows and source files with no changed test, at most 10 of each, with a count of any more.
+
+It points and decides nothing: no mark of pass or fail. The text of a prompt may quote the diff, so it is shown as text. It is kept in the review's record (`preScan`), so a review made before this existed shows no such part, and run the review again to get one. A record written with it is not read by a version from before it.
+
 ### Where it is kept
 
 Rangefinder holds nothing itself. The findings and the decisions live in the one summary comment Rangefinder owns on the pull request: the decisions are listed there for anyone reading the pull request, and a hidden line in the same comment carries the record the screen reads back. So everyone sees the same state, and restarting or replacing Rangefinder loses nothing.
@@ -217,7 +228,3 @@ Each of these links to the review screen. A line above the table adds the slice 
 Nothing is coloured or marked as pass or fail. The roll-up reports; people decide.
 
 The counts are read from the same place as the review screen reads them: the summary comment written by Rangefinder's own account on each pull request. Reading costs at least one call to source control per pull request (one per hundred comments on it), at most four at a time, each time the page is opened, and only for the 50 most recently updated pull requests; a note says how many older ones were not counted. If one review cannot be read, the row shows a plain **Review** link, a note above the table names the pull request, it is left out of the totals, and the rest of that repo's are not tried. Other repos still are. If none could be read there is no totals line.
-
-## Not built yet
-
-- The rule-based pre-scan on the review screen. The screen shows the model's findings and the decisions; the pre-scan is in the summary comment on the pull request.

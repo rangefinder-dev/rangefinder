@@ -425,3 +425,19 @@ test('the checkpoint --out writes the file for its owner only, and refuses a pla
   expect(await run(['report', '--since', '2026-10-12', '--checkpoint', '--out', inside], u.value)).toBe(5);
   expect(existsSync(inside)).toBe(false);
 });
+
+test('capitalisation prints where the days went, and --json is the data; it needs the reporting module', async () => {
+  const { run: runCli } = await import('./main.js');
+  const reporting = fileURLToPath(new URL('../../../config/demo.reporting.yaml', import.meta.url));
+  const out: string[] = [];
+  const io = {
+    out: (l: string) => out.push(l),
+    err: () => undefined,
+    env: { RANGEFINDER_CONFIG: reporting },
+  };
+  expect(await runCli(['capitalisation', '--team', '*'], io)).toBe(0);
+  expect(out.join('\n')).toContain('days in progress');
+  out.length = 0;
+  expect(await runCli(['capitalisation', '--team', '*', '--json'], io)).toBe(0);
+  expect(JSON.parse(out.join('\n')).capitalisation).not.toBeUndefined();
+});

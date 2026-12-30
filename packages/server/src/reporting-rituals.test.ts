@@ -233,3 +233,15 @@ test('passed-over slices never carry a person: the shape has no field and the te
   const { rituals } = setup({ wrap });
   expect(JSON.stringify(await rituals())).not.toMatch(/assignee|author|person|@/i);
 });
+
+test('the capitalisation route says where the days went, by slice, and is not there with reporting off', async () => {
+  const { app } = setup();
+  const res = await app.request('/api/reporting/capitalisation');
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as {
+    capitalisation: { totalDays: number | null; items: { key: string }[]; advice: string[] } | null;
+  };
+  expect(body.capitalisation?.advice.length).toBeGreaterThan(0);
+  expect(JSON.stringify(body)).not.toMatch(/Ana Lima/);
+  expect((await setup({ off: true }).app.request('/api/reporting/capitalisation')).status).toBe(404);
+});

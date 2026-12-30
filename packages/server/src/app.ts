@@ -19,6 +19,7 @@ import type {
   AuthoredResponse,
   BoardColumnsResponse,
   BoardTopRow,
+  CapitalisationResponse,
   ChangesResponse,
   CheckpointResponse,
   ConnectionResponse,
@@ -1928,6 +1929,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     });
     app.get('/api/reporting/flow', async (c) =>
       c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
+    );
+    // Where the days in progress went, by slice, feature and kind of work: advice only, never per person.
+    app.get('/api/reporting/capitalisation', async (c) =>
+      c.json<CapitalisationResponse>(
+        await reporting.capitalisation(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+      ),
     );
     // The rituals' views (the fortnight, the slices passed over): made from the history the measures read.
     app.get('/api/reporting/rituals', async (c) =>

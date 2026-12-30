@@ -28,6 +28,7 @@ import type { ApiError } from './api';
 import { api } from './api';
 import { LoadError, Loading, type LoadState, TableRegion, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
+import { CapitalisationSection } from './ReportingCapitalisation';
 import { CheckpointSection } from './ReportingCheckpoint';
 import { RitualsSection } from './ReportingRituals';
 import { stageLabel } from './stage-label';
@@ -1230,6 +1231,7 @@ function Reporting() {
       <Panel title="Flow">
         <FlowSection />
         <RitualsSection onAdd={addLine} />
+        <CapitalisationSection />
         <CheckpointSection />
         <GateCommentsSection />
       </Panel>
