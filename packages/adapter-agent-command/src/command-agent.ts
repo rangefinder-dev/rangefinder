@@ -106,6 +106,7 @@ export class CommandAgent implements AgentRuntime {
   }
 
   async run(request: AgentRequest): Promise<AgentResult> {
+    if (request.signal?.aborted) throw unavailable('cancelled', WITHDRAWN);
     // A NUL byte cannot be passed as an argument and means nothing to a model.
     const prompt = request.prompt.replaceAll('\u0000', '');
     const workDir = await mkdtemp(join(tmpdir(), 'rangefinder-agent-'));
@@ -138,6 +139,7 @@ export class CommandAgent implements AgentRuntime {
           workDir,
           usesPlaceholder ? null : prompt,
           this.#config.timeoutMs,
+          request.signal,
         ),
       };
     } finally {

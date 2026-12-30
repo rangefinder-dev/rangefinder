@@ -108,6 +108,19 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 6,
+    sql: `
+      CREATE TABLE agent_jobs (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, state TEXT NOT NULL,
+        who TEXT, who_name TEXT NOT NULL, created_at TEXT NOT NULL,
+        started_at TEXT, finished_at TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, reason TEXT, result TEXT
+      );
+      CREATE INDEX agent_jobs_state ON agent_jobs (state);
+      CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
+    `,
+  },
 ];
 
 /** The platform store's tables as Postgres has them, with `leases` after them (SQLite keeps leases in memory). */

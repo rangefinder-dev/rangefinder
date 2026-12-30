@@ -97,9 +97,29 @@ Not offered, because the app has no matching step or already does the step itsel
 
 Rangefinder now offers a first diagnosis of an incident ([diagnosis.md](diagnosis.md)), built from what it reads with no model and asking a model only on a press.
 
+## Checking a document on a schedule
+
+On a timer, Rangefinder can compare a document with the code it describes and **propose** corrections. It never edits the document, and it never changes a ticket's fields. The runner, its limits and its rules are in [agent-jobs.md](design/agent-jobs.md); in short:
+
+```yaml
+schedule:
+  documentCheck: { at: "06:30", timeZone: Australia/Melbourne }
+agentJobs:
+  documentCheck:
+    postProposals: false
+    documents:
+      - { name: Upload design, link: "https://wiki.example.com/pages/12345", repos: [web], ticket: CLAIM-12 }
+```
+
+- The document is read through the `documents` backend (and only that), and the code through `plan.draft.checkouts`, read-only. It needs a command agent that can read repos (see [agents.md](agents.md)).
+- Each proposal is an exact piece of text that appears once in the document, a replacement, and a reason that names a file. Rangefinder draws the diff itself.
+- The result is on the **Jobs** page (admins) and `rangefinder jobs show <id>`. With `agentJobs.documentCheck.postProposals` on, the scheduled run also leaves the diff as a note on the document's `ticket`, where `tracker.writes` allows. A person applies it, or not.
+- An admin may run it by hand from the Jobs page. That run is never posted.
+- Not tried against a real agent or Confluence.
+
 ## Not built
 
-- **The scheduled check by an agent.** Comparing a document with the code on a schedule and proposing a correction needs agent dispatch, which Rangefinder does not have. The reminder above is what there is.
+- **The scheduled check, in part.** It is built, but off unless `schedule.documentCheck` and `agentJobs.documentCheck` are set, and it needs a command agent that can read the checked-out repos. It proposes changes and edits nothing: see [Checking a document on a schedule](#checking-a-document-on-a-schedule). Not built: the same check on the server-clone and `api` agents.
 - **A label on each document** with its kind and owner. The generated ones say when and from what; the linked ones say when a person last checked.
 - **An editor or a page for a decision record or a solution design.**
 - **Link checks in the chat message of the walk.** They are on the walk's page.

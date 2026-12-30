@@ -562,3 +562,30 @@ test('surrounding space on the key, as a secret store may add, is of no account'
   await new ApiAgent(anthropic(), { apiKey: `${KEY}\n` }, fake.options).run({ prompt: 'p' });
   expect(fake.calls[0]?.init.headers).toMatchObject({ 'x-api-key': KEY });
 });
+
+test('a request withdrawn while the model is being asked is stopped, and is its own kind of failure', async () => {
+  const stopper = new AbortController();
+  const fetch_ = (async (_url: string | URL | Request, init: RequestInit = {}) =>
+    new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })) as typeof fetch;
+  const pending = failure(
+    new ApiAgent(anthropic(), { apiKey: KEY }, { fetch: fetch_ }).run({
+      prompt: 'p',
+      signal: stopper.signal,
+    }),
+  );
+  setTimeout(() => stopper.abort(), 20);
+  expect((await pending).code).toBe('cancelled');
+});
+
+test('a request withdrawn before it starts sends nothing', async () => {
+  const stopper = new AbortController();
+  stopper.abort();
+  const fake = api(json(said('hello')));
+  const failed = await failure(
+    new ApiAgent(anthropic(), { apiKey: KEY }, fake.options).run({ prompt: 'p', signal: stopper.signal }),
+  );
+  expect(failed.code).toBe('cancelled');
+  expect(fake.calls).toHaveLength(0);
+});

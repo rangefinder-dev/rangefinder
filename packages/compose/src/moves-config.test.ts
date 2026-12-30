@@ -173,6 +173,9 @@ test('every other setting the app can change is still one with moves on', async 
     'tracker.sliceOwnerField',
     'tracker.teamIds',
     'operate.mainLine',
+    'agentJobs.maxConcurrent',
+    'agentJobs.retentionDays',
+    'agentJobs.paused',
     'onboarding.dismissed',
   ]);
 });

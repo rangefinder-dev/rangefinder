@@ -99,6 +99,14 @@ import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import {
+  AgentJobs,
+  isJobKind,
+  type JobDetail,
+  JobsRequestError,
+  type JobView,
+  StartJobSchema,
+} from './agent-jobs.js';
 import { runAudit } from './audit.js';
 import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
@@ -137,7 +145,7 @@ import { boardLearn } from './learn-undecided.js';
 import { makeLinkReader } from './link-reach.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { type OnboardingResponse, offerOnboarding, onboardingFor } from './onboarding.js';
-import { DraftGate, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
+import { DraftGate, draftAvailability, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
   checkPlanText,
@@ -257,6 +265,19 @@ const RunRequestSchema = z.strictObject({ model: z.boolean() });
 /** Drafting takes no input but the slice in the address. */
 const DraftRequestSchema = z.strictObject({});
 
+export interface JobsResponse {
+  /** False where there is no store: jobs are kept in it. */
+  available: boolean;
+  jobs: JobView[];
+}
+export interface SliceJobsResponse extends JobsResponse {
+  /** How many more this person may start today, or null when it cannot be told. */
+  leftToday: number | null;
+}
+/** A kind named in a query, only if it is one: anything else is no filter. */
+const jobKindFilter = (kind: string | undefined): { kind?: string } =>
+  kind !== undefined && isJobKind(kind) ? { kind } : {};
+
 export interface AppOptions {
   /**
    * On a shared (multi-tenant) server: the editor that lets this tenant's own admins change its
@@ -297,6 +318,11 @@ export interface AppOptions {
   moves?: Pick<MovesOptions, 'now'>;
   /** For a second opinion on a plan: its clock and daily limits. Tests pass their own. */
   secondOpinion?: SecondOpinionOptions;
+  /**
+   * The runner of jobs (docs/design/agent-jobs.md). Left out, the app makes its own. A server that
+   * runs a schedule makes it first, so the schedule and the app share one.
+   */
+  jobs?: AgentJobs;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
@@ -404,6 +430,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // and why. Never logged and never with what was sent: that could be a secret.
     if (error instanceof SettingsRequestError) {
       return c.json({ error: error.code, ...(error.issues ? { issues: error.issues } : {}) }, error.status);
+    }
+    // A job that cannot be started or found: a code and a sentence of our own.
+    if (error instanceof JobsRequestError) {
+      return c.json<ErrorResponse>({ error: error.code, reason: error.reason }, error.status);
     }
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
@@ -1744,6 +1774,56 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       d.testRepos(c.get('deps'), c.get('user'), c.req.raw.signal),
     );
     return c.json(done.body, done.status);
+  });
+
+  // --- jobs: a run of a model or an agent that is started, left, and collected later ---
+
+  // Local drafting starts an agent on this machine, so a job that starts one answers to loopback names only.
+  if (config.plan.draft !== undefined) app.use('/api/jobs', loopbackOnly);
+  const jobs = options.jobs ?? new AgentJobs(live, { logError });
+  jobs.useDrafting(
+    drafting
+      ? {
+          availability: (d, slice, user) => drafting.availability(d, slice, user),
+          draft: (d, key, actor, signal) => drafting.draft(d, key, actor, { signal }),
+        }
+      : config.plan.draft !== undefined
+        ? {
+            availability: (d, slice) => draftAvailability(d, slice),
+            draft: (d, key, actor, signal) => draftPlan(d, key, actor, { gate: drafts, logError, signal }),
+          }
+        : null,
+  );
+  app.get('/api/jobs', (c) =>
+    c.json<JobsResponse>({
+      available: jobs.available,
+      jobs: jobs.list(c.get('user'), jobKindFilter(c.req.query('kind'))),
+    }),
+  );
+  app.post('/api/jobs', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = StartJobSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<JobView>(await jobs.start(request.data, c.get('user')), 202);
+  });
+  // The jobs about one slice's plan that this person may see, for its page; with how many they may start.
+  app.get('/api/slices/:key/jobs', (c) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<SliceJobsResponse>({
+      available: jobs.available,
+      leftToday: jobs.leftToday(c.get('user')),
+      jobs: jobs.listFor(c.get('user'), c.req.param('key')),
+    });
+  });
+  app.get('/api/jobs/:id', (c) => c.json<JobDetail>(jobs.get(c.req.param('id'), c.get('user'))));
+  app.post('/api/jobs/:id/cancel', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    if (!DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined).success) {
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    }
+    return c.json<JobView>(jobs.cancel(c.req.param('id'), c.get('user')));
   });
 
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));

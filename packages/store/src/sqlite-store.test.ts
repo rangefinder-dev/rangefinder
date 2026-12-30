@@ -674,6 +674,7 @@ test('a store made before the history was bounded is brought up to date when ope
     DROP TABLE usage;
     DROP TABLE people;
     DROP TABLE error_journal;
+    DROP TABLE agent_jobs;
     ALTER TABLE secrets DROP COLUMN purpose;
     DELETE FROM migrations WHERE version >= 2;
   `);
@@ -787,6 +788,7 @@ test('a store from before purposes is brought up to date: its secrets are "other
   db.exec('DROP TABLE usage');
   db.exec('DROP TABLE people');
   db.exec('DROP TABLE error_journal');
+  db.exec('DROP TABLE agent_jobs');
   db.exec('ALTER TABLE secrets DROP COLUMN purpose');
   db.exec('DELETE FROM migrations WHERE version >= 3');
   db.prepare('INSERT INTO secrets (name, sealed, who_name, who_email, at) VALUES (?, ?, ?, ?, ?)').run(
