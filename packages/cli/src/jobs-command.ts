@@ -88,6 +88,14 @@ function resultLines(result: JobResult): string[] {
               ? `Left as a note on ${result.posted.on}.`
               : `Not posted: ${result.posted.why}`,
           ].filter((line, at, all) => line !== '' || all[at - 1] !== '');
+    case 'solution-design-draft':
+      return [
+        'A model drafted this solution design. It is not kept anywhere: read it, and write what you want of it where you keep your designs.',
+        ...result.basis.map((line) => `  Given: ${line}`),
+        ...result.notices,
+        '',
+        result.design,
+      ];
     default:
       return ['(a result this version does not know how to show)'];
   }

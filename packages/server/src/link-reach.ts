@@ -72,7 +72,6 @@ export function titleOf(html: string): string | undefined {
   const found = /<title[^>]*>([^<]{0,400})/i.exec(html);
   if (!found?.[1]) return undefined;
   const plain = found[1]
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is removed.
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

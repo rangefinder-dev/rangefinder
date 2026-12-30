@@ -57,10 +57,10 @@ Off until `specify.linkReading.hosts` lists at least one host name. With it, Wal
 specify:
   linkReading:
     hosts: [wiki.example.com, design.example.com] # exact host names, nothing else is ever called
-    timeoutSeconds: 5   # 1 to 30, for each call
-    maxBytes: 65536     # 1024 to 262144, of an answer; the rest is dropped as it arrives
-    maxLinks: 20        # 1 to 50 distinct addresses for one view of the walk; the rest are counted as unread
-    cacheMinutes: 60    # 1 to 1440: an answer is kept this long, so a busy walk does not call a page again
+    timeoutSeconds: 5 # 1 to 30, for each call
+    maxBytes: 65536 # 1024 to 262144, of an answer; the rest is dropped as it arrives
+    maxLinks: 20 # 1 to 50 distinct addresses for one view of the walk; the rest are counted as unread
+    cacheMinutes: 60 # 1 to 1440: an answer is kept this long, so a busy walk does not call a page again
 ```
 
 What it does, and does not:
@@ -74,10 +74,10 @@ What it does, and does not:
 
 Pinned by `documentation-cost.test.ts` against the stand-in for Jira:
 
-| Reading                  | Requests                                                                                                                            |
-| :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
-| A feature's shape        | 3, whatever notes it holds: the feature, its ticket's type, and one listing of its comments for all three notes.                    |
-| A slice's shape page     | No request more for its link checks: they come from the listing its shape note is read from.                                        |
+| Reading                  | Requests                                                                                                                                                                                                                                                        |
+| :----------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A feature's shape        | 3, whatever notes it holds: the feature, its ticket's type, and one listing of its comments for all three notes.                                                                                                                                                |
+| A slice's shape page     | No request more for its link checks: they come from the listing its shape note is read from.                                                                                                                                                                    |
 | The walk's list of links | One listing of comments for each slice in flight (at most 30) and 2 requests for each of their features (at most 10). Off: nothing. With `specify.linkReading` on, also one call to each distinct linked address (at most `maxLinks`), kept for `cacheMinutes`. |
 
 ## Prompts to copy

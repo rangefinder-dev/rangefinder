@@ -6,3 +6,4 @@ export * from './guidance.js';
 export * from './pack-check.js';
 export * from './plan-text.js';
 export * from './second-opinion.js';
+export * from './solution-design-draft.js';

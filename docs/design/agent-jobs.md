@@ -14,11 +14,12 @@ Three things Rangefinder could not do shared one need: start a run of a model or
 
 A job is one run of a model or an agent, kept as a row in the store (`agent_jobs`, one store per organisation on a shared server, so one organisation never sees another's). The store is needed: there is no in-memory fallback, because a job that cannot survive a page reload is no use to the person who left.
 
-| Kind              | What it does                                                                                     | Started from                               |
-| :---------------- | :----------------------------------------------------------------------------------------------- | :----------------------------------------- |
-| `plan-model-pass` | The plan check's model pass on the plan kept on a slice. Only the model's own findings are kept. | The slice's page, `POST /api/jobs`         |
-| `plan-draft`      | The same draft as "Draft a plan", kept as text to read later.                                    | The slice's page, `POST /api/jobs`         |
-| `document-check`  | Compares one configured document with the code and proposes exact changes.                       | The schedule, or an admin on the Jobs page |
+| Kind                    | What it does                                                                                                                                                      | Started from                               |
+| :---------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------- |
+| `plan-model-pass`       | The plan check's model pass on the plan kept on a slice. Only the model's own findings are kept.                                                                  | The slice's page, `POST /api/jobs`         |
+| `plan-draft`            | The same draft as "Draft a plan", kept as text to read later.                                                                                                     | The slice's page, `POST /api/jobs`         |
+| `solution-design-draft` | A first draft of a solution design from the slice, its feature and the labels and addresses of its decision records. Kept as text in the job and written nowhere. | The slice's page, `POST /api/jobs`         |
+| `document-check`        | Compares one configured document with the code and proposes exact changes.                                                                                        | The schedule, or an admin on the Jobs page |
 
 A job's states are `queued`, `running`, `done`, `failed` and `cancelled`. A finished job never moves again.
 

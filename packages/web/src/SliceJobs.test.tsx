@@ -171,3 +171,38 @@ describe('the jobs page', () => {
     );
   });
 });
+
+describe('a draft solution design', () => {
+  it('starts from the page, and its result is shown as text with what the model was given', async () => {
+    let jobs: unknown[] = [];
+    const finished = job({ kind: 'solution-design-draft', state: 'done', hasResult: true });
+    const { posts } = start((url, init) => {
+      if (init?.method === 'POST') {
+        jobs = [finished];
+        return jsonResponse(202, job({ kind: 'solution-design-draft' }));
+      }
+      if (url === '/api/jobs/j1') {
+        return jsonResponse(200, {
+          ...finished,
+          result: {
+            kind: 'solution-design-draft',
+            design: '# Design <b>not markup</b>',
+            basis: ['No code and no other document was read.'],
+            notices: [],
+          },
+        });
+      }
+      return jsonResponse(200, list(jobs));
+    }, false);
+    await userEvent.click(await screen.findByRole('button', { name: 'Draft a solution design' }));
+    expect(posts()).toEqual([
+      { url: '/api/jobs', body: { kind: 'solution-design-draft', slice: 'CLAIM-1' } },
+    ]);
+    await userEvent.click(await screen.findByRole('button', { name: 'Show what it found' }));
+    const box = (await screen.findByLabelText('The draft design')) as HTMLTextAreaElement;
+    expect(box.value).toBe('# Design <b>not markup</b>');
+    expect(box.readOnly).toBe(true);
+    expect(screen.getByText(/was not put on the\s+ticket or in any document/)).toBeTruthy();
+    expect(screen.getByText('No code and no other document was read.')).toBeTruthy();
+  });
+});

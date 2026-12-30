@@ -9,12 +9,14 @@ import {
 } from '@rangefinder-dev/core';
 import {
   buildDocumentCheckPrompt,
+  buildSolutionDesignPrompt,
   checkPlan,
   type DocumentEdit,
   drawDiff,
   newMarker,
   proposalNote,
   readDocumentCheck,
+  readSolutionDesign,
 } from '@rangefinder-dev/plan';
 import {
   type AgentRuntime,
@@ -33,6 +35,7 @@ import {
 import { z } from 'zod';
 import { resolveCheckout, standingGuidance } from './plan-draft.js';
 import { PlanRequestError, readStoredPlan } from './plan-page.js';
+import { readFeatureShape, ShapeRequestError } from './shape.js';
 
 /**
  * Runs of a model or an agent that are started, left, and collected later (docs/design/agent-jobs.md).
@@ -43,7 +46,12 @@ import { PlanRequestError, readStoredPlan } from './plan-page.js';
  * merges or edits a document: a job finds, and a person decides.
  */
 
-export const JOB_KINDS = ['plan-model-pass', 'plan-draft', 'document-check'] as const;
+export const JOB_KINDS = [
+  'plan-model-pass',
+  'plan-draft',
+  'document-check',
+  'solution-design-draft',
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const isJobKind = (value: unknown): value is JobKind =>
   typeof value === 'string' && (JOB_KINDS as readonly string[]).includes(value);
@@ -70,6 +78,7 @@ export const StartJobSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('plan-model-pass'), slice: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal('plan-draft'), slice: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal('document-check'), document: z.string().min(1).max(80) }),
+  z.strictObject({ kind: z.literal('solution-design-draft'), slice: z.string().min(1).max(100) }),
 ]);
 export type StartJob = z.infer<typeof StartJobSchema>;
 
@@ -127,7 +136,19 @@ export interface DocumentCheckResult {
   /** Where the proposal was left as a note, or why it was not. */
   posted: { on: string } | { why: string };
 }
-export type JobResult = ModelPassResult | DraftResult | DocumentCheckResult;
+/**
+ * A first draft of a solution design from a model, for a person to read. Kept as text in the job's
+ * record, never written to the tracker or to a document, and never linked: a person copies what
+ * they want to where they keep their designs.
+ */
+export interface SolutionDesignResult {
+  kind: 'solution-design-draft';
+  design: string;
+  /** What the model was given, in words: so a reader knows what the draft could and could not have seen. */
+  basis: string[];
+  notices: string[];
+}
+export type JobResult = ModelPassResult | DraftResult | DocumentCheckResult | SolutionDesignResult;
 
 export interface JobView {
   id: string;
@@ -402,6 +423,22 @@ export class AgentJobs {
       }
       return;
     }
+    if (request.kind === 'solution-design-draft') {
+      if (!deps.config.modules.specify) {
+        throw new JobsRequestError('job_not_possible', 409, 'The Specify module is switched off here.');
+      }
+      if (!deps.agent) {
+        throw new JobsRequestError(
+          'job_not_possible',
+          409,
+          'No model is configured here, so a solution design cannot be drafted.',
+        );
+      }
+      if (!(await deps.tracker.getSlice(request.slice))) {
+        throw new JobsRequestError('slice_not_found', 404, 'That slice was not found.');
+      }
+      return;
+    }
     if (!deps.config.modules.plan) {
       throw new JobsRequestError('job_not_possible', 409, 'The plan module is switched off here.');
     }
@@ -575,6 +612,8 @@ export class AgentJobs {
         return this.#draft(deps, job, signal);
       case 'document-check':
         return this.#documentCheck(deps, job, signal);
+      case 'solution-design-draft':
+        return this.#solutionDesign(deps, job, signal);
       default:
         return fail('This version does not know that kind of job.');
     }
@@ -645,6 +684,65 @@ export class AgentJobs {
         repos: drafted.repos,
         tookMs: drafted.tookMs,
         notices: drafted.notices,
+      },
+    };
+  }
+
+  /**
+   * Asks the model, once, for a draft solution design from what the tracker holds of the slice and
+   * its feature. The draft is the result and is written nowhere else: not to the ticket, not to a
+   * document. What the tracker holds goes in as fenced data, and the reply counts only if it carries
+   * this run's marker.
+   */
+  async #solutionDesign(deps: Deps, job: JobRecord, signal: AbortSignal): Promise<Outcome> {
+    const slice = await deps.tracker.getSlice(job.subject);
+    if (!slice) return fail('The slice was not found.');
+    if (!deps.agent) return fail('No model is configured here.');
+    const notices: string[] = [];
+    let feature: string | null = null;
+    let records: string[] = [];
+    if (slice.featureKey !== null) {
+      try {
+        const kept = await readFeatureShape(deps, slice.featureKey);
+        feature = kept.feature.title;
+        records = (kept.decisionRecords ?? []).map(
+          (one) =>
+            `${one.label ?? 'a decision record'} (${one.url})${one.decision ? `: ${one.decision}` : ''}`,
+        );
+      } catch (error) {
+        if (!(error instanceof PortUnavailableError) && !(error instanceof ShapeRequestError)) throw error;
+        notices.push("The slice's feature could not be read, so the draft was made without it.");
+      }
+    }
+    const marker = newMarker();
+    const answered = await withSignal(deps.agent, signal).run({
+      prompt: buildSolutionDesignPrompt({
+        slice: {
+          key: slice.key,
+          title: slice.title,
+          intent: slice.intent,
+          examples: slice.examples,
+        },
+        feature,
+        decisionRecords: records,
+        marker,
+      }),
+      signal,
+    });
+    const read = readSolutionDesign(answered.text, marker);
+    if (read.status === 'unusable') return fail(read.reason);
+    return {
+      state: 'done',
+      result: {
+        kind: 'solution-design-draft',
+        design: read.design,
+        basis: [
+          `The slice's title, intent and ${slice.examples.length} acceptance ${slice.examples.length === 1 ? 'example' : 'examples'}.`,
+          feature ? `Its feature, ${brief(feature, 120)}.` : 'No feature: the slice has none.',
+          `${records.length} decision ${records.length === 1 ? 'record' : 'records'} linked on the feature, by label and address only.`,
+          'No code and no other document was read.',
+        ],
+        notices,
       },
     };
   }
@@ -787,7 +885,7 @@ export class AgentJobs {
     if (!store) return [];
     const admin = isAdmin(this.#live.file, user);
     this.#purge();
-    return ['plan-model-pass', 'plan-draft'].flatMap((kind) =>
+    return ['plan-model-pass', 'plan-draft', 'solution-design-draft'].flatMap((kind) =>
       store.jobs.list({ kind, subject: sliceKey, ...(admin ? {} : { who: user.id }), limit: 10 }).map(viewOf),
     );
   }
