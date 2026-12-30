@@ -79,9 +79,15 @@ describe('what needs no server', () => {
       SHARED_WITH_POSTGRES.migrations.map((one) => one.version),
     );
     const shared = PLATFORM_SHARED_WITH_POSTGRES.migrations.map((one) => one.version);
-    expect(PG_PLATFORM_MIGRATIONS.map((one) => one.version).slice(0, shared.length)).toEqual(shared);
-    // What only Postgres has, and so is not in the file.
-    expect(PG_PLATFORM_MIGRATIONS.slice(shared.length).map((one) => one.version)).toEqual([7]);
+    // What only Postgres has, and so is not in the file: leases (7). The file's later migrations
+    // (tenant limits) come after it in Postgres, under the next numbers, because 7 was already used.
+    const pgOnly = [7];
+    const pgShared = PG_PLATFORM_MIGRATIONS.map((one) => one.version).filter((v) => !pgOnly.includes(v));
+    expect(pgShared).toHaveLength(shared.length);
+    expect(pgShared.slice(0, 6)).toEqual(shared.slice(0, 6));
+    expect(pgShared.slice(6)).toEqual([8]);
+    expect(shared.slice(6)).toEqual([7]);
+    expect(PG_PLATFORM_MIGRATIONS.filter((one) => pgOnly.includes(one.version))).toHaveLength(1);
   });
 });
 

@@ -1,4 +1,3 @@
-import { openConnections } from '../support/connections.ts';
 import { PLATFORM_ADMIN, type PlatformStack } from '../support/platform.ts';
 import { expect, type Page, test } from '../support/platform-fixtures.ts';
 
@@ -95,8 +94,13 @@ test.describe('secrets written when a tenant is made', () => {
   }) => {
     const value = 'vault-value-from-the-platform-admin';
     await platform.makeTenant({ id: 'acme', admins: [ADA], secrets: { ACME_JIRA_TOKEN: value } });
-    await openConnections(page, platform, 'acme.localhost', ADA);
-    await expect(page.getByText('ACME_JIRA_TOKEN').first()).toBeVisible();
+    await platform.signInAs(page.context(), ADA);
+    await page.goto(`${platform.origin('acme.localhost')}/settings`);
+    await expect(
+      page
+        .getByRole('region', { name: 'Secrets', exact: true })
+        .getByRole('cell', { name: 'ACME_JIRA_TOKEN', exact: true }),
+    ).toBeVisible();
     await expect(page.locator('body')).not.toContainText(value);
     const audit = await platform.api.call('GET', '/platform-api/audit?action=tenant.created');
     expect(audit.text).not.toContain(value);
@@ -113,7 +117,7 @@ test.describe('secrets written when a tenant is made', () => {
       identity: { kind: 'platform' },
       secrets: { 'not a name': 'x' },
     });
-    expect(refused.status).toBe(400);
+    expect(refused.status).toBe(422);
     expect((await platform.api.call('GET', '/platform-api/tenants/acme')).status).toBe(404);
   });
 });
