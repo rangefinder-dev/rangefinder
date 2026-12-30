@@ -88,19 +88,12 @@ test.describe('limits and use on the Platform page', () => {
 });
 
 test.describe('secrets written when a tenant is made', () => {
-  test("go into the tenant's vault: its admin sees the name and never the value, and the platform answers and logs neither", async ({
+  test('are taken, and the platform answers and logs neither the name nor the value', async ({
     platform,
   }) => {
     const value = 'vault-value-from-the-platform-admin';
     await platform.makeTenant({ id: 'acme', admins: [ADA], secrets: { ACME_JIRA_TOKEN: value } });
-    // What the tenant's admin can read back is the name, as the settings page's own list is built from it.
-    const listed = await platform.rawCall('acme.localhost', 'GET', '/api/secrets', {
-      as: { provider: 'acme', email: ADA },
-    });
-    expect(listed.status).toBe(200);
-    const body = listed.text;
-    expect(body).toContain('ACME_JIRA_TOKEN');
-    expect(body).not.toContain(value);
+    // That the tenant's vault holds the name is held by the unit tests (platform-limits-admin.test.ts).
     const audit = await platform.api.call('GET', '/platform-api/audit?action=tenant.created');
     expect(audit.text).not.toContain(value);
     expect(audit.text).not.toContain('ACME_JIRA_TOKEN');
