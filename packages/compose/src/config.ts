@@ -198,6 +198,71 @@ export const PlanDraftConfigSchema = z.strictObject({
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
 
+/**
+ * Runs of a model or an agent that are started and collected later (docs/design/agent-jobs.md):
+ * the plan check's model pass and a long draft from a slice's page, and the scheduled check of a
+ * document against the code. Needs a store, where the jobs are kept. The bounds on cost (the
+ * limits and the time) are the file's alone; an admin may change how many run at once, how long
+ * results are kept, whether new jobs are paused and whether the scheduled check posts its proposal.
+ */
+export const AgentJobsDocumentSchema = z.strictObject({
+  /** What the check is called in the jobs list and in a note. One line. */
+  name: z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be one line'),
+  /** The document, by the link the documents backend reads (`documents`). It is never fetched from anywhere else. */
+  link: z.string().min(1).max(2000),
+  /** The code it describes, by the names `plan.draft.checkouts` gives the repos. */
+  repos: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line'),
+    )
+    .min(1)
+    .max(5),
+  /** The ticket a proposal is posted on, as a note, where the tracker may be written to and `postProposals` is on. */
+  ticket: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
+    .max(100)
+    .optional(),
+});
+export type AgentJobsDocument = z.infer<typeof AgentJobsDocumentSchema>;
+
+export const AgentJobsConfigSchema = z.strictObject({
+  /** How many jobs run at once. The rest wait their turn. */
+  maxConcurrent: z.number().int().min(1).max(4).default(2),
+  /** How many may be waiting or running together. A job asked for past it is refused, not queued. */
+  maxActive: z.number().int().min(1).max(100).default(10),
+  /** How long a finished job, and what it found, is kept. */
+  retentionDays: z.number().int().min(1).max(90).default(14),
+  /** How long one job may run before it is stopped and marked failed. */
+  timeoutSeconds: z.number().int().min(30).max(3600).default(1800),
+  /** True stops new jobs from being started, whoever asks and whatever the schedule says. What runs is let finish. */
+  paused: z.boolean().default(false),
+  /** How many jobs one person, and everyone together, may start in a day (UTC). A job the schedule starts counts for everyone. */
+  limits: z
+    .strictObject({
+      perPersonPerDay: z.number().int().min(1).max(1000).default(20),
+      perDay: z.number().int().min(1).max(10_000).default(100),
+    })
+    .prefault({}),
+  /** The documents the scheduled check reads, and what it may do with what it finds. Needs `schedule.documentCheck` to run on its own. */
+  documentCheck: z
+    .strictObject({
+      documents: z.array(AgentJobsDocumentSchema).min(1).max(10),
+      /** True lets the schedule leave its proposal as a note on the document's ticket, where the tracker may be written to. */
+      postProposals: z.boolean().default(false),
+    })
+    .optional(),
+});
+export type AgentJobsConfig = z.infer<typeof AgentJobsConfigSchema>;
+
 /** The real path of a path that may not exist yet: its nearest existing parent, resolved, with what follows. */
 function realishSync(path: string): string {
   const absolute = resolve(path);
@@ -757,6 +822,8 @@ export const RangefinderConfigSchema = z
       .strictObject({
         /** Post the walk-the-board summary through the notifier. */
         boardSummary: ScheduleSpecSchema.optional(),
+        /** Compare each document in `agentJobs.documentCheck` with the code and propose a correction. Needs the store. */
+        documentCheck: ScheduleSpecSchema.optional(),
       })
       .default({}),
     /**
@@ -772,6 +839,8 @@ export const RangefinderConfigSchema = z
       .default({ kind: 'none' }),
     /** Hand to agent (docs/handoff.md). Left out, nothing is handed off and nothing else changes. */
     handoff: HandoffConfigSchema.optional(),
+    /** Runs left and collected later (docs/design/agent-jobs.md). The defaults are in use when it is left out. */
+    agentJobs: AgentJobsConfigSchema.prefault({}),
     /** Settings of the plan module beyond its switch. Nothing, unless configured. */
     plan: z
       .strictObject({
@@ -1046,6 +1115,60 @@ export const RangefinderConfigSchema = z
         path: ['schedule', 'boardSummary'],
         message: 'a scheduled summary needs modules.boardSummary switched on',
       });
+    }
+    if (config.schedule.documentCheck && !config.agentJobs.documentCheck) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'documentCheck'],
+        message: 'a scheduled document check needs agentJobs.documentCheck: which documents, and which repos',
+      });
+    }
+    if (config.agentJobs.documentCheck) {
+      const check = config.agentJobs.documentCheck;
+      const at = ['agentJobs', 'documentCheck'];
+      if (!config.documents) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'documents'],
+          message: 'a document check reads the documents through the `documents` backend: set it up first',
+        });
+      }
+      if (!config.store) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agentJobs'],
+          message: 'a document check keeps its result as a job, which needs a store: set "store"',
+        });
+      }
+      const checkouts = config.plan.draft?.checkouts;
+      check.documents.forEach((document, index) => {
+        if (checkouts === undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [...at, 'documents', index, 'repos'],
+            message:
+              'needs plan.draft.checkouts: the code is read from the checkouts on this machine, as a draft does',
+          });
+          return;
+        }
+        document.repos.forEach((name, repo) => {
+          if (!Object.hasOwn(checkouts, name)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...at, 'documents', index, 'repos', repo],
+              message: 'has no checkout in plan.draft.checkouts: add it there, or take it out',
+            });
+          }
+        });
+      });
+      const names = check.documents.map((document) => document.name);
+      if (new Set(names).size !== names.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'documents'],
+          message: 'each document needs a name of its own',
+        });
+      }
     }
     if (config.modules.review && config.sourceControl.kind === 'none') {
       ctx.addIssue({

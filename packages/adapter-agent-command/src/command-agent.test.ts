@@ -390,6 +390,11 @@ const explorer = (script: string, extra: Record<string, unknown> = {}) =>
       ...extra,
     }),
   );
+/** A stand-in agent that answers a plain run: the script is the whole command. */
+const runner = (script: string) =>
+  new CommandAgent(
+    CommandAgentConfigSchema.parse({ kind: 'command', command: [node, '-e', script], timeoutMs: 30_000 }),
+  );
 const checkout = () => realpathSync(mkdtempSync(join(tmpdir(), 'rf-checkout-')));
 
 test('an agent offers to explore only when its config has a command for it', () => {
@@ -643,4 +648,29 @@ test('a harness’s own failure envelope is a failure when editing, never a resu
     worktree: dir,
   });
   expect(ok?.text).toBe('changed two files');
+});
+
+test('a plain run withdrawn while it works stops the agent and everything it started', async () => {
+  const marker = `rfrun${process.pid}x${Date.now()}`;
+  const stopper = new AbortController();
+  const hanging = `require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)','${marker}'],{stdio:'ignore'});setTimeout(()=>{},60000)`;
+  const started = Date.now();
+  const pending = runner(hanging)
+    .run({ prompt: 'x', signal: stopper.signal })
+    .catch((e: unknown) => e);
+  setTimeout(() => stopper.abort(), 300);
+  expect((agentFailureOf(await pending) as AgentFailure).code).toBe('cancelled');
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(await leftRunning(`[r]${marker.slice(1)}`)).toBe('0');
+});
+
+test('a plain run withdrawn before it starts never starts the agent', async () => {
+  const dir = checkout();
+  const stopper = new AbortController();
+  stopper.abort();
+  const failed = await runner(`require('fs').writeFileSync(${JSON.stringify(join(dir, 'ran'))},'')`)
+    .run({ prompt: 'x', signal: stopper.signal })
+    .catch((e: unknown) => e);
+  expect((agentFailureOf(failed) as AgentFailure).code).toBe('cancelled');
+  expect(readdirSync(dir)).toEqual([]);
 });

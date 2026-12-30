@@ -186,6 +186,19 @@ export class ApiAgent implements AgentRuntime {
   }
 
   async run(request: AgentRequest): Promise<AgentResult> {
+    if (request.signal?.aborted)
+      throw unavailable('cancelled', 'the request was withdrawn before the model answered');
+    try {
+      return await this.#run(request);
+    } catch (error) {
+      // Whatever the request failed with once it was withdrawn, it was withdrawn.
+      if (request.signal?.aborted)
+        throw unavailable('cancelled', 'the request was withdrawn before the model answered');
+      throw error;
+    }
+  }
+
+  async #run(request: AgentRequest): Promise<AgentResult> {
     const { model, maxOutputTokens, timeoutMs } = this.#config;
     const provider = PROVIDERS[this.#config.provider];
     const body = JSON.stringify({
@@ -196,7 +209,8 @@ export class ApiAgent implements AgentRuntime {
     // One limit for the whole answer: the first try, the wait and the second try share it, and it
     // covers the reading of each response as well as the wait for it.
     const deadline = this.#now() + timeoutMs;
-    const signal = AbortSignal.timeout(timeoutMs);
+    const limit = AbortSignal.timeout(timeoutMs);
+    const signal = request.signal ? AbortSignal.any([limit, request.signal]) : limit;
     let response = await this.#post(body, signal);
     if (BUSY.has(response.status)) {
       // Once, and only for "busy": any other failure would fail the same way again.

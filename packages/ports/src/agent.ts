@@ -1,6 +1,11 @@
 export interface AgentRequest {
   /** Everything the agent needs. Untrusted text inside it is already fenced by the caller. */
   prompt: string;
+  /**
+   * Aborted when whoever asked has gone or has cancelled the run (a job, say). The agent and
+   * anything it started are then stopped, and the call rejects with the failure code "cancelled".
+   */
+  signal?: AbortSignal | undefined;
 }
 
 export interface AgentResult {
