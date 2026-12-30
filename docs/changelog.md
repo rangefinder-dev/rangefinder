@@ -1,0 +1,55 @@
+# What is new
+
+A plain list of what was added to Rangefinder from pull request 169 to 186, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
+
+## Cloud hand-off with spaces (186)
+
+With `handoff.cloud.spaces.enabled`, a slice handed to cloud-agents gets one space there, and each task becomes one session in it. The approved plan is saved in the space as a draft; only the cloud-agents owner approves it there. The page says "Waiting for plan approval in cloud-agents" until then. Off by default. Not verified: the cloud-agents shapes were read from its source and never run against a live server. [handoff.md](handoff.md), [design/cloud-spaces.md](design/cloud-spaces.md), [design/cloud-agents-requirements.md](design/cloud-agents-requirements.md).
+
+## Email through Resend (185)
+
+A platform admin can set a sender, and Rangefinder then sends short fixed messages about sign-up (received, approved, rejected, expired) to the address the person typed. Nothing about work. The key is an environment variable and is never shown. `rangefinder email test --to ADDRESS` sends one test message, only when you run it. The Setup check has an "Email" section. Not verified: the Resend request was written from memory and nothing was ever sent. [email.md](email.md), [design/email.md](design/email.md).
+
+## Limits and usage per tenant, links, solution design (184, 182)
+
+- A platform admin can set a tenant's own limits (requests a minute, outbound calls an hour, model calls a day) and see what each tenant has used on the **Usage** page and with `rangefinder tenants usage`. A new tenant can be made with its first vault secrets. [multi-tenancy.md](multi-tenancy.md).
+- The board walk notices linked documents that moved, are gone or refuse access, for hosts you list. It reads nothing else of them. [documentation.md](documentation.md).
+- A first draft of a solution design can be asked for as a background job. It is shown to a person and written nowhere. [design/agent-jobs.md](design/agent-jobs.md).
+
+## Merging as yourself, and an optional commit status (183)
+
+Off by default, GitHub only, both are tier 2 settings. `prActions.merges` lets a signed-in person merge a pull request from its review page, once, as themselves, with their own GitHub account, after a confirmation. `prActions.statusCheck` leaves the review's result as a commit status that a team may require in its own branch protection. Nothing approves a pull request. Not verified: the GitHub request shapes were written from memory. [pr-actions.md](pr-actions.md).
+
+## Smaller gaps (182, 181)
+
+- **Spike time box:** kept in the shape note and shown against elapsed days. Advice only. [shape.md](shape.md).
+- **Review pre-scan:** kept in the review record and shown on the review screen. [review.md](review.md).
+- **Learn reminders:** your own reviews that are due show on the home page and are marked in the diary. `rangefinder learn due` prints them. Nothing is sent. [learn.md](learn.md).
+- **Capitalisation by slice:** a read-only report of where the days in progress went, by slice, feature and kind of work. Advice only, never by person. `rangefinder capitalisation`. [reporting.md](reporting.md).
+- **Agent jobs and the Jobs page:** the model pass, a plan draft, a solution design draft and the scheduled document check run in the background, can be left and collected later, cancelled, and are limited by budgets. `rangefinder jobs list`, `show`, `cancel`. Not verified: no real model or agent was run. [design/agent-jobs.md](design/agent-jobs.md), [agents.md](agents.md).
+
+## Signed notes (180)
+
+Each note Rangefinder writes on a ticket can carry a signature. The slice's page then says whether the note is still as Rangefinder wrote it. Off by default, and advice only: it does not stop an edit and cannot see an older version put back. Jira Cloud, Jira Server and Azure Boards. [signed-notes.md](signed-notes.md).
+
+## Postgres store, part 1 of clustering (179)
+
+A single-tenant server can keep its store in Postgres (`store.kind: postgres`) instead of a SQLite file. The platform server does not use it yet: part 2 is not built, so a platform still runs as one process and rolling updates must stay off. Verified only in the project's own CI against a Postgres container. [design/clustering.md](design/clustering.md), [settings.md](settings.md).
+
+## Flag service, alerts and deployments (178, 177, 176)
+
+Three optional, read-only connections, each with its own Setup check section:
+
+- **LaunchDarkly** is read beside what people record on the slice: a flag's state, its history and whether it still exists. [launchdarkly.md](launchdarkly.md).
+- **Prometheus and Grafana** give alerts, measures and dashboard links to the first diagnosis. [observability.md](observability.md).
+- **Deployments from GitHub or GitLab** appear in What changed, beside the deployment board and as the source for the DORA measures. [deployments.md](deployments.md).
+
+Not verified: every address and answer shape was written from memory of the services' APIs.
+
+## Docs: what it does and does not do to your work (175)
+
+The guide and the status page now have one table of what Rangefinder does and does not do to your work: moving a ticket, a gate comment, approving a plan, merging, approving a pull request (never) and blocking. [guide.md](guide.md).
+
+## More trackers and code hosts, diagnostics, the site (174 to 169)
+
+Jira Server and Data Center, Azure Boards and Azure Repos were added ([jira-server.md](jira-server.md), [azure-boards.md](azure-boards.md), [azure-repos.md](azure-repos.md)), all written from memory of their APIs. The diagnostics bundle now includes the last errors of each backend, kept in the store, and `rangefinder check --tenant` checks one tenant of a platform ([first-contact.md](first-contact.md)). The Setup check is guarded by the tenant's outbound controls. The website treats the book as the umbrella and Rangefinder as the first product under `/rangefinder/`.

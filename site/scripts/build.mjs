@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import defaultConfig from '../site.config.mjs';
-import { buildDocs, navHtml } from './lib/docs.mjs';
+import { buildDocs, DOWNLOADS, downloadsNav, navHtml } from './lib/docs.mjs';
 import { CAPABILITIES, homeBody, umbrellaHome } from './lib/home.mjs';
 import { figure, shell } from './lib/layout.mjs';
 import { createMarkdown } from './lib/markdown.mjs';
@@ -268,7 +268,13 @@ ${edit ? `<p class="edit"><a href="${edit}">Edit this page on GitHub</a></p>` : 
             )
             .join('')}</ul></section>`,
       )
-      .join('');
+      .join('')
+      .concat(
+        `<section><h2 id="downloads">Downloads</h2><ul class="doclist">${DOWNLOADS.map(
+          (d) =>
+            `<li><a href="${base}${d.path}">${escapeHtml(d.label)}</a><span>${escapeHtml(d.note)}</span></li>`,
+        ).join('')}</ul></section>`,
+      );
     return `<article class="page prose wide"><h1>Docs</h1>
 <p class="lede">The docs are the repository's own docs/ folder, built into this site each time it is built. They are written for the people who run and use ${escapeHtml(config.name)}. Use the search box at the top, or start with <a href="${base}docs/${version}/guide/">how to use it</a>.</p>
 <p class="muted">Version: ${escapeHtml(config.docsVersions[0].label)}. Pages built from the commit this site was built from.</p>
@@ -288,7 +294,7 @@ ${groups}</article>`;
       : '';
     const content = `<div class="docs">
 <div class="docnav-wrap"><details class="docnav" data-docnav><summary>Docs menu</summary>
-<div class="docnav-in">${versionSelect}<nav aria-label="Docs">${navHtml(docsBuilt.groups, d.slug)}</nav></div></details></div>
+<div class="docnav-in">${versionSelect}<nav aria-label="Docs">${navHtml(docsBuilt.groups, d.slug)}${downloadsNav(base)}</nav></div></details></div>
 <article class="doc prose">
 <p class="crumb"><a href="${base}docs/${version}/">Docs</a></p>
 <h1>${escapeHtml(d.title)}</h1>

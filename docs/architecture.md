@@ -7,9 +7,8 @@ packages/
   core/      the model (feature, slice, task, example, plan) and pure rules. No I/O.
              `core/model` is the part that is safe to load in a browser.
   ports/     interfaces to outside systems, and nothing else:
-             Tracker, SourceControl, AgentRuntime, AgentDispatch, Notifier, Identity, Clock,
-             Releases, Flags, Deployments (GitHub, GitLab)
-             Tracker, SourceControl, AgentRuntime, Notifier, Identity, Clock, Documents
+             Tracker, SourceControl, AgentRuntime, AgentDispatch, Notifier, Mailer, Identity, Clock,
+             Releases, Flags, Deployments, Observability, Documents
 
   plan/            the context pack and the plan check
   review/          the review engine: diff classifier, test matrix, lenses, findings, rendering
@@ -24,12 +23,19 @@ packages/
   adapter-memory/            tracker and source control held in memory, with sample data
   adapter-jira/              Tracker over Jira Cloud
   adapter-jira-server/       Tracker over Jira Server and Data Center (read, and a note and sub-tasks)
+  adapter-azure-boards/      Tracker over Azure Boards (read, and a note and tasks)
   adapter-github/            SourceControl over GitHub
+  adapter-gitlab/            SourceControl over GitLab
+  adapter-bitbucket/         SourceControl over Bitbucket Cloud
+  adapter-azure-repos/       SourceControl over Azure Repos
+  adapter-deployments/       Deployments read from GitHub's or GitLab's own deployments. Read-only
+  adapter-observability/     Alerts and measures read from Prometheus and Grafana. Read-only
   adapter-agent-command/     AgentRuntime that runs any headless agent as a command
   adapter-agent-api/         AgentRuntime that asks a model over its HTTPS API
   adapter-dispatch-cloud-agents/  AgentDispatch over cloud-agents' HTTPS API: create a session, send the pack,
                              read one summary. No method pushes, opens a PR or merges
   adapter-notifier-webhook/  Notifier over an incoming webhook
+  adapter-notifier-teams/    Notifier over a Microsoft Teams webhook
   adapter-mailer-resend/     Mailer over Resend's HTTPS API: send one plain message to one address, nothing else
   adapter-identity-proxy/    Identity from an identity-aware proxy's signed assertion
   adapter-flags-recorded/    Flags as people record them, a step at a time, on the slice
@@ -37,7 +43,8 @@ packages/
   adapter-confluence/        Documents over Confluence Cloud: one page by link, read-only
 
   store/     what Rangefinder keeps of its own: settings changed from the app, the vault of
-             secrets and the history of both, in one SQLite file. Depends on nothing else here.
+             secrets and the history of both, in one SQLite file (or, for a single-tenant server that
+             asks for it, in Postgres: [design/clustering.md](design/clustering.md)). Depends on nothing else here.
   compose/   the config schema, the registry of settings the app may change, and the ONE place
              that knows which adapters are in use
   server/    the HTTP API; serves the web app
@@ -83,7 +90,7 @@ The web app keeps what it has read from the server in memory, for that browser t
 - What is held is dropped when it is five minutes old, when anything is written from that tab (a plan approved, a review decision recorded, a specification changed), and when the tab is reloaded.
 - Failures are never kept, and a Retry always asks the server.
 - Kept: the slice list, a slice, its pull requests, gate log and proof, the boards, the morning summary, the release view, the list of releases and each release's page, and the Reporting page's measures and report (what a person changed in parts 4 and 5 of a report is held by that page alone, and is gone with it). Not kept: who is signed in, the teams menu, the plan and review pages, which each ask every time.
-- Kept: the slice list, a slice, its pull requests and gate log, the boards, the morning summary and the release view. Not kept: who is signed in, the teams menu, the plan, specification and review pages, which each ask every time.
+- Not kept: who is signed in, the teams menu, the plan, specification and review pages, which each ask every time.
 
 The server keeps nothing of its own beyond what each adapter documents (the Jira adapter holds its story scan for ten seconds when platform stories are grouped, and its reading of the history for five minutes), except that the reporting module holds what it read for each team, ticket and release for five minutes, in memory, so that a page many people open costs the tracker one reading whatever period they ask for; anything recorded or moved from the app lets it go.
 

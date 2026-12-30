@@ -7,7 +7,7 @@ import { escapeHtml, repoUrl } from './util.mjs';
 export const DOC_GROUPS = [
   {
     title: 'Start here',
-    docs: ['guide', 'getting-started', 'deploy', 'deploy-coolify', 'configuration', 'testing'],
+    docs: ['guide', 'getting-started', 'changelog', 'deploy', 'deploy-coolify', 'configuration', 'testing'],
   },
   {
     title: 'Connect your systems',
@@ -180,6 +180,20 @@ export function buildDocs({ repoRoot, config, base, version }) {
   const ordered = groups.flatMap((g) => g.docs);
   return { docs: ordered, groups, warnings, bySlug, docUrl };
 }
+
+/** Files offered for download, beside the docs: { href, label, note }. The files are in site/public. */
+export const DOWNLOADS = [
+  {
+    path: 'downloads/Rangefinder-setup-and-use-guide.pdf',
+    label: 'Setup and use guide (PDF)',
+    note: 'For a system admin and a tenant admin signing an organisation up. Built from the docs at a point in time: the docs here are newer if they differ.',
+  },
+];
+
+export const downloadsNav = (base) =>
+  `<section class="docnav-group" aria-labelledby="dn-Downloads"><h2 id="dn-Downloads">Downloads</h2><ul>${DOWNLOADS.map(
+    (d) => `<li><a href="${base}${d.path}">${escapeHtml(d.label)}</a></li>`,
+  ).join('')}</ul></section>`;
 
 export const navHtml = (groups, currentSlug) =>
   groups
