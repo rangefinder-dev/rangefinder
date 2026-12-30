@@ -15,7 +15,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 6;
+export const PLATFORM_SCHEMA_VERSION = 7;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -101,6 +101,18 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         window_start INTEGER NOT NULL,
         used INTEGER NOT NULL,
         PRIMARY KEY (name, key)
+      );
+    `,
+  },
+  {
+    // The limits a platform admin set for one tenant, as JSON text (numbers only). A tenant with no
+    // row has the platform's own limits.
+    version: 7,
+    sql: `
+      CREATE TABLE tenant_limits (
+        tenant_id TEXT PRIMARY KEY,
+        limits TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `,
   },
@@ -264,6 +276,10 @@ export interface PlatformStore {
   saveBudgetCounters(name: string, rows: readonly BudgetCounterRow[]): void;
   /** What `saveBudgetCounters` last saved for `name`. */
   loadBudgetCounters(name: string): BudgetCounterRow[];
+  /** The limits set for each tenant, as the JSON text that was saved. The store does not read them. */
+  allTenantLimits(): { tenantId: string; limits: string }[];
+  /** Saves (or, with null, takes away) the limits of one tenant. False when there is no such tenant. */
+  setTenantLimits(id: string, limits: string | null): boolean;
   /**
    * Names that one process holds at a time. In a file store they are this process's own (a file has
    * one process); in the Postgres store they are shared by every process on it.
@@ -789,6 +805,7 @@ export class SqlitePlatformStore implements PlatformStore {
       db.prepare('DELETE FROM hosts WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM config_versions WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM budget_counters WHERE key = ?').run(id);
+      db.prepare('DELETE FROM tenant_limits WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
       db.exec('COMMIT');
       return true;
@@ -1081,6 +1098,26 @@ export class SqlitePlatformStore implements PlatformStore {
         windowStart: Number(row.window_start),
         used: Number(row.used),
       }));
+  }
+
+  allTenantLimits(): { tenantId: string; limits: string }[] {
+    return this.#open()
+      .prepare('SELECT tenant_id, limits FROM tenant_limits ORDER BY tenant_id')
+      .all()
+      .map((row) => ({ tenantId: String(row.tenant_id), limits: String(row.limits) }));
+  }
+
+  setTenantLimits(id: string, limits: string | null): boolean {
+    const db = this.#open();
+    if (!db.prepare('SELECT 1 AS one FROM tenants WHERE id = ?').get(id)) return false;
+    if (limits === null) {
+      db.prepare('DELETE FROM tenant_limits WHERE tenant_id = ?').run(id);
+    } else {
+      db.prepare(
+        'INSERT INTO tenant_limits (tenant_id, limits, updated_at) VALUES (?, ?, ?) ON CONFLICT (tenant_id) DO UPDATE SET limits = excluded.limits, updated_at = excluded.updated_at',
+      ).run(id, limits, this.#now().toISOString());
+    }
+    return true;
   }
 
   close(): void {

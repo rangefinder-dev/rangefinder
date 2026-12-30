@@ -7,6 +7,7 @@ import {
   PlatformAdmin,
   type PlatformAuditLog,
   PlatformConfigSchema,
+  PlatformLimits,
   PlatformTenantRegistry,
 } from '@rangefinder-dev/compose';
 import { newKey, openPlatformStore, type PlatformStore, readKey } from '@rangefinder-dev/store';
@@ -92,6 +93,11 @@ function setup(staticDir?: string) {
     ownEnv: ['RF_SESSION_SECRET'],
     passableEnv: ['TENANT_', 'ACME_'],
     pendingTtlDays: 7,
+    limits: PlatformLimits.withDefaults({
+      tenantRequests: { perMinute: 600 },
+      tenantOutbound: { limit: 50, windowMs: 3_600_000 },
+      tenantModelCalls: { limit: 20, windowMs: 86_400_000 },
+    }),
   });
   const platformIdentity = {
     identify: async ({ headers }: { headers: Record<string, string | undefined> }) => {
@@ -572,4 +578,68 @@ test('the health panel carries the notes about the deployment as a whole, and no
   expect(((await (await send('GET', '/platform-api/health')).json()) as { notes: string[] }).notes).toEqual(
     healthNotes,
   );
+});
+
+test("the usage view and a tenant's own limits: numbers only, set by PUT, audited, and refused when they are not numbers", async () => {
+  await send('POST', '/platform-api/tenants', acme());
+  const before = (await (await platform('/platform-api/usage')).json()) as {
+    limitsOn: boolean;
+    tenants: { id: string; models: { limit: number } | null; limits: unknown }[];
+  };
+  expect(before.limitsOn).toBe(true);
+  expect(before.tenants).toHaveLength(1);
+  expect(before.tenants[0]).toMatchObject({ id: 'acme', models: { limit: 20, used: 0 }, limits: {} });
+
+  const set = await send('PUT', '/platform-api/tenants/acme/limits', {
+    modelCallsPerDay: 5,
+    outboundPerHour: 9,
+  });
+  expect(set.status).toBe(200);
+  expect(((await set.json()) as { usage: unknown }).usage).toMatchObject({
+    id: 'acme',
+    models: { limit: 5 },
+    outbound: { limit: 9 },
+    limits: { modelCallsPerDay: 5, outboundPerHour: 9 },
+  });
+  const entries = await (await platform('/platform-api/audit?action=tenant.limits-changed')).json();
+  expect(JSON.stringify(entries)).toContain('"modelCallsPerDay":5');
+
+  for (const bad of [{}, { modelCallsPerDay: 0 }, { modelCallsPerDay: 'many' }, { nope: 1 }]) {
+    expect((await send('PUT', '/platform-api/tenants/acme/limits', bad)).status).toBe(400);
+  }
+  expect((await send('PUT', '/platform-api/tenants/ghost/limits', { modelCallsPerDay: 5 })).status).toBe(404);
+  expect((await send('PUT', '/platform-api/tenants/BAD ID/limits', { modelCallsPerDay: 5 })).status).toBe(
+    404,
+  );
+  // Another site may not change them, and a person who is not a platform admin may not see them.
+  const crossSite = await platform('/platform-api/tenants/acme/limits', {
+    method: 'PUT',
+    headers: { ...JSON_HEADERS, 'sec-fetch-site': 'cross-site' },
+    body: JSON.stringify({ modelCallsPerDay: 1 }),
+  });
+  expect(crossSite.status).toBe(403);
+  const stranger = await host.app.request(`http://${ADMIN_HOST}/platform-api/usage`, {
+    headers: { 'x-test-email': 'someone@else.example' },
+  });
+  expect(stranger.status).toBe(403);
+});
+
+test('a tenant is made with secrets for its own vault, and no answer or log line holds one', async () => {
+  const made = await send(
+    'POST',
+    '/platform-api/tenants',
+    acme({ secrets: { ACME_TRACKER_TOKEN: 'a-vault-value-1234' } }),
+  );
+  expect(made.status).toBe(201);
+  expect(JSON.stringify(await made.json())).not.toContain('a-vault-value-1234');
+  expect(JSON.stringify(await (await platform('/platform-api/audit')).json())).not.toContain(
+    'a-vault-value-1234',
+  );
+  const bad = await send(
+    'POST',
+    '/platform-api/tenants',
+    acme({ id: 'beta', hosts: ['beta.rf.example'], secrets: { 'no good': 'x' } }),
+  );
+  expect(bad.status).toBe(400);
+  expect(JSON.stringify(await bad.json())).not.toContain('"x"');
 });

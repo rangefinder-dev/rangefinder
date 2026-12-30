@@ -102,4 +102,50 @@ export const PlatformDataKeyRotationSchema = z.object({
   vacuumed: z.boolean(),
 });
 export type PlatformDataKeyRotation = z.infer<typeof PlatformDataKeyRotationSchema>;
+/** A tenant's limits set by a platform admin: a number, or left out where the platform's own applies. */
+export const PlatformTenantLimitsSchema = z.object({
+  requestsPerMinute: z.number().optional(),
+  outboundPerHour: z.number().optional(),
+  modelCallsPerDay: z.number().optional(),
+});
+export type PlatformTenantLimits = z.infer<typeof PlatformTenantLimitsSchema>;
+
+const PlatformBudgetUseSchema = z.object({
+  used: z.number(),
+  limit: z.number(),
+  /** Milliseconds until the window ends, or null when none is open. */
+  resetInMs: z.number().nullable(),
+});
+
+/** One tenant's limits and use. Numbers only: never a tenant's work, address or secret. */
+export const PlatformTenantUsageSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: PlatformTenantStatusSchema,
+  /** Requests let in and turned away by the running server since it started (not kept across a restart). */
+  requests: z.object({ admitted: z.number(), refused: z.number(), sinceMs: z.number() }),
+  /** Outbound calls (an hour's window). Null where the platform has no such limit. */
+  outbound: PlatformBudgetUseSchema.nullable(),
+  /** Model calls (a day's window). Null where the platform has no such limit. */
+  models: PlatformBudgetUseSchema.nullable(),
+  /** The limit in force a minute, or null where there is none. */
+  requestsPerMinute: z.number().nullable(),
+  /** What a platform admin set for this tenant. */
+  limits: PlatformTenantLimitsSchema,
+  /** The platform's own numbers; null where that limit is off. */
+  platform: z.object({
+    requestsPerMinute: z.number().nullable(),
+    outboundPerHour: z.number().nullable(),
+    modelCallsPerDay: z.number().nullable(),
+  }),
+});
+export type PlatformTenantUsage = z.infer<typeof PlatformTenantUsageSchema>;
+export const PlatformUsageResponseSchema = z.object({
+  tenants: z.array(PlatformTenantUsageSchema),
+  /** False on a command line with no running server: use is then what was last saved, and requests are not counted. */
+  limitsOn: z.boolean(),
+});
+export type PlatformUsageResponse = z.infer<typeof PlatformUsageResponseSchema>;
+export const PlatformTenantUsageAnswerSchema = z.object({ usage: PlatformTenantUsageSchema });
+
 export const PlatformDataKeyRotationResponseSchema = z.object({ rotation: PlatformDataKeyRotationSchema });

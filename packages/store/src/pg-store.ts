@@ -185,10 +185,20 @@ export const PG_PLATFORM_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 8,
+    sql: `
+      CREATE TABLE tenant_limits (
+        tenant_id TEXT PRIMARY KEY,
+        limits TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** The newest platform schema version in Postgres (the SQLite file's own is PLATFORM_SCHEMA_VERSION). */
-export const PG_PLATFORM_SCHEMA_VERSION = 7;
+export const PG_PLATFORM_SCHEMA_VERSION = 8;
 
 const MARKER_STORE = 'RFND';
 const MARKER_PLATFORM = 'RFPL';

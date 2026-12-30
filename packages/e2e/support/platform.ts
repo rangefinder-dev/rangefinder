@@ -121,6 +121,8 @@ export interface TenantInput {
   config?: Record<string, unknown>;
   /** Connect its Jira and GitHub to a fake of its own, with its own slices. */
   connected?: boolean;
+  /** Secrets written into the tenant's own vault as it is made, by name. */
+  secrets?: Record<string, string>;
 }
 
 export interface Answer {
@@ -585,6 +587,7 @@ export async function startPlatformStack(
         admins: input.admins,
         identity: proxied(input.id),
         config,
+        ...(input.secrets ? { secrets: input.secrets } : {}),
       });
       if (made.status >= 300) throw new Error(`could not make tenant ${input.id}: ${made.text}`);
     },

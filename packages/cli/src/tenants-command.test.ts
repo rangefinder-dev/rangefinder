@@ -837,3 +837,26 @@ test('tenants expire takes no argument, needs a platform file, and says when sig
   expect(await run(['tenants', 'expire', '--platform', platformFile(PLATFORM_SECTION)], off.value)).toBe(1);
   expect(off.err.join(' ')).toMatch(/Sign-up is not switched on/);
 });
+
+test("tenants usage lists each tenant's budgets as used of the limit, with the limits set for it, and no secret", async () => {
+  const platform = platformFile(`${PLATFORM_SECTION}${SIGNUP_SECTION}`);
+  await waitingTenant('acme', 'ada@acme.example');
+  const store = openPlatformStore({ path: join(dir, 'platform.db'), key: readKey(PLATFORM_KEY, 'K') });
+  store.setTenantLimits('acme', '{"modelCallsPerDay":7}');
+  store.saveBudgetCounters('models', [{ key: 'acme', windowStart: Date.now() - 1000, used: 3 }]);
+  store.close();
+
+  const shown = io(env());
+  expect(await run(['tenants', 'usage', '--platform', platform], shown.value)).toBe(0);
+  const text = shown.out.join('\n');
+  expect(text).toMatch(
+    /acme\s+pending\s+outbound 0 of 20,000\s+models 3 of 7\s+set for this tenant: modelCallsPerDay=7/,
+  );
+  expect(text).toMatch(/Requests are counted only in the running server/);
+  expect(text).not.toContain('ada@acme.example');
+
+  const extra = io(env());
+  expect(await run(['tenants', 'usage', 'acme', '--platform', platform], extra.value)).toBe(2);
+  const none = io(env());
+  expect(await run(['tenants', 'usage'], none.value)).toBe(1);
+});
