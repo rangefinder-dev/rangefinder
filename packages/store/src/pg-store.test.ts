@@ -80,13 +80,13 @@ describe('what needs no server', () => {
     );
     const shared = PLATFORM_SHARED_WITH_POSTGRES.migrations.map((one) => one.version);
     // What only Postgres has, and so is not in the file: leases (7). The file's later migrations
-    // (tenant limits) come after it in Postgres, under the next numbers, because 7 was already used.
+    // (tenant limits, telemetry exporters) come after it in Postgres, under the next numbers, because 7 was already used.
     const pgOnly = [7];
     const pgShared = PG_PLATFORM_MIGRATIONS.map((one) => one.version).filter((v) => !pgOnly.includes(v));
     expect(pgShared).toHaveLength(shared.length);
     expect(pgShared.slice(0, 6)).toEqual(shared.slice(0, 6));
-    expect(pgShared.slice(6)).toEqual([8]);
-    expect(shared.slice(6)).toEqual([7]);
+    expect(pgShared.slice(6)).toEqual([8, 9]);
+    expect(shared.slice(6)).toEqual([7, 8]);
     expect(PG_PLATFORM_MIGRATIONS.filter((one) => pgOnly.includes(one.version))).toHaveLength(1);
   });
 });
@@ -166,6 +166,50 @@ describe.skipIf(TEST_POSTGRES_URL === undefined)('against a Postgres server', ()
     const postgres = postgresShape(schema);
     expect([...postgres.keys()].sort()).toEqual([...sqlite.keys(), 'leases'].sort());
     for (const [table, columns] of sqlite) expect(postgres.get(table), table).toEqual(columns);
+  });
+
+  test('the telemetry exporters are kept, counted up and forgotten in Postgres as in the file', () => {
+    const schema = testSchema('telemetry');
+    const key = keyOf();
+    const store = openPostgresPlatformStore({ postgres: testLocation(schema), key });
+    const setting = {
+      id: 'platform',
+      kind: 'platform' as const,
+      enabled: true,
+      endpointHost: 'collector.example.test:4318',
+      sampling: 0.25,
+      signals: { metrics: true, traces: false, logs: true },
+      setBy: 'config file',
+      setAt: '2026-12-30T00:00:00.000Z',
+    };
+    expect(store.setTelemetryExporter(setting)).toBe(true);
+    expect(
+      store.addTelemetryCounters('platform', {
+        sent: 5,
+        dropped: 1,
+        failed: 2,
+        attributesDropped: 3,
+        lastStatus: 'partial',
+        lastAt: '2026-12-30T00:01:00.000Z',
+      }),
+    ).toBe(true);
+    expect(store.suspendTelemetryExporter('platform', true, 'ada@example.com')).toBe(true);
+    store.close();
+    const again = openPostgresPlatformStore({ postgres: testLocation(schema), key });
+    const [row] = again.telemetryExporters();
+    expect(row).toMatchObject({
+      ...setting,
+      sent: 5,
+      dropped: 1,
+      failed: 2,
+      attributesDropped: 3,
+      lastStatus: 'partial',
+      suspended: true,
+      suspendedBy: 'ada@example.com',
+    });
+    expect(again.removeTelemetryExporter('platform')).toBe(true);
+    expect(again.telemetryExporters()).toEqual([]);
+    again.close();
   });
 
   test('two stores in two schemas of one database cannot see each other', () => {

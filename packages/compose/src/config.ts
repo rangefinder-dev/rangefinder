@@ -53,6 +53,7 @@ import {
 } from './backends.js';
 import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
+import { TelemetryFileSchema } from './telemetry.js';
 
 /**
  * The backend of each category, as the config reads it. Each union lists the schema of every kind
@@ -876,6 +877,12 @@ export const RangefinderConfigSchema = z
      * may not set it (the platform's own sender is `platform.email`).
      */
     email: EmailConfigSchema.optional(),
+    /**
+     * Where Rangefinder's OWN metrics, traces and logs are sent: an OpenTelemetry collector over
+     * OTLP/HTTP with JSON (docs/telemetry.md). Off unless `enabled: true`. On a shared server a tenant
+     * file may not set it (the platform's is `platform.telemetry`; a tenant's own is a setting in the app).
+     */
+    telemetry: TelemetryFileSchema.optional(),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: SourceControlBackendSchema.default({ kind: 'none' }),
     /** Things the server does on its own at set times. Nothing, unless configured. */

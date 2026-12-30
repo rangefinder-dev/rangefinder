@@ -19,6 +19,7 @@ import { EmailConfigSchema } from './email-config.js';
 import { firstIdentityClash, identityClashMessage } from './identity-clash.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
 import { SignupConfigSchema } from './signup-config.js';
+import { PlatformTelemetryFileSchema } from './telemetry.js';
 import {
   InMemoryTenantRegistry,
   notForSharedHosting,
@@ -175,6 +176,12 @@ export const PlatformConfigSchema = z
      * (its sign-in is the one people use here) and `store`.
      */
     signup: SignupConfigSchema.optional(),
+    /**
+     * Where the platform's own metrics, traces and logs go, every tenant's included (with the tenant
+     * id as an attribute): docs/telemetry.md. Off unless `enabled: true`. `tenantExportersAllowed`
+     * lets a tenant's admins point their own tenant's telemetry elsewhere; off by default.
+     */
+    telemetry: PlatformTelemetryFileSchema.optional(),
   })
   .superRefine((platform, ctx) => {
     const signup = platform.signup;
@@ -260,10 +267,17 @@ export function platformOwnEnv(file: {
   store?: unknown;
   platform?: unknown;
   signup?: unknown;
+  telemetry?: unknown;
 }): string[] {
-  const { server, store, platform, signup } = file;
+  const { server, store, platform, signup, telemetry } = file;
   const names = new Set(
-    envNamesOf({ server, store, platform: withoutAllowList(platform), signup: withoutTemplate(signup) }),
+    envNamesOf({
+      server,
+      store,
+      platform: withoutAllowList(platform),
+      signup: withoutTemplate(signup),
+      telemetry,
+    }),
   );
   return [...names].sort();
 }

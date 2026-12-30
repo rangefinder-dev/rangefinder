@@ -58,6 +58,8 @@ export const DOC_GROUPS = [
       'operate',
       'diagnosis',
       'observability',
+      'telemetry',
+      'design/telemetry',
       'email',
       'design/email',
       'systems',

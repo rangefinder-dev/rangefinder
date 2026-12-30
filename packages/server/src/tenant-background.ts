@@ -36,6 +36,7 @@ export function scheduleBackground(options: ScheduleBackgroundOptions = {}): Ten
         // The settings in use when the summary is due, not when the tenant was built.
         current: () => runtime.live.deps(),
         setTimer: (fn: () => void, ms: number) => setTimer(inTenant(fn), ms),
+        ...(runtime.telemetry ? { telemetry: runtime.telemetry } : {}),
       };
       const started = [
         startSchedule(runtime.live.deps(), timers),

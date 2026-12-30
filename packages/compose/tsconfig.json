@@ -84,6 +84,9 @@
     },
     {
       "path": "../store"
+    },
+    {
+      "path": "../telemetry"
     }
   ]
 }

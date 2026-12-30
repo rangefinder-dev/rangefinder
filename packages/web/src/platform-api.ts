@@ -3,6 +3,7 @@ import {
   PlatformDataKeyRotationResponseSchema,
   PlatformHealthResponseSchema,
   PlatformMeSchema,
+  PlatformTelemetryResponseSchema,
   PlatformTenantSchema,
   PlatformTenantsResponseSchema,
   PlatformTenantUsageAnswerSchema,
@@ -131,6 +132,8 @@ export const platformApi = {
         dryRun ? { confirm, dryRun: true } : { confirm },
       )
     ).rotation,
+  /** Where telemetry goes and how sending is going. */
+  telemetry: () => call('/platform-api/telemetry', PlatformTelemetryResponseSchema),
   /** What each tenant has used and may use. */
   usage: () => call('/platform-api/usage', PlatformUsageResponseSchema),
   /** Sets a tenant's own limits: a number sets one, null takes it back to the platform's. */

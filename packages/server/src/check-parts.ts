@@ -136,5 +136,16 @@ export function secretsOf(config: RangefinderConfig, env: Env): string[] {
     // Sent as a bearer key.
     if (key) values.push(`Bearer ${key.trim()}`);
   }
+  // The collector's headers: the whole variable, each line of it and each value, so that none is printed.
+  const headersEnv = config.telemetry?.headersEnv;
+  const headersText = headersEnv ? env[headersEnv] : undefined;
+  if (headersText) {
+    values.push(headersText, headersText.trim());
+    for (const line of headersText.split(/\r?\n/)) {
+      const at = line.indexOf(':');
+      const value = (at >= 0 ? line.slice(at + 1) : line).trim();
+      if (value.length >= 4) values.push(value, `Bearer ${value}`);
+    }
+  }
   return values;
 }

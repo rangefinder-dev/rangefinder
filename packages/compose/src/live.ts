@@ -1,5 +1,11 @@
 import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
-import { DEFAULT_TENANT_ID, readsDeployments, tenantConsole } from '@rangefinder-dev/ports';
+import {
+  DEFAULT_TENANT_ID,
+  noopTelemetry,
+  readsDeployments,
+  type Telemetry,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import {
   isSecretName,
   KeyError,
@@ -38,6 +44,8 @@ import {
   suggestStatusMapOfCandidate,
   suggestTeamIdsFrom,
 } from './status-map.js';
+import { measuredStore } from './store-telemetry.js';
+import { adapterKindOf, DEFAULT_PROPAGATE_TO, measuredOutbound } from './telemetry.js';
 
 export interface OpenStoreChoice {
   /**
@@ -191,6 +199,10 @@ export interface LiveOptions extends OpenStoreChoice {
   outbound?: OutboundControls;
   /** The sign-in of a tenant whose `identity.kind` is platform (see ComposeOptions). */
   platformSignIn?: ComposeOptions['platformSignIn'];
+  /** Where this tenant's metrics, traces and logs go. Left out: nowhere, and nothing is measured. */
+  telemetry?: Telemetry;
+  /** The adapter kinds a `traceparent` is sent to. */
+  propagateTo?: ComposeOptions['propagateTo'];
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -271,7 +283,13 @@ export function composeLive(
   options: LiveOptions = {},
 ): Live {
   // Opened first: a store that cannot be used stops start-up before anything else is built.
-  const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
+  const telemetry = options.telemetry ?? noopTelemetry;
+  const propagateTo = options.propagateTo ?? DEFAULT_PROPAGATE_TO;
+  const through = (kind: string | undefined) =>
+    measuredOutbound(adapterKindOf(kind), options.outbound, telemetry, propagateTo);
+  const opened = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
+  // Each store operation is timed and counted where telemetry is on (see store-telemetry.ts).
+  const store = opened && telemetry.enabled ? measuredStore(opened, telemetry, 'tenant') : opened;
   // The sample data is dated from the clock given here, where one is.
   const given = options.now;
   // A tenant of a shared server reads the secrets its config names from its own vault first. One
@@ -286,6 +304,7 @@ export function composeLive(
     ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
     ...(options.outbound ? { outbound: options.outbound } : {}),
     ...(options.platformSignIn ? { platformSignIn: options.platformSignIn } : {}),
+    ...(telemetry.enabled ? { telemetry, propagateTo } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
@@ -351,7 +370,12 @@ export function composeLive(
         effective.config.tracker.kind === 'jira-server' ||
         effective.config.tracker.kind === 'azure-boards'
       )
-        tracker = makeTracker(effective.config, adapterEnv, undefined, options.outbound);
+        tracker = makeTracker(
+          effective.config,
+          adapterEnv,
+          undefined,
+          through(effective.config.tracker.kind),
+        );
       trackerBuiltFrom = trackerConfig;
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
@@ -363,13 +387,17 @@ export function composeLive(
         effective.config.sourceControl.kind === 'bitbucket' ||
         effective.config.sourceControl.kind === 'azure-repos'
       ) {
-        sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
+        sourceControl = makeSourceControl(
+          effective.config,
+          adapterEnv,
+          through(effective.config.sourceControl.kind),
+        );
       }
       sourceBuiltFrom = sourceConfig;
     }
     const observabilityConfig = JSON.stringify(effective.config.observability ?? null);
     if (observabilityConfig !== observabilityBuiltFrom) {
-      observability = makeObservability(effective.config, adapterEnv, options.outbound);
+      observability = makeObservability(effective.config, adapterEnv, through('observability'));
       observabilityBuiltFrom = observabilityConfig;
     }
     // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.

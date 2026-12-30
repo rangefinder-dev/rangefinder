@@ -98,6 +98,7 @@ import {
   isRepo,
   PortUnavailableError,
   SliceStoriesRefusedError,
+  type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
@@ -190,6 +191,7 @@ import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
 import { buildReplenishment } from './replenishment.js';
 import { Reporting, type ReportingOptions, ReportingRequestError } from './reporting.js';
+import { requestTelemetry } from './request-telemetry.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,
@@ -286,6 +288,8 @@ const jobKindFilter = (kind: string | undefined): { kind?: string } =>
   kind !== undefined && isJobKind(kind) ? { kind } : {};
 
 export interface AppOptions {
+  /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nothing is measured. */
+  telemetry?: Telemetry;
   /**
    * On a shared (multi-tenant) server: the editor that lets this tenant's own admins change its
    * connections, admins, sign-in and modules from the app. Bound to this tenant by whoever builds
@@ -375,6 +379,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     writeError(error);
   };
   const app = new Hono<Env>();
+  // First of all, so that it sees every request and how it ended (nothing, where telemetry is off).
+  if (options.telemetry?.enabled) app.use('*', requestTelemetry(options.telemetry));
 
   app.onError((error, c) => {
     // A team name that could not be one is the caller's mistake, not a fault to log.
@@ -1644,6 +1650,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const verdict = checkLimiter.take(c.get('user').id);
       if (!verdict.ok) {
         c.header('Retry-After', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+        options.telemetry?.count('rangefinder.limit.hits', 1, { 'rangefinder.limit': 'rate' });
         return c.json<ErrorResponse>({ error: 'rate_limited' }, 429);
       }
       await next();

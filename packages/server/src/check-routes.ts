@@ -30,6 +30,8 @@ export interface CheckOptions {
   sectionTimeoutMs?: number;
   /** Changes the integrations the check is given, for tests: a fake tracker in place of a real one. */
   parts?: (parts: CheckParts) => CheckParts;
+  /** How the running server's telemetry exporter has done (the Telemetry section's last send). Left out: not known. */
+  telemetryStatus?: CheckParts['telemetryStatus'];
 }
 
 export interface CheckSectionsResponse {
@@ -73,6 +75,7 @@ export function checkPartsFor(live: Live, options: CheckOptions): { parts: Check
     // Told the file's own config: it works out for itself what the store changes, and why not.
     settings: () => describeSettings(live.file, env),
     ...(options.sectionTimeoutMs !== undefined ? { sectionTimeoutMs: options.sectionTimeoutMs } : {}),
+    ...(options.telemetryStatus ? { telemetryStatus: options.telemetryStatus } : {}),
     env,
     testAgent: false,
   };

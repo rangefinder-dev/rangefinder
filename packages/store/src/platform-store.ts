@@ -15,7 +15,7 @@ import { StoreError } from './store.js';
 
 /** "RFPL", so that this file is told from a tenant's store (which is "RFND") before anything in it is believed. */
 const APPLICATION_ID = 0x5246504c;
-export const PLATFORM_SCHEMA_VERSION = 7;
+export const PLATFORM_SCHEMA_VERSION = 8;
 const BUSY_TIMEOUT_MS = 3000;
 const KEY_CHECK_NAME = 'platform:key-check';
 const KEY_CHECK_VALUE = 'rangefinder-platform';
@@ -113,6 +113,33 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         tenant_id TEXT PRIMARY KEY,
         limits TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // Where telemetry goes and what came of sending it (docs/design/telemetry.md): one row per
+    // exporter, "platform" or a tenant's id. The endpoint is the HOST only, never a path, a query or
+    // a header; the counters are cumulative across restarts; the last status is one fixed word.
+    version: 8,
+    sql: `
+      CREATE TABLE telemetry_exporters (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        endpoint_host TEXT NOT NULL,
+        sampling REAL NOT NULL,
+        signals TEXT NOT NULL,
+        set_by TEXT NOT NULL,
+        set_at TEXT NOT NULL,
+        suspended INTEGER NOT NULL DEFAULT 0,
+        suspended_by TEXT,
+        suspended_at TEXT,
+        sent INTEGER NOT NULL DEFAULT 0,
+        dropped INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        attributes_dropped INTEGER NOT NULL DEFAULT 0,
+        last_status TEXT NOT NULL DEFAULT 'not-sent',
+        last_at TEXT
       );
     `,
   },
@@ -280,12 +307,75 @@ export interface PlatformStore {
   allTenantLimits(): { tenantId: string; limits: string }[];
   /** Saves (or, with null, takes away) the limits of one tenant. False when there is no such tenant. */
   setTenantLimits(id: string, limits: string | null): boolean;
+  /** Every exporter the store knows (the platform's, and each tenant's), by id. */
+  telemetryExporters(): TelemetryExporterRecord[];
+  /**
+   * Records how an exporter is set: its host (never a path or a header), kind, whether it is on,
+   * its sampling, which signals, and who set it and when. The counters and a platform admin's
+   * suspension are kept as they were. A tenant's row needs the tenant to exist.
+   */
+  setTelemetryExporter(setting: TelemetryExporterSetting): boolean;
+  /** Forgets an exporter (a tenant took theirs away). */
+  removeTelemetryExporter(id: string): boolean;
+  /** Adds what an exporter sent, dropped and failed since it was last recorded, and sets what the last send came to. */
+  addTelemetryCounters(id: string, delta: TelemetryCounterDelta): boolean;
+  /** The platform admin's kill switch for one exporter: while suspended it sends nothing. */
+  suspendTelemetryExporter(id: string, suspended: boolean, by: string): boolean;
   /**
    * Names that one process holds at a time. In a file store they are this process's own (a file has
    * one process); in the Postgres store they are shared by every process on it.
    */
   readonly leases: Leases;
   close(): void;
+}
+
+/** The words a send can come to, as the exporter records them. */
+export const TELEMETRY_STATUS_WORDS = [
+  'ok',
+  'partial',
+  'rejected',
+  'server-error',
+  'unreachable',
+  'timeout',
+  'refused',
+  'not-sent',
+] as const;
+export type TelemetryStatusWord = (typeof TELEMETRY_STATUS_WORDS)[number];
+
+export interface TelemetryExporterSetting {
+  /** "platform", or a tenant's id. */
+  id: string;
+  kind: 'platform' | 'tenant';
+  enabled: boolean;
+  /** The collector's host (and port) and nothing else. */
+  endpointHost: string;
+  sampling: number;
+  signals: { metrics: boolean; traces: boolean; logs: boolean };
+  /** Who set it: an address, or "config file" for the platform's. */
+  setBy: string;
+  /** ISO 8601. */
+  setAt: string;
+}
+
+export interface TelemetryExporterRecord extends TelemetryExporterSetting {
+  suspended: boolean;
+  suspendedBy: string | null;
+  suspendedAt: string | null;
+  sent: number;
+  dropped: number;
+  failed: number;
+  attributesDropped: number;
+  lastStatus: TelemetryStatusWord;
+  lastAt: string | null;
+}
+
+export interface TelemetryCounterDelta {
+  sent: number;
+  dropped: number;
+  failed: number;
+  attributesDropped: number;
+  lastStatus: TelemetryStatusWord;
+  lastAt: string | null;
 }
 
 /** One key's use of a budget: when its window began (milliseconds since the epoch) and what it spent. */
@@ -806,6 +896,7 @@ export class SqlitePlatformStore implements PlatformStore {
       db.prepare('DELETE FROM config_versions WHERE tenant_id = ?').run(id);
       db.prepare('DELETE FROM budget_counters WHERE key = ?').run(id);
       db.prepare('DELETE FROM tenant_limits WHERE tenant_id = ?').run(id);
+      db.prepare("DELETE FROM telemetry_exporters WHERE id = ? AND kind = 'tenant'").run(id);
       db.prepare('DELETE FROM tenants WHERE id = ?').run(id);
       db.exec('COMMIT');
       return true;
@@ -1118,6 +1209,114 @@ export class SqlitePlatformStore implements PlatformStore {
       ).run(id, limits, this.#now().toISOString());
     }
     return true;
+  }
+
+  telemetryExporters(): TelemetryExporterRecord[] {
+    return this.#open()
+      .prepare("SELECT * FROM telemetry_exporters ORDER BY CASE kind WHEN 'platform' THEN 0 ELSE 1 END, id")
+      .all()
+      .map((row) => {
+        const status = String(row.last_status);
+        const signals = String(row.signals).split(',');
+        return {
+          id: String(row.id),
+          kind: row.kind === 'tenant' ? 'tenant' : 'platform',
+          enabled: Number(row.enabled) === 1,
+          endpointHost: String(row.endpoint_host),
+          sampling: Number(row.sampling),
+          signals: {
+            metrics: signals.includes('metrics'),
+            traces: signals.includes('traces'),
+            logs: signals.includes('logs'),
+          },
+          setBy: String(row.set_by),
+          setAt: String(row.set_at),
+          suspended: Number(row.suspended) === 1,
+          suspendedBy: row.suspended_by === null ? null : String(row.suspended_by),
+          suspendedAt: row.suspended_at === null ? null : String(row.suspended_at),
+          sent: Number(row.sent),
+          dropped: Number(row.dropped),
+          failed: Number(row.failed),
+          attributesDropped: Number(row.attributes_dropped),
+          lastStatus: (TELEMETRY_STATUS_WORDS as readonly string[]).includes(status)
+            ? (status as TelemetryStatusWord)
+            : 'not-sent',
+          lastAt: row.last_at === null ? null : String(row.last_at),
+        } satisfies TelemetryExporterRecord;
+      });
+  }
+
+  setTelemetryExporter(setting: TelemetryExporterSetting): boolean {
+    const db = this.#open();
+    if (
+      setting.kind === 'tenant' &&
+      !db.prepare('SELECT 1 AS one FROM tenants WHERE id = ?').get(setting.id)
+    ) {
+      return false;
+    }
+    const signals = (['metrics', 'traces', 'logs'] as const)
+      .filter((name) => setting.signals[name])
+      .join(',');
+    db.prepare(
+      `INSERT INTO telemetry_exporters (id, kind, enabled, endpoint_host, sampling, signals, set_by, set_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, enabled = excluded.enabled,
+         endpoint_host = excluded.endpoint_host, sampling = excluded.sampling, signals = excluded.signals,
+         set_by = excluded.set_by, set_at = excluded.set_at`,
+    ).run(
+      setting.id,
+      setting.kind,
+      setting.enabled ? 1 : 0,
+      setting.endpointHost.slice(0, 253),
+      setting.sampling,
+      signals,
+      setting.setBy.slice(0, 254),
+      setting.setAt,
+    );
+    return true;
+  }
+
+  removeTelemetryExporter(id: string): boolean {
+    return Number(this.#open().prepare('DELETE FROM telemetry_exporters WHERE id = ?').run(id).changes) > 0;
+  }
+
+  addTelemetryCounters(id: string, delta: TelemetryCounterDelta): boolean {
+    const whole = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+    return (
+      Number(
+        this.#open()
+          .prepare(
+            `UPDATE telemetry_exporters SET sent = sent + ?, dropped = dropped + ?, failed = failed + ?,
+               attributes_dropped = attributes_dropped + ?, last_status = ?, last_at = ? WHERE id = ?`,
+          )
+          .run(
+            whole(delta.sent),
+            whole(delta.dropped),
+            whole(delta.failed),
+            whole(delta.attributesDropped),
+            delta.lastStatus,
+            delta.lastAt,
+            id,
+          ).changes,
+      ) > 0
+    );
+  }
+
+  suspendTelemetryExporter(id: string, suspended: boolean, by: string): boolean {
+    return (
+      Number(
+        this.#open()
+          .prepare(
+            'UPDATE telemetry_exporters SET suspended = ?, suspended_by = ?, suspended_at = ? WHERE id = ?',
+          )
+          .run(
+            suspended ? 1 : 0,
+            suspended ? by.slice(0, 254) : null,
+            suspended ? this.#now().toISOString() : null,
+            id,
+          ).changes,
+      ) > 0
+    );
   }
 
   close(): void {

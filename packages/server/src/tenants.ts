@@ -6,21 +6,33 @@ import {
   type Live,
   notForSharedHosting,
   type PlatformLimits,
+  type TelemetryHub,
   type Tenant,
   type TenantRegistry,
   type TenantResolver,
   TokenBucketLimiter,
   tenantEnv,
 } from '@rangefinder-dev/compose';
-import { type Identity, runInTenant, type SignIn, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
+import {
+  type AdapterKind,
+  type Identity,
+  runInTenant,
+  type SignIn,
+  type Telemetry,
+  tenantConsole,
+  tenantLogger,
+} from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
 import { AgentJobs } from './agent-jobs.js';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
+import { redactor } from './diagnostics.js';
 
 /** What one tenant's requests are answered with. Built from the tenant alone: nothing here is shared. */
 export interface TenantRuntime {
   readonly app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
   readonly live: Live;
+  /** Where this tenant's own metrics, traces and logs go. Absent where telemetry is off. */
+  readonly telemetry?: Telemetry;
   /** The tenant's runner of jobs, which its schedule starts the document check through. */
   readonly jobs?: AgentJobs;
 }
@@ -577,6 +589,7 @@ export function buildTenantRuntime(
       members: () => { emails: readonly string[]; domains: readonly string[] },
     ): { identity: Identity; signIn: SignIn };
   },
+  telemetry?: { hub: TelemetryHub; propagateTo?: readonly AdapterKind[] },
 ): TenantRuntime {
   // A record stored before a rule existed is still held to it: nothing that reaches the machine runs for a tenant.
   if (tenant.id !== DEFAULT_TENANT_ID) {
@@ -586,6 +599,11 @@ export function buildTenantRuntime(
   // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
   const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
   const outbound = limits?.outboundFor(tenant.id);
+  // What this tenant does is told to the platform's exporter, with its id, and to its own, without one;
+  // a log line is cleaned of this tenant's secrets and addresses first (the same words the diagnostics use).
+  const measured = telemetry?.hub.active
+    ? telemetry.hub.forTenant(tenant.id, redactor(tenant.config, tenant.env))
+    : undefined;
   // A tenant signed in through the platform reads who it lets in from its own settings, at each request.
   let live: Live | undefined;
   const platformSignIn =
@@ -599,6 +617,8 @@ export function buildTenantRuntime(
     tenant: tenant.id,
     ...(platformSignIn ? { platformSignIn } : {}),
     ...(outbound ? { outbound } : {}),
+    ...(measured ? { telemetry: measured } : {}),
+    ...(measured && telemetry?.propagateTo ? { propagateTo: telemetry.propagateTo } : {}),
     logError: line,
     ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
   });
@@ -606,6 +626,7 @@ export function buildTenantRuntime(
   // timer is counted, limited and listed with the ones people ask for. Whatever an earlier process
   // left waiting or running is failed as it is made.
   const jobs = new AgentJobs(live, {
+    ...(measured ? { telemetry: measured } : {}),
     logError: (error) => line(`A job failed (${error instanceof Error ? error.name : 'error'}).`),
   });
   const app = createApp(live.deps(), {
@@ -614,13 +635,21 @@ export function buildTenantRuntime(
       ? { checkLimiter: new TokenBucketLimiter({ perMinute: 12, burst: 6 }) }
       : {}),
     ...appOptions,
+    ...(measured ? { telemetry: measured } : {}),
     live,
     jobs,
     // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.
     check: {
       env: tenant.id === DEFAULT_TENANT_ID ? tenant.env : tenantEnv(live.store, tenant.env),
+      // The file's own exporter (one config file): the running server's last send.
+      ...(telemetry && tenant.id === DEFAULT_TENANT_ID && tenant.config.telemetry
+        ? {
+            telemetryStatus: () =>
+              telemetry.hub.exporters().find((one) => one.kind === 'platform')?.stats ?? null,
+          }
+        : {}),
       ...appOptions.check,
     },
   });
-  return { app, live, jobs };
+  return { app, live, jobs, ...(measured ? { telemetry: measured } : {}) };
 }

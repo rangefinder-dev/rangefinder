@@ -155,6 +155,24 @@ async function recordRotation(storePath: string, env: Env, tenantKeys: number): 
   }
 }
 
+const FAILING = new Set(['unreachable', 'timeout', 'rejected', 'server-error', 'refused']);
+
+/** One line for each exporter whose last send failed: a fixed word, never what the collector said. */
+function telemetryNotes(store: PlatformStore | null): string[] {
+  if (!store) return [];
+  try {
+    return store
+      .telemetryExporters()
+      .filter((row) => row.enabled && !row.suspended && FAILING.has(row.lastStatus))
+      .map(
+        (row) =>
+          `The telemetry exporter for ${row.kind === 'platform' ? 'the platform' : `tenant ${row.id}`} is failing (${row.lastStatus}). See Telemetry.`,
+      );
+  } catch {
+    return [];
+  }
+}
+
 /** The platform admin's acts over an opened platform, with the one audit log beside its store. */
 function adminOf(
   opened: OpenedPlatform,
@@ -195,6 +213,10 @@ function adminOf(
     env,
     platformKeyEnv: storeConfig.keyEnv,
     ownEnv: platformOwnEnv(opened.platform.file),
+    telemetry: {
+      platformConfigured: opened.platform.file.telemetry?.enabled === true,
+      tenantExportersAllowed: opened.platform.file.telemetry?.tenantExportersAllowed === true,
+    },
     ...(limits ? { limits } : {}),
     passableEnv: admin.passableEnv,
     // What a tenant's own admins type (addresses, a sign-in provider) is checked as the platform
@@ -263,7 +285,10 @@ export function platformDeployment(
         signIn,
         access: admin,
         adminHost: admin.adminHost,
-        health: { ...health, notes: () => [...(proxyWatch?.notes() ?? []), ...mail.notes()] },
+        health: {
+          ...health,
+          notes: () => [...(proxyWatch?.notes() ?? []), ...mail.notes(), ...telemetryNotes(opened.store)],
+        },
         ...(staticDir ? { staticDir } : {}),
         ...(version ? { version } : {}),
         logError: () => log('The platform admin could not do that.'),

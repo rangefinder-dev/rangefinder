@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import type { PlatformTelemetryResponse } from '@rangefinder-dev/core';
 import {
   isSecretName,
   MAX_SECRET_VALUE_BYTES,
@@ -218,6 +219,8 @@ export interface PlatformAdminOptions {
   pendingTtlDays?: number;
   /** For tests: the clock, in milliseconds. */
   now?: () => number;
+  /** What the platform file says about telemetry (docs/telemetry.md), for the Telemetry section. */
+  telemetry?: { platformConfigured: boolean; tenantExportersAllowed: boolean };
   /**
    * Tells the person who asked for a tenant how it went (approved, rejected, expired): see
    * docs/email.md. Left out: nobody is told. Handing over never waits and never fails.
@@ -397,6 +400,18 @@ export class PlatformAdmin {
     const view = (await this.usage()).tenants.find((one) => one.id === id);
     if (!view) throw MISSING(id);
     return view;
+  }
+
+  /**
+   * Where telemetry goes and how sending is going, from what the platform store recorded: the
+   * platform's exporter and each tenant's. Hosts, counters and fixed words only.
+   */
+  telemetry(): PlatformTelemetryResponse {
+    return {
+      exporters: this.options.store.telemetryExporters(),
+      platformConfigured: this.options.telemetry?.platformConfigured ?? false,
+      tenantExportersAllowed: this.options.telemetry?.tenantExportersAllowed ?? false,
+    };
   }
 
   /** Which variable names a tenant made or edited here may name: whole names and prefixes. For the create form. */

@@ -345,6 +345,8 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
 
   // What each tenant has used and may use, and a tenant's own limits. Numbers only.
   app.get('/platform-api/usage', (c) => act(c, async () => c.json(await admin.usage())));
+  // Where telemetry goes and how sending is going: hosts, counters and fixed words, as recorded.
+  app.get('/platform-api/telemetry', (c) => act(c, async () => c.json(admin.telemetry())));
   app.put('/platform-api/tenants/:id/limits', async (c) => {
     const id = idOf(c);
     if (!id) return notFound(c);

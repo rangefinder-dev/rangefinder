@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 186, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## Telemetry through OpenTelemetry
+
+With `telemetry` (or `platform.telemetry`) set, Rangefinder pushes its own metrics, traces and logs to a collector over OTLP/HTTP with JSON, with a fixed allow-list of attributes and no ticket text, names, addresses or tokens. A platform admin sees each exporter and its counters on a Telemetry page; `rangefinder telemetry test` sends one metric. No new dependency. Not built yet: a tenant's own exporter. Not verified: the OTLP shapes were written from memory and never run against a real collector. [telemetry.md](telemetry.md), [design/telemetry.md](design/telemetry.md).
+
 ## Cloud hand-off with spaces (186)
 
 With `handoff.cloud.spaces.enabled`, a slice handed to cloud-agents gets one space there, and each task becomes one session in it. The approved plan is saved in the space as a draft; only the cloud-agents owner approves it there. The page says "Waiting for plan approval in cloud-agents" until then. Off by default. Not verified: the cloud-agents shapes were read from its source and never run against a live server. [handoff.md](handoff.md), [design/cloud-spaces.md](design/cloud-spaces.md), [design/cloud-agents-requirements.md](design/cloud-agents-requirements.md).

@@ -23,7 +23,9 @@ import {
   agentFailureOf,
   agentFailurePhrase,
   DocumentRefusedError,
+  noopTelemetry,
   PortUnavailableError,
+  type Telemetry,
 } from '@rangefinder-dev/ports';
 import {
   type JobRecord,
@@ -185,6 +187,8 @@ export interface AgentJobsOptions {
   /** Where a failure's fuller cause goes: the operator's log, never a page. */
   logError?: (error: unknown) => void;
   drafting?: JobDrafting | null;
+  /** Counts what happens to jobs and times them (docs/telemetry.md). Left out: nothing is measured. */
+  telemetry?: Telemetry;
 }
 
 type Outcome = { state: 'done'; result: JobResult } | { state: 'failed'; reason: string };
@@ -235,6 +239,7 @@ export class AgentJobs {
   readonly #pollMs: number;
   readonly #timeoutMs: number | undefined;
   readonly #logError: (error: unknown) => void;
+  readonly #telemetry: Telemetry;
   #drafting: JobDrafting | null;
   /** Waiting to run, oldest first. Lost with the process, like the jobs they name (see recover). */
   readonly #waiting: string[] = [];
@@ -249,6 +254,7 @@ export class AgentJobs {
     this.#pollMs = options.pollMs ?? 2000;
     this.#timeoutMs = options.timeoutMs;
     this.#logError = options.logError ?? (() => undefined);
+    this.#telemetry = options.telemetry ?? noopTelemetry;
     this.#drafting = options.drafting ?? null;
     this.recover();
   }
@@ -502,6 +508,7 @@ export class AgentJobs {
       }
       void this.#run(job);
     }
+    this.#telemetry.gauge('rangefinder.agent.jobs.queue_depth', this.#waiting.length);
   }
 
   async #run(job: JobRecord): Promise<void> {
@@ -517,12 +524,35 @@ export class AgentJobs {
     timer.unref();
     this.#running.set(job.id, { stop });
     this.#watch();
+    const telemetry = this.#telemetry;
+    const kind = job.kind === 'document-check' ? 'document-check' : 'other';
+    telemetry.count('rangefinder.agent.jobs', 1, {
+      'rangefinder.job.kind': kind,
+      'rangefinder.job.event': 'started',
+    });
+    const span = telemetry.startSpan('rangefinder.job.run', { 'rangefinder.job.kind': kind });
     let outcome: Outcome;
     try {
-      outcome = await this.#execute(job, controller.signal);
+      outcome = await telemetry.within(span, () => this.#execute(job, controller.signal));
     } catch (error) {
       outcome = this.#failure(error);
     }
+    const ended: 'finished' | 'failed' | 'cancelled' =
+      why === 'cancel'
+        ? 'cancelled'
+        : why === 'timeout' || outcome.state === 'failed'
+          ? 'failed'
+          : 'finished';
+    telemetry.count('rangefinder.agent.jobs', 1, {
+      'rangefinder.job.kind': kind,
+      'rangefinder.job.event': ended,
+    });
+    span.setAttribute(
+      'rangefinder.outcome',
+      ended === 'finished' ? 'ok' : ended === 'cancelled' ? 'cancelled' : 'error',
+    );
+    span.setStatus(ended === 'failed' ? 'error' : 'ok');
+    span.end();
     clearTimeout(timer);
     this.#running.delete(job.id);
     this.#actors.delete(job.id);

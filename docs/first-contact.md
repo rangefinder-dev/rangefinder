@@ -150,6 +150,16 @@ rangefinder email test --platform platform.yaml --to you@example.com
 
 Expect: "The test message was accepted by the email provider", then a short message in your inbox. If it says the provider did not accept the key, check the key's variable and that it is a key allowed to send; if it says the provider refused the message, check that the sender's domain is verified with Resend ([email.md](email.md)). The command prints neither the key nor your address, and nothing quotes what Resend said. Nothing else runs it: it is only ever a person at a terminal.
 
+## Step 6c. Telemetry (only if you set `telemetry`, or `platform.telemetry`)
+
+The "Telemetry" section checks the endpoint and that the headers variable is set. It cannot know whether your collector accepts the data, so it says "not known". Find out by sending one metric:
+
+```bash
+rangefinder telemetry test --config rangefinder.yaml     # or --platform platform.yaml
+```
+
+Expect `ok`. Anything else is a fixed word (`refused`, `unreachable`, `timeout`, `rejected`, `server-error`, `partial`); check the address, the header variable and your collector's receiver ([telemetry.md](telemetry.md)). The OTLP request was never run against a real collector, so send back the word if it is `rejected` or `partial`.
+
 ## Step 7. Sign in and look at a board
 
 Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached" (or "Source control could not be reached"), it also says where to look: an admin opens **Setup check** in the menu to read which part failed and what to fix, and anyone else is told to ask one. The page that says "Rangefinder could not be reached" means the server itself did not answer, so there is no Setup check to open: check it is running.

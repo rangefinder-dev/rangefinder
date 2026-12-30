@@ -456,6 +456,9 @@ importers:
       '@rangefinder-dev/store':
         specifier: workspace:*
         version: link:../store
+      '@rangefinder-dev/telemetry':
+        specifier: workspace:*
+        version: link:../telemetry
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -671,6 +674,12 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+
+  packages/telemetry:
+    dependencies:
+      '@rangefinder-dev/ports':
+        specifier: workspace:*
+        version: link:../ports
 
   packages/testing:
     dependencies:

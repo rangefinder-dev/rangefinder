@@ -1,5 +1,7 @@
 # Alerts and measures
 
+> **Reading, not emitting.** This page is about Rangefinder reading Prometheus or Grafana to show alerts beside an incident. For Rangefinder sending its own metrics, traces and logs out through OpenTelemetry, see [telemetry.md](telemetry.md).
+
 Rangefinder can read what an alerting and metrics service shows around an incident, and put it beside "what changed". It reads **Prometheus** (the alerts that are firing and a few measures you chose) or **Grafana** (alert rules and what is firing, and links to dashboards). It is the first thing in Rangefinder that reads anything from a running system, so this page says exactly what it does and does not do.
 
 > **Not proved against a real Prometheus or Grafana.** Every address, answer shape and header in the two adapters was written from memory of their HTTP APIs and has been tried only against stand-ins written by the same hand. The two can agree with each other and both be wrong. Run [first-contact.md](first-contact.md) (Step 4b) first, and send back the Setup check's lines and the diagnostics if they do not match.

@@ -83,6 +83,9 @@
       "path": "packages/adapter-notifier-teams"
     },
     {
+      "path": "packages/telemetry"
+    },
+    {
       "path": "packages/review"
     },
     {

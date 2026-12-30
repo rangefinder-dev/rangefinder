@@ -1,5 +1,6 @@
 export * from './agent-dispatch-contract.js';
 export * from './documents-contract.js';
+export * from './fake-telemetry.js';
 export * from './fixed-clock.js';
 export * from './hostile-responses.js';
 export * from './release-records-contract.js';
