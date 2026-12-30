@@ -174,6 +174,7 @@ test('anyone signed in can read the settings: each with its value, where it came
     'onboarding.dismissed',
     'members.emails',
     'members.domains',
+    'tenantTelemetry',
   ]);
   expect(settingIn(body, 'plan.serverDraft.model').applies).toBe(false);
   expect(body.serverDraft).toBeNull();
@@ -766,7 +767,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
     schema.strict().parse(value);
   const read = strict(SettingsResponseSchema, (await h.as(ADA).get('/api/settings')).body);
-  expect(read.settings).toHaveLength(28);
+  expect(read.settings).toHaveLength(29);
   expect(read.problems).toHaveLength(1);
   strict(SettingsResponseSchema, (await h.as(ADA).send('DELETE', '/api/settings/board.limits')).body);
   expect(strict(SecretsResponseSchema, (await h.as(ADA).get('/api/secrets')).body).secrets).toHaveLength(1);

@@ -54,6 +54,7 @@ import {
 import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
 import { TelemetryFileSchema } from './telemetry.js';
+import { TenantTelemetrySchema } from './tenant-exporter.js';
 
 /**
  * The backend of each category, as the config reads it. Each union lists the schema of every kind
@@ -883,6 +884,11 @@ export const RangefinderConfigSchema = z
      * file may not set it (the platform's is `platform.telemetry`; a tenant's own is a setting in the app).
      */
     telemetry: TelemetryFileSchema.optional(),
+    /**
+     * A tenant's own telemetry destination (a tier 2 setting, `tenantTelemetry`): used only on a shared
+     * server whose platform file sets `platform.telemetry.tenantExportersAllowed`. See docs/telemetry.md.
+     */
+    tenantTelemetry: TenantTelemetrySchema.nullable().optional(),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: SourceControlBackendSchema.default({ kind: 'none' }),
     /** Things the server does on its own at set times. Nothing, unless configured. */

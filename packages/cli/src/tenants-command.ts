@@ -21,6 +21,8 @@ import {
   platformMail,
   platformOwnEnv,
   type SystemMail,
+  type TelemetryHub,
+  type TenantExporterPolicy,
   type TenantRegistry,
   TenantSignup,
   type TenantSummary,
@@ -179,6 +181,7 @@ function adminOf(
   env: Env,
   limits?: PlatformLimits,
   log?: (line: string) => void,
+  telemetry?: { exporters?: TenantExporterPolicy; hub?: TelemetryHub },
 ): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog; mail: SystemMail } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
@@ -201,6 +204,7 @@ function adminOf(
   const mail = platformMail(opened.platform.file, env, {
     fetch: guard?.platformFetch(),
     ...(log ? { log } : {}),
+    ...(telemetry?.hub ? { telemetry: telemetry.hub.platform } : {}),
   });
   const platformAdmin = new PlatformAdmin({
     notices: mail,
@@ -216,6 +220,7 @@ function adminOf(
     telemetry: {
       platformConfigured: opened.platform.file.telemetry?.enabled === true,
       tenantExportersAllowed: opened.platform.file.telemetry?.tenantExportersAllowed === true,
+      ...(telemetry?.exporters ? { policy: telemetry.exporters } : {}),
     },
     ...(limits ? { limits } : {}),
     passableEnv: admin.passableEnv,
@@ -256,13 +261,14 @@ export function platformDeployment(
   version: string | undefined,
   log: (line: string) => void,
   limits?: PlatformLimits,
+  telemetry?: { exporters?: TenantExporterPolicy; hub?: TelemetryHub },
 ): { platform?: PlatformServing; signup?: SignupServing } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) return {};
   const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
-  const { platformAdmin, audit, mail } = adminOf(opened, env, limits, log);
+  const { platformAdmin, audit, mail } = adminOf(opened, env, limits, log, telemetry);
   // Entries past the retention go at start as well as on writes, so that a quiet platform is kept to it too.
   audit
     .prune()

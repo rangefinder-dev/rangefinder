@@ -955,6 +955,21 @@ export class PlatformLimits {
     return guardedFetch({ key: '(platform)', deny, pin: this.#config.pinConnections });
   }
 
+  /**
+   * The fetch for a tenant's own telemetry exporter: always refuses non-public hosts (whatever the
+   * deny setting for its adapters), spends the tenant's outbound budget, connects to the address that
+   * was checked. The tenant sets the address, so there is no way to put it on the platform's network.
+   */
+  exporterFetchFor(tenantId: string): typeof fetch {
+    return guardedFetch({
+      key: tenantId,
+      budget: this.#applies(tenantId) ? this.#outbound : undefined,
+      deny: this.#config.denyPrivate || {},
+      pin: this.#config.pinConnections,
+      onBudgetRefused: () => this.onRefused?.('outbound', tenantId),
+    });
+  }
+
   /** What a tenant's adapters are held to, or undefined when nothing applies to it. */
   outboundFor(tenantId: string): OutboundControls | undefined {
     if (!this.#applies(tenantId)) return undefined;

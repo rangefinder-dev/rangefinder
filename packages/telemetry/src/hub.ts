@@ -86,9 +86,9 @@ export class TelemetryHub {
     this.platform = new Scoped(this, null, scrub);
   }
 
-  /** Whether anything at all would be sent. */
+  /** Whether anything could be sent: the platform's exporter, or one a tenant may set (a tenant fetch was given). */
   get active(): boolean {
-    return this.#platform !== null || this.#tenants.size > 0;
+    return this.#platform !== null || this.#tenants.size > 0 || this.#o.tenantFetch !== undefined;
   }
 
   #make(id: string, settings: ExporterSettings, platform: boolean): OtlpExporter {

@@ -293,6 +293,16 @@ export async function checkDriftFor(live: Live, user: User): Promise<DriftReport
   return live.checkDrift();
 }
 
+/** How this tenant's own telemetry exporter stands. Admin only; reads and changes nothing. */
+export async function telemetryStatusFor(
+  live: Live,
+  user: User,
+  sync: { status(): Promise<unknown> } | undefined,
+): Promise<unknown> {
+  mustBeAdmin(live, user);
+  return sync ? sync.status() : null;
+}
+
 /** What a provider says to put in the file for sign-in by a proxy. Admin only; reads and changes nothing. */
 export async function suggestIdentityFor(
   live: Live,

@@ -1,5 +1,5 @@
 import { MailerConfigError, ResendMailer } from '@rangefinder-dev/adapter-mailer-resend';
-import type { Mailer } from '@rangefinder-dev/ports';
+import type { Mailer, Telemetry } from '@rangefinder-dev/ports';
 import type { Env } from './compose.js';
 import { ConfigError } from './config.js';
 import type { EmailConfig } from './email-config.js';
@@ -40,7 +40,12 @@ const DEFAULT_QUOTA: QuotaNormalisation = {
 export function platformMail(
   file: Pick<PlatformConfig, 'platform' | 'signup'>,
   env: Env,
-  options: { fetch?: typeof fetch | undefined; now?: () => number; log?: (line: string) => void } = {},
+  options: {
+    fetch?: typeof fetch | undefined;
+    now?: () => number;
+    log?: (line: string) => void;
+    telemetry?: Telemetry | undefined;
+  } = {},
 ): SystemMail {
   const email = file.platform?.email;
   const signup = enabledSignup(file.signup);
@@ -62,5 +67,6 @@ export function platformMail(
     ...(problem ? { problem } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.log ? { log: options.log } : {}),
+    ...(options.telemetry ? { telemetry: options.telemetry } : {}),
   });
 }

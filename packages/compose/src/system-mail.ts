@@ -1,4 +1,4 @@
-import type { Mailer, MailRefusal, MailResult } from '@rangefinder-dev/ports';
+import type { Mailer, MailRefusal, MailResult, Telemetry } from '@rangefinder-dev/ports';
 import { isMailAddress, MAIL_REFUSAL_WORDS, mailMessageProblem } from '@rangefinder-dev/ports';
 import type { EmailLimits } from './email-config.js';
 import { type QuotaNormalisation, quotaKey } from './signup-config.js';
@@ -60,6 +60,8 @@ export interface SystemMailOptions {
   /** Why no sender could be made (the variable named, never its value), shown in the health. */
   problem?: string;
   now?: () => number;
+  /** Told how many messages were taken and refused (counts only: nothing of any message or address). */
+  telemetry?: Telemetry;
   /** One line each, in fixed words (never an address or a key). */
   log?: (line: string) => void;
 }
@@ -198,6 +200,13 @@ export class SystemMail implements SignupNotices {
     // A repeat that was held back is not a failure and is not news.
     if (outcome === 'suppressed') return;
     (outcome === 'accepted' ? this.#accepted : this.#failed).push(at);
+    try {
+      this.#o.telemetry?.count('rangefinder.email', 1, {
+        'rangefinder.email.result': outcome === 'accepted' ? 'sent' : 'refused',
+      });
+    } catch {
+      // Counting never stops a message.
+    }
     this.#last = { at: new Date(at).toISOString(), kind, outcome };
   }
 

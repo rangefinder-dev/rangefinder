@@ -160,6 +160,8 @@ rangefinder telemetry test --config rangefinder.yaml     # or --platform platfor
 
 Expect `ok`. Anything else is a fixed word (`refused`, `unreachable`, `timeout`, `rejected`, `server-error`, `partial`); check the address, the header variable and your collector's receiver ([telemetry.md](telemetry.md)). The OTLP request was never run against a real collector, so send back the word if it is `rejected` or `partial`.
 
+Where tenants may send their own (`tenantExportersAllowed`), a tenant admin sets a collector on the Settings page, and you can try it from the platform side with `rangefinder telemetry test --platform platform.yaml --tenant ID`: it uses that tenant's setting and its `TELEMETRY_HEADERS` secret, through the guarded connection, so a private address is refused (`refused`) as it would be when serving.
+
 ## Step 7. Sign in and look at a board
 
 Sign in as an admin, open the Team board, and open one slice. Expect the same slices the check counted. If a page says "The tracker could not be reached" (or "Source control could not be reached"), it also says where to look: an admin opens **Setup check** in the menu to read which part failed and what to fix, and anyone else is told to ask one. The page that says "Rangefinder could not be reached" means the server itself did not answer, so there is no Setup check to open: check it is running.

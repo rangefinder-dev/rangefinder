@@ -134,6 +134,14 @@ export const platformApi = {
     ).rotation,
   /** Where telemetry goes and how sending is going. */
   telemetry: () => call('/platform-api/telemetry', PlatformTelemetryResponseSchema),
+  /** The kill switch for one tenant's own exporter: stops it, or lets it go again. */
+  setExporterSuspended: (id: string, suspended: boolean) =>
+    call(
+      `/platform-api/telemetry/exporters/${encodeURIComponent(id)}/suspended`,
+      PlatformTelemetryResponseSchema,
+      'PUT',
+      { suspended },
+    ),
   /** What each tenant has used and may use. */
   usage: () => call('/platform-api/usage', PlatformUsageResponseSchema),
   /** Sets a tenant's own limits: a number sets one, null takes it back to the platform's. */

@@ -1,13 +1,19 @@
 import {
   ConfigError,
+  composeLive,
   loadPlatform,
   OtlpExporter,
   type PlatformTelemetryFile,
+  parseHeaderText,
+  plainExporterFetch,
   type RangefinderConfig,
   resolveExporter,
+  TENANT_HEADERS_SECRET,
   type TelemetryFile,
+  tenantEndpointProblem,
 } from '@rangefinder-dev/compose';
 import { openPlatformStore, readKey, StoreError } from '@rangefinder-dev/store';
+import { openPlatform } from './tenants-command.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -18,6 +24,8 @@ export interface TelemetryInput {
   /** The loaded single-tenant config, when no platform file was given. */
   config: RangefinderConfig | null;
   platformPath: string | undefined;
+  /** With the platform file: send the test for this tenant's own exporter (its setting and its vault secret), not the platform's. */
+  tenantId?: string | undefined;
   env: Env;
   /** For tests: stands in for the network. */
   fetch?: typeof fetch;
@@ -53,6 +61,7 @@ export async function telemetryCommand(input: TelemetryInput): Promise<Telemetry
   if (input.sub !== 'test' && input.sub !== 'status') {
     throw new TelemetryUsageError('telemetry has two sub-commands: test and status.');
   }
+  if (input.tenantId !== undefined) return tenantTest(input);
   let file: TelemetryFile | PlatformTelemetryFile | undefined;
   let setting: string;
   let storeRows: ReturnType<ReturnType<typeof openPlatformStore>['telemetryExporters']> | null = null;
@@ -148,4 +157,86 @@ export async function telemetryCommand(input: TelemetryInput): Promise<Telemetry
     ],
     failed: true,
   };
+}
+
+/**
+ * `rangefinder telemetry test --platform F --tenant ID`: the same one test metric, for one tenant's own
+ * exporter: its `tenantTelemetry` setting, its vault secret TELEMETRY_HEADERS, and the guarded fetch
+ * (the deny list) the server uses for it. Prints the host and a fixed word, never the headers.
+ */
+async function tenantTest(input: TelemetryInput): Promise<TelemetryResult> {
+  if (input.sub !== 'test') throw new TelemetryUsageError('--tenant works with telemetry test.');
+  if (!input.platformPath)
+    throw new TelemetryUsageError('--tenant needs --platform (a tenant lives in a platform file).');
+  const id = input.tenantId ?? '';
+  const opened = openPlatform(input.platformPath, input.env, 'needed');
+  try {
+    const tenant = (await opened.registry.list()).find((one) => one.id === id);
+    if (!tenant) throw new ConfigError(`There is no tenant "${id}" in this platform.`);
+    const file = opened.platform.file.telemetry;
+    if (!file?.tenantExportersAllowed) {
+      throw new ConfigError(
+        'platform.telemetry.tenantExportersAllowed is not true: no tenant sends its own telemetry.',
+      );
+    }
+    const live = composeLive(tenant.config, tenant.env, { tenant: id });
+    try {
+      const value = live.settings().config.tenantTelemetry ?? null;
+      if (!value) throw new ConfigError(`The tenant "${id}" sets no telemetry destination of its own.`);
+      const problem = tenantEndpointProblem(value.endpoint);
+      if (problem) throw new ConfigError(`The tenant's endpoint ${problem}.`);
+      const host = new URL(value.endpoint).host;
+      if (
+        file.tenantAllowedHosts.length > 0 &&
+        !file.tenantAllowedHosts.includes(new URL(value.endpoint).hostname)
+      ) {
+        throw new ConfigError(
+          `The host ${host} is not one the platform allows (platform.telemetry.tenantAllowedHosts).`,
+        );
+      }
+      let headers: Record<string, string> = {};
+      if (value.headers) {
+        const text = live.store?.hasKey
+          ? live.store.vault.reveal(TENANT_HEADERS_SECRET, 'telemetry-headers')
+          : null;
+        if (text === null) {
+          throw new ConfigError(
+            `The secret ${TENANT_HEADERS_SECRET} is not in the tenant's vault for sending telemetry.`,
+          );
+        }
+        headers = parseHeaderText(text);
+      }
+      const exporter = new OtlpExporter({
+        endpoint: value.endpoint,
+        headers,
+        resource: { serviceName: file.serviceName, serviceVersion: 'test', instanceId: 'test' },
+        signals: { metrics: true, traces: false, logs: false },
+        sampling: 0,
+        exportIntervalMs: 60_000,
+        limits: { shutdownMs: 10_000 },
+        fetch: input.fetch ?? plainExporterFetch(id),
+        platform: false,
+      });
+      exporter.count('rangefinder.telemetry.test', 1);
+      await exporter.flush();
+      const status = exporter.stats().lastStatus;
+      return status === 'ok'
+        ? {
+            out: [`The test metric was sent to ${host} for tenant ${id} and the collector took it (ok).`],
+            err: [],
+            failed: false,
+          }
+        : {
+            out: [],
+            err: [
+              `The test metric was not taken by ${host}: ${status}. See docs/telemetry.md for what each word means.`,
+            ],
+            failed: true,
+          };
+    } finally {
+      live.store?.close?.();
+    }
+  } finally {
+    opened.close();
+  }
 }

@@ -12,6 +12,7 @@ export {
   type ExporterSettings,
   type ExporterStats,
   OtlpExporter,
+  parseHeaderText,
   type SendOutcome,
   TelemetryConfigError,
   TelemetryHub,
@@ -43,6 +44,7 @@ export * from './team.js';
 export * from './telemetry.js';
 export * from './telemetry-record.js';
 export * from './tenant.js';
+export * from './tenant-exporter.js';
 export * from './tenant-key-rotation.js';
 export * from './tenant-registry.js';
 export * from './tenant-settings.js';
