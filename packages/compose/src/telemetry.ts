@@ -8,11 +8,11 @@ import {
   TelemetryHub,
 } from '@rangefinder-dev/telemetry';
 import { z } from 'zod';
-import type { OutboundControls } from './limits.js';
+import { guardedFetch, type OutboundControls } from './limits.js';
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-const SignalsSchema = z
+export const SignalsSchema = z
   .strictObject({
     metrics: z.boolean().default(true),
     traces: z.boolean().default(true),
@@ -20,7 +20,7 @@ const SignalsSchema = z
   })
   .prefault({});
 
-const LimitsSchema = z
+export const LimitsSchema = z
   .strictObject({
     /** Spans and log records held while waiting to be sent, each. Past it the oldest is dropped. */
     maxQueue: z.number().int().min(10).max(100_000).optional(),
@@ -87,6 +87,18 @@ export const PlatformTelemetryFileSchema = z
      * Off by default: until it is on, no tenant exports anything.
      */
     tenantExportersAllowed: z.boolean().default(false),
+    /**
+     * Hosts a tenant's exporter may send to (lower case, whole names). Empty: any public host (the deny
+     * list refuses private and internal ones either way).
+     */
+    tenantAllowedHosts: z
+      .array(z.string().regex(/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/, 'must be a lower case host name'))
+      .max(50)
+      .default([]),
+    /** The size limits every tenant exporter is held to (a tenant sets none of these). */
+    tenantLimits: LimitsSchema,
+    /** The shortest time between a tenant exporter's sends. A tenant's exporter is never faster. */
+    tenantMinIntervalMs: z.number().int().min(5000).max(300_000).default(30_000),
   })
   .superRefine((telemetry, ctx) => {
     try {
@@ -271,4 +283,13 @@ export function measuredOutbound(
     fetch: instrumentedFetch(kind, outbound?.fetch ?? fetch, telemetry, propagateTo.includes(kind)),
     wrapAgent: outbound ? (agent) => outbound.wrapAgent(agent) : (agent) => agent,
   };
+}
+
+/**
+ * The fetch every tenant exporter uses when the platform has no limits object: the deny list and a
+ * connection pinned to the address that was checked, with no budget. With limits, use
+ * `PlatformLimits.exporterFetchFor`.
+ */
+export function plainExporterFetch(tenantId: string): typeof fetch {
+  return guardedFetch({ key: tenantId, deny: {}, pin: true });
 }

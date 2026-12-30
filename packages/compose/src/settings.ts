@@ -35,6 +35,7 @@ import {
   serverDraftReposProblems,
 } from './config.js';
 import { movesOf } from './moves.js';
+import { TENANT_HEADERS_SECRET, TenantTelemetrySchema } from './tenant-exporter.js';
 
 /**
  * The settings that may be changed from the app, and nothing else may be. Each is one entry here:
@@ -148,6 +149,8 @@ const NOT_GITHUB_ONLY =
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
+const NOT_SHARED_TELEMETRY =
+  'This server sends its telemetry from the config file (telemetry), so there is no tenant exporter to set.';
 const NOT_PROMETHEUS =
   'It is a setting of the Prometheus connection, and nothing here reads measures from Prometheus: set observability (kind prometheus) first.';
 const NOT_SIGNING_TRACKER =
@@ -650,6 +653,24 @@ export const SETTINGS: readonly SettingDefinition[] = [
         : { whyNot: NOT_PLATFORM_SIGN_IN },
     write: (config, domains) => ({ ...config, members: { emails: config.members?.emails ?? [], domains } }),
   }),
+  define({
+    key: 'tenantTelemetry',
+    label: 'Send this organisation\u2019s own telemetry to a backend of its own',
+    description:
+      'Where this tenant\u2019s own metrics, traces and logs go (OpenTelemetry, OTLP over https), besides the platform\u2019s. Only on a shared server whose platform admin allows it. Headers, if the collector needs them, are the vault secret TELEMETRY_HEADERS, set for "Headers for sending telemetry" before this is saved.',
+    schema: TenantTelemetrySchema.nullable(),
+    hint: { kind: 'telemetry' },
+    read: (config) =>
+      config.telemetry ? { whyNot: NOT_SHARED_TELEMETRY } : { value: config.tenantTelemetry ?? null },
+    write: (config, value) => {
+      const { tenantTelemetry: _removed, ...rest } = config;
+      return value === null ? rest : { ...rest, tenantTelemetry: value };
+    },
+    secrets: (value) =>
+      value?.headers
+        ? [{ path: 'headers', name: TENANT_HEADERS_SECRET, purpose: 'telemetry-headers' as const }]
+        : [],
+  }),
 ];
 
 const BY_KEY: ReadonlyMap<string, SettingDefinition> = new Map(
@@ -692,6 +713,8 @@ export type SettingHint =
   | { kind: 'flag' }
   /** Rows of a measure: its name, its words, its query, its unit and whether it is a range or one value. */
   | { kind: 'measures'; maxItems: number; maxQueryLength: number }
+  /** A tenant's own telemetry destination: a form of its own, beside the list, not among the settings. */
+  | { kind: 'telemetry' }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;
@@ -850,6 +873,8 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
     if (!setting.applies) continue;
     // A flag nobody set from the app says nothing worth writing into a file.
     if (setting.hint.kind === 'flag' && setting.source === 'file') continue;
+    // No destination of the tenant's own says nothing worth writing either.
+    if (setting.hint.kind === 'telemetry' && setting.value === null) continue;
     const path = setting.key.split('.');
     let at = root;
     for (const part of path.slice(0, -1)) {

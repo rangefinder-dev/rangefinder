@@ -9,6 +9,7 @@ import {
   SingleTenantResolver,
   type TelemetryHub,
   type Tenant,
+  type TenantExporterPolicy,
   type TenantRegistry,
   type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
@@ -62,6 +63,8 @@ export interface StartOptions extends AppOptions {
   telemetryHub?: TelemetryHub;
   /** The adapter kinds a `traceparent` is sent to. Default: the hand-off integration. */
   telemetryPropagateTo?: readonly AdapterKind[];
+  /** Where tenants' own exporters are set up from their settings (a shared server whose platform file allows it). */
+  tenantExporters?: TenantExporterPolicy;
 }
 
 /** The platform admin's app, and the one host it answers on (see `createPlatformApp`). */
@@ -167,6 +170,7 @@ async function startTenants(serving: TenantServing, given: StartOptions): Promis
     ? {
         hub: given.telemetryHub,
         ...(given.telemetryPropagateTo ? { propagateTo: given.telemetryPropagateTo } : {}),
+        ...(given.tenantExporters ? { exporters: given.tenantExporters } : {}),
       }
     : undefined;
   const background = scheduleBackground(options.log ? { log: options.log } : {});

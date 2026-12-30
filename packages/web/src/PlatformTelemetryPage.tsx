@@ -44,6 +44,15 @@ export function PlatformTelemetryPage() {
     void load();
   }, [load]);
 
+  const toggle = async (row: PlatformTelemetryExporter) => {
+    try {
+      setView(await platformApi.setExporterSuspended(row.id, !row.suspended));
+      setProblem('');
+    } catch (error) {
+      setProblem(`The exporter could not be ${row.suspended ? 'let go' : 'stopped'}. ${whyFailed(error)}`);
+    }
+  };
+
   const columns: DataColumn<PlatformTelemetryExporter>[] = [
     {
       key: 'exporter',
@@ -100,6 +109,23 @@ export function PlatformTelemetryPage() {
           )}
         </>
       ),
+    },
+    {
+      key: 'switch',
+      header: 'Stop',
+      render: (row) =>
+        row.kind === 'platform' ? (
+          <span className="muted">Set in the platform file</span>
+        ) : (
+          <button
+            type="button"
+            className="button"
+            aria-label={`${row.suspended ? 'Let go again' : 'Stop'} the exporter of ${row.id}`}
+            onClick={() => void toggle(row)}
+          >
+            {row.suspended ? 'Let go again' : 'Stop it'}
+          </button>
+        ),
     },
     {
       key: 'last',

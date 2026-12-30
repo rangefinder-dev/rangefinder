@@ -8,13 +8,17 @@ import {
   loadConfig as loadConfigFile,
   loadConfigText,
   makeTelemetryHub,
+  measuredStore,
   openConfiguredStore,
   type PlatformLimits,
+  type PlatformTelemetryFile,
+  plainExporterFetch,
   platformLimitsFromFile,
   type RangefinderConfig,
   RangefinderConfigSchema,
   type TelemetryFile,
   type TelemetryHub,
+  TenantExporterPolicy,
   telemetryRecorder,
 } from '@rangefinder-dev/compose';
 import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/core';
@@ -184,7 +188,8 @@ Commands:
                                provider took it. Only when you run it. Never prints the key or the address
   telemetry test               Send ONE test metric to the collector the file names (telemetry, or
                                platform.telemetry with --platform) and say in a fixed word whether it was
-                               taken. Only when you run it. Never prints the headers or the path
+                               taken. Only when you run it. Never prints the headers or the path.
+                               With --platform FILE --tenant ID: the same for that tenant's own exporter
   telemetry status             What is set, and with --platform what the platform store recorded of each exporter
   store new-key                Print a fresh key for the store (docs/settings.md). Keep it somewhere safe:
                                without it the secrets in the store cannot be read
@@ -371,6 +376,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           sub: rest[0],
           config: usePlatform || !given ? null : loadConfig(given),
           platformPath: usePlatform ? platformPath : undefined,
+          tenantId: values.tenant,
           env: io.env,
         });
         emit(result);
@@ -792,14 +798,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
               onError: () => io.err('The budget counts could not be saved or read. They are tried again.'),
             });
           }
-          const made = telemetryFor(opened.platform.file.telemetry, io, opened.store);
+          const made = telemetryFor(opened.platform.file.telemetry, io, opened.store, limits);
+          // The platform store's own operations are timed too (the recorder above keeps the raw one, so its writes are not counted).
+          if (made && opened.store) opened.store = measuredStore(opened.store, made.hub.platform, 'platform');
           server = await startWithStatic(
             {
               registry: opened.registry,
               server: opened.platform.file.server,
               maxHeld: opened.platform.file.maxHeld,
               ...(limits ? { limits } : {}),
-              ...platformPart(opened, io, limits),
+              ...platformPart(opened, io, limits, made),
               onClose: () => {
                 counts?.stop();
                 opened.close();
@@ -892,11 +900,13 @@ function limitsPart(file: {
  * nothing and says so once on stderr; telemetry never stops a server from starting.
  */
 function telemetryFor(
-  file: TelemetryFile | undefined,
+  file: TelemetryFile | PlatformTelemetryFile | undefined,
   io: Io,
   store: PlatformStore | null,
-): { hub: TelemetryHub; propagateTo: readonly AdapterKind[] } | undefined {
-  if (!file?.enabled) {
+  limits?: PlatformLimits,
+): TelemetryMade | undefined {
+  const tenantsMay = file !== undefined && 'tenantExportersAllowed' in file && file.tenantExportersAllowed;
+  if (!file?.enabled && !tenantsMay) {
     if (store && file) telemetryRecorder(store).declarePlatform(file, null);
     return undefined;
   }
@@ -906,17 +916,32 @@ function telemetryFor(
     env: io.env,
     version: io.env.RANGEFINDER_VERSION ?? DEV_VERSION,
     onStats: (id, kind, stats) => recorder.onStats(id, kind, stats),
+    // A tenant's exporter, where tenants may have one, sends through a fetch that refuses private hosts and spends its budget.
+    ...(tenantsMay
+      ? { tenantFetch: (id: string) => limits?.exporterFetchFor(id) ?? plainExporterFetch(id) }
+      : {}),
   });
   recorder.declarePlatform(file, platform);
   if (platform && !platform.ok) io.err(`Telemetry is not sent: ${platform.reason}`);
-  return { hub, propagateTo: file.propagateTo };
+  const exporters =
+    tenantsMay && 'tenantExportersAllowed' in file
+      ? new TenantExporterPolicy({ file, hub, store })
+      : undefined;
+  return { hub, propagateTo: file.propagateTo, ...(exporters ? { exporters } : {}) };
 }
+
+type TelemetryMade = {
+  hub: TelemetryHub;
+  propagateTo: readonly AdapterKind[];
+  exporters?: TenantExporterPolicy;
+};
 
 /** The platform admin, and the public sign-up page, where the platform file names them. */
 function platformPart(
   opened: ReturnType<typeof openPlatform>,
   io: Io,
   limits?: PlatformLimits,
+  telemetry?: TelemetryMade,
 ): { platform?: PlatformServing; signup?: SignupServing } {
   const parts = platformDeployment(
     opened,
@@ -925,6 +950,7 @@ function platformPart(
     io.env.RANGEFINDER_VERSION,
     (line) => io.err(line),
     limits,
+    telemetry,
   );
   return {
     ...(parts.platform ? { platform: parts.platform } : {}),
@@ -937,14 +963,20 @@ async function startWithStatic(
   staticDir: string | undefined,
   env: Io['env'],
   log: (line: string) => void,
-  telemetry?: { hub: TelemetryHub; propagateTo: readonly AdapterKind[] },
+  telemetry?: TelemetryMade,
 ) {
   const version = env.RANGEFINDER_VERSION;
   try {
     return await startServer(config, {
       env,
       log,
-      ...(telemetry ? { telemetryHub: telemetry.hub, telemetryPropagateTo: telemetry.propagateTo } : {}),
+      ...(telemetry
+        ? {
+            telemetryHub: telemetry.hub,
+            telemetryPropagateTo: telemetry.propagateTo,
+            ...(telemetry.exporters ? { tenantExporters: telemetry.exporters } : {}),
+          }
+        : {}),
       ...(staticDir ? { staticDir } : {}),
       ...(version ? { version } : {}),
     });

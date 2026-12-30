@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ConfigError, RangefinderConfigSchema } from '@rangefinder-dev/compose';
 import { describe, expect, it } from 'vitest';
 import { TelemetryUsageError, telemetryCommand } from './telemetry-command.js';
@@ -75,5 +78,79 @@ describe('rangefinder telemetry status', () => {
     const text = result.out.join(' ');
     expect(text).toContain('collector.example.test');
     expect(text).not.toContain(SECRET);
+  });
+});
+
+describe('rangefinder telemetry test --tenant', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rf-telemetry-tenant-'));
+  const tenantFile = (extra: string) => {
+    const path = join(dir, 'acme.yaml');
+    writeFileSync(
+      path,
+      `modules: { plan: false, review: false, boardSummary: false }
+tracker: { kind: memory }
+identity:
+  kind: trusted-proxy
+  header: x-proxy-assertion
+  jwksUrl: https://proxy.example/keys
+  issuer: https://proxy.example
+  audience: rangefinder
+${extra}`,
+    );
+    return path;
+  };
+  const platform = (telemetry: string) => {
+    const path = join(dir, 'platform.yaml');
+    writeFileSync(
+      path,
+      `${telemetry}\ntenants:\n  - { id: acme, hosts: [acme.example], config: ${tenantFile(TENANT_SETTING)} }\n`,
+    );
+    return path;
+  };
+  const TENANT_SETTING = `tenantTelemetry: { enabled: true, endpoint: "https://collector.tenant.example:4318/base", signals: { metrics: true, traces: true, logs: true }, sampling: 0.5 }`;
+  const ALLOWED =
+    'telemetry: { enabled: false, endpoint: "https://platform-collector.example:4318", tenantExportersAllowed: true }';
+  const send = (platformPath: string, fetchFn: typeof fetch, tenantId = 'acme') =>
+    telemetryCommand({
+      sub: 'test',
+      config: null,
+      platformPath,
+      tenantId,
+      env: { PLATFORM_KEY: 'x' },
+      fetch: fetchFn,
+    });
+
+  it('sends one metric to the tenant setting, prints the host only, and says ok', async () => {
+    const collector = fakeCollector(() => new Response('{}', { status: 200 }));
+    const result = await send(platform(ALLOWED), collector.fetch);
+    expect(collector.calls).toHaveLength(1);
+    expect(collector.calls[0]?.url).toBe('https://collector.tenant.example:4318/base/v1/metrics');
+    expect(result).toMatchObject({ failed: false });
+    const text = result.out.join(' ');
+    expect(text).toContain('collector.tenant.example:4318');
+    expect(text).not.toContain('/base');
+    // Not the tenant's id in what is sent: a tenant's own exporter never carries it.
+    expect(collector.calls[0]?.body).not.toContain('rangefinder.tenant.id');
+  });
+
+  it('refuses where the platform does not allow tenant exporters, or there is no such tenant', async () => {
+    const collector = fakeCollector(() => new Response('{}'));
+    await expect(
+      send(
+        platform('telemetry: { enabled: false, endpoint: "https://platform-collector.example:4318" }'),
+        collector.fetch,
+      ),
+    ).rejects.toBeInstanceOf(ConfigError);
+    await expect(send(platform(ALLOWED), collector.fetch, 'nobody')).rejects.toBeInstanceOf(ConfigError);
+    expect(collector.calls).toHaveLength(0);
+  });
+
+  it('refuses a host the platform does not list', async () => {
+    const collector = fakeCollector(() => new Response('{}'));
+    const listed = platform(
+      'telemetry: { enabled: false, endpoint: "https://platform-collector.example:4318", tenantExportersAllowed: true, tenantAllowedHosts: [other.example] }',
+    );
+    await expect(send(listed, collector.fetch)).rejects.toThrow(/not one the platform allows/);
+    expect(collector.calls).toHaveLength(0);
   });
 });

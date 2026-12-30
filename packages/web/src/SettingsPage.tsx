@@ -41,6 +41,7 @@ import {
   TeamIdSuggestionSchema,
   UnlinkedSlicesSchema,
 } from './settings-contract';
+import { TelemetrySection } from './TelemetrySection';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { PageHeader } from './ui/PageHeader';
 
@@ -2178,6 +2179,7 @@ const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
 const PURPOSES: Record<SecretPurpose, string> = {
   'model-key': "A model's key",
   'git-token': 'A token for cloning repos',
+  'telemetry-headers': 'Headers for sending telemetry',
   other: 'Something else',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
@@ -2604,7 +2606,11 @@ export function SettingsPage() {
   }
   const shown = fresh && fresh.over === loaded ? fresh.now : loaded;
   // The first-run checklist's put-away flag is a setting, but it has a page of its own.
-  const data = { ...shown, settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY) };
+  // The tenant's own telemetry has a section of its own, below the settings.
+  const data = {
+    ...shown,
+    settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY && one.key !== 'tenantTelemetry'),
+  };
   const canEdit = data.admin && data.store.configured;
   const sections = [
     ...data.settings.map((setting) => ({ id: settingSectionId(setting.key), label: setting.label })),
@@ -2614,6 +2620,7 @@ export function SettingsPage() {
           { id: 'section-identity', label: 'Find sign-in details' },
           { id: 'section-platform-stories', label: 'Stories that are really tasks' },
           { id: 'section-unlinked', label: 'Slices with no repo link' },
+          { id: 'section-telemetry', label: 'Telemetry' },
           { id: 'section-secrets', label: 'Secrets' },
           { id: 'section-changes', label: 'Changes' },
         ]
@@ -2744,6 +2751,7 @@ export function SettingsPage() {
       {canEdit && <IdentitySection />}
       {canEdit && <PlatformStoriesSection />}
       {canEdit && <UnlinkedSlicesSection />}
+      {canEdit && <TelemetrySection version={version} onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}
     </section>

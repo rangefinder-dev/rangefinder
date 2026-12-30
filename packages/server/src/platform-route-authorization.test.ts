@@ -38,6 +38,7 @@ const PLATFORM_ADMIN_ONLY = [
   'PUT /platform-api/tenants/:id/limits',
   'GET /platform-api/usage',
   'GET /platform-api/telemetry',
+  'PUT /platform-api/telemetry/exporters/:id/suspended',
   'POST /platform-api/tenants/:id/resume',
   'POST /platform-api/tenants/:id/suspend',
 ];

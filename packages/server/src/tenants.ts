@@ -8,6 +8,7 @@ import {
   type PlatformLimits,
   type TelemetryHub,
   type Tenant,
+  type TenantExporterPolicy,
   type TenantRegistry,
   type TenantResolver,
   TokenBucketLimiter,
@@ -26,6 +27,7 @@ import { type Context, Hono } from 'hono';
 import { AgentJobs } from './agent-jobs.js';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
 import { redactor } from './diagnostics.js';
+import { TenantExporterSync } from './tenant-exporter-sync.js';
 
 /** What one tenant's requests are answered with. Built from the tenant alone: nothing here is shared. */
 export interface TenantRuntime {
@@ -589,7 +591,7 @@ export function buildTenantRuntime(
       members: () => { emails: readonly string[]; domains: readonly string[] },
     ): { identity: Identity; signIn: SignIn };
   },
-  telemetry?: { hub: TelemetryHub; propagateTo?: readonly AdapterKind[] },
+  telemetry?: { hub: TelemetryHub; propagateTo?: readonly AdapterKind[]; exporters?: TenantExporterPolicy },
 ): TenantRuntime {
   // A record stored before a rule existed is still held to it: nothing that reaches the machine runs for a tenant.
   if (tenant.id !== DEFAULT_TENANT_ID) {
@@ -629,7 +631,14 @@ export function buildTenantRuntime(
     ...(measured ? { telemetry: measured } : {}),
     logError: (error) => line(`A job failed (${error instanceof Error ? error.name : 'error'}).`),
   });
+  // A tenant of a shared server may send its own telemetry where the platform allows it: followed from its settings.
+  const exporterSync =
+    telemetry?.exporters && tenant.id !== DEFAULT_TENANT_ID
+      ? new TenantExporterSync({ tenantId: tenant.id, live, policy: telemetry.exporters })
+      : undefined;
+  void exporterSync?.sync();
   const app = createApp(live.deps(), {
+    ...(exporterSync ? { tenantTelemetry: exporterSync } : {}),
     // A shared server's tenant may not use the checks to make it reach out without limit.
     ...(tenant.id !== DEFAULT_TENANT_ID
       ? { checkLimiter: new TokenBucketLimiter({ perMinute: 12, burst: 6 }) }

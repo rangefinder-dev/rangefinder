@@ -229,6 +229,7 @@ import {
   suggestStatusMapFor,
   suggestTeamIdsFor,
   type TeamIdSuggestionResponse,
+  telemetryStatusFor,
   unlinkedSlicesFor,
 } from './settings.js';
 import {
@@ -288,6 +289,8 @@ const jobKindFilter = (kind: string | undefined): { kind?: string } =>
   kind !== undefined && isJobKind(kind) ? { kind } : {};
 
 export interface AppOptions {
+  /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
+  tenantTelemetry?: { status(): Promise<unknown>; maybe(): void };
   /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nothing is measured. */
   telemetry?: Telemetry;
   /**
@@ -381,6 +384,14 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const app = new Hono<Env>();
   // First of all, so that it sees every request and how it ended (nothing, where telemetry is off).
   if (options.telemetry?.enabled) app.use('*', requestTelemetry(options.telemetry));
+  // A tenant's own exporter follows its settings: looked at again (at most every few seconds) as the tenant is used.
+  const tenantTelemetry = options.tenantTelemetry;
+  if (tenantTelemetry) {
+    app.use('/api/*', async (_c, next) => {
+      tenantTelemetry.maybe();
+      await next();
+    });
+  }
 
   app.onError((error, c) => {
     // A team name that could not be one is the caller's mistake, not a fault to log.
@@ -1744,6 +1755,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     c.json(await suggestIdentityFor(live, c.get('user'), c.req.query('team'), c.req.query('issuer'))),
   );
   app.get('/api/settings/drift', async (c) => c.json(await checkDriftFor(live, c.get('user'))));
+  // How this tenant's own telemetry exporter stands: a state word, a host and counters. Admin only.
+  app.get('/api/settings/telemetry', async (c) => {
+    const status = await telemetryStatusFor(live, c.get('user'), options.tenantTelemetry);
+    return status === null ? c.json({ error: 'not_found' }, 404) : c.json(status);
+  });
   app.get('/api/settings/suggest/board-limits', async (c) =>
     c.json(await suggestBoardLimitsFor(live, c.get('user'), c.req.query('board'))),
   );

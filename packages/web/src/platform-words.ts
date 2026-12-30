@@ -63,6 +63,11 @@ const ACTION_WORDS: Record<string, string> = {
   'signup.expired': 'Sign-up expired and removed',
   'platform.signed-in': 'Platform admin signed in',
   'platform.key-rotated': 'Platform key rotated',
+  'telemetry.exporter-set': 'Tenant telemetry exporter set',
+  'telemetry.exporter-changed': 'Tenant telemetry exporter changed',
+  'telemetry.exporter-removed': 'Tenant telemetry exporter removed',
+  'telemetry.exporter-suspended': 'Tenant telemetry exporter stopped by a platform admin',
+  'telemetry.exporter-resumed': 'Tenant telemetry exporter let go again',
 };
 export const actionWords = (action: string): string => ACTION_WORDS[action] ?? action;
 

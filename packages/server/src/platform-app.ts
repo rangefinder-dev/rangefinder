@@ -347,6 +347,12 @@ export function createPlatformApp(options: PlatformAppOptions): Hono<Env> {
   app.get('/platform-api/usage', (c) => act(c, async () => c.json(await admin.usage())));
   // Where telemetry goes and how sending is going: hosts, counters and fixed words, as recorded.
   app.get('/platform-api/telemetry', (c) => act(c, async () => c.json(admin.telemetry())));
+  // The kill switch for one tenant's own exporter: stops it at once, or lets it go again. Audited.
+  app.put('/platform-api/telemetry/exporters/:id/suspended', async (c) => {
+    const id = idOf(c);
+    if (!id) return notFound(c);
+    return withBody(c, async (body) => c.json(await admin.setExporterSuspended(actorOf(c), id, body)));
+  });
   app.put('/platform-api/tenants/:id/limits', async (c) => {
     const id = idOf(c);
     if (!id) return notFound(c);

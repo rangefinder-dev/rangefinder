@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { PlatformApp } from './PlatformApp';
@@ -30,11 +31,15 @@ const exporter = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function show(reply: () => Response) {
+const calls: { key: string; body: unknown }[] = [];
+function show(reply: () => Response, put?: () => Response) {
+  calls.length = 0;
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = `${init?.method ?? 'GET'} ${String(input)}`;
+    calls.push({ key, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
     if (key === 'GET /platform-api/me') return jsonResponse(200, me);
     if (key === 'GET /platform-api/telemetry') return reply();
+    if (put && key === 'PUT /platform-api/telemetry/exporters/acme/suspended') return put();
     throw new Error(`unexpected request: ${key}`);
   }) as unknown as typeof fetch;
   render(
@@ -64,5 +69,25 @@ describe('the platform Telemetry page', () => {
   it('says the telemetry could not be read when the server refuses', async () => {
     show(() => new Response('{}', { status: 500 }));
     expect(await screen.findByText(/could not be read/)).toBeTruthy();
+  });
+
+  it('stops a tenant exporter with one press, and lets it go again; the platform one is set in the file', async () => {
+    const user = userEvent.setup();
+    const view = (suspended: boolean) => ({
+      platformConfigured: true,
+      tenantExportersAllowed: true,
+      exporters: [
+        exporter(),
+        exporter({ id: 'acme', kind: 'tenant', endpointHost: 'collector.acme.example', suspended }),
+      ],
+    });
+    show(
+      () => jsonResponse(200, view(false)),
+      () => jsonResponse(200, view(true)),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Stop the exporter of acme' }));
+    expect(await screen.findByRole('button', { name: 'Let go again the exporter of acme' })).toBeTruthy();
+    expect(calls.find((one) => one.key.startsWith('PUT'))?.body).toEqual({ suspended: true });
+    expect(screen.getByText('Set in the platform file')).toBeTruthy();
   });
 });

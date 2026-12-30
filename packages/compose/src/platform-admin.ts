@@ -37,6 +37,7 @@ import { describePassable, envNamesOf, refuseEnv } from './platform-config.js';
 import { settingSchemas } from './settings.js';
 import type { SignupNotices } from './system-mail.js';
 import { DEFAULT_TENANT_ID, notForSharedHosting, TENANT_HOST, TENANT_ID } from './tenant.js';
+import type { TenantExporterPolicy } from './tenant-exporter.js';
 import { type DataKeyRotation, type RotationStep, rotateTenantDataKey } from './tenant-key-rotation.js';
 import type { PlatformTenantRegistry } from './tenant-registry.js';
 import { type TenantSettingsEditor, TenantSettingsService } from './tenant-settings.js';
@@ -220,7 +221,12 @@ export interface PlatformAdminOptions {
   /** For tests: the clock, in milliseconds. */
   now?: () => number;
   /** What the platform file says about telemetry (docs/telemetry.md), for the Telemetry section. */
-  telemetry?: { platformConfigured: boolean; tenantExportersAllowed: boolean };
+  telemetry?: {
+    platformConfigured: boolean;
+    tenantExportersAllowed: boolean;
+    /** Where a tenant's own exporter is set up and stopped; it writes its audit entries through this admin. */
+    policy?: TenantExporterPolicy;
+  };
   /**
    * Tells the person who asked for a tenant how it went (approved, rejected, expired): see
    * docs/email.md. Left out: nobody is told. Handing over never waits and never fails.
@@ -299,6 +305,10 @@ export class PlatformAdmin {
       platformSignIn: options.signupHost !== undefined,
       ...pickDefined(options.tenantSettings ?? {}),
     });
+    const policy = options.telemetry?.policy;
+    if (policy) {
+      policy.audit = (action, tenant, by, detail) => this.#record(by, action, tenant, detail);
+    }
   }
 
   /**
@@ -412,6 +422,31 @@ export class PlatformAdmin {
       platformConfigured: this.options.telemetry?.platformConfigured ?? false,
       tenantExportersAllowed: this.options.telemetry?.tenantExportersAllowed ?? false,
     };
+  }
+
+  /**
+   * The kill switch: stops one tenant's own exporter at once (or lets it go again). Its setting stays
+   * as the tenant wrote it; the platform's own exporter is not touched. Audited.
+   */
+  async setExporterSuspended(
+    actor: PlatformActor,
+    id: string,
+    input: unknown,
+  ): Promise<PlatformTelemetryResponse> {
+    const parsed = z.strictObject({ suspended: z.boolean() }).safeParse(input);
+    if (!parsed.success) {
+      throw new PlatformAdminError(
+        'invalid',
+        'Say whether to stop the exporter: { "suspended": true } or false.',
+      );
+    }
+    const { suspended } = parsed.data;
+    const policy = this.options.telemetry?.policy;
+    if (!policy) throw new PlatformAdminError('not_found', 'Tenant exporters are not set up here.');
+    if (!(await policy.setSuspended(id, suspended, { name: actor.name, email: actor.email }))) {
+      throw new PlatformAdminError('not_found', `There is no exporter recorded for "${id}".`);
+    }
+    return this.telemetry();
   }
 
   /** Which variable names a tenant made or edited here may name: whole names and prefixes. For the create form. */

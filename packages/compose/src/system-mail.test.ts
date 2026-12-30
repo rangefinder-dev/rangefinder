@@ -407,3 +407,23 @@ describe('where mail can come from', () => {
     expect(stray).toEqual([]);
   });
 });
+
+describe('telemetry', () => {
+  it('counts messages taken and refused, and nothing about an address, a tenant or a message', async () => {
+    const { FakeTelemetry } = await import('../../testing/src/fake-telemetry.js');
+    const telemetry = new FakeTelemetry();
+    const fake = new FakeMailer();
+    const { mail } = mailWith(fake, { telemetry });
+    mail.received('ada@acme.example', tenant);
+    await mail.idle();
+    fake.refuse = 'rejected_by_provider' as never;
+    mail.approved('ada@acme.example', tenant);
+    await mail.idle();
+    const results = telemetry
+      .named('rangefinder.email')
+      .map((one) => one.attrs?.['rangefinder.email.result']);
+    expect(results).toEqual(['sent', 'refused']);
+    expect(telemetry.violations()).toEqual([]);
+    expect(JSON.stringify(telemetry.emissions)).not.toMatch(/ada@|acme/);
+  });
+});

@@ -7,7 +7,12 @@ import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { sampleSourceControl } from '@rangefinder-dev/adapter-memory';
 import type { PlatformLimitsConfig } from '@rangefinder-dev/compose';
-import { PlatformLimits } from '@rangefinder-dev/compose';
+import {
+  PlatformLimits,
+  TelemetryHub,
+  TenantExporterPolicy,
+  telemetryRecorder,
+} from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
 import {
@@ -110,6 +115,11 @@ export interface PlatformStackOptions {
   limits?: PlatformLimitsConfig;
   /** Who the platform admins are. Default: PLATFORM_ADMIN. */
   platformAdmins?: string[];
+  /**
+   * Let tenants send their own telemetry (platform.telemetry.tenantExportersAllowed), to a collector at
+   * https://collector.e2e.example that this stack answers and records. Left out: the platform file has no telemetry.
+   */
+  telemetry?: { allowedHosts?: string[] };
 }
 
 export interface TenantInput {
@@ -267,6 +277,8 @@ export interface PlatformStack {
    * person's signed assertion, as a proxy in front of the server would add it. null: nobody.
    */
   signInAs(context: BrowserContext, email: string | null): Promise<void>;
+  /** What the stand-in collector (https://collector.e2e.example) was sent, and a way to send what is held now. Null: telemetry is not on. */
+  telemetry: { requests: { url: string; text: string }[]; flush(): Promise<void> } | null;
   /** The platform's own environment and files, for a test that needs to see them. */
   env: Record<string, string>;
   dir: string;
@@ -424,6 +436,17 @@ export async function startPlatformStack(
   );
 
   releases.push(answerOutside((target) => proxy.respond(target.href.split('?')[0] ?? '')));
+  // The stand-in collector for tenants' own telemetry: it records what it is sent and takes it.
+  const collected: { url: string; text: string }[] = [];
+  if (options.telemetry) {
+    releases.push(
+      answerOutside(async (target, init) => {
+        if (target.hostname !== 'collector.e2e.example') return null;
+        collected.push({ url: target.href, text: String(init?.body ?? '') });
+        return Response.json({});
+      }),
+    );
+  }
   const proxied = (name: string) => ({ kind: 'trusted-proxy', header: HEADER, ...proxy.settings(name) });
 
   const file: Record<string, unknown> = {
@@ -436,6 +459,16 @@ export async function startPlatformStack(
       passableEnv: ['TENANT_'],
     },
     tenants: [] as unknown[],
+    ...(options.telemetry
+      ? {
+          telemetry: {
+            enabled: false,
+            endpoint: 'https://platform-collector.e2e.example:4318',
+            tenantExportersAllowed: true,
+            ...(options.telemetry.allowedHosts ? { tenantAllowedHosts: options.telemetry.allowedHosts } : {}),
+          },
+        }
+      : {}),
   };
   if (options.signup) {
     file.signup = {
@@ -476,7 +509,29 @@ export async function startPlatformStack(
 
   const opened = openPlatform(filePath, env, 'needed');
   const limits = options.limits ? PlatformLimits.withDefaults(options.limits) : undefined;
-  const parts = platformDeployment(opened, env, WEB_DIST, 'e2e', (line) => lines.push(line), limits);
+  // Tenants' own exporters: the hub sends through the global fetch, which this stack answers (the guarded fetch is tried in the unit tests).
+  const recorder = telemetryRecorder(opened.store);
+  const hub = options.telemetry
+    ? new TelemetryHub({
+        version: 'e2e',
+        tenantFetch: () => (input, init) => fetch(input, init),
+        onStats: (id, kind, stats) => recorder.onStats(id, kind, stats),
+      })
+    : undefined;
+  const telemetryFile = opened.platform.file.telemetry;
+  const exporters =
+    hub && telemetryFile
+      ? new TenantExporterPolicy({ file: telemetryFile, hub, store: opened.store })
+      : undefined;
+  const parts = platformDeployment(
+    opened,
+    env,
+    WEB_DIST,
+    'e2e',
+    (line) => lines.push(line),
+    limits,
+    hub ? { hub, ...(exporters ? { exporters } : {}) } : undefined,
+  );
   let server: RunningServer;
   try {
     server = await startServer(
@@ -489,7 +544,14 @@ export async function startPlatformStack(
         ...(parts.signup ? { signup: parts.signup } : {}),
         onClose: opened.close,
       },
-      { env, staticDir: WEB_DIST, version: 'e2e', log: (line) => lines.push(line) },
+      {
+        env,
+        staticDir: WEB_DIST,
+        version: 'e2e',
+        log: (line) => lines.push(line),
+        ...(hub ? { telemetryHub: hub, telemetryPropagateTo: [] } : {}),
+        ...(exporters ? { tenantExporters: exporters } : {}),
+      },
     );
   } catch (error) {
     opened.close();
@@ -708,6 +770,7 @@ export async function startPlatformStack(
     jiraServerOf: (id) => jiraServers.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
+    telemetry: hub ? { requests: collected, flush: () => hub.flush() } : null,
     prepare,
     signInAs,
     async newPerson(browser, email) {

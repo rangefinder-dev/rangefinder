@@ -165,12 +165,6 @@ export const TELEMETRY_METRICS = {
     description: 'Store operations that failed.',
     attrs: ['rangefinder.store', 'rangefinder.store.operation'],
   },
-  'rangefinder.cache.requests': {
-    kind: 'counter',
-    unit: '{request}',
-    description: 'Cache lookups, by cache and whether they hit.',
-    attrs: ['rangefinder.cache', 'rangefinder.cache.result'],
-  },
   'rangefinder.telemetry.test': {
     kind: 'counter',
     unit: '{test}',
@@ -310,8 +304,6 @@ export const TELEMETRY_ATTRIBUTES: Readonly<Record<string, AttributeRule>> = {
   'rangefinder.email.result': { kind: 'words', values: ['sent', 'refused'], fallback: 'refused' },
   'rangefinder.store': { kind: 'words', values: ['tenant', 'platform'], fallback: 'tenant' },
   'rangefinder.store.operation': { kind: 'pattern', pattern: /^[a-z][A-Za-z0-9]{0,39}$/, fallback: 'other' },
-  'rangefinder.cache': { kind: 'words', values: ['reporting', 'jira', 'other'], fallback: 'other' },
-  'rangefinder.cache.result': { kind: 'words', values: ['hit', 'miss'], fallback: 'miss' },
   'rangefinder.tenant.status': {
     kind: 'words',
     values: ['total', 'active', 'suspended', 'pending'],

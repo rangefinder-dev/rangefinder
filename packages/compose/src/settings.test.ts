@@ -76,6 +76,7 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'prActions.merges',
     'prActions.statusCheck',
     'sourceControl.repos',
+    'tenantTelemetry',
     'tracker.defects.urgentPriorities',
     'tracker.flaggedField',
     'tracker.noteSigning.enabled',
@@ -130,6 +131,13 @@ test('every entry reads from a config what it writes to it', () => {
     'prActions.statusCheck': true,
     'members.emails': ['ada@acme.example', 'bob@acme.example'],
     'members.domains': ['acme.example'],
+    tenantTelemetry: {
+      enabled: true,
+      endpoint: 'https://collector.example.test:4318',
+      headers: true,
+      signals: { metrics: true, traces: false, logs: true },
+      sampling: 0.25,
+    },
     'agentJobs.maxConcurrent': 3,
     'agentJobs.retentionDays': 30,
     'agentJobs.paused': true,
@@ -701,4 +709,33 @@ test('the merge method is the file’s alone, and is never a setting', () => {
     RangefinderConfigSchema.parse({ ...raw, prActions: { merges: true, mergeMethod: 'squash' } }).prActions,
   ).toEqual({ merges: true, statusCheck: false, mergeMethod: 'squash' });
   expect(RangefinderConfigSchema.parse(raw).prActions).toBeUndefined();
+});
+
+test('a tenant destination for telemetry is exported once set, never holds a header, and can be pasted into the file', () => {
+  const value = {
+    enabled: true,
+    endpoint: 'https://collector.example.test:4318',
+    headers: true,
+    signals: { metrics: true, traces: true, logs: false },
+    sampling: 0.2,
+  };
+  const { settings, config } = effectiveConfig(jira({ defects: {} }), {
+    overrides: [override('tenantTelemetry', value)],
+    problems: [],
+  });
+  const exported = settingsAsConfig(settings);
+  expect(exported.tenantTelemetry).toEqual(value);
+  expect(JSON.stringify(exported)).not.toMatch(/authorization|bearer|TELEMETRY_HEADERS/i);
+  expect(config.tenantTelemetry).toEqual(value);
+  // The setting names the secret it needs, with the one purpose it is kept for.
+  const entry = SETTINGS.find((one) => one.key === 'tenantTelemetry');
+  expect(entry?.secrets?.(value)).toEqual([
+    { path: 'headers', name: 'TELEMETRY_HEADERS', purpose: 'telemetry-headers' },
+  ]);
+  expect(entry?.secrets?.({ ...value, headers: false })).toEqual([]);
+  expect(entry?.secrets?.(null)).toEqual([]);
+  // A file with the same section is taken, and a stored value that no longer fits is left out.
+  expect(entry?.schema.safeParse({ ...value, endpoint: 'http://collector.example.test' }).success).toBe(
+    false,
+  );
 });

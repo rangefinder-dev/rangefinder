@@ -36,6 +36,7 @@ const ADMIN_ONLY = [
   'GET /api/settings/suggest/repos',
   'GET /api/settings/suggest/status-map',
   'GET /api/settings/suggest/team-ids',
+  'GET /api/settings/telemetry',
   'GET /api/settings/unlinked-slices',
   'GET /api/tenant-settings',
   'POST /api/plan/server-draft/test-model',
