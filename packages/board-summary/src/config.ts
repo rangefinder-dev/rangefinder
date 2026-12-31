@@ -94,6 +94,12 @@ export const BoardSummaryFileSchema = z.strictObject({
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(1),
   /**
+   * The review limit: the most changes (tasks In review) one team may have waiting for a review at
+   * once. The book suggests three or four, so a change is not left waiting while more are started.
+   * More is said on the team board and in `check`; it advises and is no gate. Null turns it off.
+   */
+  reviewLimit: z.number().int().min(1).max(1000).nullable().default(3),
+  /**
    * How many of the first slices of Committed count as "near the top" for improvement work (the
    * book's chapter 5). Only used with `improvementAgeWeeks`. Only ever set in the file.
    */
@@ -222,8 +228,16 @@ export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;
  * use, each given, and nothing that was worked out.
  */
 export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInput {
-  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit, selectedLimit } =
-    config;
+  const {
+    limits,
+    staleAfterDays,
+    countBy,
+    releasedWithinDays,
+    upstreamLimit,
+    shapedLimit,
+    reviewLimit,
+    selectedLimit,
+  } = config;
   return {
     limits,
     staleAfterDays,
@@ -231,6 +245,7 @@ export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInp
     releasedWithinDays,
     upstreamLimit,
     shapedLimit,
+    reviewLimit,
     selectedLimit,
   };
 }

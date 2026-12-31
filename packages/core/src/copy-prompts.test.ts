@@ -255,14 +255,15 @@ test('a pack line has hiding and reordering characters taken out, and still cann
   expect(prompt.split('\n').filter((l) => l === '<<<END DATA hand-off>>>')).toHaveLength(1);
 });
 
-test('the flag removal prompt asks for separate tasks: one for each repository, each its own pull request, and the configuration last', () => {
+test('the flag removal prompt asks for separate tasks, each one change that can be reviewed and deployed by itself (not one for each repository), and the configuration last', () => {
   const { prose } = parts(
     flagRemovalPrompt({ slice: 'CLAIM-1', flagName: 'claims.photo-upload' }),
     'flag-removal',
   );
   expect(prose).toContain(
-    'Then make each of these a separate task, one for each repository, each in a pull request of its own that can be reviewed and deployed by itself:',
+    'Then, as separate tasks, each one change that can be reviewed and deployed by itself:',
   );
+  expect(prose).not.toMatch(/one for each repository/);
   expect(prose).toContain('Nothing else goes in a flag removal: no other change, and no tidy-up.');
   // The flag leaves the configuration as its own last task, after every repository has deployed without the check.
   expect(prose).toContain(

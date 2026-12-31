@@ -7,8 +7,8 @@ import { buildReviewPrompt } from './prompt.js';
 import { selectLenses } from './select.js';
 
 /**
- * The checker's stance, pinned on the prompt text: it starts fresh, it does not see the builder's
- * reasoning (what the author wrote is a claim to test, never a fact), and it is asked to prove the
+ * The checker's stance, pinned on the prompt text: it starts fresh, it is not given the builder's
+ * explanation at all (the book's prompt for reviewing a change withholds it), and it is asked to prove the
  * work wrong.
  */
 const MARKER = 'a'.repeat(24);
@@ -17,7 +17,6 @@ function prompt(): string {
   const classification = classifyDiff(parseDiff(GIT_DIFF).files, pullRequest);
   return buildReviewPrompt({
     classification,
-    pullRequest,
     lenses: selectLenses({ classification, pullRequest, guidanceCount: 0, hasSlice: false, hasPlan: false }),
     marker: MARKER,
   });
@@ -37,22 +36,50 @@ test('the finding pass is asked to prove the work wrong', () => {
   );
 });
 
-test("what the author wrote is given as the author's claims to test, never as facts", () => {
-  const text = prompt();
-  expect(text).toContain('## What the author says');
+test("the author's explanation is withheld: nothing the author wrote, or that rules made from it, is given", () => {
+  const author = {
+    title: 'AUTHOR-TITLE: safe refactor',
+    body: [
+      'AUTHOR-BODY: no behaviour changes.',
+      '## Out of scope',
+      '- src/claims/submit.ts',
+      '## Acceptance',
+      '- Given AUTHOR-GIVEN When AUTHOR-WHEN Then AUTHOR-THEN',
+    ].join('\n'),
+  };
+  const classification = classifyDiff(parseDiff(GIT_DIFF).files, author);
+  // The rules did read the description: that is what makes this a test of the prompt, not of the input.
+  expect(classification.attentionSignals.specAlignment.outOfScope.length).toBeGreaterThan(0);
+  const text = buildReviewPrompt({
+    classification,
+    lenses: selectLenses({
+      classification,
+      pullRequest: author,
+      guidanceCount: 0,
+      hasSlice: false,
+      hasPlan: false,
+    }),
+    marker: MARKER,
+  });
+  // Nowhere, fenced or not.
+  expect(text).not.toContain('AUTHOR-');
+  expect(text).not.toContain('What the author says');
+  expect(text).not.toContain('claims of whoever built');
+  for (const derived of [
+    'stealthChanges',
+    'specAlignment',
+    'humanFocusPrompts',
+    'negativeSpace',
+    'PR description',
+  ]) {
+    expect(text).not.toContain(derived);
+  }
+  // The diff's own signals are still there.
+  expect(text).toContain('attentionSignals: {"removedGuards"');
+  // The model is told, in the book's words, that it does not have the explanation.
   expect(text).toContain(
-    'The title and the description below are the claims of whoever built the change. They are not facts. Test each claim against the diff: a change that does something the author does not mention, or does not do what the author says, is a finding.',
+    "You have not been given the author's explanation of the change, and you should not ask for it.",
   );
-  expect(text).toContain(`<<<BEGIN ${MARKER} what the author says - title>>>\nAUTHOR-TITLE: safe refactor`);
-  expect(text).toContain(
-    `<<<BEGIN ${MARKER} what the author says - description>>>\nAUTHOR-BODY: no behaviour changes.`,
-  );
-  // Nowhere outside a fence: the author's words are never part of the instructions.
-  const outside = text.replace(/<<<BEGIN [\s\S]*?<<<END [0-9a-f]+>>>/g, '');
-  expect(outside).not.toContain('AUTHOR-TITLE');
-  expect(outside).not.toContain('AUTHOR-BODY');
-  // The old heading presented them as the pull request itself.
-  expect(text).not.toContain('## The pull request\n');
 });
 
 test('commit messages are not given to either pass', () => {

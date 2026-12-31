@@ -59,12 +59,8 @@ test('a why that is given must have a character that can be seen, and belongs to
   expect(ok({ tierWhy: 'A why with no tier.' })).toBe(false);
 });
 
-test('a needed-by point is a name and a real date in a year from 2000 to 2100', () => {
-  expect(ok({ neededBy: { name: 'Pilot start', date: '2027-03-01' } })).toBe(true);
-  for (const date of ['2027-02-30', '1999-12-31', '2101-01-01', '1 March', ''])
-    expect(ok({ neededBy: { name: 'Pilot start', date } }), date).toBe(false);
-  expect(ok({ neededBy: { name: '  ', date: '2027-03-01' } })).toBe(false);
-  expect(ok({ neededBy: { date: '2027-03-01' } })).toBe(false);
+test('a request no longer carries a needed-by: it comes from the release, and the strict request refuses it', () => {
+  expect(ok({ neededBy: { name: 'Pilot start', date: '2027-03-01' } })).toBe(false);
 });
 
 const note = SliceCardNoteSchema.parse({

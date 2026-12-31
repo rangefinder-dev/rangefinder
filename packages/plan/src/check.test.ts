@@ -212,6 +212,17 @@ test("text planted in the plan cannot pose as the model's answer", async () => {
   expect(report.findings.map((f) => f.message)).toEqual(['T1 stores data but does not say so.']);
 });
 
+test("the model pass is asked the book's questions: task size, the flag in one place with a removal task, and the flag switched off with stored data", async () => {
+  const agent = answering('{"marker":"MARKER","findings":[]}');
+  await checkPlan({ slice, plan, guidance: [], agent });
+  const prompt = (agent.run as ReturnType<typeof vi.fn>).mock.calls[0]?.[0].prompt as string;
+  expect(prompt).toContain('is any task too large to review in one sitting?');
+  expect(prompt).toContain(
+    'is the flag checked in one place in each repository, and is there a task to remove it afterwards?',
+  );
+  expect(prompt).toContain('if stored data changes, can the flag be switched off again safely');
+});
+
 test('an agent that only echoes its prompt has not answered', async () => {
   const echo: AgentRuntime = { run: async ({ prompt }) => ({ text: prompt }) };
   const report = await checkPlan({ slice, plan, guidance: [], agent: echo });

@@ -14,6 +14,9 @@ import { fence, fenceRule } from './fence.js';
 export const MAX_DOCUMENT_EDITS = 10;
 export const MAX_EDIT_TEXT_CHARS = 2000;
 export const MAX_EDIT_WHY_CHARS = 300;
+/** Important things the code does that the document does not say: told to a person, never made into an edit. */
+export const MAX_OMISSIONS = 5;
+export const MAX_OMISSION_CHARS = 300;
 const MAX_DOCUMENT_CHARS = 200_000;
 /** The note a proposal is left in is no longer than the tracker's notes may be. */
 const MAX_PROPOSAL_NOTE_CHARS = 28_000;
@@ -28,8 +31,13 @@ export interface DocumentEdit {
 }
 
 export type DocumentCheckReading =
-  | { status: 'matches'; edits: [] }
-  | { status: 'proposals'; edits: DocumentEdit[]; left: number }
+  | { status: 'matches'; edits: []; omissions: string[] }
+  | { status: 'proposals'; edits: DocumentEdit[]; left: number; omissions: string[] }
+  /**
+   * The document records a decision or a plan made at a point in time. It is not corrected: the
+   * note says that it is a record, and whether a later decision has replaced it.
+   */
+  | { status: 'record'; note: string; omissions: [] }
   | { status: 'unusable'; reason: string };
 
 export function buildDocumentCheckPrompt(input: {
@@ -42,12 +50,17 @@ export function buildDocumentCheckPrompt(input: {
   return [
     'You are checking whether a document still describes the code it is about. Do not change any file. Read the code in the directories you were given, then compare the document with it.',
     `The document is called "${name.replace(/[^\w ./-]+/g, ' ').slice(0, 80)}". The code is in these repos: ${repos.map((repo) => repo.replace(/[^\w./-]+/g, ' ')).join(', ')}.`,
-    'Say only where the document states something the code shows to be wrong or out of date. Do not improve its wording, add what it leaves out or comment on what is right. If it still describes the code, say so with no edits.',
+    'List each statement in the document that is no longer true, with the evidence: a piece of the document copied exactly, what it could say instead, and the file or code it rests on. Change only what is wrong. Do not improve the wording or comment on what is right.',
+    `Then list anything important in the code that the document does not mention, as "omissions": at most ${MAX_OMISSIONS}, each one sentence. An omission is told to a person. It is never an edit, and nothing is added to the document for it.`,
+    'If the document records a decision or a plan made at a point in time, do not correct it. Answer with the status "record", and say in "note" that it is a record, and whether a later decision has replaced it. A record is not corrected, even where the code has moved on.',
+    'If it still describes the code and omits nothing important, say so with no edits.',
     fenceRule(marker),
     'Reply with one JSON object and nothing else. It has three properties:',
     `  "marker": "${marker}"   (exactly this value; it shows the reply is yours)`,
-    '  "status": "matches" or "proposals"',
-    `  "edits": a list of at most ${MAX_DOCUMENT_EDITS}, empty when the status is "matches". Each edit has "find" (a piece of the document copied exactly, which appears in it once, at most ${MAX_EDIT_TEXT_CHARS} characters), "replace" (what it could say instead, at most ${MAX_EDIT_TEXT_CHARS} characters; empty to take the piece out) and "why" (one sentence naming the file or code it rests on).`,
+    '  "status": "matches", "proposals" or "record"',
+    `  "omissions": a list of at most ${MAX_OMISSIONS} sentences, empty when there is nothing important left out`,
+    '  "note": one sentence, only with the status "record"',
+    `  "edits": a list of at most ${MAX_DOCUMENT_EDITS}, empty when the status is "matches" or "record". Each edit has "find" (a piece of the document copied exactly, which appears in it once, at most ${MAX_EDIT_TEXT_CHARS} characters), "replace" (what it could say instead, at most ${MAX_EDIT_TEXT_CHARS} characters; empty to take the piece out) and "why" (one sentence naming the file or code it rests on).`,
     '## The document',
     fence('document', text.slice(0, MAX_DOCUMENT_CHARS), marker),
   ].join('\n\n');
@@ -65,11 +78,29 @@ const oneLine = (text: string, max: number): string =>
  * remains is in the order the document has it.
  */
 export function readDocumentCheck(answer: string, marker: string, document: string): DocumentCheckReading {
-  const isAnswer = (value: unknown): value is { status?: unknown; edits?: unknown } =>
+  const isAnswer = (
+    value: unknown,
+  ): value is { status?: unknown; edits?: unknown; omissions?: unknown; note?: unknown } =>
     typeof value === 'object' && value !== null && (value as { marker?: unknown }).marker === marker;
   const found = extractJson(answer, isAnswer);
   if (!found) return { status: 'unusable', reason: 'The agent answered with nothing that could be read.' };
-  if (found.status === 'matches') return { status: 'matches', edits: [] };
+  if (found.status === 'record') {
+    return {
+      status: 'record',
+      note:
+        typeof found.note === 'string' && found.note.trim() !== ''
+          ? oneLine(found.note, MAX_OMISSION_CHARS)
+          : 'This document records a decision or a plan made at a point in time, so it was not corrected.',
+      omissions: [],
+    };
+  }
+  const omissions = Array.isArray(found.omissions)
+    ? found.omissions
+        .filter((o): o is string => typeof o === 'string' && o.trim() !== '')
+        .slice(0, MAX_OMISSIONS)
+        .map((o) => oneLine(o, MAX_OMISSION_CHARS))
+    : [];
+  if (found.status === 'matches') return { status: 'matches', edits: [], omissions };
   if (found.status !== 'proposals' || !Array.isArray(found.edits)) {
     return { status: 'unusable', reason: 'The agent answered with nothing that could be read.' };
   }
@@ -103,6 +134,9 @@ export function readDocumentCheck(answer: string, marker: string, document: stri
     });
     if (placed.length === MAX_DOCUMENT_EDITS) break;
   }
+  if (placed.length === 0 && omissions.length > 0 && left === 0) {
+    return { status: 'matches', edits: [], omissions };
+  }
   if (placed.length === 0) {
     return {
       status: 'unusable',
@@ -117,6 +151,7 @@ export function readDocumentCheck(answer: string, marker: string, document: stri
     status: 'proposals',
     edits: placed.map(({ find, replace, why }) => ({ find, replace, why })),
     left,
+    omissions,
   };
 }
 
@@ -158,6 +193,7 @@ export function proposalNote(input: {
   edits: readonly DocumentEdit[];
   diff: string;
   at: string;
+  omissions?: readonly string[];
 }): string {
   const head = [
     `A model compared "${input.name}" with the code and suggests a correction. This is a suggestion: nothing has been changed, and the document is not edited by Rangefinder. A person reads it and makes the change, or does not.`,
@@ -165,7 +201,17 @@ export function proposalNote(input: {
     `Checked: ${input.at}`,
   ].join('\n');
   const why = input.edits.map((edit, n) => `${n + 1}. ${edit.why === '' ? '(no reason given)' : edit.why}`);
-  const text = [head, 'Why:', ...why, 'Changes (- as it is, + as it could be):', input.diff].join('\n');
+  const left = input.omissions ?? [];
+  const text = [
+    head,
+    'Why:',
+    ...why,
+    'Changes (- as it is, + as it could be):',
+    input.diff,
+    ...(left.length > 0
+      ? ['Left out of the document (told to you, not proposed as a change):', ...left.map((o) => `- ${o}`)]
+      : []),
+  ].join('\n');
   return text.length <= MAX_PROPOSAL_NOTE_CHARS
     ? text
     : `${text.slice(0, MAX_PROPOSAL_NOTE_CHARS)}\n(cut: the rest is in the job's result)`;

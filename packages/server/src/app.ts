@@ -49,6 +49,7 @@ import type {
   ReleaseResponse,
   Replenishment,
   ReportResponse,
+  ReworkCausesResponse,
   RitualsResponse,
   RoadmapResponse,
   ShapedAhead,
@@ -59,6 +60,7 @@ import type {
   SlicesResponse,
   SpecifyGatherResponse,
   SpecifyPageResponse,
+  SpecifyTermsResponse,
   SystemsResponse,
   TeamsResponse,
   ToilPage,
@@ -219,6 +221,7 @@ import {
   readReviewPage,
   runReviewPage,
 } from './reviews.js';
+import { reworkCauses } from './rework-causes.js';
 import { buildRoadmap } from './roadmap.js';
 import {
   currentSessionId,
@@ -1594,6 +1597,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+  // The check of a slice's words against the program's business terms. By rule on a GET, with no
+  // model; a model's reading only on a POST, and only where the config allows it. A report only.
+  app.get('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: false }),
+    ),
+  );
+  app.post('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: true }),
+    ),
+  );
   // Accessibility examples for a slice whose shape links a design: offers only, nothing is kept.
   app.post('/api/slices/:key/specify/accessibility', async (c) =>
     c.json(await specifying.accessibilityExamples(c.get('deps'), c.req.param('key'), c.get('user'))),
@@ -2382,6 +2397,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         await gateComments(c.get('deps'), chooseTeam(config, c.req.query('team')), {
           movesOn: movesOf(live.file) !== null,
         }),
+      ),
+    );
+    // Why work was reopened or sent back, counted by cause for one team: never by person.
+    app.get('/api/reporting/rework-causes', async (c) =>
+      c.json<ReworkCausesResponse>(
+        await reworkCauses(c.get('deps'), chooseTeam(config, c.req.query('team'))),
       ),
     );
     app.get('/api/reporting/report', async (c) =>

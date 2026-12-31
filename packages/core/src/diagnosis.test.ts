@@ -33,6 +33,36 @@ test('a valid answer gives its hypotheses, marked as from a model, with nothing 
   expect(read.notShown).toBe(0);
 });
 
+test("the book's first-diagnosis asks are read: confidence, whether a check changes production, causes set aside, what else is needed", () => {
+  const read = parseDiagnosisAnswer(
+    JSON.stringify({
+      hypotheses: [{ ...good, confidence: 'medium', changesProduction: true }],
+      setAside: ['A full disk: the disk graph is flat.', 7, '   '],
+      needToSee: ['The worker logs from 09:10 to 09:20.'],
+    }),
+    ids,
+  );
+  expect(read.hypotheses[0]).toMatchObject({ confidence: 'medium', changesProduction: true });
+  expect(read.setAside).toEqual(['A full disk: the disk graph is flat.']);
+  expect(read.needToSee).toEqual(['The worker logs from 09:10 to 09:20.']);
+  expect(read.ignored).toBe(0);
+  // Without them it is as it was.
+  const plain = parseDiagnosisAnswer(JSON.stringify({ hypotheses: [good] }), ids);
+  expect(plain.setAside).toEqual([]);
+  expect(plain.needToSee).toEqual([]);
+  expect(plain.hypotheses[0]).not.toHaveProperty('confidence');
+  // A confidence that is not one of the three is a hypothesis not in the shape asked for.
+  expect(
+    parseDiagnosisAnswer(JSON.stringify({ hypotheses: [{ ...good, confidence: 'certain' }] }), ids)
+      .droppedMalformed,
+  ).toBe(1);
+  // A number of lists too long is cut, never trusted.
+  const many = Array.from({ length: 9 }, (_, i) => `cause ${i}`);
+  expect(
+    parseDiagnosisAnswer(JSON.stringify({ hypotheses: [good], setAside: many }), ids).setAside,
+  ).toHaveLength(5);
+});
+
 test('an answer inside prose and a code fence is still read', () => {
   const text = `Here is my view:\n\`\`\`json\n${JSON.stringify({ hypotheses: [good] })}\n\`\`\`\nHope that helps.`;
   expect(parseDiagnosisAnswer(text, ids).hypotheses).toHaveLength(1);

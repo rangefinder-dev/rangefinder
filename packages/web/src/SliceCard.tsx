@@ -3,7 +3,6 @@ import {
   MAX_DEFERRED,
   MAX_DEFERRED_TO,
   MAX_DEFERRED_WHAT,
-  MAX_NEEDED_BY_NAME,
   MAX_TIER_WHY,
   roadmapDay,
   SIZE_WORDS,
@@ -21,7 +20,7 @@ import { useLoad } from './load';
 import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
 
 /*
- * The slice card: the slice's tier and why, its needed-by point, its size and what was deferred.
+ * The slice card: the slice's tier and why, its size and what was deferred (its needed-by point is worked out from its release).
  * One note on the slice's ticket, written by a person. A must-have is asked for a line of why;
  * without one it says "no reason given", and nothing is stopped.
  */
@@ -29,7 +28,7 @@ import { dayOf, explainRefusal, noteRequest, oneLine } from './note-api';
 const SAID: Record<string, string> = {
   writes_off: 'Writing to the tracker is switched off here, so a slice card cannot be kept.',
   bad_request:
-    'A slice card is a tier with one line of why, a needed-by point with a real date, a size, and lines of what was deferred.',
+    'A slice card is a tier with one line of why, a size, and lines of what was deferred. Its needed-by point comes from its release.',
 };
 const TOO_BIG = 'Too big. A slice that is too big is sliced again, and what is deferred is written down.';
 
@@ -73,8 +72,6 @@ export function SliceCard({
   const [open, setOpen] = useState(false);
   const [tier, setTier] = useState('');
   const [tierWhy, setTierWhy] = useState('');
-  const [point, setPoint] = useState('');
-  const [date, setDate] = useState('');
   const [size, setSize] = useState('');
   const [deferred, setDeferred] = useState('');
   const [busy, setBusy] = useState(false);
@@ -97,8 +94,6 @@ export function SliceCard({
     // The form starts from the card as it stands: keeping it is the whole card, as one act.
     setTier(kept?.tier ?? '');
     setTierWhy(kept?.tierWhy ?? '');
-    setPoint(kept?.neededBy?.name ?? '');
-    setDate(kept?.neededBy?.date ?? '');
     setSize(kept?.size ?? '');
     setDeferred((kept?.deferred ?? []).map((one) => `${one.what} -> ${one.to}`).join('\n'));
     setFailure(null);
@@ -120,10 +115,6 @@ export function SliceCard({
       setFailure('Each line of what was deferred says what, then "->", then the slice it went to.');
       return;
     }
-    if ((oneLine(point) === '') !== (date.trim() === '')) {
-      setFailure('A needed-by point is a name and a date: give both, or neither.');
-      return;
-    }
     if (tier === '' && oneLine(tierWhy) !== '') {
       setFailure('A why belongs to a tier: choose the tier first.');
       return;
@@ -134,7 +125,6 @@ export function SliceCard({
       const answer = await noteRequest(path, SliceCardResponseSchema, {
         ...(tier === '' ? {} : { tier }),
         ...(oneLine(tierWhy) === '' ? {} : { tierWhy: oneLine(tierWhy) }),
-        ...(oneLine(point) === '' ? {} : { neededBy: { name: oneLine(point), date: date.trim() } }),
         ...(size === '' ? {} : { size }),
         ...(parted.length === 0 ? {} : { deferred: parted }),
       });
@@ -164,7 +154,11 @@ export function SliceCard({
           {tierSaid && <p>{tierSaid}</p>}
           {kept.neededBy && (
             <p>
-              Needed by {roadmapDay(kept.neededBy.date)}: {kept.neededBy.name}
+              Needed by {roadmapDay(kept.neededBy.date)}: {kept.neededBy.name}{' '}
+              <span className="muted">
+                (written on this card before a slice's needed-by was worked out from its release; it can no
+                longer be set here, and it is used only while the slice is in no release)
+              </span>
             </p>
           )}
           {data.neededByRelease && (
@@ -209,7 +203,7 @@ export function SliceCard({
           )}
         </>
       ) : (
-        <p className="muted">Nobody has said this slice’s tier, needed-by point or size yet.</p>
+        <p className="muted">Nobody has said this slice’s tier or size yet.</p>
       )}
       {!data.canWrite && <p className="muted">{SAID.writes_off}</p>}
       {data.canWrite && !open && (
@@ -251,28 +245,10 @@ export function SliceCard({
               </p>
             )}
           </div>
-          <div>
-            <label htmlFor={`${id}-point`}>Needed-by point</label>
-            <input
-              id={`${id}-point`}
-              type="text"
-              maxLength={MAX_NEEDED_BY_NAME}
-              value={point}
-              onChange={(event) => setPoint(event.target.value)}
-            />
-          </div>
-          <div>
-            <label htmlFor={`${id}-date`}>Its date</label>
-            <input
-              id={`${id}-date`}
-              type="text"
-              inputMode="numeric"
-              placeholder="YYYY-MM-DD"
-              maxLength={10}
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-            />
-          </div>
+          <p className="muted">
+            There is no needed-by here. A slice's needed-by point is worked out from the release it is in, and
+            is never set by itself: put the slice in a release, and set the date on the release.
+          </p>
           <div>
             <label htmlFor={`${id}-size`}>Size</label>
             <select id={`${id}-size`} value={size} onChange={(event) => setSize(event.target.value)}>
