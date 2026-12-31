@@ -595,6 +595,8 @@ export interface PlatformLimitsConfig {
   pinConnections?: PinOptions | boolean;
   /** Apply the tenant limits and the deny list to the default tenant too. Default false. */
   includeDefaultTenant?: boolean;
+  /** The longest a tenant's sessions may last and sit idle, whatever the tenant's own settings say. */
+  sessions?: { hours: number; idleMinutes: number };
 }
 
 /**
@@ -692,6 +694,11 @@ export class PlatformLimits {
   readonly #ownBuckets = new Map<string, TokenBucketLimiter>();
   /** Requests let in and turned away for each tenant, since this process started. Bounded like the buckets. */
   readonly #seen = new Map<string, { admitted: number; refused: number }>();
+
+  /** The longest sessions and idle time a tenant may have, or undefined where the platform sets none. */
+  sessionMaximums(): { hours: number; idleMinutes: number } | undefined {
+    return this.#config.sessions;
+  }
 
   constructor(config: PlatformLimitsConfig = {}, now?: () => number) {
     this.#config = config;

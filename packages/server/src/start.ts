@@ -13,7 +13,7 @@ import {
   type TenantRegistry,
   type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
-import type { AdapterKind, Identity, SignIn } from '@rangefinder-dev/ports';
+import type { AdapterKind, Identity, SessionHooks, SignIn } from '@rangefinder-dev/ports';
 import type { AppOptions } from './app.js';
 import type { PlatformHealthSource } from './platform-app.js';
 import { attachTelemetry } from './telemetry-wiring.js';
@@ -92,6 +92,7 @@ export interface SignupServing {
   tenantSignIn(
     tenant: Tenant,
     members: () => { emails: readonly string[]; domains: readonly string[] },
+    sessions?: () => SessionHooks | undefined,
   ): { identity: Identity; signIn: SignIn };
 }
 

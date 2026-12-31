@@ -799,6 +799,8 @@ export const PlatformIdentityConfigSchema = z.strictObject({
   kind: z.literal('platform'),
   /** How long a person stays signed in. */
   sessionHours: z.number().int().min(1).max(720).default(8),
+  /** A session left unused this long ends. 0 turns the idle limit off. */
+  idleMinutes: z.number().int().min(0).max(43_200).default(120),
   /** As for the other kinds: an admin must have a verified address. Signing in always does. */
   adminsNeedVerifiedEmail: z.boolean().default(true),
 });

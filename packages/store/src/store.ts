@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { AccessStore, SessionsStore } from './sessions.js';
 
 /**
  * What Rangefinder keeps of its own: the settings changed from the app, the secrets in the vault,
@@ -164,6 +165,13 @@ export interface Store {
    * has already taken secrets out of it. `who` is stored as a hash, never as given.
    */
   readonly jobs: JobStore;
+  /**
+   * Sessions kept on the server (docs/design/identity-sessions-audit.md): what lets a session be
+   * listed, ended early and held to an idle limit. Only the hash of a session's cookie value is kept.
+   */
+  readonly sessions: SessionsStore;
+  /** Who has been deactivated: refused at once, and their sessions ended. */
+  readonly access: AccessStore;
   close(): void;
 }
 

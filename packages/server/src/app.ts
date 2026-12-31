@@ -204,6 +204,23 @@ import {
 } from './reviews.js';
 import { buildRoadmap } from './roadmap.js';
 import {
+  currentSessionId,
+  type DeactivatedResponse,
+  deactivate,
+  endAllMine,
+  endMine,
+  listAll,
+  listDeactivated,
+  listMine,
+  mustBeAdmin,
+  reactivate,
+  revokeEveryone,
+  revokeOne,
+  revokePerson,
+  SessionBodies,
+  type SessionsResponse,
+} from './sessions.js';
+import {
   type AuditResponse,
   checkDriftFor,
   deleteSecret,
@@ -588,6 +605,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const done = await signIn.finish(
         { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') },
         c.req.header('cookie'),
+        { userAgent: c.req.header('user-agent') },
       );
       if ('failed' in done) {
         for (const cookie of done.setCookies) c.header('Set-Cookie', cookie, { append: true });
@@ -599,7 +617,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       c.header('Cache-Control', 'no-store');
       // Another site must not be able to end someone's session.
       if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
-      for (const cookie of signIn.end()) c.header('Set-Cookie', cookie, { append: true });
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
       return c.json({ ok: true });
     });
     // The session is a cookie, which a browser sends on its own: no write may come from another site.
@@ -635,9 +654,27 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         { error: 'unauthenticated', ...(signIn ? { signIn: true } : {}) },
         401,
       );
+    // Deactivated by an admin: refused whoever signs them in, and whether or not a session is kept.
+    // Where the sign-in keeps sessions it has asked already and fails closed; for a proxy this is the
+    // only place it is asked, and a store that cannot answer does not lock everyone out.
+    if (live.store && !signIn) {
+      let deactivated = false;
+      try {
+        deactivated = live.store.access.isDeactivated(user.email);
+      } catch {
+        // Said by the settings routes that need the store; not a reason to refuse here.
+      }
+      if (deactivated) return c.json<ErrorResponse>({ error: 'deactivated' }, 403);
+    }
     c.set('user', user);
     // A viewer may look at everything and change nothing: not a move, a note, a model call or a decision.
-    if (roleOf(live.file, user) === 'viewer' && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    // Ending one's own sessions is no change of work, and is the person's to do whatever their role.
+    if (
+      roleOf(live.file, user) === 'viewer' &&
+      c.req.method !== 'GET' &&
+      c.req.method !== 'HEAD' &&
+      !c.req.path.startsWith('/api/me/sessions')
+    ) {
       return c.json<ErrorResponse>({ error: 'read_only' }, 403);
     }
     // Asked once per request: every part of one answer is made with the same settings.
@@ -1785,6 +1822,95 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json<SettingsResponse>(deleteSetting(live, c.get('user'), c.req.param('key')));
+  });
+
+  // --- sessions and deactivation: see ./sessions.ts and docs/sign-in.md ---
+
+  const sessionNow = () => new Date();
+  const thisSession = (c: Context<Env>): string | null =>
+    currentSessionId(signIn?.currentSession?.(c.req.header('cookie')) ?? null);
+  app.get('/api/me/sessions', (c) =>
+    c.json<SessionsResponse>(listMine(live, c.get('user'), thisSession(c), sessionNow(), Boolean(signIn))),
+  );
+  app.post('/api/me/sessions/end-all', (c) => {
+    const done = endAllMine(live, c.get('user'), undefined, sessionNow());
+    // This browser's cookies go too: the person asked to be signed out everywhere.
+    if (signIn)
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
+    return c.json(done);
+  });
+  app.post('/api/me/sessions/:id/end', (c) => {
+    const id = c.req.param('id');
+    const done = endMine(live, c.get('user'), id, sessionNow());
+    if (signIn && id === thisSession(c)) {
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
+    }
+    return c.json(done);
+  });
+  app.get('/api/sessions', (c) => {
+    const email = c.req.query('email');
+    return c.json<SessionsResponse>(
+      listAll(
+        live,
+        c.get('user'),
+        thisSession(c),
+        email === '' ? undefined : email,
+        sessionNow(),
+        Boolean(signIn),
+      ),
+    );
+  });
+  app.post('/api/sessions/revoke-all', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.RevokeAllBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokeEveryone(live, c.get('user'), body.data.includeMine, thisSession(c), sessionNow()));
+  });
+  app.post('/api/sessions/revoke-person', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokePerson(live, c.get('user'), body.data.email, thisSession(c), sessionNow()));
+  });
+  app.post('/api/sessions/:id/revoke', (c) =>
+    c.json(revokeOne(live, c.get('user'), c.req.param('id'), sessionNow())),
+  );
+  app.get('/api/people/deactivated', (c) =>
+    c.json<DeactivatedResponse>(listDeactivated(live, c.get('user'))),
+  );
+  app.post('/api/people/deactivate', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(deactivate(live, c.get('user'), body.data.email, sessionNow()));
+  });
+  app.post('/api/people/reactivate', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(reactivate(live, c.get('user'), body.data.email));
   });
 
   // A tenant's own admins change their tenant's config from here, where there is no file to edit.

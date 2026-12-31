@@ -115,6 +115,10 @@ Checked against the stand-in for GitHub ([pr-actions.md](pr-actions.md)); the re
 - **The commit status** is written with the deployment's own credential, to one fixed context with fixed words, only when an admin turned it on, and never throws into the review. It needs the Commit statuses write permission and no more. Rangefinder never requires it.
 - **Not done.** Other hosts are refused in words. Nothing is rate limited at GitHub's side beyond twelve asks a minute for one person here.
 
+## Sessions and second factor (added later)
+
+Sessions are kept in the tenant's store (a hash of the cookie id, never the id), can be ended by the person, by an admin, or by deactivating the person, and end after an absolute time or an idle time; both are bounded by the platform. A sign-in can require that the provider asserted a second factor (`amr` or `acr`). The check fails closed: a store that cannot be read refuses the session, and a sign-in that cannot be recorded is refused. Not verified: `amr` and `acr` handling against any real provider; the platform admin console's sign-in keeps no session and cannot be ended early; for a proxy or load balancer only deactivation applies, and it lets the request through if the store cannot be read. [design/identity-sessions-audit.md](design/identity-sessions-audit.md).
+
 ## Not verified
 
 - The image was not built or run in the sandbox that made these changes (no container daemon): the read-only filesystem, `cap_drop` and `no-new-privileges` are exercised by CI's image job on the demo (`compose.yaml`), and not at all on Coolify or for `cloudflared`.

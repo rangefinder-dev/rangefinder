@@ -179,6 +179,8 @@ Rangefinder never moves anything by itself, whatever is set here: a move is made
 - `{ "kind": "local", "user": { "id", "name", "email" } }`: everyone is that one person. Only allowed when `server.host` is a loopback address (or in demo mode), and the server then answers only to loopback host names.
 - `{ "kind": "trusted-proxy", ... }`: sign-in is done by an identity-aware proxy in front of Rangefinder, whose signed assertion is verified on every request. See [sign-in.md](sign-in.md).
 
+With `kind: oidc` the session fields are `sessionHours` (the longest a session lasts, default 8, up to 720), `idleMinutes` (default 120, 0 for no limit), `requireMfa` (default false), `mfaAmrValues` (default `["mfa"]`) and `mfaAcrValues` (default none). See [sign-in.md](sign-in.md). The platform's own `identity` has `sessionHours` and `idleMinutes` too.
+
 ## `defaultTeam` and choosing a team
 
 One deployment can serve many teams. A team is a way of looking at the work, not a limit on it: anyone signed in can switch to another team, or to all teams, and any slice can be opened by its key.
