@@ -70,16 +70,9 @@ To refresh later, Dependabot's `docker` ecosystem (`.github/dependabot.yml`, wee
 
 ## Actions pinned by commit
 
-Every action in the workflows is pinned by a full commit SHA with its version in a comment, except those on `.github/action-pins-pending.txt`: they were added without network access, so their SHAs could not be looked up and none was guessed. They run by their version tag until pinned. A test fails if an action is neither pinned nor on that list.
+Every action in the workflows is pinned by a full commit SHA with its version in a comment, and Dependabot's `github-actions` ecosystem keeps them current. The SHAs of the four actions added with this work (Trivy, cosign-installer, attest-build-provenance, attest-sbom) were read from the public tag lists of their repositories, not from a release page; check the commit if it matters to you.
 
-**The owner runs once**, with network access and `gh` signed in (it reads public repositories only):
-
-```sh
-scripts/pin-actions     # rewrites each pending action to owner/repo@SHA # version, empties the list
-git diff .github        # read it
-```
-
-Dependabot's `github-actions` ecosystem then keeps them current.
+If an action has to be added where its SHA cannot be looked up, put `owner/repo@ref` on `.github/action-pins-pending.txt` and the word `pending SHA pin` in a comment on its line: a test fails for an action that is neither pinned nor listed. Later, with network access and `gh` signed in, `scripts/pin-actions` rewrites each listed action to its SHA and empties the list. The list is empty now.
 
 ## Vulnerability gates and the allowlist
 
@@ -111,11 +104,11 @@ Rules: every entry has a reason and a date, the date is at most 90 days ahead, a
 
 - **No SOC 2, no ISO 27001, no third-party penetration test.** None has been done or started. See [security-adapters.md](security-adapters.md) for the internal reviews.
 - **Signing has never run against the real registry.** The first tag will be its first run. The identity string above is derived from the workflow's path and may need adjusting after the first real signature (`cosign verify` prints what the certificate holds).
-- **The pending items are real**: base-image digests and a few action SHAs (above) wait for the owner's one-time run.
+- **The base-image digests wait for the owner's one-time run** (above).
 - **SLSA level.** The attestation records where and how the image was built; the repository does not claim a SLSA level.
 - **No reproducible builds.** Two builds of the same commit are not byte-identical.
 - **Scanners know what their database knows.** A clean scan is not a promise of no vulnerability. `pnpm install` scripts stay off (`onlyBuiltDependencies: []`).
-- **The Trivy action and the other new actions run by tag** until pinned, and Trivy downloads its database from a public registry during the job.
+- **Trivy downloads its vulnerability database from a public registry during the job**, so the scan needs that registry to be reachable and can be rate limited.
 - The SBOM was never read by a customer's tooling; the CycloneDX output comes from Trivy as it is.
 
 ## Dependencies

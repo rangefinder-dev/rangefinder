@@ -137,13 +137,13 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --build-arg RANGEFINDER_VERSION=0.0.0-ci --tag rangefinder:scan .
-      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: rangefinder:scan
           format: cyclonedx
           output: sbom-image.cdx.json
-      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: pnpm-lock.yaml
@@ -156,7 +156,7 @@ jobs:
             sbom-image.cdx.json
             sbom-lockfile.cdx.json
           retention-days: 30
-      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: rangefinder:scan

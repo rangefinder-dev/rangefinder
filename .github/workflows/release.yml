@@ -139,12 +139,12 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - uses: sigstore/cosign-installer@v3.7.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign the image by digest
         run: cosign sign --yes "$IMAGE@$DIGEST"
 
-      - uses: actions/attest-build-provenance@v2.4.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
@@ -152,7 +152,7 @@ jobs:
 
       - run: mkdir sbom
 
-      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
@@ -162,14 +162,14 @@ jobs:
           format: cyclonedx
           output: sbom/image.cdx.json
 
-      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: pnpm-lock.yaml
           format: cyclonedx
           output: sbom/lockfile.cdx.json
 
-      - uses: actions/attest-sbom@v2.4.0 # pending SHA pin: .github/action-pins-pending.txt
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ env.DIGEST }}
