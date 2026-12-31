@@ -375,6 +375,50 @@ for (const [name, home, run] of [
       });
     });
 
+    test('the audit log: one chain over settings, sessions and people, verified, pruned by age, never capped', () => {
+      const place = fresh();
+      const store = place.open();
+      store.settings.set('days', 7, ada);
+      store.sessions.start({
+        sid: 'sid-x',
+        who: 'id-ada',
+        email: ada.email,
+        name: ada.name,
+        at: '2026-11-24T09:00:00.000Z',
+        expiresAt: '2026-11-25T09:00:00.000Z',
+        mfa: false,
+      });
+      store.access.deactivate(bob.email, ada, new Date('2026-11-24T10:00:00.000Z'));
+      store.access.reactivate(bob.email, ada);
+      store.audit.record({ action: 'move.made', by: ada, target: 'CLAIM-1', detail: { to: 'planning' } });
+      const all = store.audit.since({ limit: 100 });
+      expect(all.map((row) => row.action)).toEqual([
+        'setting.set',
+        'session.signed-in',
+        'person.deactivated',
+        'person.reactivated',
+        'move.made',
+      ]);
+      expect(all[1]?.detail).toEqual({ mfa: false });
+      expect(store.audit.page({ person: 'BOB@example.com' }).rows).toHaveLength(2);
+      expect(store.audit.verify()).toMatchObject({ ok: true, checked: 5, unchained: 0, anchored: false });
+      // A row cannot be changed or removed from behind the store.
+      expect(() => place.raw("UPDATE audit SET target = 'x'")).toThrow();
+      expect(() => place.raw('DELETE FROM audit')).toThrow();
+      // Pruning by age leaves a chain that still verifies, from the last row removed.
+      expect(store.audit.prune(1, new Date('2026-12-30T00:00:00.000Z'))).toEqual({ removed: 5 });
+      expect(store.audit.verify()).toMatchObject({ ok: true, anchored: true });
+      store.audit.record({ action: 'person.reactivated', by: ada, target: 'later@example.com' });
+      expect(store.audit.verify()).toMatchObject({ ok: true, checked: 2, anchored: true });
+      store.close();
+      // And a change behind the store is found, where it was made.
+      const again = place.open();
+      place.raw(`DROP TRIGGER audit_no_update${name === 'postgres' ? ' ON audit' : ''}`);
+      place.raw("UPDATE audit SET target = 'forged' WHERE target = 'later@example.com'");
+      expect(again.audit.verify().broken?.reason).toBe('content-changed');
+      again.close();
+    });
+
     test('a store opened for reading refuses to write, and one not made yet is absent', () => {
       const place = fresh();
       expect(reason(() => place.open({ readOnly: true }))).toBe('absent');
