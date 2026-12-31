@@ -54,7 +54,9 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       // (The page's policy refuses a style added by script, so the fold's class is taken off instead.)
       await context.addInitScript(() => {
         const unfold = () => {
-          for (const one of document.querySelectorAll('.setting-folded')) one.classList.remove('setting-folded');
+          for (const one of document.querySelectorAll('.setting-folded')) {
+            one.classList.remove('setting-folded');
+          }
         };
         new MutationObserver(unfold).observe(document, { subtree: true, childList: true, attributes: true });
       });
