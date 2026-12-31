@@ -113,6 +113,7 @@ agentJobs:
 
 - The document is read through the `documents` backend (and only that), and the code through `plan.draft.checkouts`, read-only. It needs a command agent that can read repos (see [agents.md](agents.md)).
 - Each proposal is an exact piece of text that appears once in the document, a replacement, and a reason that names a file. Rangefinder draws the diff itself.
+- **What the check says.** It lists each statement in the document that the code shows to be wrong, as an exact edit with the file or code it rests on, and changes only what is wrong. It also lists, apart, anything important in the code that the document does not mention (at most five sentences). Those are told to a person, in the result and in the note under "Left out of the document", and are never an edit. A document that records a decision or a plan made at a point in time is **not corrected**: the check answers "record", says so, and says whether a later decision has replaced it. Nothing is posted for a record.
 - The result is on the **Jobs** page (admins) and `rangefinder jobs show <id>`. With `agentJobs.documentCheck.postProposals` on, the scheduled run also leaves the diff as a note on the document's `ticket`, where `tracker.writes` allows. A person applies it, or not.
 - An admin may run it by hand from the Jobs page. That run is never posted.
 - Not tried against a real agent or Confluence.

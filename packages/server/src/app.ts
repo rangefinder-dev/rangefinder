@@ -59,6 +59,7 @@ import type {
   SlicesResponse,
   SpecifyGatherResponse,
   SpecifyPageResponse,
+  SpecifyTermsResponse,
   SystemsResponse,
   TeamsResponse,
   ToilPage,
@@ -1538,6 +1539,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+  // The check of a slice's words against the program's business terms. By rule on a GET, with no
+  // model; a model's reading only on a POST, and only where the config allows it. A report only.
+  app.get('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: false }),
+    ),
+  );
+  app.post('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: true }),
+    ),
+  );
   // Accessibility examples for a slice whose shape links a design: offers only, nothing is kept.
   app.post('/api/slices/:key/specify/accessibility', async (c) =>
     c.json(await specifying.accessibilityExamples(c.get('deps'), c.req.param('key'), c.get('user'))),

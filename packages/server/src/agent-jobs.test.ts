@@ -573,11 +573,15 @@ test('a draft that is cancelled is stopped through its signal and kept nowhere',
 
 // --- the document check ---
 
-const answerWith = (edits: Array<Record<string, string>>, status = 'proposals'): AgentRuntime => ({
+const answerWith = (
+  edits: Array<Record<string, string>>,
+  status = 'proposals',
+  more: Record<string, unknown> = {},
+): AgentRuntime => ({
   run: async () => ({ text: '' }),
   explore: async ({ prompt }) => {
     const marker = prompt.match(/"marker": "([0-9a-f]+)"/)?.[1] ?? 'none';
-    return { text: JSON.stringify({ marker, status, edits }) };
+    return { text: JSON.stringify({ marker, status, edits, ...more }) };
   },
 });
 const retention = {
@@ -648,6 +652,41 @@ test('a document that still matches the code says so and posts nothing', async (
   );
   expect(done.result).toMatchObject({ status: 'matches', edits: [], diff: '' });
   expect(await deps.tracker.getNote('CLAIM-2', 'document-check-upload-design')).toBeNull();
+});
+
+test('a document that records a decision is not corrected: it says so, shows no change and posts nothing', async () => {
+  const { jobs, deps } = setup({
+    agent: answerWith([retention], 'record', { note: 'This is a decision record. A later one replaced it.' }),
+    postProposals: true,
+  });
+  const started = await jobs.start({ kind: 'document-check', document: 'Upload design' }, null);
+  const done = await until(
+    () => stateOf(jobs, started.id),
+    (job) => job.state === 'done',
+  );
+  expect(done.result).toMatchObject({
+    status: 'record',
+    edits: [],
+    diff: '',
+    note: 'This is a decision record. A later one replaced it.',
+  });
+  expect(await deps.tracker.getNote('CLAIM-2', 'document-check-upload-design')).toBeNull();
+});
+
+test('what the document leaves out is told, in the result and in the note, and is never an edit', async () => {
+  const { jobs, deps } = setup({
+    agent: answerWith([retention], 'proposals', { omissions: ['Uploads over 5 MB are refused.'] }),
+    postProposals: true,
+  });
+  const started = await jobs.start({ kind: 'document-check', document: 'Upload design' }, null);
+  const done = await until(
+    () => stateOf(jobs, started.id),
+    (job) => job.state === 'done',
+  );
+  expect(done.result).toMatchObject({ omissions: ['Uploads over 5 MB are refused.'] });
+  const note = await deps.tracker.getNote('CLAIM-2', 'document-check-upload-design');
+  expect(note?.text).toContain('- Uploads over 5 MB are refused.');
+  expect(note?.text).not.toContain('+ Uploads over 5 MB');
 });
 
 test('an edit that cannot be held against the document is dropped, and with none left the job fails', async () => {

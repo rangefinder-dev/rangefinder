@@ -50,7 +50,7 @@ const listed = (lines: readonly string[], none: string, max = 30): string =>
         ...(lines.length > max ? [`(and ${lines.length - max} more, not listed)`] : []),
       ].join('\n');
 
-/** Removing a flag, once the slice is established: a separate task for each repository, and the configuration last. */
+/** Removing a flag, once the slice is established: separate tasks, each one change that can be reviewed and deployed by itself, and the configuration last. */
 export function flagRemovalPrompt(input: { slice: string; flagName: string | null }): string {
   const flag = input.flagName
     ? one(input.flagName, 200)
@@ -62,7 +62,7 @@ export function flagRemovalPrompt(input: { slice: string; flagName: string | nul
     '',
     'First list every place the flag is read, in every repository, and every test that sets it. Show me the list before changing anything.',
     '',
-    'Then make each of these a separate task, one for each repository, each in a pull request of its own that can be reviewed and deployed by itself:',
+    'Then, as separate tasks, each one change that can be reviewed and deployed by itself:',
     '- remove the check and keep the path taken when the flag is on',
     '- delete the old path and any code only it used',
     '- remove the tests for the off path, and keep the rest passing unchanged',
@@ -254,25 +254,43 @@ export function handoffPrompt(input: {
   ].join('\n');
 }
 
-/** Checking the words of a slice: the same word for two things, two words for one, and words nobody has defined. A report only. */
-export function checkTheWordsPrompt(input: { slice: string }): string {
+/**
+ * Checking the words (the book's example prompt 25): the program's business terms against the
+ * specifications and the code. Terms used in more than one sense, concepts with more than one name,
+ * and terms in the code that are not on the list. A report only: the product owner decides which
+ * word stands.
+ */
+export function checkTheWordsPrompt(input: {
+  slice: string;
+  /** The program's list of business terms, where Rangefinder holds one (`specify.terms`). */
+  terms?: ReadonlyArray<{ term: string; meaning: string; notThese: readonly string[] }>;
+}): string {
+  const terms = input.terms ?? [];
   return [
-    'Check the words used in the slice named in the data block below: its title, its intent, its examples and what is out of scope. Report only. Do not change the slice, and do not rewrite it.',
+    'Check the words used for the slice named in the data block below. You have the list of business terms, if the data block gives one, the specification and acceptance examples of the slice, and the code you can read for it. Report only. Do not rename anything, and do not change the slice.',
     '',
-    dataBlock('words-check', [`Slice: ${one(input.slice)}`]),
+    dataBlock('words-check', [
+      `Slice: ${one(input.slice)}`,
+      ...terms
+        .slice(0, 100)
+        .map(
+          (t) =>
+            `Business term: ${one(t.term, 60)}: ${one(t.meaning)}${t.notThese.length > 0 ? ` (not: ${t.notThese.map((n) => one(n, 60)).join(', ')})` : ''}`,
+        ),
+    ]),
     '',
-    'Look for these, and list each one with the line it is in:',
-    '- two words for one thing, so that a reader could think there are two things',
-    '- one word for two things, so that a reader could think there is one',
-    '- a word that only the team that wrote it would know, with no explanation',
-    '- a word that has no limit on it: "fast", "easy", "recent", "large", "all", "soon", "as needed"',
-    '- an example that says what happens without saying to whom, or what they see',
+    'If the data block gives no business terms, ask the person for the program\u2019s list. Do not make one up.',
     '',
-    'For each, say which question a reader would have to ask, and suggest one plain wording for a person to accept or refuse. If a word needs a definition, give the definition in one line, and say who can confirm it.',
+    'Find:',
+    '1. Terms used in more than one sense. Quote each use and say which meaning it seems to carry.',
+    '2. Concepts that go by more than one name, across the list, the specifications and the code.',
+    '3. Terms in the code or data that are not on the list. Say where each appears and whether anything reads or uses it.',
+    '',
+    'List the findings for the product owner to decide which word stands. Do not decide it yourself.',
     '',
     COPY_PROMPT_RULE,
     '',
-    'This is a list for the people who wrote the slice to read. They decide what changes.',
+    'This is a list for the people who own the words to read. They decide what changes.',
   ].join('\n');
 }
 
