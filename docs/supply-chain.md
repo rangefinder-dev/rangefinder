@@ -4,6 +4,8 @@ What Rangefinder's build produces so that a customer, a security reviewer or you
 
 **Honest status.** The workflows and scripts below are written and their pull-request-safe parts run in CI. The signing, attestation and release steps have never run against the real registry: they run only when a version tag is pushed, and nobody has pushed one since they were added. The `cosign` and `gh attestation` commands in this page are from the tools' documentation, not from a run. Treat the first tagged release as the test, and read its job log.
 
+**Platforms.** The published image is a manifest for `linux/amd64` and `linux/arm64`, so it runs on ARM servers (for example Oracle Ampere) and Apple silicon. The release job builds the arm64 half under QEMU emulation and does not smoke-test it, because emulated start-up is too slow to test reliably: the first run on an ARM machine is its test. The `candidate-<sha>` tags it pushes first can be deleted from the registry at any time.
+
 ## What is produced
 
 | What                                      | Where                                                                              | When                                            |
