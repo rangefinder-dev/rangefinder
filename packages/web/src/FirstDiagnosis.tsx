@@ -53,13 +53,37 @@ function ModelAnswer({ answer }: { answer: DiagnosisAnswer }) {
           {answer.hypotheses.map((one) => (
             <li key={one.title}>
               <strong>{one.title}</strong>
+              {one.confidence && <div>How sure the model says it is: {one.confidence}</div>}
               <div>Evidence: {one.evidence.join(', ')}</div>
               <div>Would confirm it: {one.confirms}</div>
               <div>Would disprove it: {one.disproves}</div>
-              <div>First check: {one.firstCheck}</div>
+              <div>
+                First check: {one.firstCheck}
+                {one.changesProduction === true && ' (this would change production: look twice)'}
+              </div>
             </li>
           ))}
         </ol>
+      )}
+      {answer.setAside.length > 0 && (
+        <>
+          <p>Other causes it considered, and why it set them aside:</p>
+          <ul>
+            {answer.setAside.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {answer.needToSee.length > 0 && (
+        <>
+          <p>What else it says it would need to see:</p>
+          <ul>
+            {answer.needToSee.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
       )}
       {dropped.map((line) => (
         <p key={line}>{line}</p>
