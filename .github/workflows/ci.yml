@@ -104,3 +104,65 @@ jobs:
         run: docker compose logs
       - if: always()
         run: docker compose down
+
+  # Dependency audit and supply-chain file checks. Needs no secret and no install: it reads the
+  # lockfile through the registry's audit service (docs/supply-chain.md).
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      # Every allowlist entry has a reason and a date, and none is past it.
+      - run: node scripts/audit-gate.mjs --check-allowlists
+      # Every FROM line has a digest (a notice, not a failure, until the owner has run the pin once).
+      - run: scripts/pin-base-images --check
+      # `pnpm audit` exits non-zero when it finds anything: the gate below decides, so its answer is kept.
+      - run: pnpm audit --prod --json > audit.json || true
+      - run: node scripts/audit-gate.mjs --audit audit.json
+
+  # The built image: an SBOM for it and for the lockfile (CycloneDX, kept as a workflow artifact),
+  # and a scan that fails on a fixable high or critical finding not on .trivyignore.yaml.
+  # Pull requests run this too; nothing is pushed, signed or published here (release.yml does that).
+  image-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg RANGEFINDER_VERSION=0.0.0-ci --tag rangefinder:scan .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: rangefinder:scan
+          format: cyclonedx
+          output: sbom-image.cdx.json
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: pnpm-lock.yaml
+          format: cyclonedx
+          output: sbom-lockfile.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: |
+            sbom-image.cdx.json
+            sbom-lockfile.cdx.json
+          retention-days: 30
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: rangefinder:scan
+          format: table
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml
