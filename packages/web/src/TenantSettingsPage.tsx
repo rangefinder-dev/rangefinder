@@ -178,6 +178,54 @@ function Text({
   );
 }
 
+/**
+ * Names one of the secrets already set. A secret is chosen, never typed, so a name cannot be wrong;
+ * a name a setting already holds stays in the list even if no secret is set under it (it is marked).
+ */
+function SecretSelect({
+  label,
+  hint,
+  path,
+  problems,
+  value,
+  names,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  path: string;
+  problems: readonly Problem[];
+  value: string;
+  names: readonly string[];
+  onChange: (value: string) => void;
+}) {
+  const unset = value !== '' && !names.includes(value);
+  return (
+    <Field
+      label={label}
+      hint={
+        names.length === 0
+          ? 'No secrets are set yet. Add one under Secrets above, then choose it here.'
+          : (hint ?? '')
+      }
+      path={path}
+      problems={problems}
+    >
+      {(props) => (
+        <select {...props} value={value} onChange={(event) => onChange(event.target.value)}>
+          <option value="">Choose a secret</option>
+          {unset && <option value={value}>{value} (not set yet)</option>}
+          {names.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
+
 function Lines({
   label,
   hint,
@@ -696,7 +744,7 @@ const trackerName = (settings: TenantSettings, kind: string): string =>
     ? 'Jira'
     : (kindsOf(settings, 'tracker').find((one) => one.id === kind)?.name ?? 'Jira');
 
-function JiraPanel({ settings, onSaved }: PanelProps) {
+function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   const current = asObject(settings.sections.tracker);
   const auth = asObject(current.auth);
   const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
@@ -824,18 +872,20 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
                 value={projectKey}
                 onChange={setProjectKey}
               />
-              <Text
+              <SecretSelect
                 {...wording('auth.emailEnv')}
                 path="tracker.auth.emailEnv"
                 problems={problems}
                 value={emailEnv}
+                names={secretNames}
                 onChange={setEmailEnv}
               />
-              <Text
+              <SecretSelect
                 {...wording('auth.tokenEnv')}
                 path="tracker.auth.tokenEnv"
                 problems={problems}
                 value={tokenEnv}
+                names={secretNames}
                 onChange={setTokenEnv}
               />
               <StatusMapFields
@@ -855,7 +905,7 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
 
 // --- Source control (GitHub has a form of its own; GitLab and the rest are drawn from the registry) -----
 
-function GithubPanel({ settings, onSaved }: PanelProps) {
+function GithubPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   const current = asObject(settings.sections.sourceControl);
   const usesApp = current.app !== undefined;
   const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
@@ -927,11 +977,12 @@ function GithubPanel({ settings, onSaved }: PanelProps) {
                   to change them, ask whoever runs the platform.
                 </p>
               ) : (
-                <Text
+                <SecretSelect
                   {...wording('tokenEnv')}
                   path="sourceControl.tokenEnv"
                   problems={problems}
                   value={tokenEnv}
+                  names={secretNames}
                   onChange={setTokenEnv}
                 />
               )}
@@ -1459,7 +1510,7 @@ function SecretNames({ uses }: { uses: readonly SecretUse[] }) {
         Secrets these settings use
       </h2>
       <p className="muted">
-        Each setting above names a secret; the secret itself is kept apart, under Secrets below, and cannot be
+        Each setting above names a secret; the secret itself is kept apart, under Secrets at the top, and cannot be
         shown again. A name that is not set yet stops the setting that names it from being saved.
       </p>
       {uses.length === 0 ? (
@@ -1604,6 +1655,8 @@ function Versions({
 interface PanelProps {
   settings: TenantSettings;
   onSaved: (settings: TenantSettings) => void;
+  /** The names of the secrets that are set, to choose from. */
+  secretNames?: readonly string[];
 }
 
 const read = () => call('GET', '/api/tenant-settings', TenantSettingsSchema);
@@ -1617,6 +1670,7 @@ export function TenantSettingsPage() {
   // What was last read stays, whatever a later read does: a failed one must not take the forms away.
   const last = useRef<TenantSettings | null>(null);
   const [epoch, setEpoch] = useState(0);
+  const [secretNames, setSecretNames] = useState<string[]>([]);
   if (settings) last.current = settings;
   const shown = last.current;
 
@@ -1653,14 +1707,16 @@ export function TenantSettingsPage() {
       <p className="muted">
         What your organisation connects to, who its admins are, how people sign in and which parts are on.
         Each part is checked before it is saved and takes effect at once. The secrets these settings name are
-        kept under Secrets, and are never shown again once saved. The rest of the settings are on the{' '}
+        kept under Secrets at the top, and are never shown again once saved. The rest of the settings are on the{' '}
         <Link to="/settings">Settings</Link> page.
       </p>
       <p className="muted">
-        Order matters: add the secrets first (at the bottom of this page), then name them here.
+        Start with the secrets: add the tokens and the account email first, then choose them in the settings
+        below. When you add a secret for a setting, choose "Something else" for what it is for.
       </p>
-      <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
-      <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
+      <SecretsSection onChanged={() => retry()} onNames={setSecretNames} />
+      <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+      <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
       <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
       <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
@@ -1673,10 +1729,6 @@ export function TenantSettingsPage() {
       )}
       <ModulesPanel key={`modules-${key}`} settings={shown} onSaved={saved} />
       <SecretNames uses={shown.secrets} />
-      <p className="muted">
-        When you add a secret for a setting above, choose "Something else" for what it is for.
-      </p>
-      <SecretsSection onChanged={() => retry()} />
       <Versions
         settings={shown}
         onChanged={(now) => {

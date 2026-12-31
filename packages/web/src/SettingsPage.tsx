@@ -2185,12 +2185,22 @@ const PURPOSES: Record<SecretPurpose, string> = {
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 
-export function SecretsSection({ onChanged }: { onChanged: () => void }) {
+export function SecretsSection({
+  onChanged,
+  onNames,
+}: {
+  onChanged: () => void;
+  /** Told the names of the secrets that are set, each time they change, so a form can offer them. */
+  onNames?: (names: string[]) => void;
+}) {
   const { state, retry } = useLoad(readSecrets);
   /** What the last change answered with, until the list is next read from the server. */
   const [fresh, setFresh] = useState<{ over: unknown; now: SecretsResponse } | null>(null);
   const loaded = state.status === 'loaded' ? state.data : null;
   const secrets = fresh && fresh.over === loaded ? fresh.now.secrets : (loaded?.secrets ?? []);
+  const namesKey = secrets.map((one) => one.name).join('\n');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.
+  useEffect(() => onNames?.(namesKey === '' ? [] : namesKey.split('\n')), [namesKey]);
 
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);

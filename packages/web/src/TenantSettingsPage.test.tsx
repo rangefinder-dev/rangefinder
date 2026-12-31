@@ -403,6 +403,14 @@ const reads = (over: Record<string, unknown> = {}) => ({
   '/api/secrets': { secrets: [] },
   ...over,
 });
+const aSecret = (name: string) => ({
+  name,
+  purpose: 'other',
+  by: { name: 'Nic', email: 'nic@acme.example' },
+  at: '2026-12-31T00:00:00Z',
+});
+const withJiraSecrets = () =>
+  reads({ '/api/secrets': { secrets: [aSecret('JIRA_EMAIL'), aSecret('JIRA_TOKEN')] } });
 const panel = (name: string) => screen.findByRole('region', { name });
 
 describe('Settings, Connections', () => {
@@ -472,19 +480,21 @@ describe('Settings, Connections', () => {
 
   it('checks Jira first, then saves it with the version it was read at, sending only that part, as JSON', async () => {
     const user = userEvent.setup();
-    const sent = start(reads(), (one) =>
+    const sent = start(withJiraSecrets(), (one) =>
       one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
     );
     const jira = await panel('Jira');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
-    await user.type(
-      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+    // The secrets are read beside the settings, so the choices come a moment after the form.
+    await within(jira).findByRole('option', { name: 'JIRA_EMAIL' });
+    await user.selectOptions(
+      within(jira).getByRole('combobox', { name: 'Name of the secret that holds the Jira email' }),
       'JIRA_EMAIL',
     );
-    await user.type(
-      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+    await user.selectOptions(
+      within(jira).getByRole('combobox', { name: 'Name of the secret that holds the Jira token' }),
       'JIRA_TOKEN',
     );
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
@@ -568,7 +578,7 @@ describe('Settings, Connections', () => {
 
   it('reads the statuses from Jira with what is typed, puts a stage on each, and saves the map with the rest', async () => {
     const user = userEvent.setup();
-    const sent = start(reads(), (one) => {
+    const sent = start(withJiraSecrets(), (one) => {
       if (one.url.endsWith('/jira-statuses')) {
         return jsonResponse(200, {
           statuses: [
@@ -588,12 +598,14 @@ describe('Settings, Connections', () => {
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
-    await user.type(
-      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+    // The secrets are read beside the settings, so the choices come a moment after the form.
+    await within(jira).findByRole('option', { name: 'JIRA_EMAIL' });
+    await user.selectOptions(
+      within(jira).getByRole('combobox', { name: 'Name of the secret that holds the Jira email' }),
       'JIRA_EMAIL',
     );
-    await user.type(
-      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+    await user.selectOptions(
+      within(jira).getByRole('combobox', { name: 'Name of the secret that holds the Jira token' }),
       'JIRA_TOKEN',
     );
     await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
