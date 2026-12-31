@@ -287,8 +287,9 @@ const STORE_UNREADABLE =
 const SECRET_MISSING =
   'A saved setting names a secret that is not set, so the last working values are in use. Set the secret and it is used at once.';
 /** The refusal `secret()` makes for a variable that is not set: it names the variable and the setting, never a value. */
+const MISSING_SECRET = /^The environment variable \S+ (?:\(named by [\w.]+\) )?is not set\.(?: \([\w.]+\))?$/;
 const isMissingSecret = (error: unknown): error is ConfigError =>
-  error instanceof ConfigError && /\(named by [\w.]+\) is not set\.$/.test(error.message);
+  error instanceof ConfigError && MISSING_SECRET.test(error.message);
 const STORE_LOCKED =
   'The store is locked by another program, so the values last read are in use until it is free.';
 /**
@@ -351,20 +352,25 @@ export function composeLive(
    * request tries again to build the real ones (see `current`).
    */
   let degraded = false;
-  const base = (() => {
+  const composeAll = (): Deps => {
     try {
       return compose(config, adapterEnv, composeOptions);
     } catch (error) {
       const ofATenant = options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID;
       if (!ofATenant || !isMissingSecret(error)) throw error;
       degraded = true;
-      return compose(
-        { ...config, tracker: { kind: 'memory' }, sourceControl: { kind: 'none' } } as RangefinderConfig,
-        adapterEnv,
-        composeOptions,
-      );
+      // Every connection that names a secret is left out, not only the two: any of them may be the one.
+      // (Chat posts are not: a webhook that is not set still stops the tenant, as it always has.)
+      const bare: Record<string, unknown> = {
+        ...config,
+        tracker: { kind: 'memory' },
+        sourceControl: { kind: 'none' },
+      };
+      for (const left of ['documents', 'deployments', 'flagService', 'observability']) delete bare[left];
+      return compose(bare as unknown as RangefinderConfig, adapterEnv, composeOptions);
     }
-  })();
+  };
+  let base = composeAll();
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
   if (degraded) logError(SECRET_MISSING);
@@ -403,6 +409,33 @@ export function composeLive(
   const now = options.now ?? Date.now;
 
   const current = (): { effective: Effective; deps: Deps } => {
+    if (degraded) {
+      // Built without its connections for want of a secret: try the whole build again, so that one set
+      // since is used at once. Any other failure is raised, as it is for the first build.
+      degraded = false;
+      base = composeAll();
+      if (!degraded) {
+        trackerBuiltFrom = JSON.stringify(config.tracker);
+        sourceBuiltFrom = JSON.stringify(config.sourceControl);
+        observabilityBuiltFrom = JSON.stringify(config.observability ?? null);
+        sourceControl = base.sourceControl;
+        observability = base.observability ?? null;
+        tracker = {
+          tracker: base.tracker,
+          trackerWriter: base.trackerWriter,
+          trackerMoves: base.trackerMoves ?? null,
+          trackerAuthoring: base.trackerAuthoring ?? null,
+          configuredAccount: base.configuredAccount ?? null,
+          releases: base.releases ?? null,
+          releaseRecords: base.releaseRecords ?? null,
+          flags: base.flags ?? null,
+          releaseFlags: base.releaseFlags ?? null,
+          deployments: base.deployments ?? null,
+        };
+        unbuilt = null;
+        held = { signature: '', effective: fileOnly, deps: base };
+      }
+    }
     if (!store) return held;
     if (problem !== null && now() < askAgainAt) return held;
     let stored: ReturnType<Store['settings']['all']>;
@@ -466,8 +499,8 @@ export function composeLive(
         observability = makeObservability(effective.config, adapterEnv, through('observability'));
         observabilityBuiltFrom = observabilityConfig;
       }
-      unbuilt = null;
-      degraded = false;
+      // Still short of a secret for another connection: that is said until the whole build succeeds (at the top).
+      unbuilt = degraded ? SECRET_MISSING : null;
     } catch (error) {
       if (!isMissingSecret(error)) throw error;
       if (unbuilt === null) logError(SECRET_MISSING);
