@@ -32,6 +32,13 @@ Suggestion and check routes are admin only and read only. Every setting change i
 - Per-tenant rate limits and outbound budgets.
 - The platform audit log is append-only.
 
+## Sessions, tokens, SCIM and the audit log
+
+- **Sessions** are kept in the tenant's store as a hash of the cookie's id, can be ended by the person, by an admin or by deactivating the person, and end after a lifetime or an idle time. A sign-in can require a second factor from the provider.
+- **Access tokens** (`rft_...`) are read-only, shown once, kept as a SHA-256, expire, and work only on `GET` routes of `/api/v1/`. **SCIM tokens** (`rfs_...`) work only on `/scim/v2`. Neither works where the other does, and SCIM can never make an admin. Both are off unless switched on.
+- **The audit log** is hash-chained and checkable, never holds a setting's value, a secret or ticket text, and can be sent on to a signed webhook.
+- **The build** makes SBOMs, scans the image, and on a version tag signs it and attests where it came from ([supply chain](doc:supply-chain)).
+
 ## Hand to agent
 
 Refused on a shared server. Loopback only, local identity only, and the request's Host header must name a loopback address. It never pushes.
@@ -44,4 +51,4 @@ All of this was tested against stand-ins and not against live systems, not under
 
 Use GitHub's private vulnerability reporting on the repository. Do not open a public issue. Never put real tokens, hostnames or project keys in an issue, a pull request or a test.
 
-Read more in [settings and the vault](doc:settings), [sign-in](doc:sign-in) and [serving several organisations](doc:multi-tenancy).
+Read more in [settings and the vault](doc:settings), [sign-in](doc:sign-in), [the audit log](doc:audit-log), [SCIM](doc:scim), [access tokens and the read API](doc:api) and [serving several organisations](doc:multi-tenancy).

@@ -18,7 +18,8 @@ A page and an API, on a host of their own, to make, change, suspend, resume and 
 
 - **Per-tenant encryption.** Each tenant's vault has its own data key, sealed under the platform key. Rotating the platform key seals each data key again and changes nothing else.
 - **Per-tenant sign-in and cookies.** Cookies are host-only, with the tenant in the name and in the key. A sibling tenant's page cannot set or replace them.
-- **Per-tenant limits.** Request rates, outbound request budgets and model-call budgets are separate, so one tenant cannot starve another.
+- **Per-tenant limits.** Request rates, outbound request budgets and model-call budgets are separate, so one tenant cannot starve another. A platform admin sets a tenant's own numbers and sees what each has used on the **Usage** page, and gives a tenant the right to use access tokens and SCIM by number.
+- **Bounds the platform sets.** The longest session and idle time, how long the audit log may be kept and whether it may be sent on, and whether a tenant may send its own telemetry to a collector.
 - **Outbound guard.** A tenant's connections are checked against a deny list of internal addresses, and the connection is pinned to the address that was checked.
 
 The full list, with the reasoning, is in [the security model](/features/security/).
