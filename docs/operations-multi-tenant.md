@@ -58,6 +58,10 @@ Each tenant is found by its host name (`HostTenantResolver`): a tenant "acme" mi
 | `modelCallsPerDay`           | calls a day           | `tenantModelCalls`                                                                                                               |
 | `maxSessionHours`            | hours                 | the longest session any tenant may set (default 720). Held over a tenant's own `identity.sessionHours`                           |
 | `maxSessionIdleMinutes`      | minutes               | the longest idle time any tenant may set (default none). A tenant that asks for none gets this                                   |
+| `auditRetentionDays`         | days                  | how long a tenant keeps its audit log when it sets nothing (default 365). See [audit-log.md](audit-log.md)                       |
+| `maxAuditRetentionDays`      | days                  | the most days any tenant may keep it (default 3650). A tenant's own setting is held to it                                        |
+| `tenantAuditStreamAllowed`   | true or false         | whether a tenant's admins may send their audit log to a signed webhook (default false)                                           |
+| `tenantAuditStreamHosts`     | lower case host names | the hosts such a webhook may be at. Empty: any public host                                                                       |
 | `pinConnections`             | true or false         | `pinConnections` (below)                                                                                                         |
 | `allowHosts`                 | lower case host names | the deny list's allowed hosts: names a tenant may reach although they resolve inside a network (for example an on-premises Jira) |
 

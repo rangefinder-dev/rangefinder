@@ -52,6 +52,7 @@ import {
   StoreLockedError,
 } from '@rangefinder-dev/store';
 import { auditCommand } from './audit-command.js';
+import { auditLogCommand } from './audit-log-command.js';
 import {
   type CheckReport,
   checkParts,
@@ -159,6 +160,9 @@ Commands:
   learn due                    Print the slices released whose review date has come and that have no
                                Learn decision, with what each was expected to show. Sends nothing.
                                Needs modules.release. Reads only
+  audit-log verify             Check the tenant audit log's hash chain and print the first broken row, if any. Exits 6 when
+                               it does not hold. Reads only (not "audit", which looks at tickets)
+  audit-log export             Print every row of the tenant audit log, oldest first (--format csv or json). Reads only
   jobs list                    List the runs of a model or an agent that a server started and keeps in its store
                                (the plan check's model pass, a long draft, the scheduled document check)
   jobs show <id>               Print one: where it stands and, when done, what it found. Reads only
@@ -241,6 +245,7 @@ Options:
   --second-reviewer T=NAME  With "plan tasks --apply": a second reviewer for a high task
   --one-person T     With "plan tasks --apply": the name given for task T is one person, though it reads as a group
   --no-model         With "plan check" and "review": run the rules only
+  --format <csv|json>  With "audit-log export": the file format (csv by default).
   --out <dir>        With "audit": also write audit.csv and audit.md there. Not inside a repository.
                      With "report": the FILE to write the report to instead of printing it
                      With "release pack": write the three documents there instead of printing them
@@ -258,7 +263,7 @@ Options:
   --help             Show this help
   --version          Show the version`;
 
-const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5 } as const;
+const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5, broken: 6 } as const;
 const DEMO_CONFIG = 'config/demo.yaml';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
@@ -392,6 +397,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
       return emit(exportSettings(liveFor(loadConfig(given ?? DEMO_CONFIG)).settings()));
     }
 
+    if (command === 'audit-log') {
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      const result = auditLogCommand(loadConfig(given ?? DEMO_CONFIG), {
+        sub: rest[0],
+        rest: rest.slice(1),
+        json: values.json,
+        format: values.format,
+        env: io.env,
+      });
+      emit(result);
+      return result.broken ? EXIT.broken : EXIT.ok;
+    }
     if (command === 'jobs') {
       if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
       return emit(
@@ -1066,6 +1083,7 @@ function parse(argv: string[]) {
       since: { type: 'string' },
       checkpoint: { type: 'boolean', default: false },
       out: { type: 'string' },
+      format: { type: 'string' },
       'no-source-control': { type: 'boolean', default: false },
       color: { type: 'boolean', default: false },
       'no-color': { type: 'boolean', default: false },

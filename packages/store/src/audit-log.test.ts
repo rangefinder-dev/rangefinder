@@ -81,9 +81,9 @@ test('an event row keeps who, what, to what and when, as plain bounded text', ()
     action: 'move.made',
     by: ada,
     target: `CLAIM-12\nforged line ${'x'.repeat(500)}`,
-    detail: { to: 'planning', kind: 'slice' },
+    detail: { to: 'planning' },
   });
-  expect(row).toMatchObject({ action: 'move.made', by: ada, detail: { to: 'planning', kind: 'slice' } });
+  expect(row).toMatchObject({ action: 'move.made', by: ada, detail: { to: 'planning' } });
   expect(row.at).toMatch(/^2026-12-01T09:00:0\d\.000Z$/);
   expect(row.target?.includes('\n')).toBe(false);
   expect((row.target ?? '').length).toBeLessThanOrEqual(200);

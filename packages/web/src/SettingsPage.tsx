@@ -2610,7 +2610,13 @@ export function SettingsPage() {
   // The tenant's own telemetry has a section of its own, below the settings.
   const data = {
     ...shown,
-    settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY && one.key !== 'tenantTelemetry'),
+    settings: shown.settings.filter(
+      (one) =>
+        one.key !== PUT_AWAY_KEY &&
+        one.key !== 'tenantTelemetry' &&
+        // The audit log's retention and destination are set on its own page.
+        !one.key.startsWith('auditLog.'),
+    ),
   };
   const canEdit = data.admin && data.store.configured;
   const sections = [

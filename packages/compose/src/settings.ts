@@ -910,6 +910,8 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
     if (setting.hint.kind === 'flag' && setting.source === 'file') continue;
     // No destination of the tenant's own says nothing worth writing either.
     if (setting.hint.kind === 'telemetry' && setting.value === null) continue;
+    // The same for the audit log: left empty, the file says nothing and the platform's terms apply.
+    if (setting.key.startsWith('auditLog.') && setting.value === null) continue;
     const path = setting.key.split('.');
     let at = root;
     for (const part of path.slice(0, -1)) {
