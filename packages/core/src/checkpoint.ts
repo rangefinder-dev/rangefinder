@@ -11,7 +11,7 @@ import {
 import { mdText } from './report.js';
 
 /**
- * The six-week checkpoint (the book's chapter 25): the flow figures for the six whole weeks from
+ * The six-week checkpoint (the book's chapter 26): the flow figures for the six whole weeks from
  * the day a team began to use the book's way, beside the six before. Report only: it gives no
  * score, no verdict and no target, and it never goes by person. A figure that is not known says
  * n/a and why; it is never nought.
