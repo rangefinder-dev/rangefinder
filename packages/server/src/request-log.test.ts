@@ -4,7 +4,10 @@ import { requestLog } from './request-log.js';
 
 function appWith(lines: string[]): Hono {
   const app = new Hono();
-  app.use('*', requestLog((line) => lines.push(line)));
+  app.use(
+    '*',
+    requestLog((line) => lines.push(line)),
+  );
   app.get('/api/things/:key', (c) => c.json({ ok: c.req.param('key') }));
   app.put('/api/secrets/:name', (c) => c.json({ error: 'store_unavailable' }, 503));
   app.get('/api/plain', () => new Response('nope', { status: 500 }));

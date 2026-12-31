@@ -30,7 +30,9 @@ export function requestLog(write: (line: string) => void): MiddlewareHandler {
         }
       }
       const took = Math.round(performance.now() - started);
-      write(`${c.req.method.slice(0, 7)} ${routeTemplate(handler?.path)} answered ${status}${code} in ${took} ms.`);
+      write(
+        `${c.req.method.slice(0, 7)} ${routeTemplate(handler?.path)} answered ${status}${code} in ${took} ms.`,
+      );
     } catch {
       // A line that cannot be written never fails a request.
     }

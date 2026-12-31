@@ -220,13 +220,13 @@ import {
   writePositionWhy,
 } from './position-why.js';
 import { PrActionError, PrActions } from './pr-actions.js';
-import { requestLog } from './request-log.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
 import { buildReplenishment } from './replenishment.js';
 import { Reporting, type ReportingOptions, ReportingRequestError } from './reporting.js';
+import { requestLog } from './request-log.js';
 import { requestTelemetry } from './request-telemetry.js';
 import { ReviewInputError } from './review-run.js';
 import {
