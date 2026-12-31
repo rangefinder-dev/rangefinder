@@ -665,6 +665,17 @@ export const BoardColumnsResponseSchema = z.object({
     })
     .optional(),
   /**
+   * Said by the slice board: the team's review limit (`board.reviewLimit`; null when it is off) and
+   * how many changes (tasks In review) of its slices are waiting. Counted by change, never by
+   * person. Advice only: nothing is refused for being over it.
+   */
+  reviewLimit: z
+    .object({
+      limit: z.number().int().min(1).nullable(),
+      waiting: z.number().int().min(0),
+    })
+    .optional(),
+  /**
    * Said by the slice board: the Committed list is in one shared rank order, and how many slices
    * another team has claimed are not shown on this page.
    */

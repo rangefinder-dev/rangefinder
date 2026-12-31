@@ -4,12 +4,16 @@ import { compose, type Deps, loadConfig, RangefinderConfigSchema } from '@rangef
 import {
   ReleaseRecordsResponseSchema,
   RoadmapResponseSchema,
+  SliceCardNoteSchema,
   SliceCardResponseSchema,
   SliceCardsResponseSchema,
+  sliceCardNoteLines,
   type User,
 } from '@rangefinder-dev/core';
+import { structuredNoteText } from '@rangefinder-dev/ports';
 import { expect, test } from 'vitest';
 import { createApp } from './app.js';
+import { SLICE_CARD_MARKER } from './slicing.js';
 
 // A slice takes its needed-by point from its release. The sample's release, Claims pilot (REL-1),
 // is needed by 15 December and holds CLAIM-1 and CLAIM-2.
@@ -34,7 +38,25 @@ function setup(release: Record<string, unknown> = {}) {
     app.request(path, { method: 'POST', headers: JSON_TYPE, body: JSON.stringify(body) });
   const card = async (key: string) =>
     SliceCardResponseSchema.parse(await (await app.request(`/api/slices/${key}/card`)).json());
-  return { deps, app, post, card };
+  // A card written before a slice's needed-by was worked out from its release: it can no longer be
+  // written through the page, so it is put on the ticket as the old page would have.
+  const legacy = async (key: string, neededBy: { name: string; date: string }) => {
+    const note = SliceCardNoteSchema.parse({
+      version: 1,
+      sliceKey: key,
+      neededBy,
+      by: 'Ana Lima',
+      at: '2026-11-01T09:00:00.000Z',
+    });
+    const words = sliceCardNoteLines(note);
+    await deps.trackerWriter?.upsertNote(key, {
+      marker: SLICE_CARD_MARKER,
+      text: structuredNoteText(words.summary, note, words.more),
+      actor: { id: 'ana', name: 'Ana Lima', email: 'ana@example.test' },
+    });
+    deps.tracker.forgetNotes?.();
+  };
+  return { deps, app, post, card, legacy };
 }
 
 test('the slice card says where its needed-by comes from: its release', async () => {
@@ -46,8 +68,8 @@ test('the slice card says where its needed-by comes from: its release', async ()
 });
 
 test('a card needed-by earlier than its release is shown as an exception, advice only; the release date is held against the forecast', async () => {
-  const { post, card } = setup();
-  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2026-12-01' } });
+  const { legacy, card } = setup();
+  await legacy('CLAIM-2', { name: 'Pilot start', date: '2026-12-01' });
   const page = await card('CLAIM-2');
   expect(page.card?.neededBy).toEqual({ name: 'Pilot start', date: '2026-12-01' });
   expect(page.neededByException).toMatch(
@@ -59,20 +81,20 @@ test('a card needed-by earlier than its release is shown as an exception, advice
 });
 
 test('a card needed-by that is not earlier than its release is no exception', async () => {
-  const { post, card } = setup();
-  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2027-02-01' } });
+  const { legacy, card } = setup();
+  await legacy('CLAIM-2', { name: 'Pilot start', date: '2027-02-01' });
   expect((await card('CLAIM-2')).neededByException).toBeNull();
 });
 
 test('a slice in no release keeps the card it always had, and says nothing of a release', async () => {
-  const { post, card } = setup();
-  await post('/api/slices/CLAIM-5/card', { neededBy: { name: 'Audit', date: '2027-02-01' } });
+  const { legacy, card } = setup();
+  await legacy('CLAIM-5', { name: 'Audit', date: '2027-02-01' });
   expect(await card('CLAIM-5')).toMatchObject({ neededByRelease: null, neededByException: null });
 });
 
 test('on a site where a fix version still means a release, nothing is taken from release issues', async () => {
-  const { post, card } = setup({ deploymentMeaning: 'release' });
-  await post('/api/slices/CLAIM-2/card', { neededBy: { name: 'Pilot start', date: '2026-12-01' } });
+  const { legacy, card } = setup({ deploymentMeaning: 'release' });
+  await legacy('CLAIM-2', { name: 'Pilot start', date: '2026-12-01' });
   expect(await card('CLAIM-2')).toMatchObject({ neededByRelease: null, neededByException: null });
 });
 

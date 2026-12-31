@@ -217,7 +217,7 @@ A **deployment** is a technical event: a bundle of code reaching production, usu
 
 ### Needed-by belongs to the release
 
-A slice held by one release takes its needed-by day from the release. A slice's own needed-by, where one is set, is shown beside it as an exception, never hidden. A slice in two releases takes none from either. The release page forecasts the release from its slices: how many are proved, how many are not, and how long slices have taken from committed to proved at this team, in a range, never one date. With fewer than 10 slices proved the forecast says the sample is small. It is advice and moves nothing.
+A slice held by one release takes its needed-by day from the release. A slice's own needed-by can no longer be set: the slice card has no such field, and a request that sends one is refused. A value written on a card before that stays, is shown beside the release's as an exception when it is earlier, and is used only while the slice is in no release. To change a slice's needed-by, put it in a release and set the date on the release. A slice in two releases takes none from either. The release page forecasts the release from its slices: how many are proved, how many are not, and how long slices have taken from committed to proved at this team, in a range, never one date. With fewer than 10 slices proved the forecast says the sample is small. It is advice and moves nothing.
 
 ### Two flag levels
 

@@ -79,6 +79,14 @@ export function sliceUse(board: Pick<BoardColumnsResponse, 'sliceLimit'>): strin
   return `${use.used} of ${use.limit}${use.suggested ? ' (suggested limit)' : ''}${over}`;
 }
 
+/** The review limit, said beside the board: "3 changes waiting for review, over the review limit of 3 or 4"; never a gate. */
+export function reviewUse(board: Pick<BoardColumnsResponse, 'reviewLimit'>): string | null {
+  const use = board.reviewLimit;
+  if (use === undefined || use.limit === null) return null;
+  if (use.waiting <= use.limit) return null;
+  return `${plural(use.waiting, 'change')} waiting for review, more than the review limit of ${use.limit}. A change waits less when fewer are started: review before starting more. This advises; nothing is stopped.`;
+}
+
 function Row({
   name,
   summary,

@@ -1,18 +1,18 @@
 # Slicing
 
-The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range with assumptions and stop conditions; it is roughly sliced early, which gives a rough count; each slice is named for what the user can do (never by number), has a tier, may have a needed-by point, and is small, medium or too big; and a team has one or two active slices.
+The book, chapters 4 to 6 (Fund, Idea, Slice): a feature is funded as a range with assumptions and stop conditions; it is roughly sliced early, which gives a rough count; each slice is named for what the user can do (never by number), has a tier, takes its needed-by from its release, and is small, medium or too big; and a team has one or two active slices.
 
 Rangefinder keeps what people write of that as notes on the tickets, and points things out from them. It decides nothing, creates no ticket and moves none. Every note here goes by the rules every note goes by ([jira.md](jira.md), "Notes"): it reads in Jira as plain words, it is written only by a signed-in person's explicit act and only where `tracker.writes.enabled` is on, a slice shown from several stories keeps it as it keeps its other notes that are one thing at a time, a note that is damaged or of a newer version is never written over, a comment by another account that imitates one is ignored, and writing another keeps the last five before it.
 
-Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`. The sample has two slices claimed with a slice card and a needed-by point (one earlier than its forecast), a proposed slice marked too big with what was deferred, a rough count on the feature with no slices, and a fund note on "Cancel a policy". With `config/demo.yaml` none of it is there.
+Try it with sample data: `rangefinder serve --config config/demo.reporting.yaml`. The sample has two slices claimed with a slice card (one carrying an older needed-by point, earlier than its release), a proposed slice marked too big with what was deferred, a rough count on the feature with no slices, and a fund note on "Cancel a policy". With `config/demo.yaml` none of it is there.
 
 ## The notes
 
-| Kind          | On                       | Holds                                                                                         |
-| :------------ | :----------------------- | :-------------------------------------------------------------------------------------------- |
-| `slice-card`  | the slice                | Tier and its why, the needed-by point, size, what was deferred and where it went, by and when |
-| `rough-count` | the feature (Jira: epic) | A rough count of slices as a number or a range, by and when                                   |
-| `fund`        | the feature (Jira: epic) | The funded range in free text, assumptions, stop conditions, by and when                      |
+| Kind          | On                       | Holds                                                                    |
+| :------------ | :----------------------- | :----------------------------------------------------------------------- |
+| `slice-card`  | the slice                | Tier and its why, size, what was deferred and where it went, by and when |
+| `rough-count` | the feature (Jira: epic) | A rough count of slices as a number or a range, by and when              |
+| `fund`        | the feature (Jira: epic) | The funded range in free text, assumptions, stop conditions, by and when |
 
 Each keeps its last five earlier versions, newest first, and says in the answer to the act when the earliest is let go.
 
@@ -21,11 +21,11 @@ Each keeps its last five earlier versions, newest first, and says in the answer 
 On a slice's page, under "Slice card". One act keeps the whole card:
 
 - **Tier**: must have, fast follow or nice to have, with one line of why. A must-have is asked for its why. One kept without it says **"no reason given"** wherever it is shown, and nothing is stopped: the why never blocks. A why that is given must hold a character that can be seen, by the one rule every reason goes by.
-- **Needed-by point**: `{ name, date }`. The name is the point ("Pilot start", "Public launch"); the date is one fixed by something outside the program, a real date in a year from 2000 to 2100.
+- **Needed-by point**: not set on the card. A slice's needed-by is worked out from the release that holds it (see [release.md](release.md), "Needed-by belongs to the release"). The card page shows the release's date and says where to set it: on the release. **Migration:** a card written before this change keeps its `neededBy` as it was. It is still shown, still used when the slice is in no release, and still shown as an exception when it is earlier than the release. Writing the card again carries it forward unchanged, but the page and `POST /api/slices/:key/card` can no longer set or change it: a request that sends `neededBy` is refused as a bad request.
 - **Size**: small, medium or too big. Too big is sliced again.
 - **Deferred**: up to ten lines, each what was deferred and the slice it went to (a key, or words).
 
-The first line of the note on the ticket reads, for example, "Slice card for CLAIM-2: must have (The pilot cannot start without it.). Needed by 2027-03-01 for Pilot start. Size: too big." The act adds a line to the slice's gate log.
+The first line of the note on the ticket reads, for example, "Slice card for CLAIM-2: must have (The pilot cannot start without it.). Size: too big." The act adds a line to the slice's gate log.
 
 **Where it is shown.**
 
@@ -37,7 +37,7 @@ Nobody is named beside a card on a board or the roadmap: who wrote it is on the 
 
 ## Needed-by points on the roadmap
 
-The roadmap's `neededBy` is filled from the slice card for the slices in **Now and Next** (Later lists features, not slices). The line "No needed-by point is recorded on these slices..." goes once one is shown.
+The roadmap's `neededBy` is filled from the slice's release (or, for a slice in no release, from an older card value) for the slices in **Now and Next** (Later lists features, not slices). The line "No needed-by point is recorded on these slices..." goes once one is shown.
 
 **Where a slice stands against its needed-by point is said**, in plain words, held against both ends of its forecast:
 
@@ -149,17 +149,17 @@ Rangefinder holds no description of a feature (only its key, title and address),
 
 ## The API
 
-| Route                                           | What it does                                                                                          |
-| :---------------------------------------------- | :---------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/card`                     | The slice card, its earlier versions, and whether it can be kept.                                     |
-| `POST /api/slices/:key/card`                    | `{ tier?, tierWhy?, neededBy?, size?, deferred? }`: the whole card, one person's one act.             |
-| `GET /api/slice-cards?keys=A,B&team=`           | The cards and the position whys of those slices, and where each stands against its needed-by point.   |
-| `GET /api/features/:key/slicing`                | The feature's slices in order, its rough count and its fund note.                                     |
-| `POST /api/features/:key/rough-count`           | `{ low, high }`.                                                                                      |
-| `POST /api/features/:key/fund`                  | `{ range, assumptions, stopConditions }`.                                                             |
-| `POST /api/features/:key/slice-candidates`      | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                         |
-| `POST /api/features/:key/dismissed-suggestions` | `{ dismiss?: [name], restore?: [name] }`: one person's act; keeps the dismissed names on the feature. |
-| `POST /api/requests/summary`, `.../overlap`     | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.               |
+| Route                                           | What it does                                                                                                              |
+| :---------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/slices/:key/card`                     | The slice card, its earlier versions, and whether it can be kept.                                                         |
+| `POST /api/slices/:key/card`                    | `{ tier?, tierWhy?, size?, deferred? }` (no `neededBy`: it comes from the release): the whole card, one person's one act. |
+| `GET /api/slice-cards?keys=A,B&team=`           | The cards and the position whys of those slices, and where each stands against its needed-by point.                       |
+| `GET /api/features/:key/slicing`                | The feature's slices in order, its rough count and its fund note.                                                         |
+| `POST /api/features/:key/rough-count`           | `{ low, high }`.                                                                                                          |
+| `POST /api/features/:key/fund`                  | `{ range, assumptions, stopConditions }`.                                                                                 |
+| `POST /api/features/:key/slice-candidates`      | `{ description? }`: asks the agent; answers with candidates. Part of Specify.                                             |
+| `POST /api/features/:key/dismissed-suggestions` | `{ dismiss?: [name], restore?: [name] }`: one person's act; keeps the dismissed names on the feature.                     |
+| `POST /api/requests/summary`, `.../overlap`     | `{ text }`: asks the agent; answers with the summary, or the overlaps. Part of Specify.                                   |
 
 A write is refused with `writes_off` (409) where writing is off, `note_unreadable` (409) where a note is there that cannot be read, 403 from another site, and 400 for what is not in the form above (a date outside 2000 to 2100 says so in plain words).
 

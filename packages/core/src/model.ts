@@ -54,6 +54,7 @@ export * from './release-record.js';
 export * from './replenishment.js';
 export * from './report.js';
 export * from './reviewer-group.js';
+export * from './rework-cause.js';
 export * from './rituals.js';
 export * from './roadmap.js';
 export * from './shape.js';
