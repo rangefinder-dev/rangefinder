@@ -595,3 +595,94 @@ describe('text from Jira', () => {
     for (const line of ran.out) expect(line).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
   });
 });
+
+describe('the mapping', () => {
+  const PLAIN = ['--site', 'https://example.atlassian.net', '--project', 'RF'];
+  const book = (types: string[]) => fakeJira({ style: 'classic', issueTypes: types });
+
+  test('a new setup follows the book: Epic is the slice, Task the task, Initiative the feature where there is one', async () => {
+    const jira = book(['Initiative', 'Epic', 'Task', 'Story', 'Sub-task', 'Bug']);
+    const ran = await runAgainst(jira, [...PLAIN, '--apply', '--config-out', 'rf.yaml']);
+    expect(ran.code).toBe(0);
+    const config = ran.files['rf.yaml'] as string;
+    expect(config).toContain('mapping: slice-epic');
+    expect(config).toContain('feature: "Initiative"');
+    expect(config).toContain('slice: "Epic"');
+    expect(config).toContain('task: "Task"');
+    expect(config).not.toContain('"Sub-task"');
+  });
+
+  test('where the plan has no level above epic, no feature is read, and nothing is asked to be added', async () => {
+    const jira = book(['Epic', 'Task', 'Story', 'Bug']);
+    const ran = await runAgainst(jira, [...PLAIN, '--apply', '--config-out', 'rf.yaml']);
+    expect(ran.code).toBe(0);
+    expect(ran.files['rf.yaml']).toContain('feature: null');
+    expect(ran.text).toMatch(/no issue type Initiative.*written as feature: null/);
+    expect(ran.text).not.toMatch(/issue type Initiative is missing/);
+  });
+
+  test('a missing Epic or Task is for the owner to add by hand, as a missing Story was', async () => {
+    const jira = book(['Initiative', 'Story', 'Bug']);
+    const ran = await runAgainst(jira, [...PLAIN]);
+    expect(ran.text).toMatch(/issue type Epic is missing/);
+    expect(ran.text).toMatch(/issue type Task is missing/);
+  });
+
+  test('the classic mapping is still there for those who ask, and is written to the config too', async () => {
+    const jira = fakeJira({ style: 'classic', issueTypes: ['Epic', 'Story', 'Sub-task', 'Bug'] });
+    const ran = await runAgainst(jira, [
+      ...PLAIN,
+      '--mapping',
+      'feature-epic',
+      '--apply',
+      '--config-out',
+      'rf.yaml',
+    ]);
+    const config = ran.files['rf.yaml'] as string;
+    expect(config).toContain('mapping: feature-epic');
+    expect(config).toContain('slice: "Story"');
+    expect(config).toContain('task: "Sub-task"');
+  });
+
+  test('the sample issues follow the mapping: tasks hang from an epic, and a feature sits above', async () => {
+    const jira = book(['Initiative', 'Epic', 'Task', 'Bug']);
+    await runAgainst(jira, [...PLAIN, '--sample-issues', '--apply']);
+    const kinds = jira.state.issues.map((i) => (i.fields.issuetype as { name: string }).name);
+    expect(kinds).toEqual(['Initiative', 'Epic', 'Epic', 'Task', 'Bug']);
+    const parents = jira.state.issues.map((i) => (i.fields.parent as { key: string } | undefined)?.key);
+    expect(parents).toEqual([undefined, 'RF-1', 'RF-1', 'RF-2', undefined]);
+  });
+
+  test('without a type above a slice the sample epics stand alone', async () => {
+    const jira = book(['Epic', 'Task', 'Bug']);
+    await runAgainst(jira, [...PLAIN, '--sample-issues', '--apply']);
+    const kinds = jira.state.issues.map((i) => (i.fields.issuetype as { name: string }).name);
+    expect(kinds).toEqual(['Epic', 'Epic', 'Task', 'Bug']);
+    const parents = jira.state.issues.map((i) => (i.fields.parent as { key: string } | undefined)?.key);
+    expect(parents).toEqual([undefined, undefined, 'RF-1', undefined]);
+  });
+
+  test('the config of a new setup loads, and says the mapping it reads by', async () => {
+    const { loadConfigText } = await import('@rangefinder-dev/compose');
+    const jira = book(['Initiative', 'Epic', 'Task', 'Bug']);
+    const ran = await runAgainst(jira, [...PLAIN, '--apply', '--config-out', 'rf.yaml']);
+    const wrapped = [
+      'modules:',
+      '  plan: false',
+      '  review: false',
+      '  boardSummary: false',
+      'identity:',
+      '  kind: local',
+      '  user:',
+      '    id: u',
+      '    name: U',
+      '    email: u@example.com',
+      'defaultTeam: null',
+      ran.files['rf.yaml'] as string,
+    ].join('\n');
+    const config = loadConfigText(wrapped, 'the fragment');
+    if (config.tracker.kind !== 'jira') throw new Error('not jira');
+    expect(config.tracker.mapping).toBe('slice-epic');
+    expect(config.tracker.issueTypes).toEqual({ feature: 'Initiative', slice: 'Epic', task: 'Task' });
+  });
+});

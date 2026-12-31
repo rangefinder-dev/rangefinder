@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 186, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## A setting for how features, slices and tasks lie on Jira's issue types
+
+`tracker.mapping` is `slice-epic` (the book's: a level above epic is the feature, epic is the slice, task is the task, so each task has its slice as its parent) or `feature-epic` (epic, story, sub-task). A config that names neither still reads as `feature-epic`, so nothing changes for an existing install; a new setup (the bootstrap script and the example config) follows the book. The check says which mapping a project reads by and reports a mismatch with the project's issue types. `tracker.issueTypes.feature: null` says there is no level above epic. Not changed, and waiting for the owner: the book calls a fix version a release, while the app treats it as a deployment. Not verified: nothing was run against a real Jira. [design/jira-mapping.md](design/jira-mapping.md), [jira-setup.md](jira-setup.md).
+
 ## A review limit, rework by cause, and needed-by from the release
 
 - **Review limit.** `board.reviewLimit` (three unless set, a setting the app can change) says on the Team board when a team has more changes waiting for review than that. Advice only ([board.md](board.md)).

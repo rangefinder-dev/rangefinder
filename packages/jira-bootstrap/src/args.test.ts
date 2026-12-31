@@ -78,3 +78,17 @@ test('a secret pasted where a variable name belongs is not repeated in the refus
   expect(parsed.ok).toBe(false);
   if (!parsed.ok) expect(parsed.problem).not.toContain('ATATT3x');
 });
+
+test("the mapping is the book's unless told otherwise, and only the two known ones are accepted", () => {
+  const plain = ['--site', 'https://example.atlassian.net', '--project', 'RF'];
+  expect(parseArgs(plain)).toMatchObject({ ok: true, args: { mapping: 'slice-epic' } });
+  expect(parseArgs([...plain, '--mapping', 'feature-epic'])).toMatchObject({
+    ok: true,
+    args: { mapping: 'feature-epic' },
+  });
+  expect(parseArgs([...plain, '--mapping', 'epics'])).toMatchObject({
+    ok: false,
+    problem: expect.stringMatching(/--mapping/),
+  });
+  expect(parseArgs([...plain, '--mapping'])).toMatchObject({ ok: false });
+});

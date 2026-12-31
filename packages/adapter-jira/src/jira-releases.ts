@@ -19,7 +19,7 @@ import {
   type ReleaseVersionList,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { isSliceIssueType, type JiraCredentials, type JiraTrackerConfig } from './config.js';
+import { isSliceIssueType, issueTypesOf, type JiraCredentials, type JiraTrackerConfig } from './config.js';
 import { describeFailure, failureWords, parseAnswer, readJson } from './http.js';
 import { refineSliceStage } from './stage-labels.js';
 
@@ -262,7 +262,8 @@ export class JiraReleases implements Releases {
   }
 
   #ticket(issue: z.infer<typeof IssueSchema>): ReleaseTicket {
-    const { issueTypes, defects } = this.#config;
+    const { defects } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const type = text(record(issue.fields.issuetype)?.name);
     const kind: ReleaseTicket['kind'] = isSliceIssueType(this.#config, type)
       ? 'slice'

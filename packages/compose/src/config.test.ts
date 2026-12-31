@@ -68,6 +68,8 @@ test('the example Jira config in the repo is valid', () => {
   const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url)));
   expect(c.tracker.kind).toBe('jira');
   expect(c.demo).toBe(false);
+  // A new setup copied from the example follows the book, and says so in its own file.
+  if (c.tracker.kind === 'jira') expect(c.tracker.mapping).toBe('slice-epic');
 });
 
 test('the example GitLab config in the repo is valid, and builds a source control that reads the one token it names', () => {

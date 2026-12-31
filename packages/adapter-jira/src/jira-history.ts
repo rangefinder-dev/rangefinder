@@ -15,7 +15,7 @@ import {
   type StageHistoryQuery,
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { type JiraTrackerConfig, sliceIssueTypes, workKindOf } from './config.js';
+import { issueTypesOf, type JiraTrackerConfig, sliceIssueTypes, workKindOf } from './config.js';
 import { parseAnswer } from './http.js';
 import type { StoryGroupingAnswer } from './platform-stories.js';
 
@@ -286,7 +286,7 @@ export class JiraHistory {
         if (now() > deadline) throw tookTooLong();
       }
     };
-    await list('slice', config.issueTypes.slice, 'stories');
+    await list('slice', issueTypesOf(config).slice, 'stories');
     // Work of a type of its own (a spike, enabling work) is read as the stories are, under the same scope.
     for (const type of sliceIssueTypes(config).slice(1))
       await list('slice', type, `issues of the type ${type}`);

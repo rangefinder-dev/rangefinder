@@ -3,7 +3,7 @@ import { SliceSchema } from '@rangefinder-dev/core';
 import { PortUnavailableError } from '@rangefinder-dev/ports';
 import { trackerContract } from '@rangefinder-dev/testing';
 import { describe, expect, test } from 'vitest';
-import { JiraTrackerConfigSchema } from './config.js';
+import { issueTypesOf, JiraTrackerConfigSchema } from './config.js';
 import { JiraTracker } from './jira-tracker.js';
 import {
   blockedByLink,
@@ -1269,7 +1269,8 @@ describe('when Jira is not there', () => {
 describe('config', () => {
   test('defaults: Epic, Story, Sub-task; repo: labels; 500 slices; 15 seconds', () => {
     const c = config();
-    expect(c.issueTypes).toEqual({ feature: 'Epic', slice: 'Story', task: 'Sub-task' });
+    expect(issueTypesOf(c)).toEqual({ feature: 'Epic', slice: 'Story', task: 'Sub-task' });
+    expect(c.mapping).toBeUndefined();
     expect(c.repoLabelPrefix).toBe('repo:');
     expect(c.maxSlices).toBe(500);
     expect(c.timeoutMs).toBe(15000);

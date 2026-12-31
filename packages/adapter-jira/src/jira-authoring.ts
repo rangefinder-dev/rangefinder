@@ -8,7 +8,13 @@ import {
 } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
-import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig } from './config.js';
+import {
+  isFeatureIssueType,
+  isSliceIssueType,
+  issueTypesOf,
+  JiraConfigError,
+  type JiraTrackerConfig,
+} from './config.js';
 import { describeFailure, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
 
@@ -93,9 +99,12 @@ export class JiraAuthoring implements TrackerAuthoring {
 
   async createFeature(i: { as: PersonCredential; title: string }): Promise<{ key: string }> {
     const title = checkTitle(i.title);
+    const featureType = issueTypesOf(this.#config).feature;
+    // No type above a slice: there is no feature to make, and no slice could be made under one.
+    if (featureType === null) throw new AuthoringRefusedError('not_a_feature');
     return this.#create(i.as, {
       project: { key: this.#config.projectKey },
-      issuetype: { name: this.#config.issueTypes.feature },
+      issuetype: { name: featureType },
       summary: title,
     });
   }
@@ -112,14 +121,14 @@ export class JiraAuthoring implements TrackerAuthoring {
     const teamField = this.#config.owningTeamField;
     const feature = await this.#read(i.as, featureKey, teamField ? [teamField] : [], 'feature_not_found');
     const type = await this.#typeName(feature);
-    if (type === null || type.toLowerCase() !== this.#config.issueTypes.feature.toLowerCase()) {
+    if (type === null || !isFeatureIssueType(this.#config, type)) {
       throw new AuthoringRefusedError('not_a_feature');
     }
     const team = teamField ? teamValue(feature.fields[teamField]) : null;
     return this.#create(i.as, {
       project: { key: this.#config.projectKey },
       parent: { key: featureKey },
-      issuetype: { name: this.#config.issueTypes.slice },
+      issuetype: { name: issueTypesOf(this.#config).slice },
       summary: title,
       description: textToAdf(outcome),
       // Without the feature's team the slice would drop off any board that shows one team's work.
