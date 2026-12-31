@@ -298,6 +298,11 @@ export async function buildBoardColumns(
   const used = flight.slices.filter(
     (slice) => isActiveSlice(slice) && (team === null || slice.owningTeam === team),
   ).length;
+  // Changes waiting for review, counted from the tasks of the team's slices that are not out: by
+  // change, never by person.
+  const waitingForReview = flight.slices
+    .filter((slice) => !isReleased(slice.stage) && (team === null || slice.owningTeam === team))
+    .reduce((sum, slice) => sum + sliceChangesOf(flight.tasksBySlice.get(slice.key) ?? []).waiting, 0);
   return {
     asOf: now.toISOString(),
     countBy,
@@ -319,6 +324,7 @@ export async function buildBoardColumns(
             slices: used,
           }),
           sliceLimit: { limit: slot.limit, used, suggested: slot.suggested },
+          reviewLimit: { limit: config.board.reviewLimit, waiting: waitingForReview },
           committed: { ranked: flight.slices.some((slice) => slice.rank != null), claimedByOthers },
         }
       : {}),

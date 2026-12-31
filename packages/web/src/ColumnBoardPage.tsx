@@ -55,7 +55,7 @@ import {
   defectOnBoard,
   defectsIn,
 } from './TeamBoardDefects';
-import { defectColumn, ROW_KEYS, SliceColumn, SliceRows, sliceUse } from './TeamBoardSlices';
+import { defectColumn, ROW_KEYS, reviewUse, SliceColumn, SliceRows, sliceUse } from './TeamBoardSlices';
 import {
   laneHasCardIn,
   OnlyInFolded,
@@ -932,6 +932,7 @@ function SliceBoardView({ board: read }: { board: BoardColumnsResponse }) {
             {activeSlicesWords(one, one.limit ?? board.activeSlices?.limit ?? 0, true)}
           </p>
         ))}
+        {reviewUse(board) !== null && <p className="board-lede upstream-over-limit">{reviewUse(board)}</p>}
       </div>
       <Problems problems={board.problems} />
       <BoardTopRow row={board.topRow} />

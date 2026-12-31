@@ -49,6 +49,7 @@ import type {
   ReleaseResponse,
   Replenishment,
   ReportResponse,
+  ReworkCausesResponse,
   RitualsResponse,
   RoadmapResponse,
   ShapedAhead,
@@ -202,6 +203,7 @@ import {
   readReviewPage,
   runReviewPage,
 } from './reviews.js';
+import { reworkCauses } from './rework-causes.js';
 import { buildRoadmap } from './roadmap.js';
 import {
   type AuditResponse,
@@ -2139,6 +2141,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         await gateComments(c.get('deps'), chooseTeam(config, c.req.query('team')), {
           movesOn: movesOf(live.file) !== null,
         }),
+      ),
+    );
+    // Why work was reopened or sent back, counted by cause for one team: never by person.
+    app.get('/api/reporting/rework-causes', async (c) =>
+      c.json<ReworkCausesResponse>(
+        await reworkCauses(c.get('deps'), chooseTeam(config, c.req.query('team'))),
       ),
     );
     app.get('/api/reporting/report', async (c) =>

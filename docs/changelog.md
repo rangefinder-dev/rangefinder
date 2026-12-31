@@ -2,6 +2,13 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 186, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## A review limit, rework by cause, and needed-by from the release
+
+- **Review limit.** `board.reviewLimit` (three unless set, a setting the app can change) says on the Team board when a team has more changes waiting for review than that. Advice only ([board.md](board.md)).
+- **Rework by cause.** A person who reopens or sends back work can say why, from the book's five causes, with `POST /api/slices/:key/rework-cause`; `GET /api/reporting/rework-causes` counts them for a team, never per person ([reporting.md](reporting.md)). There is no page for choosing the cause yet.
+- **Needed-by.** A slice's needed-by is worked out from its release. The slice card no longer sets one; a value written earlier stays and is shown ([slicing.md](slicing.md)).
+- **What is not built** from the book's review, measures and security chapters, with sizes: [design/book-alignment-next.md](design/book-alignment-next.md). Nothing here was tried against a real tracker or code host.
+
 ## Tenants can send their own telemetry
 
 On a shared server whose platform file sets `telemetry.tenantExportersAllowed`, a tenant's admin can point their own tenant's metrics, traces and logs at a collector of their own, on the Settings page (the tier 2 setting `tenantTelemetry`, headers in the vault secret `TELEMETRY_HEADERS`). It gets only that tenant's telemetry and never the tenant id, through the guarded connection with the tenant's own outbound budget, and the platform can limit the hosts, sizes and speed. The platform admin sees each exporter (host only) and its counters on the Telemetry page, can **Stop** one, and every change is in the platform audit log without a value. `rangefinder telemetry test --platform F --tenant ID`. Email counts are now sent (`rangefinder.email`), the platform store's operations are timed, and the cache metric was taken out of the catalog because nothing counted it. Not verified: the OTLP shapes are still from memory and never run against a real collector. [telemetry.md](telemetry.md), [design/telemetry.md](design/telemetry.md).

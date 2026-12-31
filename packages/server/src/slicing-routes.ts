@@ -6,6 +6,7 @@ import {
   type FeatureSlicingResponse,
   FundRequestSchema,
   NEEDED_BY_DATE_RULE,
+  ReworkCauseRequestSchema,
   RoughCountRequestSchema,
   SliceCardRequestSchema,
   type SliceCardResponse,
@@ -16,6 +17,7 @@ import type { Context, Hono } from 'hono';
 import type { z } from 'zod';
 import { AuthorityError, readAuthority, recordAuthority } from './authority.js';
 import type { Reporting } from './reporting.js';
+import { ReworkCauseError, recordReworkCause } from './rework-causes.js';
 import {
   readFeatureSlicing,
   readSliceCard,
@@ -83,6 +85,20 @@ export function registerSlicingRoutes(app: Hono<Env>, options: SlicingRouteOptio
       writeSliceCard(c.get('deps'), key(c), request, c.get('user'), options.reporting),
     ),
   );
+  // The cause of rework, from the book's short list: one person's one act, a line of the gate log.
+  app.post('/api/slices/:key/rework-cause', async (c) => {
+    if (options.fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const sent = await options.jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = ReworkCauseRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    try {
+      return c.json(await recordReworkCause(c.get('deps'), key(c), request.data.cause, c.get('user')));
+    } catch (error) {
+      if (!(error instanceof ReworkCauseError)) throw error;
+      return c.json({ error: error.code, ...(error.reason ? { reason: error.reason } : {}) }, error.status);
+    }
+  });
   // Authority agreed at commitment: a small note of its own kind on the slice's ticket. Advice only.
   const authority =
     <T>(run: (c: Context<Env>) => Promise<T>) =>

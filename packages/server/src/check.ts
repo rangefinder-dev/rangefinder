@@ -424,6 +424,13 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.shapedLimit is null, so slices in Shaping and Specifying are not counted and nothing is said of them.'
         : `Shaping limit: a team with more than ${shaped} ${shaped === 1 ? 'slice' : 'slices'} in Shaping and Specifying together is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 1 ? '; 1 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
     );
+    // The review limit: said, with that it only advises.
+    const review = config.board.reviewLimit;
+    lines.push(
+      review === null
+        ? 'Note: board.reviewLimit is null, so changes waiting for review are not counted against a limit.'
+        : `Review limit: a team with more than ${review} ${review === 1 ? 'change' : 'changes'} (tasks In review) waiting for a review is pointed out on the Team board (board.reviewLimit; the book suggests three or four). It advises: it is not a gate, and nothing is refused.`,
+    );
     // The slice limit and the name form: each said, with what it does and that nothing is refused.
     const { sliceLimit, activeSlicesLimit } = config.board;
     const resolved = resolveSliceLimit(null, config.board);
