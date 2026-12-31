@@ -20,6 +20,7 @@ import type {
   StoreProblem,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { ApiConfigSchema, apiOf } from './api-config.js';
 import { AUDIT_STREAM_SECRET, AuditStreamSchema, RetentionDaysSchema } from './audit-log.js';
 import {
   AgentJobsConfigSchema,
@@ -662,6 +663,24 @@ export const SETTINGS: readonly SettingDefinition[] = [
         ? { value: config.members?.domains ?? [] }
         : { whyNot: NOT_PLATFORM_SIGN_IN },
     write: (config, domains) => ({ ...config, members: { emails: config.members?.emails ?? [], domains } }),
+  }),
+  define({
+    key: 'api.tokenMaxDays',
+    label: 'Longest life of an access token, in days',
+    description:
+      'No access token may be made to last longer than this (365 at most). Tokens already made keep the expiry they were given. Whether tokens are allowed at all is not set here: the file, or on a shared server the platform admin, decides.',
+    schema: ApiConfigSchema.shape.tokenMaxDays,
+    read: (config) => ({ value: apiOf(config).tokenMaxDays }),
+    write: (config, tokenMaxDays) => ({ ...config, api: { ...apiOf(config), tokenMaxDays } }),
+  }),
+  define({
+    key: 'api.defaultRatePerMinute',
+    label: 'Requests a minute a new access token gets',
+    description:
+      'The rate a token is made with when its maker names none. A token may be made with its own rate, up to 6000 a minute.',
+    schema: ApiConfigSchema.shape.defaultRatePerMinute,
+    read: (config) => ({ value: apiOf(config).defaultRatePerMinute }),
+    write: (config, defaultRatePerMinute) => ({ ...config, api: { ...apiOf(config), defaultRatePerMinute } }),
   }),
   define({
     key: 'tenantTelemetry',

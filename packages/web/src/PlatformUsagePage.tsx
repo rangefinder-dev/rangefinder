@@ -94,6 +94,12 @@ export function PlatformUsagePage() {
         </>
       ),
     },
+    {
+      key: 'access',
+      header: 'Access tokens',
+      render: (row) =>
+        row.limits.apiTokens === undefined ? 'Off' : `Up to ${NUMBER.format(row.limits.apiTokens)} active`,
+    },
   ];
 
   return (

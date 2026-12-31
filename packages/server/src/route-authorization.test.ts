@@ -16,12 +16,16 @@ import { createApp } from './app.js';
 /** Admin only: they read or change what the Settings page holds, or reach out with the deployment's credentials. */
 const ADMIN_ONLY = [
   'DELETE /api/secrets/:name',
+  'DELETE /api/tokens/:id',
   'DELETE /api/settings/:key',
   'GET /api/audit',
   'GET /api/audit-log',
   'GET /api/audit-log/export',
   'GET /api/audit-log/status',
   'GET /api/audit-log/verify',
+  'GET /api/openapi.json',
+  'GET /api/tokens',
+  'GET /api/v1/audit',
   'GET /api/secrets',
   'GET /api/check',
   'GET /api/check/section/:name',
@@ -55,6 +59,7 @@ const ADMIN_ONLY = [
   'POST /api/tenant-settings/check',
   'POST /api/tenant-settings/jira-statuses',
   'POST /api/tenant-settings/revert',
+  'POST /api/tokens',
   'PUT /api/secrets/:name',
   'PUT /api/tenant-settings',
   'PUT /api/settings/:key',
@@ -146,6 +151,16 @@ const SIGNED_IN = [
   'GET /api/ticket-audit',
   'GET /api/toil',
   'GET /api/upstream',
+  'GET /api/v1/board',
+  'GET /api/v1/features/:key',
+  'GET /api/v1/me',
+  'GET /api/v1/release',
+  'GET /api/v1/releases',
+  'GET /api/v1/reports/flow',
+  'GET /api/v1/reports/report',
+  'GET /api/v1/slices',
+  'GET /api/v1/slices/:key',
+  'GET /api/v1/slices/:key/tasks',
   'PATCH /api/slices/:key',
   'POST /api/board/send',
   'POST /api/connection/github/start',
@@ -307,7 +322,7 @@ test('every registered /api route is recorded as admin only or open to anyone si
 
 test('no route about settings, the vault, the history or drafting tests is left out of the admin list', () => {
   const sensitive =
-    /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|sessions|people)/;
+    /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|sessions|people|tokens|openapi|scim)/;
   const unlisted = registered.filter(
     (route) =>
       sensitive.test(route) &&

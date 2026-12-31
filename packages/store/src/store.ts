@@ -70,7 +70,9 @@ export interface AuditEntry {
   id: number;
   at: string;
   by: Actor;
-  /** `connection`: a person connected or disconnected an account of their own; the target is what for. */
+  /**
+   * `connection`: a person connected or disconnected an account of their own; the target is what for.
+   */
   kind: 'setting' | 'secret' | 'connection';
   /** The setting's key, the secret's name, or the purpose of a person's connection. */
   target: string;
@@ -209,6 +211,8 @@ export interface Store {
   readonly sessions: SessionsStore;
   /** Who has been deactivated: refused at once, and their sessions ended. */
   readonly access: AccessStore;
+  /** Access tokens for the public API and for provisioning (docs/api.md). Only a hash of each secret is kept. */
+  readonly tokens: TokenStore;
   close(): void;
 }
 
@@ -318,6 +322,8 @@ export interface UsageRequest {
 }
 
 export type StoreErrorReason =
+  /** A bounded list is full (tokens). */
+  | 'too-many'
   /** The file or its directory cannot be opened, or the store has been closed. */
   | 'unreadable'
   /** A reader was asked to open a store that has not been made yet. */
@@ -410,4 +416,66 @@ export const MAX_ACTOR_EMAIL_CHARS = 254;
 
 export function isSecretName(name: unknown): name is string {
   return typeof name === 'string' && name.length <= MAX_SECRET_NAME_CHARS && SECRET_NAME.test(name);
+}
+
+/** What a token is for: the read API, or provisioning people (SCIM). A token has exactly one kind. */
+export const TOKEN_KINDS = ['api', 'scim'] as const;
+export type TokenKind = (typeof TOKEN_KINDS)[number];
+
+/** The most tokens (active or not) one store holds, and the longest label and list of source ranges. */
+export const MAX_TOKENS = 500;
+export const MAX_TOKEN_LABEL_CHARS = 80;
+export const MAX_TOKEN_CIDRS = 20;
+
+/**
+ * A token as it may be listed. It has no secret and no hash: the secret is shown once, when the
+ * token is made, and only its SHA-256 is kept (to recognise it again). `id` is public: it is the
+ * first part of the token, so a person can tell which token is which.
+ */
+export interface TokenRecord {
+  id: string;
+  kind: TokenKind;
+  label: string;
+  scopes: string[];
+  createdAt: string;
+  createdBy: Actor;
+  expiresAt: string;
+  firstUsedAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  revokedBy: Actor | null;
+  /** Requests a minute this token may make. */
+  ratePerMinute: number;
+  /** Source ranges (CIDR) the token may be used from; empty means anywhere. */
+  cidrs: string[];
+}
+
+export interface NewToken {
+  id: string;
+  kind: TokenKind;
+  label: string;
+  scopes: readonly string[];
+  /** SHA-256 of the whole token, as 64 lower-case hex characters. */
+  hash: string;
+  expiresAt: string;
+  ratePerMinute: number;
+  cidrs: readonly string[];
+}
+
+export interface TokenStore {
+  /** Throws StoreError("too-many") past MAX_TOKENS. Writes a `token` `create` line to the history. */
+  create(token: NewToken, by: Actor): TokenRecord;
+  /** Newest first. */
+  list(): TokenRecord[];
+  /** The token whose hash this is, or null. Revoked and expired ones are returned: the caller decides. */
+  find(hash: string): TokenRecord | null;
+  /**
+   * Notes a use. The first use of a token writes a `token` `first-use` line to the history (the
+   * only use that is written there), and `first` is then true. Never throws for a token that is gone.
+   */
+  markUsed(id: string, at: string): { first: boolean };
+  /** True when there was an active token to revoke. Writes a `token` `revoke` line. */
+  revoke(id: string, by: Actor, at?: string): boolean;
+  /** How many tokens of this kind are neither revoked nor expired at `now`. */
+  countActive(kind: TokenKind, now: string): number;
 }

@@ -14,27 +14,30 @@ The facts allowed for each action are fixed in the catalog. A fact that is not l
 
 ## The catalog
 
-| Action                     | Who    | About                              | Facts                     | What it means                                                                        |
-| :------------------------- | :----- | :--------------------------------- | :------------------------ | :----------------------------------------------------------------------------------- |
-| `session.signed-in`        | person |                                    | `mfa`                     | A person signed in and a session began. `mfa` is what the provider said, not a proof |
-| `session.signed-out`       | person |                                    |                           | A person signed out and their session ended                                          |
-| `session.revoked`          | admin  | the person, where it is one person | `reason`, `count`         | One or more sessions were ended early, by the person or by an admin                  |
-| `person.deactivated`       | admin  | the person                         | `sessionsEnded`           | An admin refused a person from now on and ended their sessions                       |
-| `person.reactivated`       | admin  | the person                         |                           | An admin let a deactivated person sign in again                                      |
-| `role.changed`             | admin  |                                    | `admins` (how many after) | A tenant admin saved a change to who the admins are (a shared server)                |
-| `setting.set`              | admin  | the setting's key                  |                           | An admin saved a setting                                                             |
-| `setting.removed`          | admin  | the setting's key                  |                           | An admin put a setting back to the config file value                                 |
-| `tenant-settings.saved`    | admin  |                                    | `parts`                   | A tenant admin saved connections, sign-in, admins or modules (a shared server)       |
-| `tenant-settings.reverted` | admin  |                                    | `parts`                   | A tenant admin went back to an earlier saved version                                 |
-| `secret.set`               | admin  | the secret's name                  | `purpose`                 | A secret was added to the vault                                                      |
-| `secret.replaced`          | admin  | the secret's name                  | `purpose`                 | A secret was replaced                                                                |
-| `secret.removed`           | admin  | the secret's name                  |                           | A secret was deleted                                                                 |
-| `connection.set`           | person | what the connection is for         |                           | A person connected an account of their own                                           |
-| `connection.replaced`      | person | what the connection is for         |                           | A person replaced it                                                                 |
-| `connection.removed`       | person | what the connection is for         |                           | A person disconnected it                                                             |
-| `move.made`                | person | the ticket's key                   | `to` (the stage)          | A signed-in person moved a ticket with their own account. Only the key and the stage |
-| `audit-log.exported`       | admin  |                                    | `format`                  | An admin downloaded the audit log                                                    |
-| `audit-log.pruned`         | system |                                    | `removed`, `days`         | Rows older than the retention were removed                                           |
+| Action                     | Who    | About                              | Facts                                  | What it means                                                                        |
+| :------------------------- | :----- | :--------------------------------- | :------------------------------------- | :----------------------------------------------------------------------------------- |
+| `session.signed-in`        | person |                                    | `mfa`                                  | A person signed in and a session began. `mfa` is what the provider said, not a proof |
+| `session.signed-out`       | person |                                    |                                        | A person signed out and their session ended                                          |
+| `session.revoked`          | admin  | the person, where it is one person | `reason`, `count`                      | One or more sessions were ended early, by the person or by an admin                  |
+| `person.deactivated`       | admin  | the person                         | `sessionsEnded`                        | An admin refused a person from now on and ended their sessions                       |
+| `person.reactivated`       | admin  | the person                         |                                        | An admin let a deactivated person sign in again                                      |
+| `role.changed`             | admin  |                                    | `admins` (how many after)              | A tenant admin saved a change to who the admins are (a shared server)                |
+| `setting.set`              | admin  | the setting's key                  |                                        | An admin saved a setting                                                             |
+| `setting.removed`          | admin  | the setting's key                  |                                        | An admin put a setting back to the config file value                                 |
+| `tenant-settings.saved`    | admin  |                                    | `parts`                                | A tenant admin saved connections, sign-in, admins or modules (a shared server)       |
+| `tenant-settings.reverted` | admin  |                                    | `parts`                                | A tenant admin went back to an earlier saved version                                 |
+| `secret.set`               | admin  | the secret's name                  | `purpose`                              | A secret was added to the vault                                                      |
+| `secret.replaced`          | admin  | the secret's name                  | `purpose`                              | A secret was replaced                                                                |
+| `secret.removed`           | admin  | the secret's name                  |                                        | A secret was deleted                                                                 |
+| `connection.set`           | person | what the connection is for         |                                        | A person connected an account of their own                                           |
+| `connection.replaced`      | person | what the connection is for         |                                        | A person replaced it                                                                 |
+| `connection.removed`       | person | what the connection is for         |                                        | A person disconnected it                                                             |
+| `token.created`            | admin  | the token's public id              | `label`, `kind`, `scopes`, `expiresAt` | An admin made an access token (never its secret; [api.md](api.md))                   |
+| `token.first-used`         | system | the token's public id              | `label`, `kind`                        | An access token was used for the first time                                          |
+| `token.revoked`            | admin  | the token's public id              | `label`, `kind`                        | An admin revoked an access token                                                     |
+| `move.made`                | person | the ticket's key                   | `to` (the stage)                       | A signed-in person moved a ticket with their own account. Only the key and the stage |
+| `audit-log.exported`       | admin  |                                    | `format`                               | An admin downloaded the audit log                                                    |
+| `audit-log.pruned`         | system |                                    | `removed`, `days`                      | Rows older than the retention were removed                                           |
 
 ### Acts of the platform, on a shared server
 

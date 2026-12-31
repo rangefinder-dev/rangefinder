@@ -60,6 +60,8 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'agentJobs.maxConcurrent',
     'agentJobs.paused',
     'agentJobs.retentionDays',
+    'api.defaultRatePerMinute',
+    'api.tokenMaxDays',
     'auditLog.retentionDays',
     'auditLog.stream',
     'board.limits',
@@ -135,6 +137,8 @@ test('every entry reads from a config what it writes to it', () => {
     'prActions.statusCheck': true,
     'members.emails': ['ada@acme.example', 'bob@acme.example'],
     'members.domains': ['acme.example'],
+    'api.tokenMaxDays': 90,
+    'api.defaultRatePerMinute': 120,
     tenantTelemetry: {
       enabled: true,
       endpoint: 'https://collector.example.test:4318',
@@ -441,6 +445,7 @@ test('the effective values can be written out in the shape of the config file', 
     problems: [],
   });
   expect(settingsAsConfig(settings)).toEqual({
+    api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
     board: {
       // The book's suggestions are not written as limits: pasted into a file they stay suggestions.
       limits: { 'in-build': null, 'in-review': null, handover: null },
@@ -464,6 +469,7 @@ test('the effective values can be written out in the shape of the config file', 
   });
   // What does not apply is left out: pasting it into the file would be refused.
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
+    api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
     board: expect.any(Object),
     operate: { mainLine: ['main', 'master'] },
     agentJobs: { maxConcurrent: 2, retentionDays: 14 },

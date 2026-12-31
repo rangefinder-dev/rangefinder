@@ -39,6 +39,7 @@ import { SlicesPage } from './SlicesPage';
 import { SystemsPage } from './SystemsPage';
 import { TenantSettingsPage } from './TenantSettingsPage';
 import { ToilPage } from './ToilPage';
+import { TokensPage } from './TokensPage';
 import { TeamPicker, TeamProvider } from './team';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { ThemeControl } from './theme';
@@ -432,6 +433,11 @@ export function App() {
                                   Audit log
                                 </Link>
                               )}
+                              {admin && (
+                                <Link to="/tokens" aria-current={pathname === '/tokens' ? 'page' : undefined}>
+                                  Access tokens
+                                </Link>
+                              )}
                               {canSignOut && (
                                 <button
                                   type="button"
@@ -524,6 +530,8 @@ export function App() {
                             {/* A person's own sign-ins, and for an admin everyone's, with deactivation. */}
                             <Route path="/sessions" element={<SessionsPage />} />
                             <Route path="/admin/sessions" element={<AdminSessionsPage />} />
+                            {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
+                            <Route path="/tokens" element={<TokensPage />} />
                             {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
                             <Route
                               path="/first-run"

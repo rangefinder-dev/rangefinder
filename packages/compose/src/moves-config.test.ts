@@ -178,6 +178,8 @@ test('every other setting the app can change is still one with moves on', async 
     'agentJobs.retentionDays',
     'agentJobs.paused',
     'onboarding.dismissed',
+    'api.tokenMaxDays',
+    'api.defaultRatePerMinute',
     'tenantTelemetry',
     'auditLog.retentionDays',
     'auditLog.stream',

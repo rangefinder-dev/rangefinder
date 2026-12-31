@@ -107,6 +107,8 @@ export const PlatformTenantLimitsSchema = z.object({
   requestsPerMinute: z.number().optional(),
   outboundPerHour: z.number().optional(),
   modelCallsPerDay: z.number().optional(),
+  /** The most access tokens active at once. Left out: tokens are off for this tenant. */
+  apiTokens: z.number().optional(),
 });
 export type PlatformTenantLimits = z.infer<typeof PlatformTenantLimitsSchema>;
 

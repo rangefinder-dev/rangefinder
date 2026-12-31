@@ -47,6 +47,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `observability`    | no       | Where alerts and measures are read from (Prometheus, Grafana), read-only. Default: none. See below and [observability.md](observability.md).                                                                   |
 | `flagService`      | no       | Where flags are read from beside the record (LaunchDarkly), read-only. Default: none. See below and [launchdarkly.md](launchdarkly.md).                                                                        |
 | `deployments`      | no       | Where deployments are read from (GitHub, GitLab), read-only. Default: none. See the `sourceControl` section and [deployments.md](deployments.md).                                                              |
+| `api`              | no       | Access tokens and the read API: `tokens` (off by default), the longest expiry, the default rate, how many tokens may be active, and proxy hops. See below and [api.md](api.md).                                |
 | `operate`          | no       | The "What changed" tab. See below and [operate.md](operate.md).                                                                                                                                                |
 | `onboarding`       | no       | `dismissed`: whether the first-run checklist has been put away. See below.                                                                                                                                     |
 | `members`, `roles` | no       | Who may sign in to a tenant made by sign-up ([multi-tenancy.md](multi-tenancy.md)), and who holds which role ([roles.md](roles.md)).                                                                           |
@@ -271,6 +272,10 @@ Runs of a model or an agent that go on in the server: the plan check's model pas
 - `deployments` (optional, its own section): where deployments to production are read from, read-only: `{ "kind": "github", ... }` (`apiUrl`, `tokenEnv`, `repos`, `productionEnvironments`, `maxPerRepo`) or `{ "kind": "gitlab", ... }` (`baseUrl`, ...). See [deployments.md](deployments.md). Its API shapes were written from memory and are not verified against a real GitHub or GitLab.
 - `{ "kind": "azure-repos", ... }`: Azure Repos, by personal access token: `baseUrl` (the organisation, such as `https://dev.azure.com/your-organisation`, or a Server collection), `tokenEnv`, `apiVersion` (default `7.1`), `login`, `repos` (as `project/repository`). See [azure-repos.md](azure-repos.md). Its API shapes were written from memory and are not verified against a real Azure DevOps.
 - `{ "kind": "gitlab", ... }`: GitLab (gitlab.com or self-managed), by token: `baseUrl`, `tokenEnv`, `repos` (as `group/project` or `group/subgroup/project`). See [gitlab.md](gitlab.md). Its API shapes were written from memory and are not verified against a real GitLab.
+
+### `api`
+
+Off unless `api.tokens: true`. Then an admin can make access tokens that read `/api/v1/`. Keys: `tokens` (default false), `tokenMaxDays` (1 to 365, default 365; also a setting), `defaultRatePerMinute` (1 to 6000, default 60; also a setting), `maxActiveTokens` (1 to 500, default 50) and `trustedProxyHops` (0 to 5, default 0; how many proxies you run in front, used to find the caller's address for a token's source ranges). On a shared server the platform admin switches this on for each tenant instead. See [api.md](api.md).
 
 ### `prActions`
 

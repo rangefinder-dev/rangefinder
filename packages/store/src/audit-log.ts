@@ -169,6 +169,36 @@ export const AUDIT_CATALOG = [
     detail: {},
   },
   {
+    action: 'token.created',
+    group: 'secrets',
+    summary:
+      'An admin made an access token (docs/api.md). Its secret is shown once and never recorded; only its public id is.',
+    who: 'admin',
+    target: "the token's public id",
+    detail: {
+      label: "the token's label",
+      kind: 'api',
+      scopes: 'what it may read, as a comma list',
+      expiresAt: 'when it stops working',
+    },
+  },
+  {
+    action: 'token.first-used',
+    group: 'secrets',
+    summary: 'An access token was used for the first time.',
+    who: 'system',
+    target: "the token's public id",
+    detail: { label: "the token's label", kind: 'api' },
+  },
+  {
+    action: 'token.revoked',
+    group: 'secrets',
+    summary: 'An admin revoked an access token.',
+    who: 'admin',
+    target: "the token's public id",
+    detail: { label: "the token's label", kind: 'api' },
+  },
+  {
     action: 'move.made',
     group: 'work',
     summary:

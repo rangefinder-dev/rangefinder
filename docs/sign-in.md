@@ -128,6 +128,10 @@ With `requireMfa: true`, Rangefinder reads the `amr` (methods used) and `acr` (s
 
 **This relies on the provider and is unverified.** Rangefinder trusts what the provider puts in a token it signed. Providers differ in whether they send `amr` at all and in which values they use, so check what yours sends and set `mfaAmrValues` or `mfaAcrValues` to match. It has been tried only against a stand-in provider written for the tests, never a real one. The platform's own sign-in (for tenants that sign in through it) carries no `amr`, so `requireMfa` does not apply there. The time of the person's last authentication (`auth_time`) is kept on the session. Asking for a fresh sign-in before sensitive actions is not built; see [design/identity-sessions-audit.md](design/identity-sessions-audit.md).
 
+## Access tokens are not a sign-in
+
+A request with `Authorization: Bearer rft_...` is an access token ([api.md](api.md)), not a person. It is checked before any sign-in is looked for, never passed to the proxy or the provider, and it can read only `/api/v1/`. A bearer value that is not shaped like one of ours is left alone for the sign-in, so a proxy that uses the `Authorization` header is not affected. Tokens are off unless the config file (or, on a shared server, the platform admin) switches them on.
+
 ## The one thing Rangefinder cannot check for you
 
 **The container must accept traffic only from the proxy.** Bind it to a private network, or restrict the firewall or security group to the proxy's addresses. A signature cannot be forged, so someone reaching the container directly cannot invent an identity; but the proxy is where sign-in policy, session length and revocation live, and a token lifted from elsewhere can be replayed until it expires.

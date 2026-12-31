@@ -46,6 +46,7 @@ import {
 } from '@rangefinder-dev/core';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
+import { ApiConfigSchema } from './api-config.js';
 import { AuditLogConfigSchema } from './audit-log.js';
 import {
   MemorySourceControlConfigSchema,
@@ -1023,6 +1024,8 @@ export const RangefinderConfigSchema = z
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** The public read API and its access tokens (docs/api.md). Left out, tokens are off. */
+    api: ApiConfigSchema.optional(),
     /** Merging as a person, and the review's commit status (docs/pr-actions.md). Left out, both are off. */
     prActions: PrActionsConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */
