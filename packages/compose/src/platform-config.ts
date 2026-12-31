@@ -5,6 +5,7 @@ import {
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { z } from 'zod';
+import { AUDIT_RETENTION_DEFAULT_DAYS, AUDIT_RETENTION_MAX_DAYS } from './audit-log.js';
 import type { Env } from './compose.js';
 import {
   asciiLower,
@@ -139,6 +140,23 @@ export const PlatformLimitsFileSchema = z.strictObject({
    * off is held to this one. Left out: a tenant's own value stands.
    */
   maxSessionIdleMinutes: z.number().int().min(1).max(43_200).optional(),
+  /**
+   * How many days a tenant's audit log is kept when the tenant says nothing (docs/audit-log.md).
+   * Default 365. A tenant's own setting is held to `maxAuditRetentionDays`.
+   */
+  auditRetentionDays: z.number().int().min(7).max(3650).optional(),
+  /** The most days any tenant may keep its audit log, whatever it sets. Default 3650. Not less than `auditRetentionDays`. */
+  maxAuditRetentionDays: z.number().int().min(7).max(3650).optional(),
+  /**
+   * Whether a tenant's admins may send their audit log to a destination of their own (a signed
+   * webhook, or the telemetry exporters). Off by default: until it is on, no tenant sends it anywhere.
+   */
+  tenantAuditStreamAllowed: z.boolean().optional(),
+  /** Lower case host names a tenant's audit webhook may be at. Empty or left out: any public host. */
+  tenantAuditStreamHosts: z
+    .array(z.string().regex(TENANT_HOST, 'must be a lower case host name with no port'))
+    .max(50)
+    .optional(),
   /** Connect to the address the deny list checked (default true). False only to go through a proxy. */
   pinConnections: z.boolean().optional(),
   /** Lower case host names a tenant may reach although they resolve inside a network. */
@@ -483,6 +501,24 @@ export function platformLimitsFromFile(
   if (given.pinConnections !== undefined) config.pinConnections = given.pinConnections;
   if (given.maxSessionHours !== undefined || given.maxSessionIdleMinutes !== undefined) {
     config.sessions = { hours: given.maxSessionHours ?? 720, idleMinutes: given.maxSessionIdleMinutes ?? 0 };
+  }
+  if (
+    given.auditRetentionDays !== undefined ||
+    given.maxAuditRetentionDays !== undefined ||
+    given.tenantAuditStreamAllowed !== undefined ||
+    given.tenantAuditStreamHosts !== undefined
+  ) {
+    const maxRetentionDays = given.maxAuditRetentionDays ?? AUDIT_RETENTION_MAX_DAYS;
+    config.audit = {
+      // A default above the longest allowed would never apply: the longest wins.
+      defaultRetentionDays: Math.min(
+        given.auditRetentionDays ?? AUDIT_RETENTION_DEFAULT_DAYS,
+        maxRetentionDays,
+      ),
+      maxRetentionDays,
+      streamAllowed: given.tenantAuditStreamAllowed ?? false,
+      allowedHosts: given.tenantAuditStreamHosts ?? [],
+    };
   }
   if (unsafe) config.denyPrivate = false;
   return PlatformLimits.withDefaults(config, now);

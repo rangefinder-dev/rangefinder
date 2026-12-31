@@ -2180,6 +2180,7 @@ const PURPOSES: Record<SecretPurpose, string> = {
   'model-key': "A model's key",
   'git-token': 'A token for cloning repos',
   'telemetry-headers': 'Headers for sending telemetry',
+  'audit-stream': 'The key that signs what the audit log sends',
   other: 'Something else',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);

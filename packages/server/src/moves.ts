@@ -781,13 +781,22 @@ export class Moves {
         error instanceof MovesRequestError &&
         error.body.error === 'move_partial'
       ) {
+        this.#noteMove(user, own, stage);
         const beside = await this.#written(deps, user, own, stage, gates, comment, true);
         if (beside.length > 0) {
           error.body.message = `${String(error.body.message)} ${beside.join(' ')}`.slice(0, 600);
         }
       }
+      if (
+        error instanceof MovesRequestError &&
+        error.body.error === 'move_partial' &&
+        (held || gates.length === 0)
+      ) {
+        this.#noteMove(user, own, stage);
+      }
       throw error;
     }
+    this.#noteMove(user, own, stage);
     const said = this.#said(done);
     // A spike or enabling work now in Ready, not asked the ready conditions: one line of its
     // gate log says so and why. Nobody is asked for a comment, and the move is already made.
@@ -816,6 +825,24 @@ export class Moves {
     // The move is made first, and what goes beside it after: see `#written` for why.
     const beside = [...(await this.#written(deps, user, own, stage, gates, comment, false)), ...notAsked];
     return beside.length > 0 ? { ...said, beside } : said;
+  }
+
+  /**
+   * Writes that this person moved this issue, into the audit log (docs/audit-log.md). The key and the
+   * stage only: nothing of the ticket. The move is made already, so a log that cannot be written to
+   * does not undo it or fail it: it is told to the error log, and the move stands.
+   */
+  #noteMove(user: User, key: string, stage: Stage): void {
+    try {
+      this.#live.store?.audit.record({
+        action: 'move.made',
+        by: { name: user.name, email: user.email },
+        target: key,
+        detail: { to: stage },
+      });
+    } catch (error) {
+      this.#logError(error);
+    }
   }
 
   /**

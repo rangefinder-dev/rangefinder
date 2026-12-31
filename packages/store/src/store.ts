@@ -46,7 +46,13 @@ export type AuditAction = 'set' | 'remove' | 'replace' | 'delete';
  * a secret says which purpose it takes, so a secret kept for one thing (the tracker's token, say)
  * cannot be named as another (a model's key) and sent somewhere it was never meant to go.
  */
-export const SECRET_PURPOSES = ['model-key', 'git-token', 'telemetry-headers', 'other'] as const;
+export const SECRET_PURPOSES = [
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+] as const;
 export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
   typeof value === 'string' && (SECRET_PURPOSES as readonly string[]).includes(value);

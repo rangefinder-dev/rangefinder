@@ -23,7 +23,7 @@ export interface AuditActionEntry {
   /** `area.what-happened`, lower case. The name a filter, an export and a SIEM rule use. */
   action: string;
   /** Which part of the product it is about, for grouping in the page. */
-  group: 'sign-in' | 'people' | 'settings' | 'secrets' | 'work' | 'audit-log';
+  group: 'sign-in' | 'people' | 'settings' | 'secrets' | 'work' | 'audit-log' | 'platform';
   /** One plain sentence. */
   summary: string;
   /** Who does it. `system` is Rangefinder itself (a retention prune). */
@@ -175,7 +175,7 @@ export const AUDIT_CATALOG = [
       "A signed-in person moved a ticket with their own account. Only the ticket's key and the stage are kept, never what it says.",
     who: 'person',
     target: "the ticket's key",
-    detail: { to: 'the stage it was moved to', kind: 'what was moved: a slice or a task' },
+    detail: { to: 'the stage it was moved to' },
   },
   {
     action: 'audit-log.exported',
@@ -183,7 +183,7 @@ export const AUDIT_CATALOG = [
     summary: 'An admin downloaded the audit log.',
     who: 'admin',
     target: null,
-    detail: { format: 'csv or json', rows: 'how many rows were in the download' },
+    detail: { format: 'csv or json' },
   },
   {
     action: 'audit-log.pruned',

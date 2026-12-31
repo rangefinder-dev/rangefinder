@@ -46,6 +46,7 @@ import {
 } from '@rangefinder-dev/core';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
+import { AuditLogConfigSchema } from './audit-log.js';
 import {
   MemorySourceControlConfigSchema,
   MemoryTrackerConfigSchema,
@@ -871,6 +872,12 @@ export const RangefinderConfigSchema = z
     board: BoardSummaryConfigSchema.prefault({}),
     /** When `rangefinder audit` points a ticket out. Defaults are in core's audit.ts. */
     audit: AuditConfigSchema.prefault({}),
+    /**
+     * How long the audit log of sign-ins, people, settings, secrets and moves is kept, and where it is
+     * sent besides (docs/audit-log.md). Not `audit`, which is `rangefinder audit` for tickets. Both
+     * parts are tier 2 settings, held to what the platform allows on a shared server.
+     */
+    auditLog: AuditLogConfigSchema.optional(),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: NotifierBackendSchema.default({ kind: 'none' }),
     /**

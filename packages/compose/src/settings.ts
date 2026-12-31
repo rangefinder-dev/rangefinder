@@ -20,6 +20,7 @@ import type {
   StoreProblem,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { AUDIT_STREAM_SECRET, AuditStreamSchema, RetentionDaysSchema } from './audit-log.js';
 import {
   AgentJobsConfigSchema,
   MemberDomainsSchema,
@@ -671,6 +672,38 @@ export const SETTINGS: readonly SettingDefinition[] = [
         ? [{ path: 'headers', name: TENANT_HEADERS_SECRET, purpose: 'telemetry-headers' as const }]
         : [],
   }),
+  define({
+    key: 'auditLog.retentionDays',
+    label: 'How long the audit log is kept',
+    description:
+      'Days that rows of the audit log (sign-ins, people, settings, secrets, moves) are kept before they are removed, oldest first, by age alone. At least 7. Empty means the platform\u2019s default, or 365 days where there is none. A shared server\u2019s platform may allow fewer days than this asks for: the platform\u2019s number is then the one used.',
+    schema: RetentionDaysSchema.nullable(),
+    hint: { kind: 'number', min: 7, max: 3650, nullable: true },
+    read: (config) => ({ value: config.auditLog?.retentionDays ?? null }),
+    write: (config, retentionDays) => {
+      const { retentionDays: _removed, ...rest } = config.auditLog ?? {};
+      const kept = retentionDays === null ? rest : { ...rest, retentionDays };
+      const { auditLog: _gone, ...without } = config;
+      return Object.keys(kept).length === 0 ? without : { ...without, auditLog: kept };
+    },
+  }),
+  define({
+    key: 'auditLog.stream',
+    label: 'Send the audit log somewhere as well',
+    description:
+      'A signed webhook: an https address, at a host name, never an address. Rows are sent after they are kept, in order, and the log is the queue: nothing is lost while the destination is down, up to the retention. The webhook\u2019s signing key is the vault secret AUDIT_STREAM_SECRET, set for "The key that signs what the audit log sends" before this is saved. A shared server\u2019s platform may not allow a destination of a tenant\u2019s own.',
+    schema: AuditStreamSchema.nullable(),
+    hint: { kind: 'audit-stream' },
+    read: (config) => ({ value: config.auditLog?.stream ?? null }),
+    write: (config, stream) => {
+      const { stream: _removed, ...rest } = config.auditLog ?? {};
+      const kept = stream === null ? rest : { ...rest, stream };
+      const { auditLog: _gone, ...without } = config;
+      return Object.keys(kept).length === 0 ? without : { ...without, auditLog: kept };
+    },
+    secrets: (value) =>
+      value?.enabled ? [{ path: '', name: AUDIT_STREAM_SECRET, purpose: 'audit-stream' as const }] : [],
+  }),
 ];
 
 const BY_KEY: ReadonlyMap<string, SettingDefinition> = new Map(
@@ -715,6 +748,8 @@ export type SettingHint =
   | { kind: 'measures'; maxItems: number; maxQueryLength: number }
   /** A tenant's own telemetry destination: a form of its own, beside the list, not among the settings. */
   | { kind: 'telemetry' }
+  /** Where the audit log is sent: a form on the Audit log page, beside the log. */
+  | { kind: 'audit-stream' }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;

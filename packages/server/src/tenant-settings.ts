@@ -135,10 +135,11 @@ export function saveTenantSettings(
   const one = guard(live, user, editor);
   const sent = plain(body) ? SaveBody.safeParse(body) : null;
   if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
-  return asRequest(async () => ({
-    ...(await one.save(actorOf(user), sent.data, secretNames(live))),
-    vault: live.store?.hasKey === true,
-  }));
+  return asRequest(async () => {
+    const view = await one.save(actorOf(user), sent.data, secretNames(live));
+    noteSaved(live, user, 'tenant-settings.saved', view);
+    return { ...view, vault: live.store?.hasKey === true };
+  });
 }
 
 export function revertTenantSettings(
@@ -150,10 +151,43 @@ export function revertTenantSettings(
   const one = guard(live, user, editor);
   const sent = plain(body) ? RevertBody.safeParse(body) : null;
   if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
-  return asRequest(async () => ({
-    ...(await one.revert(actorOf(user), sent.data, secretNames(live))),
-    vault: live.store?.hasKey === true,
-  }));
+  return asRequest(async () => {
+    const view = await one.revert(actorOf(user), sent.data, secretNames(live));
+    noteSaved(live, user, 'tenant-settings.reverted', view);
+    return { ...view, vault: live.store?.hasKey === true };
+  });
+}
+
+/**
+ * Writes into the tenant's audit log that these settings were saved or taken back, with the names of
+ * the parts that changed (never a value), and that the admins changed when they did. The save is made
+ * already, so a log that cannot be written to does not undo it: the save stands.
+ */
+function noteSaved(
+  live: Live,
+  user: User,
+  action: 'tenant-settings.saved' | 'tenant-settings.reverted',
+  view: TenantSettingsView,
+): void {
+  const by = actorOf(user);
+  const parts = view.history[0]?.sections ?? [];
+  try {
+    live.store?.audit.record({
+      action,
+      by,
+      detail: { parts: parts.length > 0 ? parts.join(', ') : 'none' },
+    });
+    if (parts.includes('admins')) {
+      const admins = view.sections.admins;
+      live.store?.audit.record({
+        action: 'role.changed',
+        by,
+        detail: { admins: Array.isArray(admins) ? admins.length : 0 },
+      });
+    }
+  } catch {
+    // Nothing is said of why: the log is not the settings' to fail.
+  }
 }
 
 /**
