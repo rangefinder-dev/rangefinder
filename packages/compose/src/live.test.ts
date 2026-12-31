@@ -117,6 +117,24 @@ test('a tracker setting rebuilds the Jira tracker with it, and nothing else', ()
   expect(live.deps().tracker).toBe(third.tracker);
 });
 
+test('a tenant whose connection names secrets not yet in its vault still answers, and is built with them once they are set', () => {
+  const store = memoryStore();
+  // The connection is in the config but neither secret is saved.
+  const live = composeLive(jira(), {}, { store, tenant: 'acme', logError: () => undefined });
+  expect(live.deps().tracker).not.toBeInstanceOf(JiraTracker);
+  expect(live.settings().config.tracker).toMatchObject({ kind: 'jira' });
+  expect(live.storeProblem()).toMatch(/names a secret that is not set/);
+  // One of the two: still answering, still said.
+  store.vault.set('JIRA_TOKEN', 'token-value', ada);
+  expect(live.deps().tracker).not.toBeInstanceOf(JiraTracker);
+  expect(live.storeProblem()).toMatch(/names a secret that is not set/);
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  expect(live.deps().tracker).toBeInstanceOf(JiraTracker);
+  expect(live.storeProblem()).toBeNull();
+  // And it stays built.
+  expect(live.deps().tracker).toBe(live.deps().tracker);
+});
+
 test('a saved setting that names a secret not yet in the vault does not stop the requests that would set it', () => {
   const store = memoryStore();
   store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
