@@ -14,6 +14,8 @@ export interface Args {
   tokenEnv: string;
   teams: string[];
   versions: string[];
+  /** How features, slices and tasks lie on the issue types: the book's (slice-epic) unless told otherwise. */
+  mapping: 'slice-epic' | 'feature-epic';
 }
 
 export type ParsedArgs = { ok: true; args: Args } | { ok: false; problem: string };
@@ -28,6 +30,8 @@ Prepares a Jira project for Rangefinder. A dry run unless --apply is given.
   --team NAME           an owning team; repeat for each
   --version NAME        a project version to create; repeat for each
   --sample-issues       create a few labelled sample issues, once
+  --mapping NAME        slice-epic (default, the book's: Initiative = feature, Epic = slice, Task = task) or
+                        feature-epic (Epic = feature, Story = slice, Sub-task = task); written to the config
   --config-out PATH     write the config fragment here (with --apply; a dry run only prints it);
                         an existing file is not replaced unless --force-config is given
   --force-config        replace the --config-out file if it is there
@@ -53,6 +57,7 @@ const VALUE_FLAGS = new Set([
   '--config-out',
   '--email-env',
   '--token-env',
+  '--mapping',
 ]);
 const SWITCHES = new Set(['--apply', '--sample-issues', '--force-config']);
 
@@ -114,6 +119,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
+  const mapping = one('--mapping') ?? 'slice-epic';
+  if (mapping !== 'slice-epic' && mapping !== 'feature-epic') {
+    return { ok: false, problem: '--mapping must be slice-epic or feature-epic' };
+  }
+
   const teams: string[] = [];
   const versions: string[] = [];
   for (const [flag, list] of [
@@ -140,6 +150,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       tokenEnv,
       teams,
       versions,
+      mapping,
     },
   };
 }
