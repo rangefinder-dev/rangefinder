@@ -360,11 +360,11 @@ export function composeLive(
       if (!ofATenant || !isMissingSecret(error)) throw error;
       degraded = true;
       // Every connection that names a secret is left out, not only the two: any of them may be the one.
+      // (Chat posts are not: a webhook that is not set still stops the tenant, as it always has.)
       const bare: Record<string, unknown> = {
         ...config,
         tracker: { kind: 'memory' },
         sourceControl: { kind: 'none' },
-        notifier: { kind: 'none' },
       };
       for (const left of ['documents', 'deployments', 'flagService', 'observability']) delete bare[left];
       return compose(bare as unknown as RangefinderConfig, adapterEnv, composeOptions);
