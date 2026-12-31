@@ -32,6 +32,7 @@ import { ReportingPage } from './ReportingPage';
 import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
+import { ScimPage } from './ScimPage';
 import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
@@ -438,6 +439,11 @@ export function App() {
                                   Access tokens
                                 </Link>
                               )}
+                              {admin && (
+                                <Link to="/scim" aria-current={pathname === '/scim' ? 'page' : undefined}>
+                                  SCIM
+                                </Link>
+                              )}
                               {canSignOut && (
                                 <button
                                   type="button"
@@ -532,6 +538,8 @@ export function App() {
                             <Route path="/admin/sessions" element={<AdminSessionsPage />} />
                             {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
                             <Route path="/tokens" element={<TokensPage />} />
+                            {/* SCIM for an identity provider, for an admin: its tokens, counts and group-to-role mapping. */}
+                            <Route path="/scim" element={<ScimPage />} />
                             {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
                             <Route
                               path="/first-run"

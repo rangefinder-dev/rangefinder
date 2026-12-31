@@ -199,6 +199,72 @@ export const AUDIT_CATALOG = [
     detail: { label: "the token's label", kind: 'api' },
   },
   {
+    action: 'scim.token-created',
+    group: 'secrets',
+    summary:
+      'An admin made a SCIM token for an identity provider (docs/scim.md). Its secret is shown once and never recorded; only its public id is.',
+    who: 'admin',
+    target: "the token's public id",
+    detail: {
+      label: "the token's label",
+      kind: 'scim',
+      scopes: 'what it may do, as a comma list',
+      expiresAt: 'when it stops working',
+    },
+  },
+  {
+    action: 'scim.token-revoked',
+    group: 'secrets',
+    summary: 'An admin revoked a SCIM token.',
+    who: 'admin',
+    target: "the token's public id",
+    detail: { label: "the token's label", kind: 'scim' },
+  },
+  {
+    action: 'scim.user-provisioned',
+    group: 'people',
+    summary: 'An identity provider added a person over SCIM. The person has no password here.',
+    who: 'system',
+    target: 'the address of the person',
+    detail: {
+      token: 'the public id of the SCIM token used',
+      active: 'true when the provider sent the person as active',
+    },
+  },
+  {
+    action: 'scim.user-deactivated',
+    group: 'people',
+    summary:
+      'An identity provider deactivated a person over SCIM. Their sessions ended at once (person.deactivated is written with it).',
+    who: 'system',
+    target: 'the address of the person',
+    detail: {
+      token: 'the public id of the SCIM token used',
+      sessionsEnded: 'how many sessions ended with it',
+    },
+  },
+  {
+    action: 'scim.user-reactivated',
+    group: 'people',
+    summary: 'An identity provider let a deactivated person back in over SCIM.',
+    who: 'system',
+    target: 'the address of the person',
+    detail: { token: 'the public id of the SCIM token used' },
+  },
+  {
+    action: 'scim.group-mapped',
+    group: 'people',
+    summary:
+      'An identity provider added, changed or removed a group over SCIM. The role is what the group name maps to now.',
+    who: 'system',
+    target: "the group's name",
+    detail: {
+      token: 'the public id of the SCIM token used',
+      role: 'member, viewer, or none where the group name maps to no role',
+      members: 'how many people are in the group after the change',
+    },
+  },
+  {
     action: 'move.made',
     group: 'work',
     summary:

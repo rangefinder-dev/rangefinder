@@ -24,6 +24,7 @@ const ADMIN_ONLY = [
   'GET /api/audit-log/status',
   'GET /api/audit-log/verify',
   'GET /api/openapi.json',
+  'GET /api/scim',
   'GET /api/tokens',
   'GET /api/v1/audit',
   'GET /api/secrets',

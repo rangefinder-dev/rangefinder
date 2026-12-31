@@ -100,6 +100,12 @@ export function PlatformUsagePage() {
       render: (row) =>
         row.limits.apiTokens === undefined ? 'Off' : `Up to ${NUMBER.format(row.limits.apiTokens)} active`,
     },
+    {
+      key: 'scim',
+      header: 'SCIM',
+      render: (row) =>
+        row.limits.scimPeople === undefined ? 'Off' : `Up to ${NUMBER.format(row.limits.scimPeople)} people`,
+    },
   ];
 
   return (

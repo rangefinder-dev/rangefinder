@@ -55,7 +55,11 @@ A line at the top of every page says the role is viewer. Under it everything rea
 
 ## Tokens are not a role
 
-An access token ([api.md](api.md)) is a service principal, not a person, and has no role. It is never an admin and cannot be made one by `admins`, `roles` or a group: it reads the `GET` routes of `/api/v1/` that its scopes allow, and every other route refuses it. Only a signed-in admin makes, lists or revokes tokens.
+An access token ([api.md](api.md)) or a SCIM token ([scim.md](scim.md)) is a service principal, not a person, and has no role. It is never an admin and cannot be made one by `admins`, `roles` or a group: it reads the `GET` routes of `/api/v1/` that its scopes allow, and every other route refuses it. Only a signed-in admin makes, lists or revokes tokens.
+
+## SCIM can give a role
+
+Where your identity provider provisions people over SCIM ([scim.md](scim.md)), the groups a person is in there can give a role: `scim.memberGroups` gives member and `scim.viewerGroups` gives viewer (the file's `roles.memberGroups` and `roles.viewerGroups` count too). That role takes the place of `roles.defaultRole` for that person. It never beats a line above (an admin address, a viewer or member address list, a group from the sign-in claim), it is never admin, and where a person's groups give both, member wins. Nothing else in this page changes.
 
 ## What roles are not
 

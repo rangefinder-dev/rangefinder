@@ -24,7 +24,7 @@ let work: string;
 beforeAll(() => {
   // Inside the package, so that the child finds the same modules (zod) the package does.
   work = mkdtempSync(join(import.meta.dirname, '..', '.kill-'));
-  for (const name of ['seal', 'store', 'sessions', 'audit-log', 'sqlite-store']) {
+  for (const name of ['seal', 'store', 'sessions', 'scim', 'audit-log', 'sqlite-store']) {
     const code = readFileSync(join(import.meta.dirname, `${name}.ts`), 'utf8');
     writeFileSync(join(work, `${name}.js`), stripTypeScriptTypes(code));
   }

@@ -152,6 +152,7 @@ export const platformApi = {
       outboundPerHour?: number | null;
       modelCallsPerDay?: number | null;
       apiTokens?: number | null;
+      scimPeople?: number | null;
     },
   ) => (await call(`${tenantPath(id)}/limits`, PlatformTenantUsageAnswerSchema, 'PUT', limits)).usage,
   signOut: async (): Promise<void> => {

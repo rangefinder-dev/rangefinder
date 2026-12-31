@@ -1,4 +1,4 @@
-import { apiOf, isAdmin, type Live } from '@rangefinder-dev/compose';
+import { apiOf, DEFAULT_SCIM_PEOPLE, isAdmin, type Live, scimOf } from '@rangefinder-dev/compose';
 import type { User } from '@rangefinder-dev/core';
 import type { Store } from '@rangefinder-dev/store';
 import { StoreError } from '@rangefinder-dev/store';
@@ -25,15 +25,35 @@ export interface Access {
   tokens: boolean;
   /** The most API tokens active at once. */
   maxActiveTokens: number;
+  /** Whether an identity provider may provision people over SCIM here. */
+  scim: boolean;
+  /** The most people SCIM may keep active at once (0 where SCIM is off). */
+  scimMaxPeople: number;
 }
 
-export const accessOf = (live: Live, platform?: () => { apiTokens?: number }): Access => {
+export const accessOf = (
+  live: Live,
+  platform?: () => { apiTokens?: number; scimPeople?: number },
+): Access => {
   const api = apiOf(live.file);
+  const scim = scimOf(live.file);
   if (platform) {
     const own = platform();
-    return { tokens: own.apiTokens !== undefined, maxActiveTokens: own.apiTokens ?? 0 };
+    // A tenant's own setting may lower what the platform allows and never raise it.
+    const cap = own.scimPeople === undefined ? 0 : Math.min(own.scimPeople, scim.maxPeople ?? own.scimPeople);
+    return {
+      tokens: own.apiTokens !== undefined,
+      maxActiveTokens: own.apiTokens ?? 0,
+      scim: own.scimPeople !== undefined,
+      scimMaxPeople: cap,
+    };
   }
-  return { tokens: api.tokens, maxActiveTokens: api.maxActiveTokens };
+  return {
+    tokens: api.tokens,
+    maxActiveTokens: api.maxActiveTokens,
+    scim: scim.enabled,
+    scimMaxPeople: scim.enabled ? (scim.maxPeople ?? DEFAULT_SCIM_PEOPLE) : 0,
+  };
 };
 
 export interface TokensResponse {
@@ -52,9 +72,13 @@ export interface TokensResponse {
   };
 }
 
+/** A SCIM token is for one identity provider: a few at once is enough (one to rotate to). */
+export const MAX_ACTIVE_SCIM_TOKENS = 5;
+export const SCIM_DEFAULT_RATE_PER_MINUTE = 600;
+
 const MakeBodySchema = z.strictObject({
   label: z.string().max(200),
-  kind: z.enum(['api']).default('api'),
+  kind: z.enum(['api', 'scim']).default('api'),
   scopes: z.array(z.string().max(60)).max(20),
   expiresInDays: z.number(),
   ratePerMinute: z.number().optional(),
@@ -130,11 +154,13 @@ export function makeTokenFor(
     );
   }
   const { kind, ...asked } = parsed.data;
-  if (!access.tokens) {
+  if (kind === 'scim' ? !access.scim : !access.tokens) {
     throw new TokensRequestError(
       403,
-      'tokens_disabled',
-      'Access tokens are off here. The config file, or on a shared server the platform admin, switches them on.',
+      kind === 'scim' ? 'scim_disabled' : 'tokens_disabled',
+      kind === 'scim'
+        ? 'SCIM is off here. The config file (scim.enabled), or on a shared server the platform admin, switches it on.'
+        : 'Access tokens are off here. The config file, or on a shared server the platform admin, switches them on.',
     );
   }
   const api = apiOf(live.file);
@@ -146,8 +172,9 @@ export function makeTokenFor(
       { name: user.name, email: user.email },
       {
         maxDays: api.tokenMaxDays,
-        defaultRatePerMinute: api.defaultRatePerMinute,
-        maxActive: access.maxActiveTokens,
+        // A provisioning run is a burst: a SCIM token gets a higher rate unless its maker says otherwise.
+        defaultRatePerMinute: kind === 'scim' ? SCIM_DEFAULT_RATE_PER_MINUTE : api.defaultRatePerMinute,
+        maxActive: kind === 'scim' ? MAX_ACTIVE_SCIM_TOKENS : access.maxActiveTokens,
       },
       now,
     ),

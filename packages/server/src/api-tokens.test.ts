@@ -174,7 +174,8 @@ test('scopes, labels, rates and source ranges are checked', async () => {
   expect((await mint(app, { ratePerMinute: 6001 })).json.error).toBe('bad_rate');
   expect((await mint(app, { cidrs: ['not an address'] })).json.error).toBe('bad_cidr');
   expect((await mint(app, { cidrs: ['10.0.0.0/33'] })).json.error).toBe('bad_cidr');
-  expect((await mint(app, { kind: 'scim' })).json.error).toBe('bad_request');
+  // SCIM tokens exist now, and are off until SCIM is switched on (scim.test.ts).
+  expect((await mint(app, { kind: 'scim' })).json.error).toBe('scim_disabled');
   expect((await mint(app, { extra: 1 })).json.error).toBe('bad_request');
 });
 

@@ -37,6 +37,7 @@ import {
   serverDraftReposProblems,
 } from './config.js';
 import { movesOf } from './moves.js';
+import { ScimConfigSchema, scimOf } from './scim-config.js';
 import { TENANT_HEADERS_SECRET, TenantTelemetrySchema } from './tenant-exporter.js';
 
 /**
@@ -683,6 +684,39 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, defaultRatePerMinute) => ({ ...config, api: { ...apiOf(config), defaultRatePerMinute } }),
   }),
   define({
+    key: 'scim.memberGroups',
+    label: 'SCIM groups whose people are members',
+    description:
+      'Names of the groups your identity provider provisions over SCIM whose people may do everything the config switches on. A person in this and in a viewer group is a member: the higher role wins. The groups in roles.memberGroups in the file count too. Names are kept exactly as the provider spells them. SCIM never makes anyone an admin.',
+    schema: ScimConfigSchema.shape.memberGroups,
+    hint: { kind: 'text-list', maxItems: 100, maxLength: 200 },
+    read: (config) => ({ value: scimOf(config).memberGroups }),
+    write: (config, memberGroups) => ({ ...config, scim: { ...scimOf(config), memberGroups } }),
+  }),
+  define({
+    key: 'scim.viewerGroups',
+    label: 'SCIM groups whose people can only look',
+    description:
+      'Names of the groups your identity provider provisions over SCIM whose people may look at everything and change nothing. The groups in roles.viewerGroups in the file count too. A group named nowhere grants nothing.',
+    schema: ScimConfigSchema.shape.viewerGroups,
+    hint: { kind: 'text-list', maxItems: 100, maxLength: 200 },
+    read: (config) => ({ value: scimOf(config).viewerGroups }),
+    write: (config, viewerGroups) => ({ ...config, scim: { ...scimOf(config), viewerGroups } }),
+  }),
+  define({
+    key: 'scim.maxPeople',
+    label: 'Most people SCIM may keep active',
+    description:
+      'No more than this many provisioned people may be active at once. Empty means 5000 on one server, and the platform\u2019s number on a shared one. It can lower what the platform allows and never raise it. Whether SCIM is on at all is not set here: the file, or the platform admin, decides.',
+    schema: ScimConfigSchema.shape.maxPeople.unwrap().nullable(),
+    hint: { kind: 'number', min: 1, max: 100_000, nullable: true },
+    read: (config) => ({ value: scimOf(config).maxPeople ?? null }),
+    write: (config, maxPeople) => {
+      const { maxPeople: _removed, ...rest } = scimOf(config);
+      return { ...config, scim: maxPeople === null ? rest : { ...rest, maxPeople } };
+    },
+  }),
+  define({
     key: 'tenantTelemetry',
     label: 'Send this organisation\u2019s own telemetry to a backend of its own',
     description:
@@ -940,6 +974,8 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
     if (setting.hint.kind === 'telemetry' && setting.value === null) continue;
     // The same for the audit log: left empty, the file says nothing and the platform's terms apply.
     if (setting.key.startsWith('auditLog.') && setting.value === null) continue;
+    // And for SCIM's own limit on people: empty means the platform's, or the default.
+    if (setting.key === 'scim.maxPeople' && setting.value === null) continue;
     const path = setting.key.split('.');
     let at = root;
     for (const part of path.slice(0, -1)) {

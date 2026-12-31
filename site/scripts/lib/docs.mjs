@@ -30,6 +30,7 @@ export const DOC_GROUPS = [
       'oauth',
       'roles',
       'api',
+      'scim',
     ],
   },
   {

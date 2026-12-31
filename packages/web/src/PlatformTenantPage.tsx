@@ -262,7 +262,7 @@ const NUMBER = new Intl.NumberFormat('en', { useGrouping: true });
  */
 function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
   const [usage, setUsage] = useState<PlatformTenantUsage | null>(null);
-  const [fields, setFields] = useState({ requests: '', outbound: '', models: '', tokens: '' });
+  const [fields, setFields] = useState({ requests: '', outbound: '', models: '', tokens: '', scim: '' });
   const [said, setSaid] = useState('');
   const [refused, setRefused] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -274,6 +274,7 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       outbound: one.limits.outboundPerHour?.toString() ?? '',
       models: one.limits.modelCallsPerDay?.toString() ?? '',
       tokens: one.limits.apiTokens?.toString() ?? '',
+      scim: one.limits.scimPeople?.toString() ?? '',
     });
   }, []);
   useEffect(() => {
@@ -305,6 +306,7 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       outboundPerHour: parse(fields.outbound),
       modelCallsPerDay: parse(fields.models),
       apiTokens: parse(fields.tokens),
+      scimPeople: parse(fields.scim),
     };
     setSaid('');
     if (Object.values(asked).includes(undefined) || Object.values(asked).includes(0)) {
@@ -327,6 +329,8 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
             : {}),
           // Off until a number is given: empty takes the switch back off.
           apiTokens: asked.apiTokens ?? null,
+          // Off until a number is given, as for tokens.
+          scimPeople: asked.scimPeople ?? null,
         }),
       );
       setSaid('Saved. The limits apply at once.');
@@ -395,6 +399,19 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
         <p className="muted">
           Access tokens are off for a tenant until a number is given. The tenant's own admins then make tokens
           on their Tokens page; this page shows only the switch and the cap.
+        </p>
+        <FormField label="SCIM: the most people active at once">
+          <input
+            type="text"
+            inputMode="numeric"
+            value={fields.scim}
+            placeholder="Empty: SCIM is off for this tenant"
+            onChange={(event) => setFields({ ...fields, scim: event.target.value })}
+          />
+        </FormField>
+        <p className="muted">
+          SCIM is off for a tenant until a number is given. The tenant's own admins then make SCIM tokens and
+          map groups to roles on their SCIM page, and can only lower this number.
         </p>
         <div role="status">{said && <p>{said}</p>}</div>
         {refused !== null && <Refusal error={refused} />}
