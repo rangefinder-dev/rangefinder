@@ -1,5 +1,7 @@
 # Audit: which tickets may not need to be open
 
+> This page is about tickets. The record of who did what in Rangefinder (sign-ins, settings, moves) is the audit log: [audit-log.md](audit-log.md).
+
 `rangefinder audit` reads the slices in flight, their tasks and features, and the pull requests that mention them, and points out the tickets that look as if they may not need to be open any more. It is for a team that suspects its tracker has drifted from the work and wants evidence to tidy up with.
 
 **It changes nothing.** It reads the tracker and source control and has no way to write to either. It never closes, moves or comments on a ticket. Every finding is a fact and a "worth a look"; a person who knows the work decides what, if anything, to do.

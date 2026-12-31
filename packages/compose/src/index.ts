@@ -29,6 +29,8 @@ export {
 } from '@rangefinder-dev/telemetry';
 export * from './admins.js';
 export * from './api-config.js';
+export * from './audit-catalog.js';
+export * from './audit-log.js';
 export * from './backends.js';
 export * from './compose.js';
 export * from './config.js';

@@ -57,12 +57,11 @@ test('create prints the token once, and list shows it without the token', async 
   expect(await run(['tokens', 'list'], listed.value)).toBe(0);
   expect(listed.all()).toMatch(/active\s+api\s+dashboard\s+read:slices,read:board/);
   expect(listed.all()).not.toContain(token);
-  expect(listed.all()).not.toContain(token.split('_')[2]);
+  expect(listed.all()).not.toContain(token.slice(17));
   const store = open();
-  expect(JSON.stringify(store.audit.list(20))).not.toContain(token.split('_')[2]);
-  expect(store.audit.list(20).some((entry) => entry.kind === 'token' && entry.action === 'create')).toBe(
-    true,
-  );
+  expect(JSON.stringify(store.audit.list(20))).not.toContain(token.slice(17));
+  expect(store.audit.page({ action: 'token.created' }).rows).toHaveLength(1);
+  expect(JSON.stringify(store.audit.page({ limit: 50 }))).not.toContain(token.slice(17));
   store.close();
 });
 

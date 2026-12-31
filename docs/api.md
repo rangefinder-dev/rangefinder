@@ -46,7 +46,7 @@ Only a signed-in admin can make, list or revoke a token. A token cannot: every `
 
 ### The history
 
-The history of settings (the Settings page, `GET /api/v1/audit`) gets a line when a token is **made**, **used for the first time** and **revoked**, with its id and label and never its secret. Later uses are not written there (that would fill it); the token's last use is on its row.
+The audit log ([audit-log.md](audit-log.md), and an admin's Audit log page) gets a row when a token is **made** (`token.created`), **used for the first time** (`token.first-used`) and **revoked** (`token.revoked`), with its id and label and never its secret. Later uses are not written there (that would fill it); the token's last use is on its row. `GET /api/v1/audit` reads the settings history, which does not hold token events.
 
 ### Source ranges
 
@@ -60,19 +60,19 @@ curl -H "Authorization: Bearer $RANGEFINDER_TOKEN" "https://rangefinder.example/
 
 A token is a **service principal**. It can read the routes of `/api/v1/` its scopes allow, and nothing else: not another `/api/` route, not a write, whatever its scopes. It has no ticket-writing rights, no personal credential and no admin rights, and no setting can give it any.
 
-| Route                            | Scope           | What                                                                    |
-| :------------------------------- | :-------------- | :---------------------------------------------------------------------- |
-| `GET /api/v1/me`                 | any token       | Who is calling: the token's label, scopes and expiry                    |
-| `GET /api/v1/features/{key}`     | `read:slices`   | One feature                                                             |
-| `GET /api/v1/slices`             | `read:slices`   | The slices (`team`, `feature`, paged)                                   |
-| `GET /api/v1/slices/{key}`       | `read:slices`   | One slice, its feature and its tasks                                    |
-| `GET /api/v1/slices/{key}/tasks` | `read:slices`   | The tasks of a slice, each with its status (its `stage`), paged         |
-| `GET /api/v1/board`              | `read:board`    | The board snapshot (`team`)                                             |
-| `GET /api/v1/reports/flow`       | `read:reports`  | The flow measures (`team`); needs the reporting module                  |
-| `GET /api/v1/reports/report`     | `read:reports`  | The five-part report (`team`, `since`)                                  |
-| `GET /api/v1/release`            | `read:releases` | The release view (`team`)                                               |
-| `GET /api/v1/releases`           | `read:releases` | The releases (versions) the tracker knows, paged                        |
-| `GET /api/v1/audit`              | `read:audit`    | The history of settings, secrets (never their values) and tokens, paged |
+| Route                            | Scope           | What                                                                        |
+| :------------------------------- | :-------------- | :-------------------------------------------------------------------------- |
+| `GET /api/v1/me`                 | any token       | Who is calling: the token's label, scopes and expiry                        |
+| `GET /api/v1/features/{key}`     | `read:slices`   | One feature                                                                 |
+| `GET /api/v1/slices`             | `read:slices`   | The slices (`team`, `feature`, paged)                                       |
+| `GET /api/v1/slices/{key}`       | `read:slices`   | One slice, its feature and its tasks                                        |
+| `GET /api/v1/slices/{key}/tasks` | `read:slices`   | The tasks of a slice, each with its status (its `stage`), paged             |
+| `GET /api/v1/board`              | `read:board`    | The board snapshot (`team`)                                                 |
+| `GET /api/v1/reports/flow`       | `read:reports`  | The flow measures (`team`); needs the reporting module                      |
+| `GET /api/v1/reports/report`     | `read:reports`  | The five-part report (`team`, `since`)                                      |
+| `GET /api/v1/release`            | `read:releases` | The release view (`team`)                                                   |
+| `GET /api/v1/releases`           | `read:releases` | The releases (versions) the tracker knows, paged                            |
+| `GET /api/v1/audit`              | `read:audit`    | The settings history (settings, secrets without values, connections), paged |
 
 A module that is switched off is not there: its routes answer 404 `not_found`. A signed-in person (a browser session) may call the same routes, held to their role; `audit` needs an admin.
 

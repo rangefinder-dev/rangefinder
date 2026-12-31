@@ -10,7 +10,13 @@ const ActorSchema = z.object({ name: z.string(), email: z.string() });
 
 /** What kind of form suits a setting. "json" is the fallback: the value as text. */
 /** What a secret was set for. A setting that names a secret takes one kind and no other. */
-export const SecretPurposeSchema = z.enum(['model-key', 'git-token', 'telemetry-headers', 'other']);
+export const SecretPurposeSchema = z.enum([
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+]);
 export type SecretPurpose = z.infer<typeof SecretPurposeSchema>;
 
 export const SettingHintSchema = z.discriminatedUnion('kind', [
@@ -39,6 +45,8 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('measures'), maxItems: z.number(), maxQueryLength: z.number() }),
   // A tenant's own telemetry destination: a section of its own, not a form in the list.
   z.object({ kind: z.literal('telemetry') }),
+  // Where the audit log is sent: a form on the Audit log page, not in the list.
+  z.object({ kind: z.literal('audit-stream') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;
@@ -110,10 +118,10 @@ export const AuditResponseSchema = z.object({
       id: z.number(),
       at: z.string(),
       by: ActorSchema,
-      /** `connection`: a person connected or disconnected a tracker account of their own. `token`: an access token was made, first used or revoked. */
-      kind: z.enum(['setting', 'secret', 'connection', 'token']),
+      /** `connection`: a person connected or disconnected a tracker account of their own. */
+      kind: z.enum(['setting', 'secret', 'connection']),
       target: z.string(),
-      action: z.enum(['set', 'remove', 'replace', 'delete', 'create', 'first-use', 'revoke']),
+      action: z.enum(['set', 'remove', 'replace', 'delete']),
       before: z.string().nullable(),
       after: z.string().nullable(),
       /** For a secret that was set or replaced: what it was said to be for. */

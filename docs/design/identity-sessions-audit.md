@@ -30,4 +30,4 @@ SAML without a new dependency means writing XML signature validation (canonicali
 
 ## Audit (next change)
 
-The event catalog, hash chain with `rangefinder audit verify`, retention in days with batch deletion, export, and an optional signed webhook to a SIEM are the second part of this work. Note that `docs/audit.md` and `rangefinder audit` already mean the ticket audit, so the new pages use other names.
+The event catalog, hash chain with `rangefinder audit-log verify`, retention in days, export, and an optional signed webhook to a SIEM are the second part of this work, and are built: see [audit-log.md](audit-log.md) for the design and [../audit-log.md](../audit-log.md) for what a person can do. `docs/audit.md` and `rangefinder audit` already mean the ticket audit, so the new pages use other names.

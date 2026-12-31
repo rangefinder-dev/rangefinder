@@ -197,7 +197,8 @@ export const V1_ROUTES: readonly V1Route[] = [
   {
     id: 'listAudit',
     path: '/api/v1/audit',
-    summary: 'The history of settings, secrets (never their values) and tokens, newest first.',
+    summary:
+      'The settings history: what settings, secrets (never their values) and connections were changed, newest first. The full audit log, with token events, is on the Audit log page.',
     scope: 'read:audit',
     adminSession: true,
     query: [],

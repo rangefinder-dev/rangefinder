@@ -14,6 +14,7 @@ import {
   type ExploreRequest,
   PortUnavailableError,
 } from '@rangefinder-dev/ports';
+import { type AuditLogTerms, SHARED_AUDIT_TERMS } from './audit-log.js';
 
 /*
  * Budgets and network controls for a deployment that serves many tenants (multi-tenancy phase 7).
@@ -597,6 +598,8 @@ export interface PlatformLimitsConfig {
   includeDefaultTenant?: boolean;
   /** The longest a tenant's sessions may last and sit idle, whatever the tenant's own settings say. */
   sessions?: { hours: number; idleMinutes: number };
+  /** What a tenant may do with its audit log: how long it is kept, and where it may be sent. */
+  audit?: AuditLogTerms;
 }
 
 /**
@@ -697,6 +700,11 @@ export class PlatformLimits {
   readonly #ownBuckets = new Map<string, TokenBucketLimiter>();
   /** Requests let in and turned away for each tenant, since this process started. Bounded like the buckets. */
   readonly #seen = new Map<string, { admitted: number; refused: number }>();
+
+  /** What the platform lets a tenant do with its audit log: the default and longest retention, and whether it may send the log elsewhere. */
+  auditTerms(): AuditLogTerms {
+    return this.#config.audit ?? SHARED_AUDIT_TERMS;
+  }
 
   /** The longest sessions and idle time a tenant may have, or undefined where the platform sets none. */
   sessionMaximums(): { hours: number; idleMinutes: number } | undefined {

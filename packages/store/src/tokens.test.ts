@@ -51,13 +51,18 @@ test('the history says a token was made, first used and revoked, and never holds
   expect(store.tokens.revoke('abcdef123456', ada, '2027-02-01T00:00:00.000Z')).toBe(true);
   expect(store.tokens.revoke('abcdef123456', ada)).toBe(false);
   expect(store.tokens.list()[0]).toMatchObject({ revokedAt: '2027-02-01T00:00:00.000Z', revokedBy: ada });
-  const history = store.audit.list(20).filter((entry) => entry.kind === 'token');
-  expect(history.map((entry) => entry.action).sort()).toEqual(['create', 'first-use', 'revoke']);
-  for (const entry of history) {
-    expect(entry.target).toBe('abcdef123456');
-    expect(entry.after).not.toContain('secret');
-    expect(entry.after).not.toContain(hashOf('secret-abcdef123456'));
+  const history = store.audit.page({ limit: 50 }).rows.filter((row) => row.action.startsWith('token.'));
+  expect(history.map((row) => row.action).sort()).toEqual([
+    'token.created',
+    'token.first-used',
+    'token.revoked',
+  ]);
+  for (const row of history) {
+    expect(row.target).toBe('abcdef123456');
+    expect(JSON.stringify(row)).not.toContain('secret-abcdef123456');
+    expect(JSON.stringify(row)).not.toContain(hashOf('secret-abcdef123456'));
   }
+  expect(store.audit.verify().ok).toBe(true);
   store.close();
 });
 

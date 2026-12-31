@@ -2,6 +2,7 @@ export * from './agent-jobs.js';
 export * from './api-tokens.js';
 export * from './app.js';
 export * from './audit.js';
+export { AUDIT_LOG_CSV_HEADER, auditLogCsvRow, auditLogRows } from './audit-log.js';
 export * from './audit-render.js';
 export * from './board.js';
 export * from './board-send.js';

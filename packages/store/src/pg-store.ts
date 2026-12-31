@@ -1,3 +1,4 @@
+import { AUDIT_LOG_COLUMNS_SQL } from './audit-log.js';
 import type { Db } from './db.js';
 import { SqlLeases } from './lease.js';
 import { DEFAULT_POOL_MAX, PgDb, type PostgresLocation } from './pg-db.js';
@@ -15,7 +16,7 @@ import {
   SqliteStore,
   STORE_SCHEMA_VERSION,
 } from './sqlite-store.js';
-import { MAX_AUDIT_KEPT, type Store, StoreError } from './store.js';
+import { type Store, StoreError } from './store.js';
 
 /**
  * The same two stores, kept in Postgres: one schema for the platform store and one for each
@@ -73,7 +74,7 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
         IF TG_LEVEL = 'STATEMENT' THEN
           RAISE EXCEPTION 'the history is append-only' USING ERRCODE = 'P0001';
         END IF;
-        IF OLD.id > (SELECT MAX(id) FROM audit) - ${MAX_AUDIT_KEPT} THEN
+        IF OLD.id > (SELECT MAX(id) FROM audit) - 5000 THEN
           RAISE EXCEPTION 'the history is append-only' USING ERRCODE = 'P0001';
         END IF;
         RETURN OLD;
@@ -124,7 +125,24 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
   },
   { version: 7, sql: SESSIONS_MIGRATION_SQL },
   {
+    // The audit log's columns and bookkeeping, and the delete rule by what a prune has named (see audit-log.ts).
     version: 8,
+    sql: `
+      ${AUDIT_LOG_COLUMNS_SQL}
+      CREATE OR REPLACE FUNCTION audit_no_delete() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF TG_LEVEL = 'STATEMENT' THEN
+          RAISE EXCEPTION 'the history is append-only' USING ERRCODE = 'P0001';
+        END IF;
+        IF OLD.id > COALESCE((SELECT CAST(value AS BIGINT) FROM audit_meta WHERE name = 'prune_through'), 0) THEN
+          RAISE EXCEPTION 'the history is append-only' USING ERRCODE = 'P0001';
+        END IF;
+        RETURN OLD;
+      END $f$;
+    `,
+  },
+  {
+    version: 9,
     sql: `
       CREATE TABLE IF NOT EXISTS api_tokens (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,

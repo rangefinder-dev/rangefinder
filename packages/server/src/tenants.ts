@@ -6,6 +6,8 @@ import {
   type Live,
   notForSharedHosting,
   type PlatformLimits,
+  SHARED_AUDIT_TERMS,
+  SINGLE_TENANT_AUDIT_TERMS,
   type TelemetryHub,
   type Tenant,
   type TenantExporterPolicy,
@@ -27,6 +29,7 @@ import {
 import { type Context, Hono } from 'hono';
 import { AgentJobs } from './agent-jobs.js';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
+import { AuditLogService } from './audit-log-service.js';
 import { redactor } from './diagnostics.js';
 import { TenantExporterSync } from './tenant-exporter-sync.js';
 
@@ -627,6 +630,10 @@ export function buildTenantRuntime(
     ...(platformSignIn ? { platformSignIn } : {}),
     ...(outbound ? { outbound } : {}),
     ...(sessionMaximums ? { sessionMaximums } : {}),
+    // One config file has no platform: its operator may set what the audit log keeps and where it goes.
+    auditTerms:
+      limits?.auditTerms() ??
+      (tenant.id === DEFAULT_TENANT_ID ? SINGLE_TENANT_AUDIT_TERMS : SHARED_AUDIT_TERMS),
     ...(measured ? { telemetry: measured } : {}),
     ...(measured && telemetry?.propagateTo ? { propagateTo: telemetry.propagateTo } : {}),
     logError: line,
@@ -645,7 +652,11 @@ export function buildTenantRuntime(
       ? new TenantExporterSync({ tenantId: tenant.id, live, policy: telemetry.exporters })
       : undefined;
   void exporterSync?.sync();
+  // Prunes the log by age and sends it on where the tenant set a destination: looked at as the tenant is used.
+  const auditLog = new AuditLogService({ live, tenantId: tenant.id });
+  auditLog.start();
   const app = createApp(live.deps(), {
+    auditLog,
     ...(exporterSync ? { tenantTelemetry: exporterSync } : {}),
     // A shared server's tenant may not use the checks to make it reach out without limit.
     ...(tenant.id !== DEFAULT_TENANT_ID

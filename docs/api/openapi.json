@@ -2683,7 +2683,7 @@
     "/api/v1/audit": {
       "get": {
         "operationId": "listAudit",
-        "summary": "The history of settings, secrets (never their values) and tokens, newest first.",
+        "summary": "The settings history: what settings, secrets (never their values) and connections were changed, newest first. The full audit log, with token events, is on the Audit log page.",
         "description": "Needs the scope `read:audit` (Read the history of settings and secrets (never a secret).). A signed-in person is held to their role, not to a scope. A signed-in person must be an admin.",
         "x-required-scope": "read:audit",
         "tags": ["audit"],

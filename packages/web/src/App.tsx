@@ -2,6 +2,7 @@ import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { AdminSessionsPage } from './AdminSessionsPage';
+import { AuditLogPage } from './AuditLogPage';
 import { AuditPage } from './AuditPage';
 import { AdminContext } from './admin-context';
 import { ApiError, api } from './api';
@@ -425,6 +426,14 @@ export function App() {
                                 </Link>
                               )}
                               {admin && (
+                                <Link
+                                  to="/audit-log"
+                                  aria-current={pathname === '/audit-log' ? 'page' : undefined}
+                                >
+                                  Audit log
+                                </Link>
+                              )}
+                              {admin && (
                                 <Link to="/tokens" aria-current={pathname === '/tokens' ? 'page' : undefined}>
                                   Access tokens
                                 </Link>
@@ -496,6 +505,7 @@ export function App() {
                             <Route path="/walk" element={<BoardPage />} />
                             <Route path="/roadmap" element={<RoadmapPage />} />
                             <Route path="/audit" element={<AuditPage />} />
+                            <Route path="/audit-log" element={<AuditLogPage />} />
                             {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
                             <Route path="/request" element={<RequestPage />} />
                             <Route path="/reporting" element={<ReportingPage />} />

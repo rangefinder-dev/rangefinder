@@ -1,4 +1,12 @@
 import type { z } from 'zod';
+import type {
+  AuditChainStatus,
+  AuditEventInput,
+  AuditLogPage,
+  AuditLogQuery,
+  AuditLogRow,
+  AuditLogStats,
+} from './audit-log.js';
 import type { AccessStore, SessionsStore } from './sessions.js';
 
 /**
@@ -31,22 +39,20 @@ export interface StoreProblem {
   message: string;
 }
 
-export type AuditAction =
-  | 'set'
-  | 'remove'
-  | 'replace'
-  | 'delete'
-  /** A token was made, used for the first time, or revoked (never with its secret). */
-  | 'create'
-  | 'first-use'
-  | 'revoke';
+export type AuditAction = 'set' | 'remove' | 'replace' | 'delete';
 
 /**
  * What a secret is for, said when it is set and fixed until it is set again. A setting that names
  * a secret says which purpose it takes, so a secret kept for one thing (the tracker's token, say)
  * cannot be named as another (a model's key) and sent somewhere it was never meant to go.
  */
-export const SECRET_PURPOSES = ['model-key', 'git-token', 'telemetry-headers', 'other'] as const;
+export const SECRET_PURPOSES = [
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+] as const;
 export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
   typeof value === 'string' && (SECRET_PURPOSES as readonly string[]).includes(value);
@@ -66,10 +72,8 @@ export interface AuditEntry {
   by: Actor;
   /**
    * `connection`: a person connected or disconnected an account of their own; the target is what for.
-   * `token`: an access token was made, first used or revoked; the target is its public id and `after`
-   * holds its label, kind and scopes as JSON text. Never its secret.
    */
-  kind: 'setting' | 'secret' | 'connection' | 'token';
+  kind: 'setting' | 'secret' | 'connection';
   /** The setting's key, the secret's name, or the purpose of a person's connection. */
   target: string;
   action: AuditAction;
@@ -100,8 +104,31 @@ export interface Store {
     remove(key: string, by: Actor): boolean;
   };
   readonly audit: {
-    /** Newest first. `limit` is clamped to 1..MAX_AUDIT_LISTED. */
+    /** The settings history, newest first: what a setting, a secret or a connection was before and after. `limit` is clamped to 1..MAX_AUDIT_LISTED. */
     list(limit?: number): AuditEntry[];
+    /**
+     * Writes one row of the audit log (docs/audit-log.md), chained to the one before. The action must
+     * be in the catalog and the facts must be ones the catalog names for it; anything else throws
+     * AuditEventError and nothing is written. Settings, secrets, sessions and deactivation write
+     * their own rows in the same step as the change.
+     */
+    record(event: AuditEventInput): AuditLogRow;
+    /** The audit log a page at a time, newest first, with the filters of AuditLogQuery. Never a setting's value. */
+    page(query?: AuditLogQuery): AuditLogPage;
+    /** The rows after `query.after`, oldest first, at most `query.limit` (up to 1000): for an export or a stream. */
+    since(query?: AuditLogQuery): AuditLogRow[];
+    stats(): AuditLogStats;
+    /** Walks the chain from the oldest row and says where the first break is, if there is one. */
+    verify(): AuditChainStatus;
+    /**
+     * Removes the rows older than `days` days before `now`, from the oldest. The last chained row
+     * removed becomes the chain's anchor, so `verify` still passes. Nothing is removed for fewer than
+     * one day. Pruning is by age alone: there is no cap on how many rows are kept.
+     */
+    prune(days: number, now: Date): { removed: number };
+    /** How far a stream has delivered (the id of the last row sent), or null when none has begun. */
+    streamThrough(): number | null;
+    setStreamThrough(id: number | null): void;
   };
   readonly vault: {
     list(): SecretSummary[];
@@ -313,9 +340,6 @@ export type StoreErrorReason =
   | 'read-only'
   /** Another process held the store for too long. */
   | 'busy';
-
-/** How many rows of history are kept: the newest. Older ones go as new ones are added. */
-export const MAX_AUDIT_KEPT = 5000;
 
 /** The store as a whole cannot be used. The message is one plain line and holds no secret. */
 export class StoreError extends Error {

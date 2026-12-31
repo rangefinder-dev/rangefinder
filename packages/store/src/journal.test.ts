@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 import { newKey, readKey } from './seal.js';
 import { openMemoryStore, openStore } from './sqlite-store.js';
+import { UNDO_AUDIT_LOG_SQL } from './test-support/undo-audit-log.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 const keep = { notBefore: '2026-01-01T00:00:00Z', perBackend: 3, backends: 2 };
@@ -82,7 +83,8 @@ test('a store made before the journal gains it on the next open and keeps what i
   made.close();
   const raw = new DatabaseSync(path);
   raw.exec(
-    'DROP TABLE sessions; DROP TABLE deactivated; DROP TABLE agent_jobs; DROP TABLE error_journal; DELETE FROM migrations WHERE version >= 5;',
+    UNDO_AUDIT_LOG_SQL +
+      'DROP TABLE sessions; DROP TABLE deactivated; DROP TABLE agent_jobs; DROP TABLE error_journal; DELETE FROM migrations WHERE version >= 5;',
   );
   raw.close();
   const again = openStore({ path, key, schemas: new Map() });

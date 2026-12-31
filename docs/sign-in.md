@@ -148,3 +148,5 @@ Any doubt means nobody is signed in and the API answers 401. The reason is in th
 ## What writes are made as
 
 Today, anything Rangefinder writes (a review comment, a note on a slice, a task) is written by its own service account and says on whose behalf. Acting as each person's own account in the tracker and source control is preferred and planned; the write interfaces already take the signed-in person, so it is a new adapter and not a rewrite.
+
+Sign-ins, sign-outs, ended sessions, deactivations and reactivations are rows in the audit log, with who did it and when and never a token: see [audit-log.md](audit-log.md).

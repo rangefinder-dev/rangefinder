@@ -181,6 +181,8 @@ test('every other setting the app can change is still one with moves on', async 
     'api.tokenMaxDays',
     'api.defaultRatePerMinute',
     'tenantTelemetry',
+    'auditLog.retentionDays',
+    'auditLog.stream',
   ]);
 });
 

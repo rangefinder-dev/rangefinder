@@ -2180,6 +2180,7 @@ const PURPOSES: Record<SecretPurpose, string> = {
   'model-key': "A model's key",
   'git-token': 'A token for cloning repos',
   'telemetry-headers': 'Headers for sending telemetry',
+  'audit-stream': 'The key that signs what the audit log sends',
   other: 'Something else',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
@@ -2494,23 +2495,6 @@ function whatChanged(entry: AuditEntry): string {
         ? 'Connected their own Jira account again'
         : 'Connected their own Jira account';
   }
-  // An access token: its public id and label, never the secret (the history never held it).
-  if (entry.kind === 'token') {
-    let label = '';
-    try {
-      const parsed: unknown = JSON.parse(entry.after ?? '{}');
-      if (parsed && typeof parsed === 'object' && typeof (parsed as { label?: unknown }).label === 'string') {
-        label = ` (${(parsed as { label: string }).label.slice(0, 80)})`;
-      }
-    } catch {
-      // A line that cannot be read says what it can.
-    }
-    return entry.action === 'create'
-      ? `Made the access token ${entry.target}${label}`
-      : entry.action === 'first-use'
-        ? `The access token ${entry.target}${label} was used for the first time`
-        : `Revoked the access token ${entry.target}${label}`;
-  }
   if (entry.kind === 'secret') {
     const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
     return `${did} the secret ${entry.target}${entry.purpose ? `, as: ${PURPOSES[entry.purpose].toLowerCase()}` : ''}`;
@@ -2626,7 +2610,13 @@ export function SettingsPage() {
   // The tenant's own telemetry has a section of its own, below the settings.
   const data = {
     ...shown,
-    settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY && one.key !== 'tenantTelemetry'),
+    settings: shown.settings.filter(
+      (one) =>
+        one.key !== PUT_AWAY_KEY &&
+        one.key !== 'tenantTelemetry' &&
+        // The audit log's retention and destination are set on its own page.
+        !one.key.startsWith('auditLog.'),
+    ),
   };
   const canEdit = data.admin && data.store.configured;
   const sections = [
