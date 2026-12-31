@@ -51,14 +51,12 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       await platform.prepare(context);
       // A section that is set up starts folded on Connections; these tests work in every section, so every
       // page opens them all (the fold itself is covered by the page's own tests).
+      // (The page's policy refuses a style added by script, so the fold's class is taken off instead.)
       await context.addInitScript(() => {
-        const open = () => {
-          const style = document.createElement('style');
-          style.textContent = '.setting-folded { display: block !important; }';
-          document.head.append(style);
+        const unfold = () => {
+          for (const one of document.querySelectorAll('.setting-folded')) one.classList.remove('setting-folded');
         };
-        if (document.head) open();
-        else document.addEventListener('DOMContentLoaded', open);
+        new MutationObserver(unfold).observe(document, { subtree: true, childList: true, attributes: true });
       });
       await use(undefined);
     },
