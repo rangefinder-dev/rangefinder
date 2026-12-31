@@ -360,11 +360,11 @@ export function composeLive(
       if (!ofATenant || !isMissingSecret(error)) throw error;
       degraded = true;
       // Every connection that names a secret is left out, not only the two: any of them may be the one.
+      // (Chat posts are not: a webhook that is not set still stops the tenant, as it always has.)
       const bare: Record<string, unknown> = {
         ...config,
         tracker: { kind: 'memory' },
         sourceControl: { kind: 'none' },
-        notifier: { kind: 'none' },
       };
       for (const left of ['documents', 'deployments', 'flagService', 'observability']) delete bare[left];
       return compose(bare as unknown as RangefinderConfig, adapterEnv, composeOptions);
@@ -499,8 +499,8 @@ export function composeLive(
         observability = makeObservability(effective.config, adapterEnv, through('observability'));
         observabilityBuiltFrom = observabilityConfig;
       }
-      unbuilt = null;
-      degraded = false;
+      // Still short of a secret for another connection: that is said until the whole build succeeds (at the top).
+      unbuilt = degraded ? SECRET_MISSING : null;
     } catch (error) {
       if (!isMissingSecret(error)) throw error;
       if (unbuilt === null) logError(SECRET_MISSING);
