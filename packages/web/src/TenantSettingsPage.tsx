@@ -179,8 +179,8 @@ function Text({
 }
 
 /**
- * Names one of the secrets already set. A secret is chosen, never typed, so a name cannot be wrong;
- * a name a setting already holds stays in the list even if no secret is set under it (it is marked).
+ * Names a secret. The secrets already set are offered as the box is used, so one is picked rather than
+ * remembered; a name that is not among them can still be typed, and the check says it is not set yet.
  */
 function SecretSelect({
   label,
@@ -199,7 +199,7 @@ function SecretSelect({
   names: readonly string[];
   onChange: (value: string) => void;
 }) {
-  const unset = value !== '' && !names.includes(value);
+  const listId = useId();
   return (
     <Field
       label={label}
@@ -212,15 +212,24 @@ function SecretSelect({
       problems={problems}
     >
       {(props) => (
-        <select {...props} value={value} onChange={(event) => onChange(event.target.value)}>
-          <option value="">Choose a secret</option>
-          {unset && <option value={value}>{value} (not set yet)</option>}
-          {names.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+        <>
+          <input
+            {...props}
+            type="text"
+            list={listId}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={500}
+            placeholder={names.length > 0 ? 'Choose a secret' : ''}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          <datalist id={listId}>
+            {names.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </>
       )}
     </Field>
   );
