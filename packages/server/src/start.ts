@@ -14,6 +14,7 @@ import {
   type TenantSettingsEditor,
 } from '@rangefinder-dev/compose';
 import type { AdapterKind, Identity, SessionHooks, SignIn } from '@rangefinder-dev/ports';
+import { StoreError, VaultError } from '@rangefinder-dev/store';
 import type { AppOptions } from './app.js';
 import type { PlatformHealthSource } from './platform-app.js';
 import { attachTelemetry } from './telemetry-wiring.js';
@@ -207,7 +208,12 @@ async function startTenants(serving: TenantServing, given: StartOptions): Promis
     registry: serving.registry,
     background,
     ...(options.version ? { version: options.version } : {}),
-    ...(options.log ? { logError: () => options.log?.('A tenant could not be built or answered.') } : {}),
+    ...(options.log
+      ? {
+          logError: (error: unknown) =>
+            options.log?.(`A tenant could not be built or answered${whyOf(error)}.`),
+        }
+      : {}),
   });
   const { host, port } = serving.server;
   return new Promise((resolve, reject) => {
@@ -317,4 +323,15 @@ async function startSingle(config: RangefinderConfig, given: StartOptions): Prom
       reject(describeListenError(error, host, port));
     });
   });
+}
+
+/**
+ * The kind of failure, and nothing it holds: the class of the error, and the reason or code where the
+ * store gives one. What an error says can repeat what was sent, so the words are never copied.
+ */
+function whyOf(error: unknown): string {
+  if (!(error instanceof Error)) return '';
+  const detail =
+    error instanceof StoreError ? error.reason : error instanceof VaultError ? error.code : undefined;
+  return ` (${error.name}${detail ? `: ${detail}` : ''})`;
 }
