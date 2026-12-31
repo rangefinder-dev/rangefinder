@@ -8,7 +8,10 @@ import { oneLine, strip } from './text.js';
 export interface Facts {
   baseUrl: string;
   projectKey: string;
-  issueTypes: { feature?: string; slice?: string; task?: string };
+  /** Which mapping the types were looked for by; always written, so that a config says what it reads by. */
+  mapping: 'slice-epic' | 'feature-epic';
+  /** `feature: null` says the project has no type above a slice. */
+  issueTypes: { feature?: string | null; slice?: string; task?: string };
   owningTeamField?: string;
   neededByField?: string;
   /** Status name and stage, for the stages that matched. */
@@ -44,6 +47,7 @@ export function buildFragment(facts: Facts): string {
   lines.push('  kind: jira');
   lines.push(`  baseUrl: ${quote(facts.baseUrl)}`);
   lines.push(`  projectKey: ${quote(facts.projectKey)}`);
+  lines.push(`  mapping: ${facts.mapping}`);
   lines.push('  auth:');
   lines.push('    emailEnv: RANGEFINDER_JIRA_EMAIL');
   lines.push('    tokenEnv: RANGEFINDER_JIRA_TOKEN');
@@ -51,7 +55,8 @@ export function buildFragment(facts: Facts): string {
   const types = Object.entries(facts.issueTypes).filter(([, name]) => name !== undefined);
   if (types.length > 0) {
     lines.push('  issueTypes:');
-    for (const [kind, name] of types) lines.push(`    ${kind}: ${quote(name as string)}`);
+    for (const [kind, name] of types)
+      lines.push(`    ${kind}: ${name === null ? 'null' : quote(name as string)}`);
   }
 
   const notes = [...facts.manual];

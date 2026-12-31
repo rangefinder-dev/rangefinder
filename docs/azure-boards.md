@@ -50,6 +50,8 @@ A complete file is [config/example.azure-boards.yaml](../config/example.azure-bo
 | `maxSlices`, `maxReleased`, `maxTasks` | How much one listing reads; past it the list is cut and says so. Defaults 1,000, 500, 2,000.                                                                                        |
 | `timeoutMs`                            | How long one request may take. Default 15,000.                                                                                                                                      |
 
+**There is no mapping to choose.** Azure Boards nests work items by parent and child as Epic, Feature, User Story, Task, so a task belongs to a story natively, and the defaults above are the book's layout in Azure's words. The Jira difficulty and `tracker.mapping` are in [design/jira-mapping.md](design/jira-mapping.md).
+
 ## Choosing Azure Boards on the Settings page (several organisations on one server)
 
 In a deployment that serves many organisations ([multi-tenancy.md](multi-tenancy.md)), a tenant's admin chooses Azure Boards under Settings, Connections, the work section, "Backend" (**Azure Boards**). The page asks for the organisation address, the project, the name of the secret that holds the personal access token, and optionally the letters in front of a work item number. The address goes through the platform's deny list like every address a tenant types, and the tenant's requests to it go through the tenant's guarded `fetch`. The states start as the defaults above; the status map is then edited on the Settings page like Jira's (there is no "read the states from the project" button yet).

@@ -34,7 +34,9 @@ import {
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
 import {
+  isFeatureIssueType,
   isSliceIssueType,
+  issueTypesOf,
   JiraConfigError,
   type JiraCredentials,
   type JiraTrackerConfig,
@@ -274,7 +276,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
     if (body === null) return null;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.feature)) return null;
+    if (typeof type !== 'string' || !isFeatureIssueType(this.#config, type)) return null;
     return this.#writeNote(key, note, null);
   }
 
@@ -579,7 +581,8 @@ export class JiraTrackerWriter implements TrackerWriter {
 
   /** Creates one task under one story, and answers with its key. */
   async #createTask(parent: string, task: NewTask, actor: User): Promise<string> {
-    const { projectKey, issueTypes, repoLabelPrefix } = this.#config;
+    const { projectKey, repoLabelPrefix } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const described = plainText(task.description).trim();
     const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
     // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.

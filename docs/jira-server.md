@@ -69,6 +69,8 @@ A complete file is [config/example.jira-server.yaml](../config/example.jira-serv
 | `maxSlices`, `maxReleased`, `maxTasks` | How much one listing reads; past it the list is cut and says so. Defaults 1,000, 500, 2,000.                                                                         |
 | `timeoutMs`                            | How long one request may take. Default 15,000.                                                                                                                       |
 
+**The mapping.** `tracker.mapping` (the book's layout, with the slice as an epic and its tasks as its children) is a setting of Jira Cloud only: [design/jira-mapping.md](design/jira-mapping.md). Here a task is a sub-task of its story by `parent`, and a story's epic is its Epic Link, so the names above keep their defaults. Putting the tasks under an epic by Epic Link is not read.
+
 ## Choosing Jira Server on the Settings page (several organisations on one server)
 
 In a deployment that serves many organisations ([multi-tenancy.md](multi-tenancy.md)), a tenant's admin chooses Jira Server under Settings, Connections, the work section, "Backend" (**Jira Server or Data Center**). The page asks for the address, the project key and the name of the secret that holds the personal access token. The address goes through the platform's deny list like every address a tenant types, and the tenant's requests to it go through the tenant's guarded `fetch`. The statuses start as Jira's defaults; the status map is then edited on the Settings page like Jira Cloud's (there is no "read statuses from Jira" button for Jira Server yet). The field ids are set in the file only.

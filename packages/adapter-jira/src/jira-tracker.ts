@@ -68,8 +68,10 @@ import { z } from 'zod';
 import { adfToText } from './adf.js';
 import { type BoardColumn, readBoardColumns } from './board-columns.js';
 import {
+  isFeatureIssueType,
   isImprovement,
   isSliceIssueType,
+  issueTypesOf,
   type JiraCredentials,
   type JiraTrackerConfig,
   platformRepos,
@@ -81,6 +83,7 @@ import {
 import { splitDescription } from './examples.js';
 import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
+import { type ProjectIssueType, readProjectIssueTypes } from './issue-type-check.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
 import {
@@ -392,14 +395,17 @@ export class JiraTracker implements Tracker {
   readonly listFeatures?: () => Promise<FeatureList>;
 
   async #listFeatures(): Promise<FeatureList> {
-    const { projectKey, issueTypes, scope } = this.#config;
+    const { projectKey, scope } = this.#config;
+    const featureType = issueTypesOf(this.#config).feature;
+    // A project with no type above a slice has no features to read.
+    if (featureType === null) return { features: [], problems: [] };
     const named = scope?.features;
     const clauses = [
       // A feature may live in another project than its slices: where the scope names them, the keys say which.
       named !== undefined
         ? `key IN (${named.map(jqlString).join(', ')})`
         : `project = ${jqlString(projectKey)}`,
-      `issuetype = ${jqlString(issueTypes.feature)}`,
+      `issuetype = ${jqlString(featureType)}`,
       'statusCategory != Done',
       ...(scope?.label !== undefined ? [`labels = ${jqlString(scope.label)}`] : []),
       ...(scope?.jql !== undefined ? [`(${scope.jql})`] : []),
@@ -416,7 +422,7 @@ export class JiraTracker implements Tracker {
       (issue) => {
         const key = issue.key.toUpperCase();
         // Checked again here, so that an answer looser than the question lists nothing it should not.
-        if (!same(typeName(issue), issueTypes.feature) || isDone(issue)) return true;
+        if (!same(typeName(issue), featureType) || isDone(issue)) return true;
         if (wanted ? !wanted.has(key) : this.#ownKey(key) !== key) return true;
         if (found.has(key)) return true;
         if (found.size >= MAX_FEATURES) {
@@ -1234,7 +1240,7 @@ export class JiraTracker implements Tracker {
   async getFeature(key: string): Promise<Feature | null> {
     const teamField = this.#config.owningTeamField;
     const issue = await this.#issue(key, ['summary', 'issuetype', ...(teamField ? [teamField] : [])]);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return null;
     const team = this.#team(issue);
     return {
       key: issue.key,
@@ -1250,7 +1256,8 @@ export class JiraTracker implements Tracker {
 
   async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
     const asked = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
     const tasks: Task[] = [];
@@ -1561,7 +1568,8 @@ export class JiraTracker implements Tracker {
    * of which title prefixes name a platform. Read and never kept.
    */
   async sliceTitles(): Promise<string[]> {
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const titles: string[] = [];
     await this.#search(
       `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.slice)} ORDER BY updated DESC, key ASC`,
@@ -1701,6 +1709,19 @@ export class JiraTracker implements Tracker {
       projectKey: this.#config.projectKey,
       writesEnabled: this.#config.writes.enabled,
     });
+  }
+
+  /**
+   * The issue types the project can use, for checking them against the mapping, or null when Jira
+   * did not say. Read-only. A failure to ask is thrown like any other.
+   */
+  async projectIssueTypes(): Promise<ProjectIssueType[] | null> {
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/project/${encodeURIComponent(this.#config.projectKey)}?expand=issueTypes`,
+      undefined,
+    );
+    return readProjectIssueTypes(body);
   }
 
   names(): Promise<JiraNames> {
@@ -2426,7 +2447,7 @@ export class JiraTracker implements Tracker {
     const key = this.#ownKey(featureKey);
     if (!key) return null;
     const issue = await this.#issue(key, ['issuetype']);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return null;
     const account = await this.#account();
     const found = await findOwnNote(
       (path) => this.#request('GET', path, undefined, true),
@@ -2447,7 +2468,7 @@ export class JiraTracker implements Tracker {
     const key = this.#ownKey(featureKey);
     if (!key || wanted.length === 0) return none;
     const issue = await this.#issue(key, ['issuetype']);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return none;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return none;
     const account = await this.#account();
     const found = await findOwnNotes(
       (path) => this.#request('GET', path, undefined, true),
@@ -2934,7 +2955,7 @@ export class JiraTracker implements Tracker {
     const parent = issue.fields.parent as
       | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
       | undefined;
-    const parentIsFeature = same(text(parent?.fields?.issuetype?.name), this.#config.issueTypes.feature);
+    const parentIsFeature = isFeatureIssueType(this.#config, text(parent?.fields?.issuetype?.name));
     return parentIsFeature && text(parent?.key) ? text(parent?.key) : null;
   }
 

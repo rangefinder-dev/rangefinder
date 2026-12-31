@@ -87,6 +87,7 @@ async function bootstrap(
   const facts: Facts = {
     baseUrl: args.site,
     projectKey: args.project,
+    mapping: args.mapping,
     issueTypes: {},
     statusMap: [],
     manual: [],
