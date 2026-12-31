@@ -135,6 +135,32 @@ test('a tenant whose connection names secrets not yet in its vault still answers
   expect(live.deps().tracker).toBe(live.deps().tracker);
 });
 
+test('a tenant whose deployments name a secret not yet set still answers, and reads them once it is set', () => {
+  const store = memoryStore();
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  store.vault.set('JIRA_TOKEN', 'token-value', ada);
+  const live = composeLive(
+    jira(
+      {},
+      {
+        deployments: {
+          kind: 'github',
+          apiUrl: 'https://api.github.com',
+          tokenEnv: 'DEP_TOKEN',
+          repos: ['acme/app'],
+        },
+      },
+    ),
+    {},
+    { store, tenant: 'acme', logError: () => undefined },
+  );
+  expect(() => live.deps()).not.toThrow();
+  expect(live.storeProblem()).toMatch(/names a secret that is not set/);
+  store.vault.set('DEP_TOKEN', 'dep-token-value', ada);
+  expect(live.deps().tracker).toBeInstanceOf(JiraTracker);
+  expect(live.storeProblem()).toBeNull();
+});
+
 test('a saved setting that names a secret not yet in the vault does not stop the requests that would set it', () => {
   const store = memoryStore();
   store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
