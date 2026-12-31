@@ -20,10 +20,17 @@ tracker:
   auth:
     emailEnv: RANGEFINDER_JIRA_EMAIL
     tokenEnv: RANGEFINDER_JIRA_TOKEN
-  issueTypes:
-    feature: Epic
-    slice: Story
-    task: Sub-task
+  # How features, slices and tasks lie on Jira's issue types (docs/design/jira-mapping.md):
+  #   slice-epic   the book's: Initiative = feature, Epic = slice, Task = task. A task has its slice as its
+  #                parent, so a board can group by it. A Jira plan with no level above epic has no Initiative:
+  #                add `feature: null` below and no feature is read.
+  #   feature-epic Epic = feature, Story = slice, Sub-task = task. What a config that names nothing reads as.
+  # Name the one this project uses. The names below are only needed where yours differ.
+  mapping: slice-epic
+  # issueTypes:
+  #   feature: Initiative   # or null, where there is no level above epic
+  #   slice: Epic
+  #   task: Task
   statusMap:
     Backlog: backlog
     # The book's upstream stages (docs/jira-setup.md, "The upstream board's stages"). All five are

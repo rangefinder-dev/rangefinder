@@ -77,6 +77,7 @@ test('names that need quoting stay one valid line each', () => {
   const fragment = buildFragment({
     baseUrl: 'https://example.atlassian.net',
     projectKey: 'RF',
+    mapping: 'feature-epic',
     issueTypes: { feature: 'Epic: big "ones"', slice: 'Story', task: 'Sub-task' },
     statusMap: [
       ['In: progress # now', 'in-build'],
@@ -88,7 +89,7 @@ test('names that need quoting stay one valid line each', () => {
   });
   const config = load(fragment);
   if (config.tracker.kind !== 'jira') throw new Error('not jira');
-  expect(config.tracker.issueTypes.feature).toBe('Epic: big "ones"');
+  expect(config.tracker.issueTypes?.feature).toBe('Epic: big "ones"');
   expect(Object.keys(config.tracker.statusMap)).toEqual(['In: progress # now', 'Done', 'Linebreakx']);
   expect(fragment.split('\n').filter((l) => l.includes('with a break'))).toHaveLength(1);
 });
@@ -97,6 +98,7 @@ test('a field id that is not an id is left out and not written', () => {
   const fragment = buildFragment({
     baseUrl: 'https://example.atlassian.net',
     projectKey: 'RF',
+    mapping: 'feature-epic',
     issueTypes: {},
     owningTeamField: 'not an id\nowningTeamField: x',
     statusMap: [['Done', 'released']],
@@ -111,6 +113,7 @@ test('the project key is quoted, and names lose control characters and lone surr
   const fragment = buildFragment({
     baseUrl: 'https://example.atlassian.net',
     projectKey: 'RF',
+    mapping: 'feature-epic',
     issueTypes: { slice: 'Sto\u2028ry\u0085' },
     releaseIssueType: 'Rel\ud83dease',
     statusMap: [['Done', 'released']],
@@ -121,6 +124,6 @@ test('the project key is quoted, and names lose control characters and lone surr
   expect(fragment).not.toMatch(/[\u0080-\u009f\u2028\u2029]/);
   const config = load(fragment);
   if (config.tracker.kind !== 'jira') throw new Error('not jira');
-  expect(config.tracker.issueTypes.slice).toBe('Story');
+  expect(config.tracker.issueTypes?.slice).toBe('Story');
   expect(config.tracker.releases?.issueType).toBe('Release');
 });

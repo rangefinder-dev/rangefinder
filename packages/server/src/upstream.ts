@@ -114,7 +114,7 @@ export async function buildUpstream(
           movable: false as const,
           movableWhy:
             card.basis === 'slices'
-              ? "The tracker does not say where this feature stands, so it has no status to move: map its epic's status to a stage in tracker.statusMap."
+              ? 'The tracker does not say where this feature stands, so it has no status to move: map its status in Jira to a stage in tracker.statusMap.'
               : 'This feature has no ticket key, so there is no ticket to move.',
         }
       : {}),
@@ -150,7 +150,7 @@ export async function buildUpstream(
   if (placed.unplaced > 0) {
     problems.push({
       code: 'features_unplaced',
-      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is sliced or past Sliced, and it has' : 'they stand, or they are sliced or past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its epic' : 'their epics'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
+      message: `${placed.unplaced.toLocaleString('en')} open ${placed.unplaced === 1 ? 'feature is' : 'features are'} not drawn here: nothing says where ${placed.unplaced === 1 ? 'it stands, or it is sliced or past Sliced, and it has' : 'they stand, or they are sliced or past Sliced, and they have'} no slice that could. Map the status of ${placed.unplaced === 1 ? 'its ticket' : 'their tickets'} to a stage in tracker.statusMap (docs/jira-setup.md).`,
     });
   }
 

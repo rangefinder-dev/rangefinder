@@ -8,6 +8,16 @@ export {
   resolveCommand,
   resolveEditCommand,
 } from '@rangefinder-dev/adapter-agent-command';
+// The issue type mapping, for the check to say which one a Jira project reads by.
+export {
+  ISSUE_MAPPINGS,
+  type IssueMapping,
+  issueTypesOf,
+  mappingFindings,
+  mappingLines,
+  mappingOf,
+  type ProjectIssueType,
+} from '@rangefinder-dev/adapter-jira';
 export {
   type ExporterSettings,
   type ExporterStats,

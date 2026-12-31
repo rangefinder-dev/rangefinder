@@ -40,4 +40,12 @@ export async function runAgainst(
   return { code, out, err, sleeps, files, text: [...out, ...err].join('\n') };
 }
 
-export const BASE = ['--site', 'https://example.atlassian.net', '--project', 'RF'];
+/** The classic mapping, which these tests were written for; the book's has its own tests. */
+export const BASE = [
+  '--site',
+  'https://example.atlassian.net',
+  '--project',
+  'RF',
+  '--mapping',
+  'feature-epic',
+];

@@ -25,7 +25,7 @@ import {
   type SourceControl,
   type Tracker,
 } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
   agentAllowanceMs,
   type CheckParts,
@@ -3023,3 +3023,98 @@ test.each([
     expect(JSON.stringify(problem)).not.toMatch(/email/i);
   },
 );
+
+describe('the issue type mapping', () => {
+  const withTypes = (
+    read: () => Promise<Array<{ name: string; subtask: boolean | null; level: number | null }> | null>,
+  ) => ({
+    ...stubTracker(),
+    projectIssueTypes: read,
+  });
+  const partsWith = (given: RangefinderConfig, tracker: object) =>
+    parts(given, { tracker: () => ({ tracker: tracker as Tracker, trackerWriter: null }) });
+  const book = (extra: Record<string, unknown> = {}) =>
+    config({ tracker: { ...jira, mapping: 'slice-epic', ...extra } });
+
+  test('a config that names no mapping says it reads as feature-epic, and that a new setup follows the book', async () => {
+    const report = await checkSetup(parts(config()));
+    const lines = section(report, 'tracker').lines;
+    expect(lines).toContain(
+      'Issue type mapping: feature-epic, because tracker.mapping is not set (Epic = feature, Story = slice, Sub-task = task). A new setup follows the book (slice-epic): name tracker.mapping to say which this project uses.',
+    );
+    expect(lines).toContain('Read as: feature "Epic", slice "Story", task "Sub-task".');
+    expect(section(report, 'tracker').status).toBe('ok');
+  });
+
+  test('a config that names slice-epic says so, and what each type is read as', async () => {
+    const lines = section(await checkSetup(parts(book())), 'tracker').lines;
+    expect(lines.some((l) => l.startsWith('Issue type mapping: slice-epic (tracker.mapping)'))).toBe(true);
+    expect(lines).toContain('Read as: feature "Initiative", slice "Epic", task "Task".');
+  });
+
+  test('a project whose types fit the mapping says so', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Initiative', subtask: false, level: 2 },
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(partsWith(book(), tracker));
+    expect(section(report, 'tracker').lines).toContain(
+      'The issue types the mapping reads exist in the project and fit it.',
+    );
+    expect(section(report, 'tracker').status).toBe('ok');
+  });
+
+  test('a mismatch is a problem that names the setting to change', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(partsWith(book(), tracker));
+    const found = section(report, 'tracker');
+    expect(found.status).toBe('problem');
+    expect(found.problems[0]?.message).toMatch(/no issue type "Initiative".*tracker\.mapping is slice-epic/);
+    expect(found.problems[0]?.fix).toMatch(/tracker\.issueTypes\.feature/);
+  });
+
+  test('a config that names nothing is checked against what it reads as, and the problem says it is not named', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Story', subtask: false, level: 0 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(
+      partsWith(config({ tracker: { ...jira, issueTypes: { task: 'Task' } } }), tracker),
+    );
+    const found = section(report, 'tracker');
+    expect(found.problems[0]?.message).toMatch(/tracker\.mapping is not set, so it reads as feature-epic/);
+    expect(found.problems[0]?.fix).toMatch(/slice-epic/);
+  });
+
+  test('when Jira does not say, or cannot be asked, that is a line and not a problem', async () => {
+    const silent = await checkSetup(
+      partsWith(
+        book(),
+        withTypes(async () => null),
+      ),
+    );
+    expect(section(silent, 'tracker').lines).toContain(
+      'Jira did not say which issue types the project has, so the mapping was not checked against them.',
+    );
+    expect(section(silent, 'tracker').status).toBe('ok');
+    const failing = await checkSetup(
+      partsWith(
+        book(),
+        withTypes(async () => {
+          throw down('tracker', 'the request timed out');
+        }),
+      ),
+    );
+    expect(
+      section(failing, 'tracker').lines.some((l) =>
+        l.startsWith("The project's issue types could not be read"),
+      ),
+    ).toBe(true);
+    expect(section(failing, 'tracker').status).toBe('ok');
+  });
+});

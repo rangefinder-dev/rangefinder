@@ -2,6 +2,7 @@ export * from './atlassian-oauth.js';
 export * from './board-columns.js';
 export * from './config.js';
 export * from './field-suggestion.js';
+export * from './issue-type-check.js';
 export * from './jira-authoring.js';
 export * from './jira-moves.js';
 export * from './jira-release-records.js';

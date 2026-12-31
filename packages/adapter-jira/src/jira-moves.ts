@@ -38,7 +38,14 @@ import {
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
 import { atlassianGateway } from './atlassian-oauth.js';
-import { isSliceIssueType, JiraConfigError, type JiraTrackerConfig, recognisedAs } from './config.js';
+import {
+  isFeatureIssueType,
+  isSliceIssueType,
+  issueTypesOf,
+  JiraConfigError,
+  type JiraTrackerConfig,
+  recognisedAs,
+} from './config.js';
 import { describeFailure, parseAnswer as parse, readJson } from './http.js';
 import { JIRA_ID, type JiraNames } from './names.js';
 import { noteMarkerLine } from './notes.js';
@@ -338,13 +345,14 @@ export class JiraMoves implements TrackerMoves {
       if (stage !== undefined) stageOf.set(id, stage);
       else if (blockedNames.has(name.toLowerCase())) blocked.add(id);
     }
-    const { issueTypes, defects } = this.#config;
+    const { defects } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const kindOf = new Map<string, Kind>();
     for (const [id, name] of names.types) {
       // A spike or enabling work of a type of its own is moved as a slice is.
       if (isSliceIssueType(this.#config, name)) kindOf.set(id, 'slice');
       else if (same(name, issueTypes.task)) kindOf.set(id, 'task');
-      else if (same(name, issueTypes.feature)) kindOf.set(id, 'feature');
+      else if (isFeatureIssueType(this.#config, name)) kindOf.set(id, 'feature');
       else if (defects && same(name, defects.issueType)) kindOf.set(id, 'defect');
     }
     return {

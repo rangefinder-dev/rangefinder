@@ -11,6 +11,9 @@ import {
   ConfigError,
   DEFAULT_SPECIFY_LIMITS,
   type ExporterStats,
+  mappingFindings,
+  mappingLines,
+  type ProjectIssueType,
   type RangefinderConfig,
   releaseSettings,
   resolveCommand,
@@ -967,7 +970,7 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
         : "tracker.epicLinkField is not set, so no slice is shown under a feature. Name the site's Epic Link field to show them.",
     );
   } else {
-    lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
+    lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`, ...mappingLines(config.tracker));
     // From the config alone: a stage nothing is mapped to can never show anything, which is worth
     // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
     const { statusMap, blockedStatuses, blockedStage, stageLabels } = config.tracker;
@@ -1130,6 +1133,31 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
       problems.push(...found.problems);
     } catch (error) {
       lines.push(probeUnavailable(error));
+    }
+  }
+
+  // The issue types against the mapping: a type the project lacks, or a pairing Jira does not allow.
+  if (config.tracker.kind === 'jira' && problems.length === 0) {
+    const reader = tracker as { projectIssueTypes?: () => Promise<ProjectIssueType[] | null> };
+    if (typeof reader.projectIssueTypes === 'function') {
+      try {
+        const types = await before(deadline, reader.projectIssueTypes());
+        if (types === null) {
+          lines.push(
+            'Jira did not say which issue types the project has, so the mapping was not checked against them.',
+          );
+        } else {
+          const found = mappingFindings(config.tracker, types);
+          problems.push(...found);
+          if (found.length === 0) {
+            lines.push('The issue types the mapping reads exist in the project and fit it.');
+          }
+        }
+      } catch (error) {
+        lines.push(
+          `The project's issue types could not be read, so the mapping was not checked against them (${causeOf(error)}).`,
+        );
+      }
     }
   }
 
