@@ -2,6 +2,13 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 186, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## A review limit, rework by cause, and needed-by from the release
+
+- **Review limit.** `board.reviewLimit` (three unless set, a setting the app can change) says on the Team board when a team has more changes waiting for review than that. Advice only ([board.md](board.md)).
+- **Rework by cause.** A person who reopens or sends back work can say why, from the book's five causes, with `POST /api/slices/:key/rework-cause`; `GET /api/reporting/rework-causes` counts them for a team, never per person ([reporting.md](reporting.md)). There is no page for choosing the cause yet.
+- **Needed-by.** A slice's needed-by is worked out from its release. The slice card no longer sets one; a value written earlier stays and is shown ([slicing.md](slicing.md)).
+- **What is not built** from the book's review, measures and security chapters, with sizes: [design/book-alignment-next.md](design/book-alignment-next.md). Nothing here was tried against a real tracker or code host.
+
 ## Sessions that can be ended, and a second-factor rule
 
 The server now keeps a record of each sign-in session. A person sees and ends their own on **My sessions**; an admin sees and ends anyone's, ends all but their own, and deactivates a person (their sessions end at once and sign-in is refused until reactivated), on **Sessions and access**. A session has an absolute lifetime (`sessionHours`) and an idle time (`idleMinutes`, default 120), both settable by a tenant admin and bounded by the platform's `limits.maxSessionHours` and `limits.maxSessionIdleMinutes`. With `identity.requireMfa` a sign-in is refused unless the provider says a second factor was used (`amr`, `acr`). At upgrade everyone signs in once more. Not verified: the second-factor claims against any real provider; the platform admin console sign-in is still not revocable; a proxy or load balancer keeps no session here. Not built: asking for a fresh sign-in before sensitive actions. [sign-in.md](sign-in.md), [design/identity-sessions-audit.md](design/identity-sessions-audit.md).
