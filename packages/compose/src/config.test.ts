@@ -446,7 +446,12 @@ const viaPlatform = (over: Record<string, unknown> = {}) => ({
 
 test('identity.kind platform takes only how long a session lasts, and whether an admin needs a verified address', () => {
   const parsed = RangefinderConfigSchema.parse(viaPlatform());
-  expect(parsed.identity).toEqual({ kind: 'platform', sessionHours: 8, adminsNeedVerifiedEmail: true });
+  expect(parsed.identity).toEqual({
+    kind: 'platform',
+    sessionHours: 8,
+    idleMinutes: 120,
+    adminsNeedVerifiedEmail: true,
+  });
   expect(
     RangefinderConfigSchema.safeParse(
       viaPlatform({ identity: { kind: 'platform', issuer: 'https://x.example' } }),

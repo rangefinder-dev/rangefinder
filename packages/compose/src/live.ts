@@ -3,6 +3,7 @@ import {
   DEFAULT_TENANT_ID,
   noopTelemetry,
   readsDeployments,
+  type SessionHooks,
   type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
@@ -27,6 +28,7 @@ import {
 } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import type { OutboundControls } from './limits.js';
+import { type SessionMaximums, sessionPolicyOf } from './sessions.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   checkDriftFrom,
@@ -203,6 +205,8 @@ export interface LiveOptions extends OpenStoreChoice {
   telemetry?: Telemetry;
   /** The adapter kinds a `traceparent` is sent to. */
   propagateTo?: ComposeOptions['propagateTo'];
+  /** The longest sessions and idle time the platform allows this tenant (limits.sessions). Left out: only the tenant's own settings. */
+  sessionMaximums?: SessionMaximums;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -217,6 +221,11 @@ export interface Live {
   readonly outbound?: OutboundControls;
   /** Null when no store is configured (or, for a reading command, not made yet). */
   readonly store: Store | null;
+  /**
+   * Sessions kept in the store, with the policy in use and who is deactivated, for the sign-in
+   * that keeps them. Null where there is no store: the cookie alone is then the session.
+   */
+  readonly sessions: SessionHooks | null;
   /**
    * The adapters and the config in use. Called once per request: the store is asked each time, so a
    * change takes effect at once and without a restart, and the same Deps are handed back for as
@@ -298,7 +307,17 @@ export function composeLive(
     options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID
       ? tenantEnv(store, env, config.store ? [config.store.keyEnv] : [])
       : env;
+  // Asked again on every request: a session's limits follow the settings in use, and a person
+  // deactivated a moment ago is refused at the next request. `current` is defined below.
+  const sessions: SessionHooks | null = store
+    ? {
+        registry: store.sessions,
+        policy: () => sessionPolicyOf(current().effective.config.identity, options.sessionMaximums),
+        admit: (email) => !store.access.isDeactivated(email),
+      }
+    : null;
   const base = compose(config, adapterEnv, {
+    ...(sessions ? { sessions } : {}),
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
     ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
@@ -421,6 +440,7 @@ export function composeLive(
     file: config,
     ...(options.outbound ? { outbound: options.outbound } : {}),
     store,
+    sessions,
     deps: () => current().deps,
     settings: () => current().effective,
     storeProblem: () => {
@@ -456,6 +476,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
   return {
     file: deps.config,
     store: null,
+    sessions: null,
     deps: () => deps,
     settings: () => effective,
     storeProblem: () => null,

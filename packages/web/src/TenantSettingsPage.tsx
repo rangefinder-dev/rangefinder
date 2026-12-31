@@ -159,7 +159,7 @@ function Text({
   problems: readonly Problem[];
   value: string;
   onChange: (value: string) => void;
-  type?: 'text' | 'url';
+  type?: 'text' | 'url' | 'number';
 }) {
   return (
     <Field label={label} {...(hint ? { hint } : {})} path={path} problems={problems}>
@@ -1149,9 +1149,25 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
   const [sessionSecretEnv, setSessionSecretEnv] = useState(isOidc ? asText(current.sessionSecretEnv) : '');
   const [redirectUri, setRedirectUri] = useState(isOidc ? asText(current.redirectUri) : '');
   const [domains, setDomains] = useState(isOidc ? asLines(current.allowedEmailDomains) : '');
+  const [hours, setHours] = useState(
+    typeof current.sessionHours === 'number' ? String(current.sessionHours) : '',
+  );
+  const [idle, setIdle] = useState(
+    typeof current.idleMinutes === 'number' ? String(current.idleMinutes) : '',
+  );
+  const [needMfa, setNeedMfa] = useState(current.requireMfa === true);
+  const [amr, setAmr] = useState(asLines(current.mfaAmrValues));
+  const [acr, setAcr] = useState(asLines(current.mfaAcrValues));
+  const needMfaId = useId();
+  /** What the person typed for the two session limits, left out when blank so the default stands. */
+  const sessionFields = () => ({
+    ...(hours.trim() !== '' ? { sessionHours: Number(hours) } : {}),
+    ...(idle.trim() !== '' ? { idleMinutes: Number(idle) } : {}),
+  });
   const callback = settings.hosts[0] ? `https://${settings.hosts[0]}/auth/callback` : '';
   const build = () => {
-    if (choice === 'platform') return { ...(isPlatform ? current : {}), kind: 'platform' };
+    if (choice === 'platform')
+      return { ...(isPlatform ? current : {}), kind: 'platform', ...sessionFields() };
     const domainList = lines(domains);
     const base = isOidc ? { ...current } : {};
     if (domainList.length === 0) delete (base as Section).allowedEmailDomains;
@@ -1165,6 +1181,10 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
       sessionSecretEnv: sessionSecretEnv.trim(),
       ...(redirectUri.trim() !== '' ? { redirectUri: redirectUri.trim() } : {}),
       ...(domainList.length > 0 ? { allowedEmailDomains: domainList } : {}),
+      ...sessionFields(),
+      requireMfa: needMfa,
+      ...(lines(amr).length > 0 ? { mfaAmrValues: lines(amr) } : {}),
+      ...(lines(acr).length > 0 ? { mfaAcrValues: lines(acr) } : {}),
     };
   };
   return (
@@ -1209,12 +1229,31 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
               </select>
             </div>
           )}
-          {choice === 'platform' ? (
+          {choice === 'platform' && (
             <p>
               People sign in through the platform, with an address it has verified. Only the admins and the
               people listed under Members may come in.
             </p>
-          ) : (
+          )}
+          <Text
+            label="Longest a sign-in lasts (hours)"
+            hint="Whatever else happens, a session ends this long after signing in. An admin of the platform may set a lower limit than you can choose."
+            path="identity.sessionHours"
+            problems={problems}
+            value={hours}
+            onChange={setHours}
+            type="number"
+          />
+          <Text
+            label="Sign out after this many idle minutes (0 for never)"
+            hint="A session that is not used for this long ends. People can see and end their own sessions, and an admin can end anyone's."
+            path="identity.idleMinutes"
+            problems={problems}
+            value={idle}
+            onChange={setIdle}
+            type="number"
+          />
+          {choice === 'platform' ? null : (
             <>
               <Text
                 label="Provider address (issuer)"
@@ -1267,6 +1306,45 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
                 onChange={setDomains}
                 rows={3}
               />
+              <div className="setting-field">
+                <p>
+                  <label htmlFor={needMfaId}>
+                    <input
+                      id={needMfaId}
+                      type="checkbox"
+                      checked={needMfa}
+                      onChange={(event) => setNeedMfa(event.target.checked)}
+                    />{' '}
+                    Refuse a sign-in unless the provider says a second factor was used
+                  </label>
+                </p>
+                <p className="muted">
+                  This relies on what the provider says in its <code>amr</code> or <code>acr</code> claim. It
+                  is not checked against any provider by Rangefinder, so try it with one person first.
+                </p>
+              </div>
+              {needMfa && (
+                <>
+                  <Lines
+                    label="Values of amr that count as a second factor, one on each line (optional)"
+                    hint="Left empty, only mfa counts. Others people use: otp, hwk, swk."
+                    path="identity.mfaAmrValues"
+                    problems={problems}
+                    value={amr}
+                    onChange={setAmr}
+                    rows={2}
+                  />
+                  <Lines
+                    label="Values of acr that count as a second factor, one on each line (optional)"
+                    hint="The provider's own words for a sign-in that used one. Left empty, only amr is looked at."
+                    path="identity.mfaAcrValues"
+                    problems={problems}
+                    value={acr}
+                    onChange={setAcr}
+                    rows={2}
+                  />
+                </>
+              )}
             </>
           )}
         </>

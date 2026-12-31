@@ -102,6 +102,7 @@ import type {
   PersonCredential,
   ReleaseRecords,
   Releases,
+  SessionHooks,
   SignIn,
   SourceControl,
   Tracker,
@@ -309,6 +310,7 @@ export function compose(
       options.carryOverUntil,
       through('identity'),
       options.platformSignIn,
+      options.sessions,
     ),
     clock: options.clock ?? { now: () => new Date() },
   };
@@ -330,6 +332,8 @@ export interface ComposeOptions {
   telemetry?: Telemetry;
   /** The adapter kinds a `traceparent` is sent to. Default: dispatch. */
   propagateTo?: readonly AdapterKind[];
+  /** Where people's sessions are kept on the server (the store's). Left out: the cookie alone is the session. */
+  sessions?: SessionHooks;
   /** The sign-in of a tenant whose `identity.kind` is platform: made by the deployment, which holds its secret. */
   platformSignIn?: { identity: Identity; signIn: SignIn | null };
 }
@@ -1230,6 +1234,7 @@ function makeIdentity(
   carryOverUntil?: number,
   outbound?: OutboundControls,
   platformSignIn?: { identity: Identity; signIn: SignIn | null },
+  sessions?: SessionHooks,
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   // The sign-in key fetches (and the provider's token and user-info calls) use the tenant's guarded fetch.
@@ -1279,6 +1284,7 @@ function makeIdentity(
             keepGroups,
             ...(tenant ? { tenant } : {}),
             ...(carryOverUntil !== undefined ? { carryOverUntil } : {}),
+            ...(sessions ? { sessions } : {}),
           },
         );
         return { identity: flow, signIn: flow };
@@ -1387,6 +1393,7 @@ export function makeSignupHandoff(
   tenantSignIn(
     tenant: Tenant,
     members: () => { emails: readonly string[]; domains: readonly string[] },
+    sessions?: () => SessionHooks | undefined,
   ): { identity: Identity; signIn: SignIn };
 } {
   const key = secret(env, signup.secretEnv, 'signup.secretEnv');
@@ -1395,7 +1402,7 @@ export function makeSignupHandoff(
     return {
       secret: key,
       handoff,
-      tenantSignIn: (tenant, members) => {
+      tenantSignIn: (tenant, members, sessions) => {
         const sessionHours =
           tenant.config.identity.kind === 'platform' ? tenant.config.identity.sessionHours : 8;
         const flow = new TenantPlatformSignIn({
@@ -1406,6 +1413,7 @@ export function makeSignupHandoff(
           sessionHours,
           admins: () => tenant.config.admins,
           members,
+          ...(sessions ? { sessions } : {}),
           logger: { warn: (message) => tenantConsole.warn(message) },
         });
         return { identity: flow, signIn: flow };
