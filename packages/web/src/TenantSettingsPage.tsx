@@ -1510,8 +1510,8 @@ function SecretNames({ uses }: { uses: readonly SecretUse[] }) {
         Secrets these settings use
       </h2>
       <p className="muted">
-        Each setting above names a secret; the secret itself is kept apart, under Secrets at the top, and cannot be
-        shown again. A name that is not set yet stops the setting that names it from being saved.
+        Each setting above names a secret; the secret itself is kept apart, under Secrets at the top, and
+        cannot be shown again. A name that is not set yet stops the setting that names it from being saved.
       </p>
       {uses.length === 0 ? (
         <p>No setting names a secret.</p>
@@ -1707,8 +1707,8 @@ export function TenantSettingsPage() {
       <p className="muted">
         What your organisation connects to, who its admins are, how people sign in and which parts are on.
         Each part is checked before it is saved and takes effect at once. The secrets these settings name are
-        kept under Secrets at the top, and are never shown again once saved. The rest of the settings are on the{' '}
-        <Link to="/settings">Settings</Link> page.
+        kept under Secrets at the top, and are never shown again once saved. The rest of the settings are on
+        the <Link to="/settings">Settings</Link> page.
       </p>
       <p className="muted">
         Start with the secrets: add the tokens and the account email first, then choose them in the settings
