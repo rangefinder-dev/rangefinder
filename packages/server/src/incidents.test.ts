@@ -12,7 +12,7 @@ import { PortUnavailableError, readStructuredNote } from '@rangefinder-dev/ports
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 
-// The incident page and the note of what an incident left behind (book chapter 13).
+// The incident page and the note of what an incident left behind (book chapter 14).
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_HEADERS = { 'content-type': 'application/json' };

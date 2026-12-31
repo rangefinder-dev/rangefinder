@@ -426,7 +426,7 @@ export function healthSignalsMissing(kept: Awaited<ReturnType<typeof readSpecifi
 }
 
 /**
- * Released without health signals (the book's chapter 13): a slice is not finished when it is
+ * Released without health signals (the book's chapter 14): a slice is not finished when it is
  * released, so before it is, somebody says what healthy looks like and where to look. Asked on
  * the move to Released, and of a release owner's decision to release. Only where the Specify
  * module is on: the signals are a part of the specification. A spike or enabling work is not asked.
@@ -468,7 +468,7 @@ const recognisesIncidents = (config: Deps['config']): boolean =>
   (config.tracker.kind === 'jira' && config.tracker.incidents !== undefined);
 
 /**
- * An incident leaves something (the book's chapter 13): a test, an alert, a changed instruction,
+ * An incident leaves something (the book's chapter 14): a test, an alert, a changed instruction,
  * a toil item or a slice, or "nothing, because ...". Asked when an incident is moved to its done
  * stage (Released or Closed) through Rangefinder with nothing recorded. For incidents only, and
  * only where Operate is on and the tracker recognises incidents. A note that cannot be read

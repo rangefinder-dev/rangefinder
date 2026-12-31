@@ -23,7 +23,7 @@ import {
 } from '@rangefinder-dev/ports';
 
 /*
- * What an incident left behind (the book's chapter 13): a test, an alert, a changed instruction,
+ * What an incident left behind (the book's chapter 14): a test, an alert, a changed instruction,
  * a toil item, a slice, or "nothing, because ...". One note on the incident's own ticket,
  * readable there, written only for a signed-in person's explicit act, and only ever added to.
  *

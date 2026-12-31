@@ -6,7 +6,7 @@ summary: What is at a limit, what is nearly done, and what has not moved, drawn 
 
 [[shot board]]
 
-The Team board shows a team's slices in columns, from Committed to In testing. Above the columns it shows what the team needs to know first: open production incidents, and whether the build of the main line is green, red since when, or not known.
+The Team board shows a team's slices in columns, from Committed to Proved. Above the columns it shows what the team needs to know first: open production incidents, and whether the build of the main line is green, red since when, or not known.
 
 Limits are advice. A column over its suggested limit says so in words, and nothing is refused. A slice or a defect that has not changed in three days is called not updated, with the days.
 

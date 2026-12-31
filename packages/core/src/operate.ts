@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Operate (the book's chapter 13): a slice is not finished when it is released. What is here is
+ * Operate (the book's chapter 14): a slice is not finished when it is released. What is here is
  * recorded by people or read from the tracker and source control Rangefinder already reads. It
  * has no access to logs, measures or alerting, and what it cannot see it says.
  *

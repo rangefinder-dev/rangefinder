@@ -54,7 +54,7 @@ What success looks like in a trial is mostly perception, not metrics:
 - The repo is private during the trial.
 - A trial team's settings live in a config file outside this repo.
 - Pull request content, ticket text and documents are untrusted input to any model: content fenced as data with a nonce, model output validated against a schema, read-only headless runs, markers trusted only from named authors.
-- Terminology matches the book: **feature** (the family), **slice** (committed, built, released), **task** (deployed).
+- Terminology matches the book: **feature** (the family), **slice** (committed, built and proved by one team, then switched on in a release), **task** (a technical piece of a slice that can be reviewed and deployed by itself).
 - Default tracker mapping: **epic is a feature, story is a slice, sub-task is a task.**
 
 ## 4. Approaches considered

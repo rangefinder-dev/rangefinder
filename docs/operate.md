@@ -95,7 +95,7 @@ One view asks the tracker for: the slices in flight and those released within th
 
 ## Incidents: what each one left behind
 
-The book's chapter 13: an incident that leaves nothing behind will happen again. So each incident says what it left: **a test** (an https link), **an alert** (its name, at most 200 characters), **a changed instruction** (an https link), **a toil item** (its key), **a slice** (its key), or **"nothing, because ..."** with a reason a person can see (at most 500 characters). One or more of them, at most 20.
+The book's chapter 14: an incident that leaves nothing behind will happen again. So each incident says what it left: **a test** (an https link), **an alert** (its name, at most 200 characters), **a changed instruction** (an https link), **a toil item** (its key), **a slice** (its key), or **"nothing, because ..."** with a reason a person can see (at most 500 characters). One or more of them, at most 20.
 
 **An incident is not a slice.** It has no specification, no plan, no proof, no ready conditions and no slice gates, and it is on no board's columns. It has a page, which is read-only apart from this one note.
 
