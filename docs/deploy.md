@@ -27,6 +27,7 @@ With no settings the image runs the demo: sample data, everyone signed in as one
 | `RANGEFINDER_CONFIG`      | Path to the config file inside the container. Mount your own and point this at it.                                                                                                                       |
 | `RANGEFINDER_CONFIG_YAML` | The config itself, as YAML text, for a host that sets variables more easily than it mounts files. Wins over `RANGEFINDER_CONFIG`.                                                                        |
 | `RANGEFINDER_PLATFORM`    | Path to a platform config file, to serve several organisations in place of one config. Not with a config. See [multi-tenancy.md](multi-tenancy.md) and [deploy-multi-tenant.md](deploy-multi-tenant.md). |
+| `RANGEFINDER_LOG_FORMAT`  | `plain` (the default: lines as they are), `text` (the time and level first) or `json` (one object a line, for a log collector). Every request answered with a 5xx is a line in all three.                |
 | `RANGEFINDER_STATIC_DIR`  | Where the web app lives. Already set in the image.                                                                                                                                                       |
 | `RANGEFINDER_VERSION`     | Set at build time. Shown by `/healthz` and `--version`.                                                                                                                                                  |
 
