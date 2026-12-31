@@ -9,6 +9,8 @@
 
 Each image is built once, smoke-tested, and only then pushed. Deploy by `sha-<short>` or a version tag; `main` moves.
 
+To check an image's signature, provenance and SBOM before you run it, see [supply-chain.md](supply-chain.md).
+
 ## Run it
 
 ```bash

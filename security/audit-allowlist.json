@@ -1,0 +1,4 @@
+{
+  "comment": "Advisories that `pnpm audit --prod` reports and that the team has decided to carry for now. One entry per advisory: id (a GHSA or CVE id), reason (why it does not matter here or what is waiting), expires (YYYY-MM-DD, at most 90 days ahead when added). An entry past its date fails CI until it is renewed with a new reason or removed. See docs/supply-chain.md.",
+  "entries": []
+}
