@@ -29,6 +29,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@10.28.0
+# The licence asks that anyone who gets a copy of the software also gets its terms.
+COPY --from=build /app/LICENSE ./LICENSE
 COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
 COPY --from=build /app/packages ./packages
 # The website is a workspace package the lockfile lists; only its manifest is needed for the install to match.

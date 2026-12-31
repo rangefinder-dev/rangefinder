@@ -67,6 +67,7 @@ jobs:
             --label "org.opencontainers.image.source=$SOURCE" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.licenses=Elastic-2.0" \
             --tag rangefinder:candidate .
 
       - name: Smoke test the exact image that will be pushed

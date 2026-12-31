@@ -30,4 +30,10 @@ A change is ready when `npx tsc -b`, `npx tsc --noEmit -p packages/web`, `npx bi
 
 ## Licence
 
-By contributing you agree your contribution is under the [MIT licence](LICENSE).
+Rangefinder is source available under the [Elastic License 2.0](LICENSE). You keep the copyright in what you contribute. By contributing you:
+
+- agree that your contribution is offered to everyone under that licence;
+- grant Nicholas Hobbs a perpetual, worldwide, non-exclusive, royalty-free, irrevocable licence to use, change, distribute and sublicense it, and to license it under other terms, commercial ones included;
+- confirm that you have the right to do so, and that your employer, if it has a claim on your work, has agreed.
+
+A contributor licence agreement may be asked for before a contribution is merged.

@@ -6,8 +6,8 @@
     "summary": "Read-only access to what Rangefinder reads: features, slices, tasks, the board, reports, releases and the history.",
     "description": "Every route is a GET. Nothing here moves a ticket, approves or merges: the API has no write route and no scope that writes.\n\nStability: this is version 1 (/api/v1/). Within it fields are only added, never removed, renamed or given another meaning, and an error `code` never changes. A client must ignore fields it does not know. A breaking change is a new version at /api/v2/, and v1 keeps answering for at least twelve months after v2 is announced in the changelog.\n\nNot verified against any client library or gateway: the description was written by hand from the code and checked against the routes by a test.",
     "license": {
-      "name": "MIT",
-      "identifier": "MIT"
+      "name": "Elastic License 2.0",
+      "identifier": "Elastic-2.0"
     }
   },
   "servers": [
