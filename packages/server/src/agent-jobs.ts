@@ -129,8 +129,12 @@ export interface DocumentCheckResult {
   name: string;
   /** What the document is called where it is kept. Text from outside: shown as text. */
   title: string;
-  status: 'matches' | 'proposals';
+  status: 'matches' | 'proposals' | 'record';
   edits: DocumentEdit[];
+  /** Important things the code does that the document does not say: told, never proposed as an edit. */
+  omissions: string[];
+  /** For a record: that it is one, and whether a later decision replaced it. A record is not corrected. */
+  note: string;
   /** Edits the model proposed that could not be held against the document, so were left out. */
   left: number;
   /** The changes, drawn from the document and the edits. */
@@ -828,6 +832,21 @@ export class AgentJobs {
     const read = readDocumentCheck(answered.text, marker, page.text);
     if (read.status === 'unusable') return fail(read.reason);
     const base = { kind: 'document-check' as const, name: document.name, title: brief(page.title, 200) };
+    if (read.status === 'record') {
+      return {
+        state: 'done',
+        result: {
+          ...base,
+          status: 'record',
+          edits: [],
+          omissions: [],
+          note: read.note,
+          left: 0,
+          diff: '',
+          posted: { why: 'The document is a record, which is not corrected, so there is nothing to post.' },
+        },
+      };
+    }
     if (read.status === 'matches') {
       return {
         state: 'done',
@@ -835,6 +854,8 @@ export class AgentJobs {
           ...base,
           status: 'matches',
           edits: [],
+          omissions: read.omissions,
+          note: '',
           left: 0,
           diff: '',
           posted: { why: 'The document still matches the code, so there is nothing to post.' },
@@ -842,10 +863,19 @@ export class AgentJobs {
       };
     }
     const diff = drawDiff(page.text, read.edits);
-    const posted = await this.#post(deps, job, document, read.edits, diff);
+    const posted = await this.#post(deps, job, document, read.edits, diff, read.omissions);
     return {
       state: 'done',
-      result: { ...base, status: 'proposals', edits: read.edits, left: read.left, diff, posted },
+      result: {
+        ...base,
+        status: 'proposals',
+        edits: read.edits,
+        omissions: read.omissions,
+        note: '',
+        left: read.left,
+        diff,
+        posted,
+      },
     };
   }
 
@@ -861,6 +891,7 @@ export class AgentJobs {
     document: { name: string; link: string; ticket?: string | undefined },
     edits: readonly DocumentEdit[],
     diff: string,
+    omissions: readonly string[],
   ): Promise<{ on: string } | { why: string }> {
     if (!job.scheduled) return { why: 'It was run by hand, so it is shown here and not posted.' };
     if (!deps.config.agentJobs.documentCheck?.postProposals) {
@@ -878,6 +909,7 @@ export class AgentJobs {
           link: document.link,
           edits,
           diff,
+          omissions,
           at: this.#iso().slice(0, 10),
         }),
         actor: SCHEDULE_ACTOR,

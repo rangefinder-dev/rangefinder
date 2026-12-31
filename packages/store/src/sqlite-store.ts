@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Db } from './db.js';
 import { open, seal } from './seal.js';
+import { accessOn, MAX_DEACTIVATED, SESSIONS_MIGRATION_SQL, sessionIdOf, sessionsOn } from './sessions.js';
 import {
   type Actor,
   type AuditAction,
@@ -51,7 +52,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 7;
+export const STORE_SCHEMA_VERSION = 8;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -69,7 +70,9 @@ const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 4, table: 'people' },
   { version: 5, table: 'error_journal' },
   { version: 6, table: 'agent_jobs' },
-  { version: 7, table: 'api_tokens' },
+  { version: 7, table: 'sessions' },
+  { version: 7, table: 'deactivated' },
+  { version: 8, table: 'api_tokens' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
@@ -176,9 +179,15 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     `,
   },
   {
+    // Sessions kept on the server, so that they can be listed and ended early, and the list of
+    // people who have been deactivated (see sessions.ts). Only a hash of a session's cookie value is kept.
+    version: 7,
+    sql: SESSIONS_MIGRATION_SQL,
+  },
+  {
     // Access tokens for the public API and for provisioning. Only the SHA-256 of a token's secret is
     // kept, never the secret. The id is the public first part of the token.
-    version: 7,
+    version: 8,
     sql: `
       CREATE TABLE IF NOT EXISTS api_tokens (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,
@@ -474,6 +483,73 @@ export class SqliteStore implements Store {
         return true;
       });
     },
+  };
+
+  readonly sessions: Store['sessions'] = {
+    start: (session) => this.#write('starting a session', (db) => sessionsOn.start(db, session)),
+    check: (sid, limits, now) => {
+      const seen = this.#read('checking a session', (db) => sessionsOn.verdict(db, sid, limits, now));
+      if (seen.verdict === 'ok' && seen.touch && !this.#readOnly) {
+        try {
+          this.#write('noting that a session was used', (db) => sessionsOn.touch(db, seen.id, now));
+        } catch {
+          // Busy: it is noted by the next request. The session itself stands.
+        }
+      }
+      return seen.verdict;
+    },
+    list: (filter, now, limits) =>
+      this.#read('listing sessions', (db) => sessionsOn.list(db, filter, now, limits)),
+    revoke: (id, by, reason, now) =>
+      this.#write('ending a session', (db) => sessionsOn.revoke(db, id, by.email, reason, now)),
+    revokeFor: (email, by, reason, now, exceptId) =>
+      this.#write('ending sessions', (db) =>
+        sessionsOn.revokeFor(db, email, by.email, reason, now, exceptId),
+      ),
+    revokeAll: (by, reason, now, exceptId) =>
+      this.#write('ending sessions', (db) => sessionsOn.revokeAll(db, by.email, reason, now, exceptId)),
+    end: (sid, now) =>
+      this.#write('signing out', (db) =>
+        sessionsOn.revoke(db, sessionIdOf(sid), 'system', 'signed-out', now),
+      ),
+  };
+
+  readonly access: Store['access'] = {
+    deactivate: (email, by, now) =>
+      this.#write('deactivating a person', (db) => {
+        const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+        const already = accessOn.isDeactivated(db, lower);
+        if (!already) {
+          const held = Number(db.prepare('SELECT COUNT(*) AS n FROM deactivated').get()?.n ?? 0);
+          if (held >= MAX_DEACTIVATED) {
+            throw new StoreError('unreadable', 'Too many people are deactivated: reactivate some first.');
+          }
+          const who = actorOf(by.name, by.email);
+          db.prepare('INSERT INTO deactivated (email, at, by_name, by_email) VALUES (?, ?, ?, ?)').run(
+            lower,
+            now.toISOString(),
+            who.name,
+            who.email,
+          );
+        }
+        const sessionsEnded = sessionsOn.revokeFor(db, lower, by.email, 'deactivated', now);
+        return { sessionsEnded, already };
+      }),
+    reactivate: (email) =>
+      this.#write(
+        'reactivating a person',
+        (db) =>
+          Number(
+            db
+              .prepare('DELETE FROM deactivated WHERE email = ?')
+              .run(text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase())).changes,
+          ) === 1,
+      ),
+    isDeactivated: (email) =>
+      this.#read('checking who is deactivated', (db) =>
+        accessOn.isDeactivated(db, text(email, MAX_ACTOR_EMAIL_CHARS)),
+      ),
+    list: () => this.#read('listing who is deactivated', (db) => accessOn.list(db)),
   };
 
   readonly audit: Store['audit'] = {

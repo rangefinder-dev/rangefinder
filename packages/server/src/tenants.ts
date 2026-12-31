@@ -18,6 +18,7 @@ import {
   type AdapterKind,
   type Identity,
   runInTenant,
+  type SessionHooks,
   type SignIn,
   type Telemetry,
   tenantConsole,
@@ -589,6 +590,7 @@ export function buildTenantRuntime(
     tenantSignIn(
       tenant: Tenant,
       members: () => { emails: readonly string[]; domains: readonly string[] },
+      sessions?: () => SessionHooks | undefined,
     ): { identity: Identity; signIn: SignIn };
   },
   telemetry?: { hub: TelemetryHub; propagateTo?: readonly AdapterKind[]; exporters?: TenantExporterPolicy },
@@ -601,6 +603,7 @@ export function buildTenantRuntime(
   // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
   const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
   const outbound = limits?.outboundFor(tenant.id);
+  const sessionMaximums = limits?.sessionMaximums();
   // What this tenant does is told to the platform's exporter, with its id, and to its own, without one;
   // a log line is cleaned of this tenant's secrets and addresses first (the same words the diagnostics use).
   const measured = telemetry?.hub.active
@@ -610,15 +613,20 @@ export function buildTenantRuntime(
   let live: Live | undefined;
   const platformSignIn =
     tenant.config.identity.kind === 'platform' && signup
-      ? signup.tenantSignIn(tenant, () => {
-          const members = live?.deps().config.members;
-          return { emails: members?.emails ?? [], domains: members?.domains ?? [] };
-        })
+      ? signup.tenantSignIn(
+          tenant,
+          () => {
+            const members = live?.deps().config.members;
+            return { emails: members?.emails ?? [], domains: members?.domains ?? [] };
+          },
+          () => live?.sessions ?? undefined,
+        )
       : undefined;
   live = composeLive(tenant.config, tenant.env, {
     tenant: tenant.id,
     ...(platformSignIn ? { platformSignIn } : {}),
     ...(outbound ? { outbound } : {}),
+    ...(sessionMaximums ? { sessionMaximums } : {}),
     ...(measured ? { telemetry: measured } : {}),
     ...(measured && telemetry?.propagateTo ? { propagateTo: telemetry.propagateTo } : {}),
     logError: line,

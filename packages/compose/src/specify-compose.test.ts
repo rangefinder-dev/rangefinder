@@ -50,12 +50,16 @@ describe('the config for Specify', () => {
       linksCheckedWithinDays: 90,
       questionWaitDays: null,
       authorityAtCommitment: false,
+      terms: [],
+      termsModelPass: false,
     });
     expect(parse({ specify: {} }).data?.specify).toEqual({
       limits: { perPersonPerDay: 30, perDay: 200 },
       linksCheckedWithinDays: 90,
       questionWaitDays: null,
       authorityAtCommitment: false,
+      terms: [],
+      termsModelPass: false,
     });
     // R7: both new settings are off unless set, and are checked like the others.
     expect(parse({ specify: { questionWaitDays: 7 } }).data?.specify?.questionWaitDays).toBe(7);
@@ -64,6 +68,22 @@ describe('the config for Specify', () => {
       true,
     );
     expect(parse({ specify: { authorityAtCommitment: 'yes' } }).success).toBe(false);
+    // The business terms: each a term, one meaning and the words not to use; the model pass is off unless set.
+    const termed = parse({
+      specify: {
+        terms: [{ term: 'claim', meaning: 'A request to be paid.', notThese: ['case'] }],
+        termsModelPass: true,
+      },
+    });
+    expect(termed.data?.specify?.terms).toEqual([
+      { term: 'claim', meaning: 'A request to be paid.', notThese: ['case'] },
+    ]);
+    expect(termed.data?.specify?.termsModelPass).toBe(true);
+    expect(parse({ specify: { terms: [{ term: 'claim\nmore', meaning: 'x' }] } }).success).toBe(false);
+    expect(parse({ specify: { terms: [{ term: 'claim', meaning: 'x', extra: 1 }] } }).success).toBe(false);
+    expect(
+      parse({ specify: { terms: [{ term: 'claim', meaning: 'x' }] } }).data?.specify?.terms[0]?.notThese,
+    ).toEqual([]);
     // B2: the number of days a linked document may go unchecked; null turns the advice off.
     expect(
       parse({ specify: { linksCheckedWithinDays: null } }).data?.specify?.linksCheckedWithinDays,

@@ -81,7 +81,9 @@ test('a store made before the journal gains it on the next open and keeps what i
   const made = openStore({ path, key, schemas: new Map() });
   made.close();
   const raw = new DatabaseSync(path);
-  raw.exec('DROP TABLE agent_jobs; DROP TABLE error_journal; DELETE FROM migrations WHERE version >= 5;');
+  raw.exec(
+    'DROP TABLE sessions; DROP TABLE deactivated; DROP TABLE agent_jobs; DROP TABLE error_journal; DELETE FROM migrations WHERE version >= 5;',
+  );
   raw.close();
   const again = openStore({ path, key, schemas: new Map() });
   again.journal.add({ backend: 'tracker', at: at(1), message: 'a' }, keep);

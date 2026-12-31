@@ -31,6 +31,8 @@ const ADMIN_ONLY = [
   'GET /api/jobs',
   'GET /api/onboarding',
   'GET /api/settings/drift',
+  'GET /api/people/deactivated',
+  'GET /api/sessions',
   'GET /api/settings/suggest/admins',
   'GET /api/settings/suggest/board-limits',
   'GET /api/settings/suggest/fields',
@@ -45,6 +47,11 @@ const ADMIN_ONLY = [
   'GET /api/tenant-settings',
   'POST /api/plan/server-draft/test-model',
   'POST /api/plan/server-draft/test-repos',
+  'POST /api/people/deactivate',
+  'POST /api/people/reactivate',
+  'POST /api/sessions/revoke',
+  'POST /api/sessions/revoke-all',
+  'POST /api/sessions/revoke-person',
   'POST /api/tenant-settings/check',
   'POST /api/tenant-settings/jira-statuses',
   'POST /api/tenant-settings/revert',
@@ -84,6 +91,7 @@ const SIGNED_IN = [
   'GET /api/learn/reviews.ics',
   'GET /api/learn/undecided',
   'GET /api/me',
+  'GET /api/me/sessions',
   'GET /api/position-whys',
   'GET /api/pr-merge/:owner/:rest{.+}/:number',
   'GET /api/proof/tester',
@@ -132,6 +140,7 @@ const SIGNED_IN = [
   'GET /api/slices/:key/pull-requests',
   'GET /api/slices/:key/shape',
   'GET /api/slices/:key/specify',
+  'GET /api/slices/:key/specify/terms-check',
   'GET /api/systems',
   'GET /api/teams',
   'GET /api/ticket-audit',
@@ -171,6 +180,8 @@ const SIGNED_IN = [
   'POST /api/issues/:key/rank',
   'POST /api/jobs',
   'POST /api/jobs/:id/cancel',
+  'POST /api/me/sessions/end',
+  'POST /api/me/sessions/end-all',
   'POST /api/pr-merge/:owner/:rest{.+}/:number',
   'POST /api/release-records/:key/decision',
   'POST /api/release-records/:key/flag',
@@ -215,6 +226,7 @@ const SIGNED_IN = [
   'POST /api/slices/:key/specify',
   'POST /api/slices/:key/specify/accessibility',
   'POST /api/slices/:key/specify/gather',
+  'POST /api/slices/:key/specify/terms-check',
   'POST /api/slices/:key/specify/try',
   'POST /api/toil/:key/occurrences',
   'PUT /api/connection',
@@ -304,7 +316,7 @@ test('every registered /api route is recorded as admin only or open to anyone si
 
 test('no route about settings, the vault, the history or drafting tests is left out of the admin list', () => {
   const sensitive =
-    /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|tokens|openapi|scim)/;
+    /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|sessions|people|tokens|openapi|scim)/;
   const unlisted = registered.filter(
     (route) =>
       sensitive.test(route) &&

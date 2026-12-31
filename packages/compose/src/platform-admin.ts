@@ -305,6 +305,7 @@ export class PlatformAdmin {
       ownEnv: [options.platformKeyEnv, ...(options.ownEnv ?? [])],
       envSet: (name) => (options.env?.[name] ?? '') !== '',
       platformSignIn: options.signupHost !== undefined,
+      ...(options.limits ? { sessionMaximums: () => options.limits?.sessionMaximums() } : {}),
       ...pickDefined(options.tenantSettings ?? {}),
     });
     const policy = options.telemetry?.policy;

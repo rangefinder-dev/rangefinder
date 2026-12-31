@@ -8,6 +8,7 @@ import {
   SqlitePlatformStore,
 } from './platform-store.js';
 import { open, seal } from './seal.js';
+import { SESSIONS_MIGRATION_SQL } from './sessions.js';
 import {
   type OpenStoreOptions,
   SHARED_WITH_POSTGRES,
@@ -121,8 +122,9 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
     `,
   },
+  { version: 7, sql: SESSIONS_MIGRATION_SQL },
   {
-    version: 7,
+    version: 8,
     sql: `
       CREATE TABLE IF NOT EXISTS api_tokens (
         id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,

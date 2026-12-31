@@ -348,7 +348,6 @@ export async function reviewDiff(input: ReviewInput): Promise<ReviewResult> {
     const prompt = buildReviewPrompt({
       classification,
       lenses,
-      pullRequest,
       slice,
       plan,
       guidance,

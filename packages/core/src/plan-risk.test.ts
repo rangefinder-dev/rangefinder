@@ -315,3 +315,12 @@ test('a task that changes stored data says how it is rolled back, or that is poi
     ]);
   }
 });
+
+test('a task that names many files may be too large to review in one sitting: advice, with the count, and nothing at the limit', () => {
+  const files = (n: number) => Array.from({ length: n }, (_, i) => `src/claims/part${i}.ts`);
+  expect(codes(plan([task('T1', { files: files(15) })]))).not.toContain('task_too_large');
+  const big = found(plan([task('T1', { files: files(16) })])).find((f) => f.code === 'task_too_large');
+  expect(big).toMatchObject({ severity: 'medium', taskId: 'T1' });
+  expect(big?.message).toContain('names 16 files');
+  expect(big?.message).toContain('This is advice: you decide.');
+});

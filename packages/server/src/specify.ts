@@ -21,6 +21,7 @@ import {
   type SpecifyGatherRequest,
   type SpecifyGatherResponse,
   type SpecifyPageResponse,
+  type SpecifyTermsResponse,
   type SpecifyTryRequest,
   type SpecOperation,
   specRevision,
@@ -32,6 +33,7 @@ import {
 import { DocumentRefusedError, PortUnavailableError } from '@rangefinder-dev/ports';
 import {
   type AccessibilityExample,
+  checkTerms,
   DamagedLogError,
   damagedLog,
   type GatherSource,
@@ -41,10 +43,12 @@ import {
   NewerSpecificationError,
   OtherSpecificationError,
   offerAccessibilityExamples,
+  offerTermsCheck,
   readSpecification,
   readUpload,
   SpecTooLargeError,
   specificationOfAnother,
+  termsFindingWords,
   tidySourceText,
 } from '@rangefinder-dev/specify';
 import { readGateLog, recordGate, sayBeside } from './gate-log.js';
@@ -592,6 +596,64 @@ export class Specifying {
       examples: asked.made.examples,
       notices: asked.notices,
       leftToday: asked.leftToday,
+    };
+  }
+
+  /**
+   * The check of a slice's words against the program's business terms (`specify.terms`). By rule,
+   * always; and a model's reading too, only when `model` is asked for, the setting allows it and an
+   * agent is set, under the same limits as any other use of the agent. A report: it renames
+   * nothing, keeps nothing, and writes nothing to the tracker.
+   */
+  async termsCheck(
+    deps: Deps,
+    sliceKey: string,
+    user: User,
+    options: { model: boolean },
+  ): Promise<SpecifyTermsResponse> {
+    const slice = await sliceOrFail(deps, sliceKey);
+    const terms = (deps.config.specify?.terms ?? []).map((t) => ({
+      term: t.term,
+      meaning: t.meaning,
+      notThese: [...t.notThese],
+    }));
+    const spec = specOf(await readSpecification(deps.tracker, slice.key));
+    const examples = spec?.examples ?? slice.examples;
+    const texts = [
+      { where: 'The title', text: slice.title },
+      { where: 'The intent', text: slice.intent },
+      ...examples.map((e) => ({
+        where: `Example ${e.id}`,
+        text: `Given ${e.given}\nWhen ${e.when}\nThen ${e.then}`,
+      })),
+      ...(spec?.outOfScope ?? []).map((o) => ({ where: `Out of scope ${o.id}`, text: o.text })),
+    ];
+    const findings = checkTerms(terms, texts).map((f) => ({ kind: f.kind, words: termsFindingWords(f) }));
+    const modelAllowed =
+      terms.length > 0 &&
+      deps.config.specify?.termsModelPass === true &&
+      deps.agent !== undefined &&
+      deps.agent !== null;
+    const base = { terms, findings, modelAllowed, model: null };
+    if (!options.model) return base;
+    if (!modelAllowed) {
+      throw new SpecifyRequestError(
+        'gather_not_configured',
+        409,
+        terms.length === 0
+          ? 'There is no list of business terms (specify.terms in the config file), so there is nothing to check the words against.'
+          : 'The model pass on the words is off (specify.termsModelPass in the config file), or no agent is configured. The rules above are what is checked.',
+      );
+    }
+    const asked = await this.asking(deps, user, (agent) => offerTermsCheck({ terms, texts, agent }));
+    return {
+      ...base,
+      model: {
+        draftedBy: asked.draftedBy,
+        findings: asked.made.findings,
+        notices: asked.notices,
+        leftToday: asked.leftToday,
+      },
     };
   }
 

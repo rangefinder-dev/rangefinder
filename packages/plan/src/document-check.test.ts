@@ -28,11 +28,94 @@ describe('the prompt', () => {
   });
 });
 
+describe("the book's prompt for checking a document: omissions are told, a record is not corrected", () => {
+  const prompt = buildDocumentCheckPrompt({ name: 'Design', text: DOC, repos: ['web'], marker: MARKER });
+
+  it('asks for what the code does that the document leaves out, as a list for a person and never as an edit', () => {
+    expect(prompt).toContain('anything important in the code that the document does not mention');
+    expect(prompt).toContain('It is never an edit, and nothing is added to the document for it.');
+    expect(prompt).not.toContain('add what it leaves out');
+  });
+
+  it('says a record of a decision or plan at a point in time is not corrected', () => {
+    expect(prompt).toContain(
+      'If the document records a decision or a plan made at a point in time, do not correct it.',
+    );
+    expect(prompt).toContain('A record is not corrected, even where the code has moved on.');
+    expect(prompt).toContain('whether a later decision has replaced it');
+  });
+
+  it('reads omissions, keeping at most five, one line each, and never turns one into an edit', () => {
+    const read = readDocumentCheck(
+      reply({
+        status: 'matches',
+        edits: [],
+        omissions: ['The retry\nlimit is not mentioned.', '', 3, 'b', 'c', 'd', 'e', 'f'],
+      }),
+      MARKER,
+      DOC,
+    );
+    expect(read).toEqual({
+      status: 'matches',
+      edits: [],
+      omissions: ['The retry limit is not mentioned.', 'b', 'c', 'd', 'e'],
+    });
+  });
+
+  it('keeps omissions beside edits, and treats an empty list of edits with omissions as a match', () => {
+    const with_ = readDocumentCheck(
+      reply({
+        status: 'proposals',
+        omissions: ['Rate limiting is not described.'],
+        edits: [{ find: 'The limit is 5 photos.', replace: 'The limit is 10 photos.', why: 'limits.ts' }],
+      }),
+      MARKER,
+      DOC,
+    );
+    expect(with_).toMatchObject({ status: 'proposals', omissions: ['Rate limiting is not described.'] });
+    expect(
+      readDocumentCheck(reply({ status: 'proposals', edits: [], omissions: ['x'] }), MARKER, DOC),
+    ).toEqual({ status: 'matches', edits: [], omissions: ['x'] });
+  });
+
+  it('reads a record as a record: no edits, even if the model sent some', () => {
+    const read = readDocumentCheck(
+      reply({
+        status: 'record',
+        note: 'This is a decision record. A later record replaces it.',
+        edits: [{ find: 'The limit is 5 photos.', replace: 'The limit is 10 photos.', why: 'x' }],
+      }),
+      MARKER,
+      DOC,
+    );
+    expect(read).toEqual({
+      status: 'record',
+      note: 'This is a decision record. A later record replaces it.',
+      omissions: [],
+    });
+  });
+
+  it('puts omissions in the note a proposal is left in, apart from the changes', () => {
+    const note = proposalNote({
+      name: 'Design',
+      link: 'https://docs.example.com/d',
+      edits: [{ find: 'a', replace: 'b', why: 'limits.ts' }],
+      diff: '- a\n+ b',
+      at: '2026-12-31',
+      omissions: ['Rate limiting is not described.'],
+    });
+    expect(note).toContain(
+      'Left out of the document (told to you, not proposed as a change):\n- Rate limiting is not described.',
+    );
+  });
+});
+
 describe('reading the answer', () => {
   it('reads "matches" as nothing to correct', () => {
     expect(readDocumentCheck(reply({ status: 'matches', edits: [] }), MARKER, DOC)).toEqual({
       status: 'matches',
       edits: [],
+      omissions: [],
     });
   });
 
@@ -50,6 +133,7 @@ describe('reading the answer', () => {
     expect(read).toEqual({
       status: 'proposals',
       left: 0,
+      omissions: [],
       edits: [
         { find: 'The limit is 5 photos.', replace: 'The limit is 10 photos.', why: 'See limits.ts line' },
       ],
