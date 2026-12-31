@@ -121,6 +121,19 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
     `,
   },
+  {
+    version: 7,
+    sql: `
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,
+        hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+        created_by_name TEXT NOT NULL, created_by_email TEXT NOT NULL, expires_at TEXT NOT NULL,
+        first_used_at TEXT, last_used_at TEXT, revoked_at TEXT,
+        revoked_by_name TEXT, revoked_by_email TEXT,
+        rate_per_minute INTEGER NOT NULL, cidrs TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** The platform store's tables as Postgres has them, with `leases` after them (SQLite keeps leases in memory). */

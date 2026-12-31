@@ -94,6 +94,17 @@ export function PlatformUsagePage() {
         </>
       ),
     },
+    {
+      key: 'access',
+      header: 'Tokens and SCIM',
+      render: (row) => (
+        <>
+          Tokens: {row.limits.apiTokens === undefined ? 'off' : `up to ${NUMBER.format(row.limits.apiTokens)}`}
+          <br />
+          SCIM: {row.limits.scimUsers === undefined ? 'off' : `up to ${NUMBER.format(row.limits.scimUsers)} people`}
+        </>
+      ),
+    },
   ];
 
   return (

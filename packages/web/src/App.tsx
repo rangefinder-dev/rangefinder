@@ -17,6 +17,7 @@ import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
 import { JobsPage } from './JobsPage';
+import { TokensPage } from './TokensPage';
 import { usePageTitle } from './load';
 import { ModulesContext } from './modules';
 import { GithubSignInContext, MovesEnabledContext } from './moves';
@@ -383,6 +384,11 @@ export function App() {
                                   Jobs
                                 </Link>
                               )}
+                              {admin && (
+                                <Link to="/tokens" aria-current={pathname === '/tokens' ? 'page' : undefined}>
+                                  Access tokens
+                                </Link>
+                              )}
                               {canSignOut && (
                                 <button
                                   type="button"
@@ -471,6 +477,8 @@ export function App() {
                             <Route path="/check" element={<CheckPage />} />
                             {/* Runs of a model or an agent that go on in the server, for an admin. */}
                             <Route path="/jobs" element={<JobsPage />} />
+                            {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
+                            <Route path="/tokens" element={<TokensPage />} />
                             {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
                             <Route
                               path="/first-run"

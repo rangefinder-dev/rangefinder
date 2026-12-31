@@ -18,6 +18,7 @@ export {
   TelemetryHub,
 } from '@rangefinder-dev/telemetry';
 export * from './admins.js';
+export * from './api-config.js';
 export * from './backends.js';
 export * from './compose.js';
 export * from './config.js';

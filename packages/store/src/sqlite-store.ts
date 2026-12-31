@@ -29,6 +29,9 @@ import {
   MAX_SECRET_VALUE_BYTES,
   MAX_SECRETS,
   MAX_SETTING_JSON_CHARS,
+  MAX_TOKEN_CIDRS,
+  MAX_TOKEN_LABEL_CHARS,
+  MAX_TOKENS,
   PERSON_PURPOSES,
   type PersonPurpose,
   SECRET_PURPOSES,
@@ -41,11 +44,14 @@ import {
   type StoredOverride,
   StoreError,
   type StoreProblem,
+  TOKEN_KINDS,
+  type TokenKind,
+  type TokenRecord,
   VaultError,
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 6;
+export const STORE_SCHEMA_VERSION = 7;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -63,6 +69,7 @@ const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 4, table: 'people' },
   { version: 5, table: 'error_journal' },
   { version: 6, table: 'agent_jobs' },
+  { version: 7, table: 'api_tokens' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
@@ -168,6 +175,21 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
       CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
     `,
   },
+  {
+    // Access tokens for the public API and for provisioning. Only the SHA-256 of a token's secret is
+    // kept, never the secret. The id is the public first part of the token.
+    version: 7,
+    sql: `
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,
+        hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+        created_by_name TEXT NOT NULL, created_by_email TEXT NOT NULL, expires_at TEXT NOT NULL,
+        first_used_at TEXT, last_used_at TEXT, revoked_at TEXT,
+        revoked_by_name TEXT, revoked_by_email TEXT,
+        rate_per_minute INTEGER NOT NULL, cidrs TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export interface OpenStoreOptions {
@@ -232,6 +254,37 @@ const actorOf = (name: unknown, email: unknown): Actor => ({
   name: text(name, MAX_ACTOR_NAME_CHARS),
   email: text(email, MAX_ACTOR_EMAIL_CHARS),
 });
+
+function tokenOf(row: Record<string, unknown>): TokenRecord {
+  const list = (value: unknown, max: number): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(text(value, 4000));
+      return Array.isArray(parsed)
+        ? parsed.filter((one): one is string => typeof one === 'string').slice(0, max).map((one) => text(one, 100))
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const orNull = (value: unknown): string | null => (typeof value === 'string' ? text(value, 40) : null);
+  const kind: TokenKind = row.kind === 'scim' ? 'scim' : 'api';
+  return {
+    id: text(row.id, 24),
+    kind,
+    label: text(row.label, MAX_TOKEN_LABEL_CHARS),
+    scopes: list(row.scopes, 20),
+    createdAt: text(row.created_at, 40),
+    createdBy: actorOf(row.created_by_name, row.created_by_email),
+    expiresAt: text(row.expires_at, 40),
+    firstUsedAt: orNull(row.first_used_at),
+    lastUsedAt: orNull(row.last_used_at),
+    revokedAt: orNull(row.revoked_at),
+    revokedBy:
+      typeof row.revoked_at === 'string' ? actorOf(row.revoked_by_name, row.revoked_by_email) : null,
+    ratePerMinute: Number.isSafeInteger(Number(row.rate_per_minute)) ? Number(row.rate_per_minute) : 60,
+    cidrs: list(row.cidrs, MAX_TOKEN_CIDRS),
+  };
+}
 
 function issuesOf(error: {
   issues: readonly { path: PropertyKey[]; message: string; code?: string }[];
@@ -315,7 +368,7 @@ export class SqliteStore implements Store {
     entry: {
       at: string;
       by: Actor;
-      kind: 'setting' | 'secret' | 'connection';
+      kind: 'setting' | 'secret' | 'connection' | 'token';
       target: string;
       action: AuditAction;
     },
@@ -436,10 +489,19 @@ export class SqliteStore implements Store {
               id: Number(row.id),
               at: text(row.at, 40),
               by: actorOf(row.who_name, row.who_email),
-              kind: row.kind === 'secret' ? 'secret' : row.kind === 'connection' ? 'connection' : 'setting',
+              kind:
+                row.kind === 'secret'
+                  ? 'secret'
+                  : row.kind === 'connection'
+                    ? 'connection'
+                    : row.kind === 'token'
+                      ? 'token'
+                      : 'setting',
               target: text(row.target, 200),
               action:
-                (['set', 'remove', 'replace', 'delete'] as const).find((a) => a === row.action) ?? 'set',
+                (['set', 'remove', 'replace', 'delete', 'create', 'first-use', 'revoke'] as const).find(
+                  (a) => a === row.action,
+                ) ?? 'set',
               // A secret's row holds no value in either column: "after" holds what it was said to be for.
               before:
                 row.kind === 'secret' || row.kind === 'connection' || row.before === null
@@ -762,6 +824,121 @@ export class SqliteStore implements Store {
             at: text(row.at, 40),
             message: text(row.message, MAX_JOURNAL_MESSAGE_CHARS),
           })),
+      ),
+  };
+
+  readonly tokens: Store['tokens'] = {
+    create: (token, by) => {
+      const label = typeof token.label === 'string' ? token.label.trim() : '';
+      if (label === '' || label.length > MAX_TOKEN_LABEL_CHARS || !TOKEN_KINDS.includes(token.kind)) {
+        throw new StoreError('damaged', 'A token needs a label and a kind.');
+      }
+      if (!/^[0-9a-f]{64}$/.test(token.hash) || !/^[A-Za-z0-9]{6,24}$/.test(token.id)) {
+        throw new StoreError('damaged', 'A token needs a public id and the SHA-256 of its secret.');
+      }
+      if (token.cidrs.length > MAX_TOKEN_CIDRS) {
+        throw new StoreError('too-many', `A token may name at most ${MAX_TOKEN_CIDRS} source ranges.`);
+      }
+      const actor = actorOf(by.name, by.email);
+      return this.#write('making a token', (db) => {
+        const count = Number(db.prepare('SELECT COUNT(*) AS n FROM api_tokens').get()?.n ?? 0);
+        if (count >= MAX_TOKENS) {
+          throw new StoreError('too-many', `The store keeps at most ${MAX_TOKENS} tokens: delete none, revoke and wait for the old to expire.`);
+        }
+        const at = this.#now().toISOString();
+        db.prepare(
+          `INSERT INTO api_tokens (id, kind, label, scopes, hash, created_at, created_by_name, created_by_email,
+             expires_at, rate_per_minute, cidrs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          token.id,
+          token.kind,
+          label,
+          JSON.stringify(token.scopes),
+          token.hash,
+          at,
+          actor.name,
+          actor.email,
+          token.expiresAt,
+          token.ratePerMinute,
+          JSON.stringify(token.cidrs),
+        );
+        // Who, which token and what it may do. The row never held the secret, and neither does this.
+        this.#record(
+          db,
+          { at, by: actor, kind: 'token', target: token.id, action: 'create' },
+          null,
+          JSON.stringify({ label, kind: token.kind, scopes: token.scopes, expiresAt: token.expiresAt }),
+        );
+        const row = db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(token.id);
+        return tokenOf(row as Record<string, unknown>);
+      });
+    },
+
+    list: () =>
+      this.#read('listing the tokens', (db) =>
+        db
+          .prepare(`SELECT * FROM api_tokens ORDER BY created_at DESC, id LIMIT ${MAX_TOKENS}`)
+          .all()
+          .map(tokenOf),
+      ),
+
+    find: (hash) => {
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null;
+      return this.#read('finding a token', (db) => {
+        const row = db.prepare('SELECT * FROM api_tokens WHERE hash = ?').get(hash);
+        return row ? tokenOf(row) : null;
+      });
+    },
+
+    markUsed: (id, at) => {
+      // A store opened to read cannot note a use: the use is still allowed, and nothing is written.
+      if (this.#readOnly) return { first: false };
+      return this.#write('noting a token\'s use', (db) => {
+        const row = db.prepare('SELECT first_used_at, label, kind, scopes FROM api_tokens WHERE id = ?').get(id);
+        if (!row) return { first: false };
+        const first = row.first_used_at === null;
+        db.prepare(
+          'UPDATE api_tokens SET last_used_at = ?, first_used_at = COALESCE(first_used_at, ?) WHERE id = ?',
+        ).run(at, at, id);
+        if (first) {
+          this.#record(
+            db,
+            { at, by: { name: `Token ${id}`, email: '' }, kind: 'token', target: id, action: 'first-use' },
+            null,
+            JSON.stringify({ label: text(row.label, MAX_TOKEN_LABEL_CHARS), kind: text(row.kind, 10) }),
+          );
+        }
+        return { first };
+      });
+    },
+
+    revoke: (id, by, at) =>
+      this.#write('revoking a token', (db) => {
+        const when = at ?? this.#now().toISOString();
+        const actor = actorOf(by.name, by.email);
+        const row = db.prepare('SELECT label, kind FROM api_tokens WHERE id = ? AND revoked_at IS NULL').get(id);
+        if (!row) return false;
+        db.prepare(
+          'UPDATE api_tokens SET revoked_at = ?, revoked_by_name = ?, revoked_by_email = ? WHERE id = ?',
+        ).run(when, actor.name, actor.email, id);
+        this.#record(
+          db,
+          { at: when, by: actor, kind: 'token', target: id, action: 'revoke' },
+          null,
+          JSON.stringify({ label: text(row.label, MAX_TOKEN_LABEL_CHARS), kind: text(row.kind, 10) }),
+        );
+        return true;
+      }),
+
+    countActive: (kind, now) =>
+      this.#read('counting tokens', (db) =>
+        Number(
+          db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM api_tokens WHERE kind = ? AND revoked_at IS NULL AND expires_at > ?',
+            )
+            .get(kind, now)?.n ?? 0,
+        ),
       ),
   };
 

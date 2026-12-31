@@ -262,7 +262,7 @@ const NUMBER = new Intl.NumberFormat('en', { useGrouping: true });
  */
 function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
   const [usage, setUsage] = useState<PlatformTenantUsage | null>(null);
-  const [fields, setFields] = useState({ requests: '', outbound: '', models: '' });
+  const [fields, setFields] = useState({ requests: '', outbound: '', models: '', tokens: '', scim: '' });
   const [said, setSaid] = useState('');
   const [refused, setRefused] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -273,6 +273,8 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       requests: one.limits.requestsPerMinute?.toString() ?? '',
       outbound: one.limits.outboundPerHour?.toString() ?? '',
       models: one.limits.modelCallsPerDay?.toString() ?? '',
+      tokens: one.limits.apiTokens?.toString() ?? '',
+      scim: one.limits.scimUsers?.toString() ?? '',
     });
   }, []);
   useEffect(() => {
@@ -303,6 +305,8 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       requestsPerMinute: parse(fields.requests),
       outboundPerHour: parse(fields.outbound),
       modelCallsPerDay: parse(fields.models),
+      apiTokens: parse(fields.tokens),
+      scimUsers: parse(fields.scim),
     };
     setSaid('');
     if (Object.values(asked).includes(undefined) || Object.values(asked).includes(0)) {
@@ -323,6 +327,9 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
           ...(usage.platform.modelCallsPerDay !== null
             ? { modelCallsPerDay: asked.modelCallsPerDay ?? null }
             : {}),
+          // Off until a number is given: empty takes the switch back off.
+          apiTokens: asked.apiTokens ?? null,
+          scimUsers: asked.scimUsers ?? null,
         }),
       );
       setSaid('Saved. The limits apply at once.');
@@ -378,6 +385,28 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
         )}
         <p className="muted">
           Leave a box empty to use the platform's number. The platform-wide limits stay above these.
+        </p>
+        <FormField label="Access tokens: the most active at once">
+          <input
+            type="text"
+            inputMode="numeric"
+            value={fields.tokens}
+            placeholder="Empty: access tokens are off for this tenant"
+            onChange={(event) => setFields({ ...fields, tokens: event.target.value })}
+          />
+        </FormField>
+        <FormField label="SCIM: the most people it may hold">
+          <input
+            type="text"
+            inputMode="numeric"
+            value={fields.scim}
+            placeholder="Empty: SCIM is off for this tenant"
+            onChange={(event) => setFields({ ...fields, scim: event.target.value })}
+          />
+        </FormField>
+        <p className="muted">
+          Access tokens and SCIM are off for a tenant until a number is given. The tenant's own admins then
+          make tokens on their Tokens page; this page shows only the switch and the cap.
         </p>
         <div role="status">{said && <p>{said}</p>}</div>
         {refused !== null && <Refusal error={refused} />}

@@ -6,7 +6,9 @@ import {
   ConfigError,
   chooseTeam,
   type Deps,
+  apiOf,
   fixedLive,
+  isAdmin,
   type Live,
   movesOf,
   type RateLimiter,
@@ -114,7 +116,12 @@ import {
   StartJobSchema,
 } from './agent-jobs.js';
 import { runAudit } from './audit.js';
+import { bearerOf, clientAddress, looksLikeToken, TokenAuthority, TokensRequestError } from './api-tokens.js';
+import { MAX_AUDIT_LISTED } from '@rangefinder-dev/store';
+import { API_V1_PREFIX, matchV1, paginate, transformV1, V1_KEY, V1_ROUTES, V1Error, v1ErrorOf } from './api-v1.js';
 import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
+import { openApiJson } from './openapi.js';
+import { accessOf, listTokensFor, makeTokenFor, revokeTokenFor } from './tokens-routes.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
@@ -289,6 +296,14 @@ const jobKindFilter = (kind: string | undefined): { kind?: string } =>
   kind !== undefined && isJobKind(kind) ? { kind } : {};
 
 export interface AppOptions {
+  /**
+   * On a shared server: what the platform admin allows this tenant to do with access tokens and
+   * SCIM, asked on each request (a number is the most; left out means off). Left out of the options, the config file's
+   * `api` section decides (docs/api.md).
+   */
+  access?: () => { apiTokens?: number; scimUsers?: number };
+  /** For tests: the clock access tokens are checked and rate limited by. */
+  tokenNow?: () => number;
   /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
   tenantTelemetry?: { status(): Promise<unknown>; maybe(): void };
   /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nothing is measured. */
@@ -354,9 +369,21 @@ export interface AppOptions {
 
 export const DEV_VERSION = '0.0.0-dev';
 
+/** A request made with an access token: who it is, and what it may read. Never holds the secret. */
+export interface TokenPrincipal {
+  id: string;
+  label: string;
+  scopes: readonly string[];
+  expiresAt: string;
+}
+
 type Env = {
-  Variables: { user: User; deps: Deps };
-  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+  Variables: { user: User; deps: Deps; principal?: TokenPrincipal };
+  Bindings: {
+    incoming?: { socket?: { remoteAddress?: string } };
+    /** Set only by this app, on a request it makes to itself for a v1 route (see readThrough). Never by a client. */
+    internal?: { user: User };
+  };
 };
 
 const NoteKeepSchema = z.strictObject({
@@ -394,6 +421,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   }
 
   app.onError((error, c) => {
+    // A refused request about access tokens: a code and a fixed sentence, never a secret.
+    if (error instanceof TokensRequestError) return c.json(error.body, error.status);
+    if (error instanceof V1Error) return c.json(error.body, error.status);
     // A team name that could not be one is the caller's mistake, not a fault to log.
     if (error instanceof BadTeamError) return c.json<ErrorResponse>({ error: 'bad_team' }, 400);
     // What was asked for cannot be done as asked: also the caller's, and said in a word the app can show.
@@ -613,12 +643,85 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
 
+  const tokenAuthority = new TokenAuthority(options.tokenNow ? { now: options.tokenNow } : {});
+  const accessNow = () => accessOf(live, options.access);
+  /** The principal of an access token, as a person the rest of the app can name. It has no rights beyond reading v1. */
+  const principalUser = (id: string, label: string): User => ({
+    id: `token:${id}`,
+    name: `Token ${label}`.slice(0, 120),
+    email: `token-${id.toLowerCase()}@tokens.invalid`,
+  });
+  const tokenRefusal = (c: Context<Env>, error: V1Error): Response => {
+    if (error.status === 401) {
+      c.header('WWW-Authenticate', `Bearer error="invalid_token", error_description="${error.code}"`);
+    }
+    return c.json(error.body, error.status);
+  };
+
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
+    // A request this app made to itself, for a v1 route, as the person or token that asked: no
+    // sign-in is looked for, and nothing but a read is let through.
+    const internal = c.env?.internal;
+    if (internal) {
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.json<ErrorResponse>({ error: 'read_only' }, 403);
+      c.set('user', internal.user);
+      c.set('deps', live.deps());
+      return next();
+    }
     const headers: Record<string, string | undefined> = {};
     c.req.raw.headers.forEach((value, name) => {
       headers[name.toLowerCase()] = value;
     });
+    // An access token (rft_...): checked here, held to the v1 routes and its scopes, and never
+    // handed on to the sign-in as if it were a person's credential.
+    const bearer = bearerOf(headers.authorization);
+    if (bearer !== null && looksLikeToken(bearer)) {
+      const access = accessNow();
+      if (!access.tokens || !live.store) {
+        return c.json(new V1Error(403, 'tokens_disabled', 'Access tokens are not switched on here.').body, 403);
+      }
+      const ip = clientAddress(
+        c.env?.incoming?.socket?.remoteAddress ?? '',
+        headers['x-forwarded-for'],
+        apiOf(live.file).trustedProxyHops,
+      );
+      const verdict = tokenAuthority.authenticate(live.store, bearer, { ip, kind: 'api' });
+      if (verdict.rate) {
+        c.header('RateLimit-Limit', String(verdict.rate.limit));
+        c.header('RateLimit-Remaining', String(verdict.rate.remaining));
+        c.header('RateLimit-Reset', String(verdict.rate.resetSeconds));
+      }
+      if (!verdict.ok) {
+        if (verdict.retryAfterSeconds !== undefined) c.header('Retry-After', String(verdict.retryAfterSeconds));
+        return tokenRefusal(c, new V1Error(verdict.status, verdict.code, verdict.reason));
+      }
+      const route = matchV1(c.req.method, c.req.path);
+      if (!route) {
+        return c.json(
+          new V1Error(403, 'route_not_allowed', 'An access token may use only the GET routes under /api/v1/.').body,
+          403,
+        );
+      }
+      if (route.scope !== null && !verdict.token.scopes.includes(route.scope)) {
+        return c.json(
+          new V1Error(403, 'scope_missing', `This token does not have the scope ${route.scope}.`, {
+            required_scope: route.scope,
+          }).body,
+          403,
+        );
+      }
+      tokenAuthority.touch(live.store, verdict.token);
+      c.set('principal', {
+        id: verdict.token.id,
+        label: verdict.token.label,
+        scopes: verdict.token.scopes,
+        expiresAt: verdict.token.expiresAt,
+      });
+      c.set('user', principalUser(verdict.token.id, verdict.token.label));
+      c.set('deps', live.deps());
+      return next();
+    }
     const user = await identity.identify({
       headers,
       remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
@@ -1907,6 +2010,94 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));
+
+  // --- access tokens (docs/api.md): an admin makes, lists and revokes them. A token cannot reach any of this ---
+  app.get('/api/tokens', (c) => c.json(listTokensFor(live, c.get('user'), accessNow())));
+  app.post('/api/tokens', async (c) => {
+    const body = await jsonBody(c);
+    if (body.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, body.status);
+    // The one answer that holds the secret: never cached, and never logged.
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      makeTokenFor(live, c.get('user'), accessNow(), body.body, new Date((options.tokenNow ?? Date.now)())),
+      201,
+    );
+  });
+  app.delete('/api/tokens/:id', (c) => {
+    revokeTokenFor(live, c.get('user'), c.req.param('id'), new Date((options.tokenNow ?? Date.now)()));
+    return c.json(listTokensFor(live, c.get('user'), accessNow()));
+  });
+
+  // --- the public read API, version 1 (docs/api.md). The table in ./api-v1.ts is the one description of it ---
+  app.get('/api/openapi.json', (c) => {
+    if (!isAdmin(live.file, c.get('user'))) return c.json<ErrorResponse>({ error: 'not_admin' }, 403);
+    return c.body(openApiJson(), 200, { 'content-type': 'application/json; charset=utf-8' });
+  });
+  /** Asks this app's own router for what the app already reads, as the person or token that asked. */
+  const readThrough = async (c: Context<Env>, path: string, query: URLSearchParams) => {
+    const url = new URL(c.req.url);
+    url.pathname = path;
+    url.search = query.toString();
+    const headers = new Headers({ accept: 'application/json' });
+    const host = c.req.header('host');
+    if (host) headers.set('host', host);
+    const res = await app.fetch(new Request(url, { method: 'GET', headers }), {
+      ...(c.env ?? {}),
+      internal: { user: c.get('user') },
+    });
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      // Not JSON: said as unavailable below.
+    }
+    return { status: res.status, body };
+  };
+  for (const route of V1_ROUTES) {
+    app.get(route.path, async (c) => {
+      const key = route.path.includes(':key') ? (c.req.param('key') ?? '') : '';
+      if (route.path.includes(':key') && !V1_KEY.test(key)) {
+        throw new V1Error(404, 'not_found', 'There is nothing at that address.');
+      }
+      if (route.adminSession === true && c.get('principal') === undefined && !isAdmin(live.file, c.get('user'))) {
+        throw new V1Error(403, 'admin_required', 'Only an admin may read this.');
+      }
+      const page = { limit: c.req.query('limit'), cursor: c.req.query('cursor') };
+      if (!route.paged && (page.limit !== undefined || page.cursor !== undefined)) {
+        throw new V1Error(400, 'not_paged', 'This route is not paged.');
+      }
+      if (route.id === 'getMe') {
+        const principal = c.get('principal');
+        return c.json({
+          data: principal
+            ? { kind: 'token', id: principal.id, label: principal.label, scopes: [...principal.scopes], expiresAt: principal.expiresAt }
+            : { kind: 'person', id: c.get('user').id, label: c.get('user').name, scopes: [], expiresAt: null },
+        });
+      }
+      if (route.id === 'getFeature') {
+        const feature = await c.get('deps').tracker.getFeature(key);
+        if (!feature) throw new V1Error(404, 'feature_not_found', 'There is no feature with that key.');
+        return c.json({ data: feature });
+      }
+      if (route.id === 'listAudit') {
+        const entries = live.store ? live.store.audit.list(MAX_AUDIT_LISTED) : [];
+        return c.json(paginate(entries, page));
+      }
+      if (!route.from) throw new V1Error(404, 'not_found', 'There is nothing at that address.');
+      const inner = new URLSearchParams();
+      for (const one of route.query) {
+        const given = one.name === 'feature' ? undefined : c.req.query(one.name);
+        if (given !== undefined && given.length <= 200) inner.set(one.name, given);
+      }
+      const answer = await readThrough(c, route.from.replace(':key', encodeURIComponent(key)), inner);
+      if (answer.status !== 200) throw v1ErrorOf(answer.status, answer.body);
+      return c.json(
+        transformV1(route, (answer.body ?? {}) as Record<string, unknown>, { ...page, feature: c.req.query('feature') }),
+      );
+    });
+  }
+  // Anything else under /api/v1/ is not there: said in the v1 error shape, not the app's.
+  app.all(`${API_V1_PREFIX}/*`, (c) => c.json(new V1Error(404, 'not_found', 'There is nothing at that address.').body, 404));
 
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 

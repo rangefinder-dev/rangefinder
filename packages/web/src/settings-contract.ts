@@ -110,10 +110,10 @@ export const AuditResponseSchema = z.object({
       id: z.number(),
       at: z.string(),
       by: ActorSchema,
-      /** `connection`: a person connected or disconnected a tracker account of their own. */
-      kind: z.enum(['setting', 'secret', 'connection']),
+      /** `connection`: a person connected or disconnected a tracker account of their own. `token`: an access token was made, first used or revoked. */
+      kind: z.enum(['setting', 'secret', 'connection', 'token']),
       target: z.string(),
-      action: z.enum(['set', 'remove', 'replace', 'delete']),
+      action: z.enum(['set', 'remove', 'replace', 'delete', 'create', 'first-use', 'revoke']),
       before: z.string().nullable(),
       after: z.string().nullable(),
       /** For a secret that was set or replaced: what it was said to be for. */

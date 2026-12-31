@@ -51,6 +51,7 @@ import {
   MemoryTrackerConfigSchema,
   NoBackendConfigSchema,
 } from './backends.js';
+import { ApiConfigSchema } from './api-config.js';
 import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
 import { TelemetryFileSchema } from './telemetry.js';
@@ -981,6 +982,8 @@ export const RangefinderConfigSchema = z
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** The public API, access tokens and SCIM (docs/api.md, docs/scim.md). Left out, all are off. */
+    api: ApiConfigSchema.optional(),
     /** Merging as a person, and the review's commit status (docs/pr-actions.md). Left out, both are off. */
     prActions: PrActionsConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */

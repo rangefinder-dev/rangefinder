@@ -643,6 +643,9 @@ export function buildTenantRuntime(
     ...(tenant.id !== DEFAULT_TENANT_ID
       ? { checkLimiter: new TokenBucketLimiter({ perMinute: 12, burst: 6 }) }
       : {}),
+    // Access tokens and SCIM are the platform admin's to switch on, tenant by tenant: off until a number is set
+    // (and off for good where the platform runs with limits off, which keeps no such numbers).
+    ...(tenant.id !== DEFAULT_TENANT_ID ? { access: () => limits?.accessFor(tenant.id) ?? {} } : {}),
     ...appOptions,
     ...(measured ? { telemetry: measured } : {}),
     live,

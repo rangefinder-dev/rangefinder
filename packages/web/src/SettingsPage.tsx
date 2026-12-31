@@ -2494,6 +2494,23 @@ function whatChanged(entry: AuditEntry): string {
         ? 'Connected their own Jira account again'
         : 'Connected their own Jira account';
   }
+  // An access token: its public id and label, never the secret (the history never held it).
+  if (entry.kind === 'token') {
+    let label = '';
+    try {
+      const parsed: unknown = JSON.parse(entry.after ?? '{}');
+      if (parsed && typeof parsed === 'object' && typeof (parsed as { label?: unknown }).label === 'string') {
+        label = ` (${(parsed as { label: string }).label.slice(0, 80)})`;
+      }
+    } catch {
+      // A line that cannot be read says what it can.
+    }
+    return entry.action === 'create'
+      ? `Made the access token ${entry.target}${label}`
+      : entry.action === 'first-use'
+        ? `The access token ${entry.target}${label} was used for the first time`
+        : `Revoked the access token ${entry.target}${label}`;
+  }
   if (entry.kind === 'secret') {
     const did = entry.action === 'delete' ? 'Deleted' : entry.action === 'replace' ? 'Replaced' : 'Set';
     return `${did} the secret ${entry.target}${entry.purpose ? `, as: ${PURPOSES[entry.purpose].toLowerCase()}` : ''}`;

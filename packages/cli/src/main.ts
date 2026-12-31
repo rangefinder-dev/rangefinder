@@ -70,6 +70,7 @@ import { diagnoseCommand } from './diagnose-command.js';
 import { EmailUsageError, emailCommand } from './email-command.js';
 import { handoffCommand } from './handoff-command.js';
 import { jobsCommand } from './jobs-command.js';
+import { tokensCommand } from './tokens-command.js';
 import { learnDueCommand } from './learn-command.js';
 import {
   contextCommand,
@@ -164,6 +165,11 @@ Commands:
   jobs show <id>               Print one: where it stands and, when done, what it found. Reads only
   jobs cancel <id>             Cancel one that waits or runs (the server stops it within seconds). The only
                                thing the jobs commands write; they never start a job
+  tokens list                  List access tokens for the read API: id, state, label, scopes, expiry, last use
+                               (never a secret)
+  tokens create --label <words> --scope <scope> [--scope ...] --days <1-365> [--rate <a minute>] [--cidr <range>]
+                               Make one and print it ONCE (a hash is kept). Needs api.tokens: true. Read scopes only
+  tokens revoke <id>           Stop one at once; the history keeps the record
   settings export              Print the settings that can be changed in the app, as in use now, as YAML
                                that could be pasted into the config file. Never a secret
   tenants import <config>      Take an existing config in as a tenant of a multi-tenant deployment, keeping its
@@ -399,6 +405,23 @@ export async function run(argv: string[], io: Io): Promise<number> {
           sub: rest[0],
           rest: rest.slice(1),
           json: values.json,
+          env: io.env,
+          ...(io.clock ? { now: () => io.clock?.now() ?? new Date() } : {}),
+        }),
+      );
+    }
+    if (command === 'tokens') {
+      if (!given) io.err(`No config given; using the demo data from ${DEMO_CONFIG}.`);
+      return emit(
+        await tokensCommand(loadConfig(given ?? DEMO_CONFIG), {
+          sub: rest[0],
+          rest: rest.slice(1),
+          json: values.json,
+          label: values.label,
+          scopes: values.scope,
+          days: values.days,
+          rate: values.rate,
+          cidrs: values.cidr,
           env: io.env,
           ...(io.clock ? { now: () => io.clock?.now() ?? new Date() } : {}),
         }),
@@ -1047,6 +1070,11 @@ function parse(argv: string[]) {
       'second-reviewer': { type: 'string', multiple: true },
       'one-person': { type: 'string', multiple: true },
       slice: { type: 'string' },
+      label: { type: 'string' },
+      scope: { type: 'string', multiple: true },
+      days: { type: 'string' },
+      rate: { type: 'string' },
+      cidr: { type: 'string', multiple: true },
       paste: { type: 'boolean', default: false },
       cloud: { type: 'boolean', default: false },
       check: { type: 'boolean', default: false },
