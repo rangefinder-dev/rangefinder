@@ -171,6 +171,47 @@ export const SpecifyAccessibilityResponseSchema = z.object({
 });
 export type SpecifyAccessibilityResponse = z.infer<typeof SpecifyAccessibilityResponseSchema>;
 
+/**
+ * The check of a slice's words against the program's business terms: what the rules found, and,
+ * where it was asked for and allowed, what a model said besides. A report: nothing is renamed or kept.
+ */
+export const SpecifyTermsResponseSchema = z.object({
+  /** The terms on the list, for the copy prompt. Empty: no list is set, and nothing is checked. */
+  terms: z
+    .array(
+      z.object({
+        term: z.string().max(60),
+        meaning: z.string().max(300),
+        notThese: z.array(z.string().max(60)).max(10),
+      }),
+    )
+    .max(100),
+  /** What the rules found, each as a sentence with the line it is in. */
+  findings: z
+    .array(z.object({ kind: z.enum(['other-name', 'one-word-two-meanings']), words: z.string().max(800) }))
+    .max(50),
+  /** Whether a model may also be asked: only where an admin turned it on and an agent is set. */
+  modelAllowed: z.boolean(),
+  model: z
+    .object({
+      draftedBy: z.string().max(80),
+      findings: z
+        .array(
+          z.object({
+            kind: z.enum(['more-than-one-sense', 'more-than-one-name', 'not-on-the-list']),
+            quote: z.string().max(400),
+            note: z.string().max(400),
+          }),
+        )
+        .max(30),
+      notices: z.array(z.string().max(600)).max(10).default([]),
+      leftToday: z.number().int().min(0).nullable().default(null),
+    })
+    .nullable()
+    .default(null),
+});
+export type SpecifyTermsResponse = z.infer<typeof SpecifyTermsResponseSchema>;
+
 /** Whether "Gather from sources" can be used here, and what it would do. */
 export const SpecifyGatherAvailabilitySchema = z.object({
   available: z.boolean(),

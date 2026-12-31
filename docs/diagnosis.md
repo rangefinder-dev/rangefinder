@@ -23,7 +23,7 @@ Each piece is an item of evidence with an id (`E1`, `E2` ...) that the model's a
 
 ## The model's part
 
-It is asked for at most five hypotheses, each with the evidence ids it rests on, what would confirm it, what would disprove it and a first check. The answer is checked against the pack:
+It is asked for at most five hypotheses, each with how sure it is (`confidence`: low, medium or high, the model's own view and never a number), the evidence ids it rests on, what would confirm it, what would disprove it, a first check, and whether that check would change production (`changesProduction`; where it would, the page and `rangefinder diagnose` say "look twice"). It is also asked for the other causes it considered and why it set each aside (`setAside`, at most five), and, where the evidence does not support a conclusion, what else it would need to see (`needToSee`, at most five) instead of a guess. These follow the book's example prompt 18; the model still has no tools and cannot read logs. They are optional in the answer, so an answer without them reads as before. The answer is checked against the pack:
 
 - A hypothesis that cites evidence not in the pack is dropped, and how many were dropped is said.
 - One not in the shape asked for is dropped and counted; more than five are cut and counted; fields not asked for are ignored and counted.

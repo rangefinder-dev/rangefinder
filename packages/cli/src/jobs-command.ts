@@ -73,14 +73,21 @@ function resultLines(result: JobResult): string[] {
         result.plan,
       ];
     case 'document-check':
+      if (result.status === 'record') {
+        return [`${result.name}: it is a record, so it is not corrected. ${result.note}`];
+      }
       return result.status === 'matches'
-        ? [`${result.name}: it still matches the code.`]
+        ? [
+            `${result.name}: it still matches the code.`,
+            ...(result.omissions ?? []).map((o) => `  Left out of it (told, not proposed): ${o}`),
+          ]
         : [
             `${result.name}: a model suggests a correction. Nothing was changed; a person reads it and makes the change.`,
             result.left > 0
               ? `${result.left} suggested change${result.left === 1 ? '' : 's'} could not be held against the document and left out.`
               : '',
             ...result.edits.map((edit, n) => `${n + 1}. ${edit.why || '(no reason given)'}`),
+            ...(result.omissions ?? []).map((o) => `Left out of it (told, not proposed): ${o}`),
             '',
             result.diff,
             '',
