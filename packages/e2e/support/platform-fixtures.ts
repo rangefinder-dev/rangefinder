@@ -49,6 +49,17 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   reachable: [
     async ({ context, platform }, use) => {
       await platform.prepare(context);
+      // A section that is set up starts folded on Connections; these tests work in every section, so every
+      // page opens them all (the fold itself is covered by the page's own tests).
+      await context.addInitScript(() => {
+        const open = () => {
+          const style = document.createElement('style');
+          style.textContent = '.setting-folded { display: block !important; }';
+          document.head.append(style);
+        };
+        if (document.head) open();
+        else document.addEventListener('DOMContentLoaded', open);
+      });
       await use(undefined);
     },
     { auto: true },

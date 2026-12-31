@@ -361,8 +361,6 @@ function Panel({
         setChecked(null);
         setResult({ ...NO_RESULT, say: `Saved. ${inUse ?? title} is now in use.` });
         onSaved(saved);
-        // Saved, so set up: folded, the line above says it is in use.
-        if (section !== 'modules' && isConfigured(saved.sections[section])) setOpen(false);
       } else {
         const got: TenantCheck = await call('POST', '/api/tenant-settings/check', TenantCheckSchema, {
           sections: body,
