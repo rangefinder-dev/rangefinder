@@ -252,9 +252,6 @@ export async function readSliceCard(
 const trimmed = (request: SliceCardRequest) => ({
   ...(request.tier ? { tier: request.tier } : {}),
   ...(request.tierWhy ? { tierWhy: request.tierWhy.trim() } : {}),
-  ...(request.neededBy
-    ? { neededBy: { name: request.neededBy.name.trim(), date: request.neededBy.date } }
-    : {}),
   ...(request.size ? { size: request.size } : {}),
   ...(request.deferred && request.deferred.length > 0
     ? { deferred: request.deferred.map((one) => ({ what: one.what.trim(), to: one.to.trim() })) }
@@ -298,6 +295,9 @@ export async function writeSliceCard(
       version: SLICE_CARD_VERSION,
       sliceKey: kept.note?.sliceKey ?? slice.key,
       ...trimmed(request),
+      // A needed-by written before it was worked out from the release stays as it was written: it
+      // can no longer be set here, and writing the card again does not lose it.
+      ...(kept.note?.neededBy ? { neededBy: kept.note.neededBy } : {}),
       by: personName(user),
       at: deps.clock.now().toISOString(),
       ...(kept.note ? { earlier: [last, ...(before ?? [])].slice(0, MAX_EARLIER_SLICE_CARDS) } : {}),

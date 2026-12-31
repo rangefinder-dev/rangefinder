@@ -42,7 +42,7 @@ describe('the slice card, on the slice’s page', () => {
     const { fetchMock } = start(() => jsonResponse(200, pageOf()));
     await heading();
     expect(fetchMock.mock.calls[0]?.[0]).toBe(PATH);
-    expect(screen.getByText('Nobody has said this slice’s tier, needed-by point or size yet.')).toBeVisible();
+    expect(screen.getByText('Nobody has said this slice’s tier or size yet.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Write the slice card' })).toBeVisible();
   });
 
@@ -115,17 +115,13 @@ describe('the slice card, on the slice’s page', () => {
       screen.getByLabelText('Why it is in this tier'),
       'The pilot cannot start without it.',
     );
-    await userEvent.type(screen.getByLabelText('Needed-by point'), 'Pilot start');
-    await userEvent.type(screen.getByLabelText('Its date'), '2027-03-01');
+    expect(screen.queryByLabelText('Needed-by point')).not.toBeInTheDocument();
+    expect(screen.getByText(/There is no needed-by here/)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Keep this card' }));
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toEqual({
       url: PATH,
-      body: {
-        tier: 'must-have',
-        tierWhy: 'The pilot cannot start without it.',
-        neededBy: { name: 'Pilot start', date: '2027-03-01' },
-      },
+      body: { tier: 'must-have', tierWhy: 'The pilot cannot start without it.' },
     });
     await waitFor(() => expect(recorded()).toBe(1));
     expect(await screen.findByText('Must have: The pilot cannot start without it.')).toBeVisible();
@@ -158,15 +154,14 @@ describe('the slice card, on the slice’s page', () => {
   it('what the server refuses is said in its words; with writing off there is nothing to press', async () => {
     start((_url, init) =>
       init?.method === 'POST'
-        ? jsonResponse(400, { error: 'bad_request', reason: 'The needed-by date must be a real date.' })
+        ? jsonResponse(400, { error: 'bad_request', reason: 'The tier must be one of the three.' })
         : jsonResponse(200, pageOf()),
     );
     await heading();
     await userEvent.click(screen.getByRole('button', { name: 'Write the slice card' }));
-    await userEvent.type(screen.getByLabelText('Needed-by point'), 'Pilot start');
-    await userEvent.type(screen.getByLabelText('Its date'), '2027-02-30');
+    await userEvent.selectOptions(screen.getByLabelText('Tier'), 'must-have');
     await userEvent.click(screen.getByRole('button', { name: 'Keep this card' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('The needed-by date must be a real date.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The tier must be one of the three.');
   });
 
   it('with writing to the tracker off the card is read only', async () => {
