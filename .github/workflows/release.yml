@@ -2,6 +2,10 @@ name: Release image
 
 # Every commit on main, and every version tag, produces a deployable image in the GitHub
 # Container Registry. The image is smoke-tested before it is pushed, so a tag that exists works.
+# A version tag also gets the supply-chain evidence (docs/supply-chain.md): a keyless cosign
+# signature, a build provenance attestation, an SBOM attested to the image and attached to the
+# GitHub release. That job (sign) runs on tags only, never on a branch or a pull request, and is
+# the only one that can ask for an identity token. None of it has been run against the real registry.
 
 on:
   push:
@@ -25,6 +29,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,6 +81,7 @@ jobs:
         run: docker logs candidate || true
 
       - name: Push
+        id: push
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
@@ -85,6 +92,15 @@ jobs:
             docker tag rangefinder:candidate "$tag"
             docker push "$tag"
           done
+          # The digest the registry holds for what was pushed: the signature and attestations are
+          # made over it, never over a tag, which can move.
+          first="${TAGS%% *}"
+          digest="$(docker image inspect "$first" --format '{{range .RepoDigests}}{{println .}}{{end}}' | head -n 1 | sed 's/.*@//')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Could not read the pushed image's digest" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Summary
         env:
@@ -96,3 +112,81 @@ jobs:
             echo "Version \`$VERSION\`"
             for tag in $TAGS; do echo "- \`$tag\`"; done
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Version tags only. The one job with id-token: it signs by OIDC with no stored key (the
+  # certificate names this workflow and the tag), attests where the image came from, and attaches
+  # an SBOM to the image and to the GitHub release.
+  sign:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # attach the SBOMs to the release
+      packages: write # signature and attestations are stored beside the image
+      id-token: write # the keyless signing identity
+      attestations: write # provenance and SBOM attestations
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to read and write the image
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+
+      - uses: sigstore/cosign-installer@v3.7.0 # pending SHA pin: .github/action-pins-pending.txt
+
+      - name: Sign the image by digest
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+      - uses: actions/attest-build-provenance@v2.4.0 # pending SHA pin: .github/action-pins-pending.txt
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          push-to-registry: true
+
+      - run: mkdir sbom
+
+      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ env.DIGEST }}
+          format: cyclonedx
+          output: sbom/image.cdx.json
+
+      - uses: aquasecurity/trivy-action@0.28.0 # pending SHA pin: .github/action-pins-pending.txt
+        with:
+          scan-type: fs
+          scan-ref: pnpm-lock.yaml
+          format: cyclonedx
+          output: sbom/lockfile.cdx.json
+
+      - uses: actions/attest-sbom@v2.4.0 # pending SHA pin: .github/action-pins-pending.txt
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: sbom/image.cdx.json
+          push-to-registry: true
+
+      - name: Attach the SBOMs to the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes
+          gh release upload "$TAG" sbom/image.cdx.json sbom/lockfile.cdx.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: sbom
+          retention-days: 90

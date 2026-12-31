@@ -1,0 +1,9 @@
+# Actions used in the workflows that are not yet pinned by a full commit SHA. The SHA could not be
+# looked up where these were added (no network); the test in packages/compose/src/supply-chain.test.ts
+# fails for any other unpinned action. Run scripts/pin-actions with network access and the GitHub
+# CLI signed in: it rewrites each line below in the workflows to owner/repo@SHA with the version
+# in a comment, and empties this list. One "owner/repo@ref" per line.
+aquasecurity/trivy-action@0.28.0
+sigstore/cosign-installer@v3.7.0
+actions/attest-build-provenance@v2.4.0
+actions/attest-sbom@v2.4.0

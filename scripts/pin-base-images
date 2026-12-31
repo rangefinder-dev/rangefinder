@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Pins the base images of the Dockerfile by digest, or checks that they are pinned.
+#
+#   scripts/pin-base-images            resolve each FROM line without a digest and rewrite it
+#                                      (needs network access to the registry and `docker buildx`;
+#                                      set PIN_RESOLVER to a command that prints a digest for an
+#                                      image reference to use something else, such as `crane digest`)
+#   scripts/pin-base-images --check    offline: fail if a FROM line has no digest
+#   scripts/pin-base-images [--check] FILE...   the same on other Dockerfiles
+#
+# While the Dockerfile holds the line "# base-image-pins: pending" the check passes with a notice:
+# the owner has not run the pin yet. Running it once removes that line, and from then on the check
+# fails for any FROM line without a digest. See docs/supply-chain.md.
+set -euo pipefail
+
+mode=pin
+if [[ "${1:-}" == "--check" ]]; then mode=check; shift; fi
+if [[ $# -eq 0 ]]; then set -- Dockerfile; fi
+
+marker='# base-image-pins: pending'
+digest_re='@sha256:[0-9a-f]{64}'
+
+# Prints "LINE_NUMBER<TAB>IMAGE" for every FROM line that names an outside image without a digest.
+unpinned() {
+  awk '
+    BEGIN { IGNORECASE = 1 }
+    /^[[:space:]]*FROM[[:space:]]/ {
+      i = 2
+      while ($i ~ /^--/) i++
+      image = $i
+      stage = ""
+      if (tolower($(i + 1)) == "as") stage = tolower($(i + 2))
+      if (image != "scratch" && !(tolower(image) in stages) && image !~ /@sha256:[0-9a-f]{64}/)
+        printf "%d\t%s\n", NR, image
+      if (stage != "") stages[stage] = 1
+    }
+  ' "$1"
+}
+
+status=0
+for file in "$@"; do
+  [[ -f "$file" ]] || { echo "pin-base-images: $file not found" >&2; exit 2; }
+  pending=0
+  grep -qxF "$marker" "$file" && pending=1
+  list="$(unpinned "$file")"
+
+  if [[ "$mode" == check ]]; then
+    if [[ -n "$list" && $pending -eq 1 ]]; then
+      echo "NOTICE: $file: base images are not pinned by digest yet (pending). Run scripts/pin-base-images once."
+    elif [[ -n "$list" ]]; then
+      while IFS=$'\t' read -r n image; do
+        echo "ERROR: $file:$n: FROM $image has no @sha256 digest. Run scripts/pin-base-images." >&2
+      done <<< "$list"
+      status=1
+    elif [[ $pending -eq 1 ]]; then
+      echo "ERROR: $file: every FROM line has a digest but the pending marker is still there. Remove the line '$marker'." >&2
+      status=1
+    fi
+    continue
+  fi
+
+  [[ -n "$list" ]] || { echo "$file: nothing to pin"; }
+  tmp="$(mktemp)"
+  cp "$file" "$tmp"
+  while IFS=$'\t' read -r n image; do
+    [[ -n "$n" ]] || continue
+    if [[ -n "${PIN_RESOLVER:-}" ]]; then
+      digest="$($PIN_RESOLVER "$image")"
+    else
+      digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
+    fi
+    if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      echo "pin-base-images: could not resolve a digest for $image (got: ${digest:-nothing}). $file was not changed." >&2
+      rm -f "$tmp"
+      exit 1
+    fi
+    # Only that line changes: the tag stays beside the digest.
+    awk -v n="$n" -v digest="$digest" '
+      NR == n { i = 2; while ($i ~ /^--/) i++; $i = $i "@" digest }
+      { print }
+    ' "$tmp" > "$tmp.next"
+    mv "$tmp.next" "$tmp"
+    echo "pinned $image -> $digest"
+  done <<< "$list"
+  # Everything is pinned now: the pending marker has done its job.
+  grep -vxF "$marker" "$tmp" > "$tmp.clean" || true
+  mv "$tmp.clean" "$file"
+  rm -f "$tmp"
+done
+exit $status

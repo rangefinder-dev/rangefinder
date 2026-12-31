@@ -1,0 +1,6 @@
+# Findings the image scan in CI (job image-evidence) is told to accept for now. One entry per id,
+# each with a statement (why it does not matter here or what is waiting) and expired_at
+# (YYYY-MM-DD, at most 90 days ahead when added). Trivy stops ignoring an entry on its date, and
+# scripts/audit-gate.mjs --check-allowlists fails CI for an entry without a statement or a date.
+# See docs/supply-chain.md.
+vulnerabilities: []

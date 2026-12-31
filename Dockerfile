@@ -6,15 +6,20 @@
 # mounted into the container (for example at /config/platform.yaml) and put store.path under /data.
 # The platform store (platform.db), the platform audit log (platform-audit.jsonl), the tenants made
 # on the Platform page (tenants/<id>.db) and every tenant's own store then all live on /data.
-ARG NODE_VERSION=26
+#
+# Base images are pinned by digest so a build today and a build next month start from the same
+# bytes (docs/supply-chain.md). The tag stays on the line for people and for Dependabot, which
+# proposes a new digest when the tag moves. The line below says the digests have not been put in
+# yet: run scripts/pin-base-images once with network access, which fills them in and removes it.
+# base-image-pins: pending
 
-FROM node:${NODE_VERSION}-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
 RUN npm install -g pnpm@10.28.0
 COPY . .
 RUN pnpm install --frozen-lockfile && pnpm build
 
-FROM node:${NODE_VERSION}-slim
+FROM node:26-slim
 WORKDIR /app
 ENV NODE_ENV=production
 # git, for drafting plans on the server: the server clones the repos a plan is drafted from
