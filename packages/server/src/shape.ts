@@ -5,6 +5,7 @@ import {
   applyLinkCheckAct,
   applyShapeAct,
   type BoardLinkChecks,
+  type BoardLinkReach,
   brief,
   DECISION_FACTS_MARKER,
   type DecisionFactsAct,
@@ -36,6 +37,7 @@ import {
   type Slice,
   shapeNoteLines,
   shapeReadyConditions,
+  timeBoxStatus,
   type User,
 } from '@rangefinder-dev/core';
 import {
@@ -48,6 +50,7 @@ import {
   type TrackerNote,
 } from '@rangefinder-dev/ports';
 import { recordGate } from './gate-log.js';
+import type { LinkReach, LinkReader } from './link-reach.js';
 import { inBatches } from './slices.js';
 
 /*
@@ -508,6 +511,8 @@ export async function boardLinkChecks(
   deps: Pick<Deps, 'tracker' | 'clock'>,
   slices: readonly Pick<Slice, 'key' | 'featureKey'>[],
   days: number,
+  /** Where links are read: which of them still answer. Left out: no link is read, as before. */
+  reading?: { reader: LinkReader; maxLinks: number },
 ): Promise<BoardLinkChecks> {
   const today = deps.clock.now().toISOString().slice(0, 10);
   const looked = slices.slice(0, MAX_LINK_CHECK_SLICES);
@@ -524,6 +529,7 @@ export async function boardLinkChecks(
       return 'a link';
     }
   };
+  const everyLink: { key: string; on: 'slice' | 'feature'; what: string; name: string; url: string }[] = [];
   const due = (
     key: string,
     on: 'slice' | 'feature',
@@ -532,6 +538,7 @@ export async function boardLinkChecks(
     checks: LinkChecksNote | null,
   ) => {
     if (!link) return;
+    everyLink.push({ key, on, what, name: name(link), url: link.url });
     const checkedOn = checks?.checks.find((one) => one.url === link.url)?.checkedOn ?? null;
     const linkedOn = link.at.slice(0, 10);
     const state = linkCheckDue(checkedOn, today, days, linkedOn);
@@ -582,13 +589,66 @@ export async function boardLinkChecks(
   // In order, a few at a time: the lines come out in the order the slices were given.
   for (const key of looked.map((slice) => slice.key)) await one('slice', key);
   for (const key of lookedFeatures) await one('feature', key);
+  const reach = reading ? await reachOf(reading, everyLink) : undefined;
   return {
+    ...(reach ? { reach } : {}),
     days,
     lines: lines.slice(0, MAX_LINK_LINES),
     fresh: fresh.slice(0, MAX_LINK_LINES),
     more: Math.max(0, lines.length - MAX_LINK_LINES),
     freshMore: Math.max(0, fresh.length - MAX_LINK_LINES),
     notLookedAt,
+  };
+}
+
+/** How many calls for links are open at once. */
+const LINK_READ_CONCURRENCY = 4;
+
+/**
+ * Reads the distinct addresses among `links`, at most `maxLinks` of them, a few at a time, and lists
+ * the links whose address moved, is gone, refuses access or could not be reached. An address read
+ * for several links is read once. Never throws: a reader that fails is a link that was not read.
+ */
+async function reachOf(
+  reading: { reader: LinkReader; maxLinks: number },
+  links: readonly { key: string; on: 'slice' | 'feature'; what: string; name: string; url: string }[],
+): Promise<BoardLinkReach> {
+  const urls = [...new Set(links.map((link) => link.url))];
+  const chosen = urls.slice(0, reading.maxLinks);
+  const answers = new Map<string, LinkReach>();
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let at = next++; at < chosen.length; at = next++) {
+      const url = chosen[at];
+      if (url === undefined) continue;
+      try {
+        answers.set(url, await reading.reader.read(url));
+      } catch {
+        answers.set(url, { state: 'not_read', words: 'The link was not read.' });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LINK_READ_CONCURRENCY, chosen.length) }, worker));
+  const problems: BoardLinkReach['problems'] = [];
+  for (const link of links) {
+    const answer = answers.get(link.url);
+    if (!answer || answer.state === 'ok' || answer.state === 'not_read') continue;
+    problems.push({
+      key: link.key,
+      on: link.on,
+      what: link.what,
+      name: link.name,
+      state: answer.state,
+      words: answer.words,
+    });
+  }
+  const notRead =
+    urls.length - chosen.length + [...answers.values()].filter((one) => one.state === 'not_read').length;
+  return {
+    read: answers.size - [...answers.values()].filter((one) => one.state === 'not_read').length,
+    notRead,
+    problems: problems.slice(0, MAX_LINK_LINES),
+    more: Math.max(0, problems.length - MAX_LINK_LINES),
   };
 }
 
@@ -604,7 +664,7 @@ export async function readFeatureShape(
 }
 
 async function page(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
   slice: Slice,
   kept: Kept<ShapeNote>,
   notes?: FeatureNotes,
@@ -624,6 +684,11 @@ async function page(
     canWrite: deps.trackerWriter !== null,
     shape: kept.note,
     conditions: shapeReadyConditions(kept.note ?? (kept.problem ? 'unreadable' : null)),
+    spike: slice.kind === 'spike',
+    timeBox:
+      slice.kind === 'spike' && kept.note?.timeBox
+        ? timeBoxStatus(kept.note.timeBox, deps.clock.now().toISOString().slice(0, 10))
+        : null,
     feature,
     checks: linkChecksShown(checks.note),
     notices: [...(kept.problem ? [kept.problem] : []), ...(checks.problem ? [checks.problem] : [])],
@@ -632,7 +697,7 @@ async function page(
 
 /** What a slice's page shows of its shape. Reads only. */
 export async function readShape(
-  deps: Pick<Deps, 'tracker' | 'trackerWriter'>,
+  deps: Pick<Deps, 'tracker' | 'trackerWriter' | 'clock'>,
   sliceKey: string,
 ): Promise<ShapeResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
@@ -655,6 +720,13 @@ export async function actOnShape(
   const slice = await sliceOrFail(deps, sliceKey);
   const writer = deps.trackerWriter;
   if (!writer) throw new ShapeRequestError('writes_off', 409);
+  if (act.type === 'set-time-box' && slice.kind !== 'spike') {
+    throw new ShapeRequestError(
+      'shape_refused',
+      400,
+      'A time box is for a spike. This is not marked as one.',
+    );
+  }
   return oneAtATime(`${SHAPE_MARKER}\u0001${slice.key}`, async () => {
     deps.tracker.forgetNotes?.();
     const kept = await readKept(deps, slice.key);

@@ -1,7 +1,10 @@
 import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import { AdminSessionsPage } from './AdminSessionsPage';
+import { AuditLogPage } from './AuditLogPage';
 import { AuditPage } from './AuditPage';
+import { AdminContext } from './admin-context';
 import { ApiError, api } from './api';
 import { AuthoringContext } from './authoring';
 import { BoardPage } from './BoardPage';
@@ -15,9 +18,11 @@ import { DeploymentBoardPage } from './DeploymentBoardPage';
 import { FeaturePage } from './FeaturePage';
 import { HandoffEnabledContext } from './handoff-enabled';
 import { IncidentPage } from './IncidentPage';
+import { JobsPage } from './JobsPage';
 import { usePageTitle } from './load';
 import { ModulesContext } from './modules';
 import { GithubSignInContext, MovesEnabledContext } from './moves';
+import { NoteSigningEnabledContext } from './note-signing-enabled';
 import { OnboardingPage } from './OnboardingPage';
 import { ReleasePage } from './ReleasePage';
 import { ReleaseRecordsPage } from './ReleaseRecordsPage';
@@ -27,12 +32,15 @@ import { ReportingPage } from './ReportingPage';
 import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
+import { ScimPage } from './ScimPage';
+import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { SystemsPage } from './SystemsPage';
 import { TenantSettingsPage } from './TenantSettingsPage';
 import { ToilPage } from './ToilPage';
+import { TokensPage } from './TokensPage';
 import { TeamPicker, TeamProvider } from './team';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { ThemeControl } from './theme';
@@ -118,6 +126,20 @@ function NotAMember({ email }: { email: string }) {
   );
 }
 
+/** Signed in, but an admin has turned this person's access off. It says so, and that an admin is who to ask. */
+function Deactivated() {
+  usePageTitle('Access turned off');
+  return (
+    <main className="content" tabIndex={-1}>
+      <h1>Your access has been turned off</h1>
+      <p>
+        An admin of this organisation has deactivated your access. Ask an admin if you think that is a
+        mistake.
+      </p>
+    </main>
+  );
+}
+
 /** Why the first question to the server failed, in words a person can act on. */
 function whyMeFailed(error: unknown): string {
   if (!(error instanceof ApiError)) return 'something went wrong in the page';
@@ -167,6 +189,7 @@ export function App() {
   /** Whether hand-off to an agent is switched on: a slice's page asks about it only then. */
   const [handoffOn, setHandoffOn] = useState(false);
   const [cloudHandoffOn, setCloudHandoffOn] = useState(false);
+  const [noteSigningOn, setNoteSigningOn] = useState(false);
   /** Whether people may make features and slices here: the forms are drawn only then. */
   const [authoringOn, setAuthoringOn] = useState(false);
   /** True for an admin: only they are shown the Setup check. The server checks each request as well. */
@@ -178,6 +201,8 @@ export function App() {
   const [meFailed, setMeFailed] = useState<string | null>(null);
   /** The address of a person who is signed in but is not a member of this organisation. */
   const [notMember, setNotMember] = useState<string | null>(null);
+  /** True when an admin has deactivated this person: nothing else is shown. */
+  const [deactivated, setDeactivated] = useState(false);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
@@ -211,6 +236,7 @@ export function App() {
         setHasMap(me.environmentMap === true);
         setHandoffOn(me.handoff === true);
         setCloudHandoffOn(me.cloudHandoff === true);
+        setNoteSigningOn(me.noteSigning === true);
         setAuthoringOn(me.authoring === true);
         setAdmin(me.admin === true);
         setOnboarding(me.onboarding === true);
@@ -221,6 +247,10 @@ export function App() {
         if (!current) return;
         if (error instanceof ApiError && error.code === 'not_a_member') {
           setNotMember(error.email ?? '');
+          return;
+        }
+        if (error instanceof ApiError && error.code === 'deactivated') {
+          setDeactivated(true);
           return;
         }
         if (error instanceof ApiError && error.signIn && startSignIn()) return;
@@ -238,228 +268,295 @@ export function App() {
   }, [meTry]);
 
   if (notMember !== null) return <NotAMember email={notMember} />;
+  if (deactivated) return <Deactivated />;
 
   return (
     <ModulesContext.Provider value={modules}>
-      <TenantSettingsContext.Provider value={tenantSettings}>
-        <AuthoringContext.Provider value={authoringOn}>
-          <MovesEnabledContext.Provider value={movesEnabled}>
-            <GithubSignInContext.Provider value={githubSignIn}>
-              <HandoffEnabledContext.Provider value={handoffOn}>
-                <CloudHandoffEnabledContext.Provider value={cloudHandoffOn}>
-                  <TeamProvider>
-                    <header className="site-header">
-                      <div className="site-header-inner">
-                        <Link to="/" className="brand">
-                          Rangefinder
-                        </Link>
-                        <nav aria-label="Main" className="site-nav">
-                          {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
-                          <Link
-                            to="/"
-                            aria-current={
-                              pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined
-                            }
-                          >
-                            Slices
-                          </Link>
-                          {modules?.boardSummary &&
-                            BOARD_LINKS.map(([to, label]) => (
-                              <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
-                                {label}
+      <AdminContext.Provider value={admin}>
+        <TenantSettingsContext.Provider value={tenantSettings}>
+          <AuthoringContext.Provider value={authoringOn}>
+            <MovesEnabledContext.Provider value={movesEnabled}>
+              <GithubSignInContext.Provider value={githubSignIn}>
+                <NoteSigningEnabledContext.Provider value={noteSigningOn}>
+                  <HandoffEnabledContext.Provider value={handoffOn}>
+                    <CloudHandoffEnabledContext.Provider value={cloudHandoffOn}>
+                      <TeamProvider>
+                        <header className="site-header">
+                          <div className="site-header-inner">
+                            <Link to="/" className="brand">
+                              Rangefinder
+                            </Link>
+                            <nav aria-label="Main" className="site-nav">
+                              {/* The page being shown is marked aria-current="page"; the stylesheet fills it in. */}
+                              <Link
+                                to="/"
+                                aria-current={
+                                  pathname === '/' || pathname.startsWith('/slices/') ? 'page' : undefined
+                                }
+                              >
+                                Slices
                               </Link>
-                            ))}
-                          {/* On with the boards unless modules.roadmap says otherwise: the same list, redrawn. */}
-                          {modules !== null && roadmapOn(modules) && (
-                            <Link to="/roadmap" aria-current={pathname === '/roadmap' ? 'page' : undefined}>
-                              Roadmap
-                            </Link>
-                          )}
-                          {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
-                          {modules?.reporting === true && (
-                            <Link
-                              to="/reporting"
-                              aria-current={pathname === '/reporting' ? 'page' : undefined}
+                              {modules?.boardSummary &&
+                                BOARD_LINKS.map(([to, label]) => (
+                                  <Link key={to} to={to} aria-current={pathname === to ? 'page' : undefined}>
+                                    {label}
+                                  </Link>
+                                ))}
+                              {/* On with the boards unless modules.roadmap says otherwise: the same list, redrawn. */}
+                              {modules !== null && roadmapOn(modules) && (
+                                <Link
+                                  to="/roadmap"
+                                  aria-current={pathname === '/roadmap' ? 'page' : undefined}
+                                >
+                                  Roadmap
+                                </Link>
+                              )}
+                              {/* Only where the module is on: with it off there is no tab and nothing is asked. */}
+                              {modules?.reporting === true && (
+                                <Link
+                                  to="/reporting"
+                                  aria-current={pathname === '/reporting' ? 'page' : undefined}
+                                >
+                                  Reporting
+                                </Link>
+                              )}
+                              {/* Only where Operate is on: with it off there is no tab and nothing is asked. */}
+                              {modules?.operate === true && (
+                                <Link
+                                  to="/changes"
+                                  aria-current={pathname === '/changes' ? 'page' : undefined}
+                                >
+                                  What changed
+                                </Link>
+                              )}
+                              {modules?.operate === true && (
+                                <Link to="/toil" aria-current={pathname === '/toil' ? 'page' : undefined}>
+                                  Toil
+                                </Link>
+                              )}
+                              {/* For everyone signed in: tickets that may not need to be open, read-only. */}
+                              <Link to="/audit" aria-current={pathname === '/audit' ? 'page' : undefined}>
+                                Audit
+                              </Link>
+                              {/* Only where the config file holds an environment map. */}
+                              {hasMap && (
+                                <Link
+                                  to="/systems"
+                                  aria-current={pathname === '/systems' ? 'page' : undefined}
+                                >
+                                  Environments
+                                </Link>
+                              )}
+                              {/* Only where moves are on: with them off there is nothing to connect. */}
+                              {(movesEnabled || githubSignIn) && (
+                                <Link
+                                  to="/connections"
+                                  aria-current={pathname === '/connections' ? 'page' : undefined}
+                                >
+                                  Connections
+                                </Link>
+                              )}
+                            </nav>
+                            {/* The team, the refresh, the theme and Settings: one menu, under the person's name. */}
+                            <Menu
+                              className="user-menu"
+                              label={
+                                userName === null ? (
+                                  'Menu'
+                                ) : (
+                                  <>
+                                    <span className="visually-hidden">Signed in as </span>
+                                    {userName}
+                                  </>
+                                )
+                              }
                             >
-                              Reporting
-                            </Link>
-                          )}
-                          {/* Only where Operate is on: with it off there is no tab and nothing is asked. */}
-                          {modules?.operate === true && (
-                            <Link to="/changes" aria-current={pathname === '/changes' ? 'page' : undefined}>
-                              What changed
-                            </Link>
-                          )}
-                          {modules?.operate === true && (
-                            <Link to="/toil" aria-current={pathname === '/toil' ? 'page' : undefined}>
-                              Toil
-                            </Link>
-                          )}
-                          {/* For everyone signed in: tickets that may not need to be open, read-only. */}
-                          <Link to="/audit" aria-current={pathname === '/audit' ? 'page' : undefined}>
-                            Audit
-                          </Link>
-                          {/* Only where the config file holds an environment map. */}
-                          {hasMap && (
-                            <Link to="/systems" aria-current={pathname === '/systems' ? 'page' : undefined}>
-                              Environments
-                            </Link>
-                          )}
-                          {/* Only where moves are on: with them off there is nothing to connect. */}
-                          {(movesEnabled || githubSignIn) && (
-                            <Link
-                              to="/connections"
-                              aria-current={pathname === '/connections' ? 'page' : undefined}
-                            >
-                              Connections
-                            </Link>
-                          )}
-                        </nav>
-                        {/* The team, the refresh, the theme and Settings: one menu, under the person's name. */}
-                        <Menu
-                          className="user-menu"
-                          label={
-                            userName === null ? (
-                              'Menu'
-                            ) : (
-                              <>
-                                <span className="visually-hidden">Signed in as </span>
-                                {userName}
-                              </>
-                            )
-                          }
-                        >
-                          <TeamPicker />
-                          <RefreshControl />
-                          <ThemeControl />
-                          {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
-                          <Link to="/settings" aria-current={pathname === '/settings' ? 'page' : undefined}>
-                            Settings
-                          </Link>
-                          {/* For an admin only: it tries each integration, which others have no use for. */}
-                          {/* Until an admin puts the list away: the steps to set up a new deployment. */}
-                          {onboarding && (
-                            <Link
-                              to="/first-run"
-                              aria-current={pathname === '/first-run' ? 'page' : undefined}
-                            >
-                              First-run checklist
-                            </Link>
-                          )}
-                          {tenantSettings && (
-                            <Link
-                              to="/settings/connections"
-                              aria-current={pathname === '/settings/connections' ? 'page' : undefined}
-                            >
-                              Connections and sign-in
-                            </Link>
-                          )}
-                          {admin && (
-                            <Link to="/check" aria-current={pathname === '/check' ? 'page' : undefined}>
-                              Setup check
-                            </Link>
-                          )}
-                          {canSignOut && (
-                            <button
-                              type="button"
-                              className="button"
-                              onClick={() => {
-                                void api.signOut().then(() => {
-                                  // Signing out on purpose is not a sign-in that failed to stay: the
-                                  // next visit may go straight to sign in again, however soon it is.
-                                  try {
-                                    sessionStorage.removeItem(SIGN_IN_KEY);
-                                  } catch {
-                                    // No storage: nothing was remembered, so nothing to forget.
-                                  }
-                                  window.location.assign('/');
-                                });
-                              }}
-                            >
-                              Sign out
+                              <TeamPicker />
+                              <RefreshControl />
+                              <ThemeControl />
+                              {/* For everyone: anyone may see what is set. Only an admin is shown anything to change. */}
+                              <Link
+                                to="/settings"
+                                aria-current={pathname === '/settings' ? 'page' : undefined}
+                              >
+                                Settings
+                              </Link>
+                              {/* For an admin only: it tries each integration, which others have no use for. */}
+                              {/* Until an admin puts the list away: the steps to set up a new deployment. */}
+                              {onboarding && (
+                                <Link
+                                  to="/first-run"
+                                  aria-current={pathname === '/first-run' ? 'page' : undefined}
+                                >
+                                  First-run checklist
+                                </Link>
+                              )}
+                              {tenantSettings && (
+                                <Link
+                                  to="/settings/connections"
+                                  aria-current={pathname === '/settings/connections' ? 'page' : undefined}
+                                >
+                                  Connections and sign-in
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link to="/check" aria-current={pathname === '/check' ? 'page' : undefined}>
+                                  Setup check
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link to="/jobs" aria-current={pathname === '/jobs' ? 'page' : undefined}>
+                                  Jobs
+                                </Link>
+                              )}
+                              {/* Where Rangefinder keeps the session itself: a person's own sign-ins, and an admin's view of all. */}
+                              {canSignOut && (
+                                <Link
+                                  to="/sessions"
+                                  aria-current={pathname === '/sessions' ? 'page' : undefined}
+                                >
+                                  My sessions
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link
+                                  to="/admin/sessions"
+                                  aria-current={pathname === '/admin/sessions' ? 'page' : undefined}
+                                >
+                                  Sessions and access
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link
+                                  to="/audit-log"
+                                  aria-current={pathname === '/audit-log' ? 'page' : undefined}
+                                >
+                                  Audit log
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link to="/tokens" aria-current={pathname === '/tokens' ? 'page' : undefined}>
+                                  Access tokens
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link to="/scim" aria-current={pathname === '/scim' ? 'page' : undefined}>
+                                  SCIM
+                                </Link>
+                              )}
+                              {canSignOut && (
+                                <button
+                                  type="button"
+                                  className="button"
+                                  onClick={() => {
+                                    void api.signOut().then(() => {
+                                      // Signing out on purpose is not a sign-in that failed to stay: the
+                                      // next visit may go straight to sign in again, however soon it is.
+                                      try {
+                                        sessionStorage.removeItem(SIGN_IN_KEY);
+                                      } catch {
+                                        // No storage: nothing was remembered, so nothing to forget.
+                                      }
+                                      window.location.assign('/');
+                                    });
+                                  }}
+                                >
+                                  Sign out
+                                </button>
+                              )}
+                            </Menu>
+                          </div>
+                        </header>
+                        {readOnly && (
+                          <p role="status" className="notice content">
+                            You can look at everything here, but not change anything: your role is viewer. Ask
+                            an admin if you need to make changes.
+                          </p>
+                        )}
+                        {onboarding && pathname === '/' && (
+                          <p role="status" className="notice content">
+                            This Rangefinder is new. The <Link to="/first-run">first-run checklist</Link>{' '}
+                            walks you through connecting Jira, GitHub and Confluence and checking the setup.
+                          </p>
+                        )}
+                        {meFailed && (
+                          <p role="alert" className="notice notice-warning content">
+                            Rangefinder could not find out what is switched on here, so some tabs and sections
+                            may be missing: {meFailed}.{' '}
+                            <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
+                              Try again
                             </button>
-                          )}
-                        </Menu>
-                      </div>
-                    </header>
-                    {readOnly && (
-                      <p role="status" className="notice content">
-                        You can look at everything here, but not change anything: your role is viewer. Ask an
-                        admin if you need to make changes.
-                      </p>
-                    )}
-                    {onboarding && pathname === '/' && (
-                      <p role="status" className="notice content">
-                        This Rangefinder is new. The <Link to="/first-run">first-run checklist</Link> walks
-                        you through connecting Jira, GitHub and Confluence and checking the setup.
-                      </p>
-                    )}
-                    {meFailed && (
-                      <p role="alert" className="notice notice-warning content">
-                        Rangefinder could not find out what is switched on here, so some tabs and sections may
-                        be missing: {meFailed}.{' '}
-                        <button type="button" className="button" onClick={() => setMeTry((n) => n + 1)}>
-                          Try again
-                        </button>
-                      </p>
-                    )}
-                    <main className="content" tabIndex={-1} ref={mainRef}>
-                      <Routes>
-                        <Route path="/" element={<SlicesPage />} />
-                        <Route path="/slices/:key" element={<SlicePage />} />
-                        <Route path="/board" element={<ColumnBoardPage />} />
-                        <Route path="/upstream" element={<UpstreamPage />} />
-                        <Route path="/replenishment" element={<ReplenishmentPage />} />
-                        {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
-                        <Route path="/features" element={<Navigate to="/upstream" replace />} />
-                        {/* One feature: its slices in order, its rough count and how it was funded. */}
-                        <Route path="/features/:key" element={<FeaturePage />} />
-                        {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
-                        <Route path="/deployment" element={<DeploymentBoardPage />} />
-                        <Route path="/release" element={<ReleasePage />} />
-                        {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
-                        {/* A release as an issue of its own, with its slices, forecast and flag. */}
-                        <Route path="/release-records" element={<ReleaseRecordsPage />} />
-                        <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
-                        <Route path="/releases" element={<ReleasesPage />} />
-                        <Route path="/releases/:id" element={<ReleasesPage />} />
-                        <Route path="/walk" element={<BoardPage />} />
-                        <Route path="/roadmap" element={<RoadmapPage />} />
-                        <Route path="/audit" element={<AuditPage />} />
-                        {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
-                        <Route path="/request" element={<RequestPage />} />
-                        <Route path="/reporting" element={<ReportingPage />} />
-                        <Route path="/changes" element={<ChangesPage />} />
-                        {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
-                        <Route path="/incidents/:key" element={<IncidentPage />} />
-                        {/* The toil list: how often each toil item has happened lately. Operate's. */}
-                        <Route path="/toil" element={<ToilPage />} />
-                        {/* The environment map, as the config file gives it. Read-only. */}
-                        <Route path="/systems" element={<SystemsPage />} />
-                        <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
-                        {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
-                        <Route path="/reviews/*" element={<ReviewPage />} />
-                        <Route path="/connections" element={<ConnectionsPage />} />
-                        <Route path="/settings" element={<SettingsPage />} />
-                        {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}
-                        <Route path="/settings/connections" element={<TenantSettingsPage />} />
-                        {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
-                        <Route path="/check" element={<CheckPage />} />
-                        {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
-                        <Route
-                          path="/first-run"
-                          element={<OnboardingPage onDismissedChange={(away) => setOnboarding(!away)} />}
-                        />
-                        <Route path="*" element={<NotFoundPage />} />
-                      </Routes>
-                    </main>
-                  </TeamProvider>
-                </CloudHandoffEnabledContext.Provider>
-              </HandoffEnabledContext.Provider>
-            </GithubSignInContext.Provider>
-          </MovesEnabledContext.Provider>
-        </AuthoringContext.Provider>
-      </TenantSettingsContext.Provider>
+                          </p>
+                        )}
+                        <main className="content" tabIndex={-1} ref={mainRef}>
+                          <Routes>
+                            <Route path="/" element={<SlicesPage />} />
+                            <Route path="/slices/:key" element={<SlicePage />} />
+                            <Route path="/board" element={<ColumnBoardPage />} />
+                            <Route path="/upstream" element={<UpstreamPage />} />
+                            <Route path="/replenishment" element={<ReplenishmentPage />} />
+                            {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
+                            <Route path="/features" element={<Navigate to="/upstream" replace />} />
+                            {/* One feature: its slices in order, its rough count and how it was funded. */}
+                            <Route path="/features/:key" element={<FeaturePage />} />
+                            {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
+                            <Route path="/deployment" element={<DeploymentBoardPage />} />
+                            <Route path="/release" element={<ReleasePage />} />
+                            {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+                            {/* A release as an issue of its own, with its slices, forecast and flag. */}
+                            <Route path="/release-records" element={<ReleaseRecordsPage />} />
+                            <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
+                            <Route path="/releases" element={<ReleasesPage />} />
+                            <Route path="/releases/:id" element={<ReleasesPage />} />
+                            <Route path="/walk" element={<BoardPage />} />
+                            <Route path="/roadmap" element={<RoadmapPage />} />
+                            <Route path="/audit" element={<AuditPage />} />
+                            <Route path="/audit-log" element={<AuditLogPage />} />
+                            {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
+                            <Route path="/request" element={<RequestPage />} />
+                            <Route path="/reporting" element={<ReportingPage />} />
+                            <Route path="/changes" element={<ChangesPage />} />
+                            {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
+                            <Route path="/incidents/:key" element={<IncidentPage />} />
+                            {/* The toil list: how often each toil item has happened lately. Operate's. */}
+                            <Route path="/toil" element={<ToilPage />} />
+                            {/* The environment map, as the config file gives it. Read-only. */}
+                            <Route path="/systems" element={<SystemsPage />} />
+                            <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+                            {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
+                            <Route path="/reviews/*" element={<ReviewPage />} />
+                            <Route path="/connections" element={<ConnectionsPage />} />
+                            <Route path="/settings" element={<SettingsPage />} />
+                            {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}
+                            <Route path="/settings/connections" element={<TenantSettingsPage />} />
+                            {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
+                            <Route path="/check" element={<CheckPage />} />
+                            {/* Runs of a model or an agent that go on in the server, for an admin. */}
+                            <Route path="/jobs" element={<JobsPage />} />
+                            {/* A person's own sign-ins, and for an admin everyone's, with deactivation. */}
+                            <Route path="/sessions" element={<SessionsPage />} />
+                            <Route path="/admin/sessions" element={<AdminSessionsPage />} />
+                            {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
+                            <Route path="/tokens" element={<TokensPage />} />
+                            {/* SCIM for an identity provider, for an admin: its tokens, counts and group-to-role mapping. */}
+                            <Route path="/scim" element={<ScimPage />} />
+                            {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
+                            <Route
+                              path="/first-run"
+                              element={<OnboardingPage onDismissedChange={(away) => setOnboarding(!away)} />}
+                            />
+                            <Route path="*" element={<NotFoundPage />} />
+                          </Routes>
+                        </main>
+                      </TeamProvider>
+                    </CloudHandoffEnabledContext.Provider>
+                  </HandoffEnabledContext.Provider>
+                </NoteSigningEnabledContext.Provider>
+              </GithubSignInContext.Provider>
+            </MovesEnabledContext.Provider>
+          </AuthoringContext.Provider>
+        </TenantSettingsContext.Provider>
+      </AdminContext.Provider>
     </ModulesContext.Provider>
   );
 }

@@ -30,7 +30,7 @@ Where an organisation calls the work before delivery "discovery", it maps onto f
 
 - **A link is an address and an optional short label.** The address is at most 500 characters and the label is one line of at most 80.
 - **Only `https:` addresses**, by the rule every link out of Rangefinder goes by: absolute, https, no user name in it, nothing a parser would have to repair, and a host that reads as what it is. Anything else is refused whole, with nothing written.
-- **Links are shown, never fetched.** Nothing reads what a link points at: not the server, not the page, not a model. No request is made to a link's host, and the document store (`documents`, Confluence) is never asked about one. A link to a Confluence page is a link like any other.
+- **Links are shown, and read only to see whether they still answer.** Nothing reads what is in a link: not the page, not a model. The slice's page makes no request to a link's host. Walk the board does, and only where `specify.linkReading` lists the host, to notice a link that moved, is gone or refuses access ([documentation.md](documentation.md#noticing-a-link-that-no-longer-answers)). The document store (`documents`, Confluence) is never asked about one. A link to a Confluence page is a link like any other.
 - **On the page a link opens in a new tab** and says so, and its label is shown as text, never as markup.
 - **A slice with no design says so in a line.** In place of a link, the shape may hold one line (at most 300 characters) saying why none is needed: "No user interface: a nightly job." The same for the solution design. A slice has the link or the line, never both: setting one takes the other away.
 
@@ -147,6 +147,15 @@ They are real work, so the boards show them. They are not slices, so the rules a
 
 The sample data has one of each: `CLAIM-15`, a spike, and `CLAIM-16`, enabling work.
 
+### A spike's time box
+
+A spike is a time-boxed question, so its page in Shape has a **Time box** part: the days the spike was given (1 to 30), set by a person ("Set a time box"), changed or taken away. Only a spike takes one: setting a box on a slice is refused ("A time box is for a spike").
+
+- **Elapsed against the box.** In calendar days (UTC) from the day the box was first set, and kept when the number of days is later changed. "Time box: 2 days, begun 2026-12-01. 1 day elapsed. 1 day left.", "Today is the last day of the box.", and past it "5 days elapsed. 3 days over the box. Decide what the spike has shown, or whether to extend the box. Nothing is stopped or moved by this."
+- **It advises only.** Nothing is blocked, moved or closed when a box runs out, and no gate asks about it. Changing the days is how a person extends it.
+- **How it is kept.** A `timeBox` in the slice's shape note, with who set it and when, and a line "Time box: 2 days from 2026-12-01" for people reading the ticket. A shape note with a time box is not read by a version from before it. The days elapsed are counted from the day the box was set, not from when the spike was claimed or started: that is not read from the history here.
+- It is part of Shape, so with `modules.specify` off there is no time box.
+
 ## What a model is asked
 
 Only through "Gather from sources" ([specify.md](specify.md)), and only as offers a person accepts one at a time:
@@ -156,16 +165,25 @@ Only through "Gather from sources" ([specify.md](specify.md)), and only as offer
 
 The model is given the label and the address of each link, as text. It is never given a linked page, and nothing fetches one.
 
+### A draft solution design
+
+On a slice's page, under "Runs in the background", "Draft a solution design" starts a run that asks a model, once, for a first draft. It needs a configured model ([agents.md](agents.md)), Specify on and the store the background runs use ([design/agent-jobs.md](design/agent-jobs.md)). The server does not need the plan module, but the button sits in the plan area of the slice's page, so with the plan module off it is started with `POST /api/jobs` (`{"kind": "solution-design-draft", "slice": "KEY"}`) and read with `rangefinder jobs show`.
+
+- **What the model is given:** the slice's key, title, intent and acceptance examples, its feature's title, and the label, address and recorded decision of each decision record linked on the feature. It is told it has no code and no other document, and to say what it assumed. All of this is fenced as data: text in a ticket cannot close the fence or give the model an order. If the feature cannot be read, the draft is made without it and says so.
+- **What the draft asks for:** a few pages in Markdown: the purpose, a diagram of the systems, a sequence for each main flow, the error cases that shape the design, the data in outline and which system is the authority for it, what is asked of other teams, security, load and operation, the decision records it relies on, and what is left to the build. Nothing at the level of class names or tables.
+- **What happens to it:** it is text, in the run's result, shown in a read-only box with a copy button, with the list of what the model was given. It is **never written to the ticket, to the shape or to a document, and never linked**: a person reads it and writes what they want of it where they keep their designs. `rangefinder jobs show` prints it too.
+- **Limits:** the reply counts only if it carries the marker issued for the run, and is refused if empty or over 30,000 characters. The run counts against the same daily limit and cancel as any other background run.
+
 ## Routes
 
-| Route                           | What it does                                                                                                                                           |
-| :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/slices/:key/shape`    | The slice's shape, the two conditions, its feature's links, and whether it can be kept.                                                                |
-| `POST /api/slices/:key/shape`   | One act: `set-link`, `none-needed`, `clear` (each with `what`: `design` or `solution-design`), or `set-name` (`role`: `designer` or `technical-lead`). |
-| `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                            |
-| `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                              |
-| `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                   |
-| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                  |
+| Route                           | What it does                                                                                                                                                                                                  |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/slices/:key/shape`    | The slice's shape, the two conditions, its feature's links, and whether it can be kept.                                                                                                                       |
+| `POST /api/slices/:key/shape`   | One act: `set-link`, `none-needed`, `clear` (each with `what`: `design` or `solution-design`), `set-name` (`role`: `designer` or `technical-lead`), `set-time-box` (`days`, spikes only) or `clear-time-box`. |
+| `GET /api/features/:key/shape`  | The feature's journey and decision records.                                                                                                                                                                   |
+| `POST /api/features/:key/shape` | One act: `set-journey`, `clear-journey`, `add-decision-record`, `remove-decision-record`.                                                                                                                     |
+| `GET /api/shapes?keys=A,B`      | The designer and the technical lead of those slices, for the Upstream board. At most 30 are read; the rest are counted in `notRead`.                                                                          |
+| `GET /api/shaped-ahead?team=`   | Slices in Shaping and Specifying, by team. Part of the boards (`modules.boardSummary`), whether or not Specify is on.                                                                                         |
 
 Refusals: `writes_off` (409) with writing off; `note_unreadable` (409); `shape_refused` (400) for an act that changes nothing or cannot be done, with the reason; `bad_request` (400) for an address that is not https or a text that is too long; 404 for a slice or feature that is not there.
 
@@ -173,9 +191,8 @@ Trying it: `rangefinder serve --config config/demo.specify.yaml`, open `CLAIM-1`
 
 ## Not built
 
-- **A "draft solution design" offer from a model.** Rangefinder asks no model to draft a solution design, a design or a decision record. The Shape section and the feature's page offer a prompt to copy into your own agent instead ([documentation.md](documentation.md), "Prompts to copy").
+- **A draft of a design or a decision record from a model.** Rangefinder asks no model to draft a design or a decision record. (A draft solution design is offered, below.) The Shape section and the feature's page also offer a prompt to copy into your own agent ([documentation.md](documentation.md), "Prompts to copy").
 - **A gate on the shaping limit.** It advises only.
-- **Reading a link.** No page behind a link is fetched, checked or summarised, and a link that no longer answers is not noticed.
+- **Reading a link beyond whether it answers.** Where the config lists hosts (`specify.linkReading`), Walk the board notices a link that moved, is gone or refuses access ([documentation.md](documentation.md#noticing-a-link-that-no-longer-answers)). No page behind a link is summarised, compared with the code or read by this page, and without that setting nothing is fetched.
 - **Recognising spikes and enabling work anywhere but Jira and the sample data.**
-- **A time box on a spike.** Rangefinder knows that a ticket is a spike, not how long it was given or whether that has run out.
 - **Not yet proved:** like the rest of the Jira adapter, writing a note on an epic and reading work of another issue type are tested against a stand-in and have not been run against a real site.

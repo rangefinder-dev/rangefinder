@@ -2,7 +2,7 @@
 
 Before a slice is built, it is specified: by behaviour, as concrete examples someone could run; with what it will not do written down; and with three perspectives (business, technical, testing, and design when a screen is involved) having challenged the draft together. Rangefinder keeps that specification on the slice's ticket, says which of eight conditions for "ready to build" it meets and why (six of the specification's own, and two that say the slice is shaped: [shape.md](shape.md)), and can have a model gather material for it from sources you give it.
 
-It advises only. It never approves a specification, never blocks a slice and never moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
+Specify advises only. It never approves a specification, never blocks a slice and has no code that moves one. Nothing a model drafts is added unless a signed-in person accepts that one item. "AI gathers, people decide", and whoever puts their name to a specification is responsible for it, whoever or whatever drafted it.
 
 Off unless the config says `modules.specify: true`. With it off nothing here exists: no section on the page, no routes, and every slice is read exactly as before.
 
@@ -78,6 +78,8 @@ Nothing is written to the specification by a review, and a review never reads th
 - A specification comment that cannot be read (someone edited it into something else, or two different examples share an id) is not used: the description's examples stand, and the page says so. Starting a specification then writes a new one beside that comment, which is left as it is, where the tracker says which comment it is (Jira does); the page says which of the two will happen. The comment that cannot be read is never offered as a choice of which specification is the slice's, and a request that names it is refused with nothing written.
 
 ## The ready conditions
+
+**Checking the words (the book's chapter 8 and example prompt 25).** Under "Prompts to copy for your own agent" on the slice's page, the words of the slice (title, intent, examples, out-of-scope lines) are checked against the program's list of business terms, which is `specify.terms` in the config file: each term has one meaning and the other words the list says not to use (`notThese`). By rule, with no model, it finds a word the list says not to use, with the line it is in, and a word the list gives to two terms. The same words always give the same answer. It reports: nothing is renamed, nothing is kept, and the product owner decides which word stands. With no list set it says so. With `specify.termsModelPass: true` (off by default) and an agent set, a button asks the agent once for the book's three findings (a term used in more than one sense, a concept with more than one name, a term not on the list) over the list and the slice's words, under `specify.limits` like any other use of the agent. The model has no tools and is not given the code, so the third finding is only about the slice's own words; the copy prompt on the same page, filled with the list, is for the person's own agent, which can read the code. What a model says is shown as text and advice. Not built: a list of terms kept in the tracker and edited in the app (it is in the file, and changed as code is), a term list for each feature, and a check of the code by Rangefinder.
 
 There are eight: the book's five, one more that the specification says why, and two that say the slice is shaped ([shape.md](shape.md)). A slice is ready when it is shaped and specified. Each is answered "Met" or "Not met" with the reason in plain words, on the slice's page, by `rangefinder specify check` and, for slices in Planning or later, in the walk of the board. They advise. Nothing is blocked by them.
 
@@ -350,8 +352,8 @@ Not gathered: an "out of scope" list from the sources. Out-of-scope lines are wr
 
 ## Not built
 
-- **A "draft solution design" offer.** A model is not asked to draft a solution design or a design for a slice. The two offers above are questions about what is already written; drafting a design is out of scope for this change.
-- **Reading a linked page.** The links in a slice's shape are never fetched, by the gather or by anything else. To have a page read, give it as a source.
+- **A draft of a design (as opposed to a solution design) from a model.** Only a draft solution design is offered, as a background run ([shape.md](shape.md), "A draft solution design"). The two offers above are questions about what is already written.
+- **Reading a linked page.** The gather never fetches the links in a slice's shape. (Walk the board can call them, only to see whether they still answer, and only where the config lists hosts: [documentation.md](documentation.md#noticing-a-link-that-no-longer-answers); nothing it reads goes to a model.) To have a page read, give it as a source.
 
 ## Not yet proved
 

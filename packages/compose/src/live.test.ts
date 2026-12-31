@@ -117,6 +117,25 @@ test('a tracker setting rebuilds the Jira tracker with it, and nothing else', ()
   expect(live.deps().tracker).toBe(third.tracker);
 });
 
+test("turning signing on in the app rebuilds the tracker with the key from the tenant's vault, and off again removes it", () => {
+  const store = memoryStore();
+  store.vault.set('NOTE_KEY', 'a-first-signing-key-of-more-than-32-chars', ada);
+  const live = composeLive(
+    jira({ writes: { enabled: true }, noteSigning: { keyEnv: 'NOTE_KEY' } }),
+    jiraEnv,
+    {
+      store,
+      tenant: 'acme',
+    },
+  );
+  expect(live.deps().tracker.verifyNotes).toBeUndefined();
+  store.settings.set('tracker.noteSigning.enabled', true, ada);
+  expect(live.deps().tracker.verifyNotes).toBeTypeOf('function');
+  expect(live.deps().config.tracker).toMatchObject({ noteSigning: { enabled: true } });
+  store.settings.set('tracker.noteSigning.enabled', false, ada);
+  expect(live.deps().tracker.verifyNotes).toBeUndefined();
+});
+
 test('the sample tracker is never rebuilt: what was written to it in memory is kept', () => {
   const store = memoryStore();
   const live = composeLive(base(), {}, { store });

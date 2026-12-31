@@ -45,8 +45,38 @@ const BACKENDS = {
           SECRET_NAME('Name of the secret that holds the Jira token', 'auth.tokenEnv'),
         ],
       },
-      planned('azure-boards', 'Azure Boards'),
-      planned('jira-server', 'Jira Server or Data Center'),
+      {
+        id: 'azure-boards',
+        name: 'Azure Boards',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Azure DevOps organisation address',
+            type: 'address',
+            required: true,
+            help: 'The organisation and nothing more.',
+          },
+          { path: 'project', label: 'Project', type: 'text', required: true, help: 'The project.' },
+          SECRET_NAME('Name of the secret that holds the Azure DevOps token', 'tokenEnv'),
+        ],
+      },
+      {
+        id: 'jira-server',
+        name: 'Jira Server or Data Center',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Jira address',
+            type: 'address',
+            required: true,
+            help: 'The site and its context path.',
+          },
+          { path: 'projectKey', label: 'Project key', type: 'text', required: true, help: 'Such as CLAIM.' },
+          SECRET_NAME('Name of the secret that holds the personal access token', 'tokenEnv'),
+        ],
+      },
     ],
   },
   sourceControl: {
@@ -121,7 +151,28 @@ const BACKENDS = {
           },
         ],
       },
-      planned('azure-repos', 'Azure Repos'),
+      {
+        id: 'azure-repos',
+        name: 'Azure Repos',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Azure DevOps organisation address',
+            type: 'address',
+            required: true,
+            help: 'The organisation and nothing more.',
+          },
+          SECRET_NAME('Name of the secret that holds the personal access token', 'tokenEnv'),
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As project/repository.',
+          },
+        ],
+      },
     ],
   },
   documents: {
@@ -152,6 +203,93 @@ const BACKENDS = {
             required: true,
             help: 'Space keys.',
           },
+        ],
+      },
+    ],
+  },
+  flagService: {
+    id: 'flagService',
+    section: 'flagService',
+    name: 'Where flags are switched',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'launchdarkly',
+        name: 'LaunchDarkly',
+        status: 'available',
+        fields: [
+          SECRET_NAME('Name of the secret that holds the access token', 'tokenEnv'),
+          { path: 'projectKey', label: 'Project key', type: 'text', required: true, help: 'The project.' },
+          {
+            path: 'environment',
+            label: 'Environment key',
+            type: 'text',
+            required: false,
+            help: 'Production, if left out.',
+          },
+        ],
+      },
+    ],
+  },
+  deployments: {
+    id: 'deployments',
+    section: 'deployments',
+    name: 'Where deployments are read from',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'github',
+        name: 'GitHub deployments',
+        status: 'available',
+        fields: [
+          {
+            path: 'apiUrl',
+            label: 'GitHub API address',
+            type: 'address',
+            required: true,
+            help: 'The API address.',
+          },
+          SECRET_NAME('Name of the secret that holds the GitHub token', 'tokenEnv'),
+          {
+            path: 'repos',
+            label: 'Repositories, one on each line',
+            type: 'lines',
+            required: true,
+            help: 'As owner/name.',
+          },
+          {
+            path: 'productionEnvironments',
+            label: 'Environments that are production, one on each line',
+            type: 'lines',
+            required: false,
+            help: 'By the name the service gives them.',
+          },
+        ],
+      },
+    ],
+  },
+  observability: {
+    id: 'observability',
+    section: 'observability',
+    name: 'Where alerts and measures are read',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'prometheus',
+        name: 'Prometheus',
+        status: 'available',
+        fields: [
+          {
+            path: 'baseUrl',
+            label: 'Prometheus address',
+            type: 'address',
+            required: true,
+            help: 'The server and its path.',
+          },
+          { ...SECRET_NAME('Name of the secret that holds a bearer token', 'tokenEnv'), required: false },
         ],
       },
     ],
@@ -284,7 +422,10 @@ describe('Settings, Connections', () => {
       'Jira',
       'Source control',
       'Confluence',
+      'Flag service',
+      'Deployments',
       'Chat posts',
+      'Alerts and measures',
       'Admins',
       'Sign-in',
       'Parts that are on',
@@ -299,6 +440,34 @@ describe('Settings, Connections', () => {
     expect(within(names).getByText('Passed by the platform')).toBeInTheDocument();
     expect(within(names).getByText('Not set yet')).toBeInTheDocument();
     expect(screen.getByLabelText('Admin email addresses, one on each line')).toHaveValue('boss@acme.example');
+  });
+
+  it('names the chosen tracker, not Jira, in its introduction and in "is now in use"', async () => {
+    const user = userEvent.setup();
+    start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const work = await panel('Jira');
+    await user.selectOptions(within(work).getByLabelText('Backend'), 'azure-boards');
+    // The introduction names the kind that is chosen, and does not talk of Jira statuses.
+    expect(
+      within(work).getByText(/Rangefinder reads Azure Boards and never keeps the work/),
+    ).toBeInTheDocument();
+    expect(within(work).queryByText(/Each Jira status/)).not.toBeInTheDocument();
+    await user.type(
+      within(work).getByLabelText('Azure DevOps organisation address'),
+      'https://dev.azure.com/acme',
+    );
+    await user.type(within(work).getByLabelText('Project'), 'Claims');
+    await user.type(
+      within(work).getByLabelText('Name of the secret that holds the Azure DevOps token'),
+      'AZ_TOKEN',
+    );
+    await user.click(within(work).getByRole('button', { name: 'Check these settings' }));
+    expect(await within(work).findByText('Checked. You can save.')).toBeInTheDocument();
+    await user.click(within(work).getByRole('button', { name: 'Save' }));
+    expect(await within(work).findByText('Saved. Azure Boards is now in use.')).toBeInTheDocument();
+    expect(within(work).queryByText(/Jira is now in use/)).not.toBeInTheDocument();
   });
 
   it('checks Jira first, then saves it with the version it was read at, sending only that part, as JSON', async () => {
@@ -583,6 +752,29 @@ describe('Settings, Connections', () => {
     expect(within(github).queryByRole('list')).not.toBeInTheDocument();
   });
 
+  it('the flag service is a panel of its own: LaunchDarkly is chosen, its secret is named and never held, and a project is needed', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['flagService'] }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const flags = await panel('Flag service');
+    expect(within(flags).getByText(/never switches a flag/)).toBeInTheDocument();
+    await user.selectOptions(within(flags).getByLabelText('Backend'), 'launchdarkly');
+    await user.type(
+      within(flags).getByLabelText('Name of the secret that holds the access token'),
+      'LD_TOKEN',
+    );
+    await user.type(within(flags).getByLabelText('Project key'), 'claims');
+    await user.click(within(flags).getByRole('button', { name: 'Check these settings' }));
+    await within(flags).findByText('Checked. You can save.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: { flagService: { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'claims' } },
+    });
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('"value"');
+  });
+
   it('will not save a change to sign-in until it has been checked, and again if it is changed after', async () => {
     const user = userEvent.setup();
     const sent = start(reads(), (one) =>
@@ -789,27 +981,72 @@ describe('the Settings page, on a shared server', () => {
 });
 
 describe('Settings, Connections: choosing a backend', () => {
-  it('lists the planned backends disabled, marked "Not available yet", and cannot choose one', async () => {
-    const user = userEvent.setup();
+  it('lists every backend that exists as a choice, with none marked "Not available yet"', async () => {
     start(reads());
     const code = await panel('Source control');
-    const choice = within(code).getByLabelText('Backend');
-    for (const name of ['Azure Repos']) {
-      const option = within(code).getByRole('option', { name: `${name} (Not available yet)` });
-      expect(option).toBeDisabled();
-    }
+    expect(within(code).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
     expect(within(code).getByRole('option', { name: 'GitHub' })).toBeEnabled();
+    expect(within(code).getByRole('option', { name: 'Azure Repos' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'GitLab' })).toBeEnabled();
     expect(within(code).getByRole('option', { name: 'Bitbucket Cloud' })).toBeEnabled();
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
-    await user.selectOptions(choice, 'azure-repos');
-    expect(choice).toHaveValue('none');
     const work = await panel('Jira');
-    expect(within(work).getByRole('option', { name: 'Azure Boards (Not available yet)' })).toBeDisabled();
-    expect(
-      within(work).getByRole('option', { name: 'Jira Server or Data Center (Not available yet)' }),
-    ).toBeDisabled();
+    expect(within(work).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
+    expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
+    expect(within(work).getByRole('option', { name: 'Jira Server or Data Center' })).toBeEnabled();
+  });
+
+  it('still lists a planned backend disabled, marked "Not available yet", and cannot choose it', async () => {
+    const user = userEvent.setup();
+    // A kind of a made-up name stands in: the registry holds none that is planned.
+    const withPlanned = {
+      ...BACKENDS,
+      tracker: {
+        ...BACKENDS.tracker,
+        kinds: [...BACKENDS.tracker.kinds, planned('future-tracker', 'Future Tracker')],
+      },
+    };
+    start(reads({ '/api/tenant-settings': view({ backends: withPlanned }) }));
+    const work = await panel('Jira');
+    const choice = within(work).getByLabelText('Backend') as HTMLSelectElement;
+    const was = choice.value;
+    await user.selectOptions(choice, 'future-tracker');
+    expect(choice).toHaveValue(was);
+    expect(within(work).getByRole('option', { name: 'Future Tracker (Not available yet)' })).toBeDisabled();
+    expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
+  });
+
+  it('names the part by the backend saved for it: the panel heading and the earlier-settings label', async () => {
+    const history = [
+      {
+        seq: 1,
+        at: '2026-12-01T10:30:00.000Z',
+        by: { name: 'Bo Boss', email: 'boss@acme.example' },
+        sections: ['tracker', 'admins'],
+      },
+    ];
+    const base = view();
+    start(
+      reads({
+        '/api/tenant-settings': view({
+          history,
+          sections: {
+            ...base.sections,
+            tracker: {
+              kind: 'jira-server',
+              baseUrl: 'https://jira.example.com',
+              projectKey: 'CLAIM',
+              tokenEnv: 'JS_TOKEN',
+            },
+          },
+        }),
+      }),
+    );
+    expect(await panel('Jira Server or Data Center')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Jira' })).not.toBeInTheDocument();
+    const earlier = await panel('Earlier settings');
+    expect(within(earlier).getByText('Jira Server or Data Center, Admins')).toBeInTheDocument();
   });
 
   it('shows the settings of the chosen kind only, from the description the server gave', async () => {
@@ -827,6 +1064,31 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(
       within(chat).getByLabelText('Name of the secret that holds the webhook address'),
     ).toBeInTheDocument();
+  });
+
+  it('alerts and measures can be left out, or Prometheus chosen with only its address and the name of a secret', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), () => jsonResponse(200, view({ version: 2 })));
+    const panelOf = await panel('Alerts and measures');
+    expect(within(panelOf).getByLabelText('Backend')).toHaveValue('none');
+    await user.selectOptions(within(panelOf).getByLabelText('Backend'), 'prometheus');
+    await user.type(within(panelOf).getByLabelText('Prometheus address'), 'https://metrics.acme.example');
+    await user.type(
+      within(panelOf).getByLabelText('Name of the secret that holds a bearer token (optional)'),
+      'PROM_TOKEN',
+    );
+    await user.click(within(panelOf).getByRole('button', { name: 'Save' }));
+    expect(await within(panelOf).findByText('Saved. Alerts and measures is now in use.')).toBeInTheDocument();
+    expect(sent.at(-1)?.body).toEqual({
+      version: 1,
+      sections: {
+        observability: {
+          kind: 'prometheus',
+          baseUrl: 'https://metrics.acme.example',
+          tokenEnv: 'PROM_TOKEN',
+        },
+      },
+    });
   });
 
   it('sends only the chosen kind when the kind is switched, so nothing of the old one goes with it', async () => {
@@ -865,6 +1127,41 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(sent[1]?.body).toEqual({
       version: 1,
       sections: { notifier: { kind: 'teams', urlEnv: '' } },
+    });
+  });
+
+  it('Deployments can be left out, or read from GitHub: its own settings appear, the environments are optional, and turning it off sends null', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['deployments'] }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const box = await panel('Deployments');
+    expect(within(box).queryByLabelText(/GitHub API address/)).toBeNull();
+    await user.selectOptions(within(box).getByLabelText('Backend'), 'github');
+    await user.type(within(box).getByLabelText('GitHub API address'), 'https://api.github.com');
+    await user.type(
+      within(box).getByLabelText('Name of the secret that holds the GitHub token'),
+      'DEP_TOKEN',
+    );
+    await user.type(within(box).getByLabelText('Repositories, one on each line'), 'acme/service');
+    expect(
+      within(box).getByLabelText('Environments that are production, one on each line (optional)'),
+    ).toBeInTheDocument();
+    await user.click(within(box).getByRole('button', { name: 'Check these settings' }));
+    await user.click(within(box).getByRole('button', { name: 'Save' }));
+    expect(await within(box).findByText('Saved. Deployments is now in use.')).toBeInTheDocument();
+    expect(sent[1]?.body).toEqual({
+      version: 1,
+      sections: {
+        deployments: {
+          kind: 'github',
+          apiUrl: 'https://api.github.com',
+          tokenEnv: 'DEP_TOKEN',
+          repos: ['acme/service'],
+        },
+      },
     });
   });
 
@@ -956,6 +1253,41 @@ describe('Settings, Connections: choosing a backend', () => {
           kind: 'bitbucket',
           baseUrl: 'https://api.bitbucket.org/2.0',
           tokenEnv: 'BB_TOKEN',
+          repos: ['acme/service', 'acme/web'],
+        },
+      },
+    });
+  });
+
+  it('Azure Repos can be chosen for the code: there is no user name to give, and the repositories are sent as lines', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
+    );
+    const code = await panel('Source control');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'azure-repos');
+    await user.type(
+      within(code).getByLabelText('Azure DevOps organisation address'),
+      'https://dev.azure.com/example-organisation',
+    );
+    await user.type(
+      within(code).getByLabelText('Name of the secret that holds the personal access token'),
+      'AZ_TOKEN',
+    );
+    expect(within(code).queryByLabelText(/user ?name/i)).toBeNull();
+    await user.type(
+      within(code).getByLabelText('Repositories, one on each line'),
+      'acme/service{enter}acme/web',
+    );
+    await user.click(within(code).getByRole('button', { name: 'Save' }));
+    expect(await within(code).findByText('Saved. Source control is now in use.')).toBeInTheDocument();
+    expect(sent[sent.length - 1]?.body).toEqual({
+      version: 1,
+      sections: {
+        sourceControl: {
+          kind: 'azure-repos',
+          baseUrl: 'https://dev.azure.com/example-organisation',
+          tokenEnv: 'AZ_TOKEN',
           repos: ['acme/service', 'acme/web'],
         },
       },

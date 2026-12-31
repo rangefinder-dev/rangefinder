@@ -13,6 +13,7 @@ import {
 import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApiError } from './api';
+import { FlagServiceLines } from './FlagServiceLines';
 import { Loading, useLoad, usePageTitle } from './load';
 import { useModules } from './modules';
 import { Notices } from './Notices';
@@ -96,6 +97,8 @@ function Item({
           {line}
         </p>
       ))}
+      {/* What the flag service says of it, beside the record. Advice: it places nothing. */}
+      {item.kind === 'slice' && item.flagService && <FlagServiceLines service={item.flagService} plain />}
       {/* Stand-in or real, by the environment map: said only where the server says it. Advice. */}
       {item.provedAgainst !== undefined && (
         <p className="release-item-reason">

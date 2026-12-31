@@ -45,7 +45,10 @@ test('the dispatch is wired only when enabled, and without the variable it says 
   const config = RangefinderConfigSchema.parse({ ...valid({ cloud }), demo: false });
   const deps = compose(config, {});
   const error = await deps.cloudDispatch
-    ?.createSession({ repoUrl: cloud.repos['insurer/claims'], branch: 'rf/A-1-x' })
+    ?.createSession(
+      { repoUrl: cloud.repos['insurer/claims'], branch: 'rf/A-1-x' },
+      { id: 'u', name: 'U', email: 'u@example.com' },
+    )
     .catch((e: unknown) => e);
   expect(dispatchFailureOf(error)?.code).toBe('token_not_set');
   expect(dispatchFailureOf(error)?.message).toContain('RF_CLOUD_TOKEN');
@@ -78,4 +81,24 @@ test('the loopback lock for local hand-off is as it was, and cloud has its own r
     server: open,
   });
   if (local.success) expect(() => assertSafeToServe(local.data)).toThrow(/handoff\.enabled/);
+});
+
+test('cloud spaces are off unless asked for, and the planner draft needs them', () => {
+  const parsed = RangefinderConfigSchema.parse(valid({ cloud }));
+  expect(parsed.handoff?.cloud?.spaces).toBeUndefined();
+  const on = RangefinderConfigSchema.parse(valid({ cloud: { ...cloud, spaces: { enabled: true } } }));
+  expect(on.handoff?.cloud?.spaces).toEqual({ enabled: true, planDraft: false });
+  expect(said({ cloud: { ...cloud, spaces: { planDraft: true } } })).toMatch(
+    /spaces\.planDraft: needs handoff\.cloud\.spaces\.enabled/,
+  );
+  expect(said({ cloud: { ...cloud, spaces: { enabled: true, planDraft: true } } })).toBe('');
+  expect(said({ cloud: { ...cloud, enabled: false, spaces: { enabled: true } } })).toMatch(
+    /spaces\.enabled: needs handoff\.cloud\.enabled/,
+  );
+  expect(said({ cloud: { ...cloud, spaces: { enabled: true, approve: true } } })).toMatch(/approve/);
+});
+
+test('cloud spaces are the file’s alone (tier 1): no setting of the store reaches them', async () => {
+  const { SETTING_KEYS } = await import('./settings.js');
+  expect(SETTING_KEYS.filter((key) => key.startsWith('handoff'))).toEqual([]);
 });

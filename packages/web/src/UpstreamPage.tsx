@@ -171,7 +171,7 @@ const MAX_FILTER = 200;
 
 const ViewSchema = z.object({
   /**
-   * Proposed and Being shaped. A view stored before these columns held `showBacklog`: it is not a
+   * Proposed and Selected. A view stored before these columns held `showBacklog`: it is not a
    * setting any more and is passed over, so that view is read without error and shows every column.
    */
   showProposed: z.boolean().catch(true),
@@ -796,7 +796,7 @@ function Board({ board: read }: { board: UpstreamResponse }) {
       : whys.keys === whyKeys
         ? whys.found
         : NO_WHYS;
-  // Shape, only where the Specify module is on: who is shaping the slices in Being shaped, and
+  // Shape, only where the Specify module is on: who is shaping the slices in Selected, and
   // which teams have more slices in Shaping and Specifying than the limit. Each is read beside the
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;
@@ -846,6 +846,8 @@ function Board({ board: read }: { board: UpstreamResponse }) {
   const learn = useLearnReleased(releaseOn, query);
   const undecidedLine = learn === null ? null : undecidedWords(learn.undecided.teams);
   const due = learn?.due ?? null;
+  // The reviews this person wrote the expectation for, marked for them alone in the list below.
+  const mineKeys = new Set(learn?.mine ?? []);
   const within = windowInWords(board.releasedWithinDays);
   // The counts of released and closed slices are only of those inside the window, so the sentence says the window.
   const lede = whereInWords(everyCard)
@@ -1236,7 +1238,7 @@ function Board({ board: read }: { board: UpstreamResponse }) {
         tracker.
       </p>
       {/* The diary: what is due for a Learn review. Only with the release module on. */}
-      {due !== null && <DueForReview due={due} teamQuery={query} />}
+      {due !== null && <DueForReview due={due} teamQuery={query} mine={mineKeys} />}
     </MovesBoard>
   );
 }

@@ -1,0 +1,83 @@
+# Prometheus for measures and alerts, beside the usual connections. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/observability.md and docs/configuration.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The Prometheus and Grafana API shapes were written from memory and have been tried only against
+# stand-ins: read docs/observability.md before relying on them.
+#
+# The "observability" part is the new one; the rest is an ordinary Jira and GitHub config with Operate on.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+  operate: true # the first diagnosis of an incident is where alerts and measures appear
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+  # Incidents are tracker items you say are such; the first diagnosis is on their pages.
+  incidents:
+    issueType: Incident
+sourceControl:
+  kind: github
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null
+
+observability:
+  # Prometheus, or anything that speaks its HTTP API. Only /api/v1/alerts, /api/v1/query and
+  # /api/v1/query_range are ever called, with GET, to this address and nowhere else.
+  kind: prometheus
+  baseUrl: https://metrics.your-company.example
+  # The NAME of a variable that holds a bearer token. Left out, no credential is sent.
+  tokenEnv: RANGEFINDER_PROMETHEUS_TOKEN
+  # How long one request may take, in milliseconds (1 to 30000). Default 8000.
+  # timeoutMs: 8000
+  # Caps on what is read: series per query (1 to 10), points per series (2 to 200), alerts (1 to 50).
+  # maxSeries: 3
+  # maxPoints: 30
+  # maxAlerts: 20
+  # Minutes before and after the moment an incident was raised that a range query covers (5 to 360).
+  # windowMinutes: 30
+  # The measures. Each is YOUR query, asked exactly as written: nothing from a ticket, a page or a model
+  # is ever put in one. At most 12; a query is at most 500 characters. They can also be set on the
+  # Settings page, which then overrides this list.
+  queries:
+    - name: checkout-errors
+      label: Checkout error rate
+      query: sum(rate(http_requests_total{service="checkout",code=~"5.."}[5m]))
+      unit: req/s
+    - name: checkout-latency-p95
+      label: Checkout 95th percentile latency
+      query: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="checkout"}[5m])))
+      unit: s
+      mode: instant # "range" (the default) gives a short series around the moment; "instant" one value at it
+
+# Or Grafana, for alert rules, what is firing and links to dashboards (it reads no measures):
+# observability:
+#   kind: grafana
+#   baseUrl: https://grafana.your-company.example
+#   tokenEnv: RANGEFINDER_GRAFANA_TOKEN # a service account token with the Viewer role
+#   dashboardTag: checkout # only dashboards with this tag are linked; left out, any
+#   maxDashboards: 5

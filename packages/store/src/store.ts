@@ -1,4 +1,14 @@
 import type { z } from 'zod';
+import type {
+  AuditChainStatus,
+  AuditEventInput,
+  AuditLogPage,
+  AuditLogQuery,
+  AuditLogRow,
+  AuditLogStats,
+} from './audit-log.js';
+import type { ScimStore } from './scim.js';
+import type { AccessStore, SessionsStore } from './sessions.js';
 
 /**
  * What Rangefinder keeps of its own: the settings changed from the app, the secrets in the vault,
@@ -37,7 +47,13 @@ export type AuditAction = 'set' | 'remove' | 'replace' | 'delete';
  * a secret says which purpose it takes, so a secret kept for one thing (the tracker's token, say)
  * cannot be named as another (a model's key) and sent somewhere it was never meant to go.
  */
-export const SECRET_PURPOSES = ['model-key', 'git-token', 'other'] as const;
+export const SECRET_PURPOSES = [
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+] as const;
 export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 export const isSecretPurpose = (value: unknown): value is SecretPurpose =>
   typeof value === 'string' && (SECRET_PURPOSES as readonly string[]).includes(value);
@@ -55,7 +71,9 @@ export interface AuditEntry {
   id: number;
   at: string;
   by: Actor;
-  /** `connection`: a person connected or disconnected an account of their own; the target is what for. */
+  /**
+   * `connection`: a person connected or disconnected an account of their own; the target is what for.
+   */
   kind: 'setting' | 'secret' | 'connection';
   /** The setting's key, the secret's name, or the purpose of a person's connection. */
   target: string;
@@ -87,8 +105,31 @@ export interface Store {
     remove(key: string, by: Actor): boolean;
   };
   readonly audit: {
-    /** Newest first. `limit` is clamped to 1..MAX_AUDIT_LISTED. */
+    /** The settings history, newest first: what a setting, a secret or a connection was before and after. `limit` is clamped to 1..MAX_AUDIT_LISTED. */
     list(limit?: number): AuditEntry[];
+    /**
+     * Writes one row of the audit log (docs/audit-log.md), chained to the one before. The action must
+     * be in the catalog and the facts must be ones the catalog names for it; anything else throws
+     * AuditEventError and nothing is written. Settings, secrets, sessions and deactivation write
+     * their own rows in the same step as the change.
+     */
+    record(event: AuditEventInput): AuditLogRow;
+    /** The audit log a page at a time, newest first, with the filters of AuditLogQuery. Never a setting's value. */
+    page(query?: AuditLogQuery): AuditLogPage;
+    /** The rows after `query.after`, oldest first, at most `query.limit` (up to 1000): for an export or a stream. */
+    since(query?: AuditLogQuery): AuditLogRow[];
+    stats(): AuditLogStats;
+    /** Walks the chain from the oldest row and says where the first break is, if there is one. */
+    verify(): AuditChainStatus;
+    /**
+     * Removes the rows older than `days` days before `now`, from the oldest. The last chained row
+     * removed becomes the chain's anchor, so `verify` still passes. Nothing is removed for fewer than
+     * one day. Pruning is by age alone: there is no cap on how many rows are kept.
+     */
+    prune(days: number, now: Date): { removed: number };
+    /** How far a stream has delivered (the id of the last row sent), or null when none has begun. */
+    streamThrough(): number | null;
+    setStreamThrough(id: number | null): void;
   };
   readonly vault: {
     list(): SecretSummary[];
@@ -142,7 +183,134 @@ export interface Store {
     /** How many this person, and everyone together, have today. */
     count(use: Pick<UsageRequest, 'what' | 'day' | 'who'>): { person: number; all: number };
   };
+  /**
+   * The last errors of each backend, for the diagnostics download, kept so that a restart does not
+   * lose them. The caller cleans each message of secrets and addresses before it is given here: the
+   * store keeps what it is given, shortened, and nothing else about the error.
+   */
+  readonly journal: {
+    /**
+     * Keeps one more, then drops what is older than `notBefore` (an ISO time: compared as text),
+     * all but the newest `perBackend` of this backend, and every backend but the `backends` most
+     * recently heard from.
+     */
+    add(entry: JournalEntry, keep: { notBefore: string; perBackend: number; backends: number }): void;
+    /** Oldest first, only those at or after `notBefore`. */
+    list(notBefore: string): JournalEntry[];
+  };
+  /**
+   * Runs of a model or an agent that were started and are collected later (docs/design/agent-jobs.md).
+   * A job keeps what was asked (a kind and a subject, never a prompt), who asked, where it stands
+   * and, when it is done, the result as text. No secret is ever put here: whoever writes a result
+   * has already taken secrets out of it. `who` is stored as a hash, never as given.
+   */
+  readonly jobs: JobStore;
+  /**
+   * Sessions kept on the server (docs/design/identity-sessions-audit.md): what lets a session be
+   * listed, ended early and held to an idle limit. Only the hash of a session's cookie value is kept.
+   */
+  readonly sessions: SessionsStore;
+  /** Who has been deactivated: refused at once, and their sessions ended. */
+  readonly access: AccessStore;
+  /** Access tokens for the public API and for provisioning (docs/api.md). Only a hash of each secret is kept. */
+  readonly tokens: TokenStore;
+  /** People and groups an identity provider provisions over SCIM (docs/scim.md). Never a password. */
+  readonly scim: ScimStore;
   close(): void;
+}
+
+export const JOB_STATES = ['queued', 'running', 'done', 'failed', 'cancelled'] as const;
+export type JobState = (typeof JOB_STATES)[number];
+export const JOB_FINISHED_STATES = ['done', 'failed', 'cancelled'] as const;
+
+/** The most text one job's result may hold. The writer keeps to it: the store keeps what it is given. */
+export const MAX_JOB_RESULT_CHARS = 1_000_000;
+export const MAX_JOB_REASON_CHARS = 300;
+export const MAX_JOB_SUBJECT_CHARS = 200;
+export const MAX_JOB_NAME_CHARS = 200;
+/** The most finished jobs held, whatever the retention says: the oldest go first. */
+export const MAX_JOBS_KEPT = 500;
+
+export interface JobRecord {
+  id: string;
+  /** A short token naming what is run, such as "plan-model-pass". */
+  kind: string;
+  /** What it is about, as a person reads it: a slice's key, a document's name. */
+  subject: string;
+  state: JobState;
+  /** The name of whoever asked, as it was then; empty for a job the schedule started. */
+  name: string;
+  /** True for a job the schedule started: nobody asked. */
+  scheduled: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** A cancel was asked for while it ran and has not been acted on yet. */
+  cancelRequested: boolean;
+  /** One fixed sentence saying why a job failed or was cancelled. */
+  reason: string | null;
+  /** The result as JSON text, for a job that is done. */
+  result: string | null;
+}
+
+export interface NewJob {
+  kind: string;
+  subject: string;
+  /** The id of whoever asked exactly as the identity provider gives it, or null for the schedule. */
+  who: string | null;
+  name: string;
+}
+
+export interface JobFilter {
+  kind?: string;
+  subject?: string;
+  /** Only the jobs this person asked for. */
+  who?: string;
+  state?: JobState;
+  /** 1 to 200. Newest first. */
+  limit?: number;
+}
+
+export interface JobStore {
+  /**
+   * A new job, queued. Null when `maxActive` jobs are queued or running already: nothing is made.
+   * Also lets go of finished jobs beyond MAX_JOBS_KEPT.
+   */
+  create(job: NewJob, maxActive: number, at: string): JobRecord | null;
+  get(id: string): JobRecord | null;
+  list(filter?: JobFilter): JobRecord[];
+  /** queued -> running, for the process that now runs it. False when it is not queued any more (cancelled, say). */
+  start(id: string, owner: string, at: string): boolean;
+  /** queued or running -> a finished state. False when it was finished already: a result never replaces another. */
+  finish(
+    id: string,
+    outcome: { state: 'done'; result: string } | { state: 'failed' | 'cancelled'; reason: string },
+    at: string,
+  ): boolean;
+  /**
+   * What a cancel does: a queued job is cancelled at once; a running one is marked, and whoever runs
+   * it stops it; a finished one is left as it is.
+   */
+  cancel(id: string, reason: string, at: string): 'cancelled' | 'requested' | 'finished' | 'missing';
+  /** Whether a cancel has been asked for a running job. */
+  cancelRequested(id: string): boolean;
+  /** Whether this person is the one who asked for the job. Never true for a job the schedule started. */
+  owns(id: string, who: string): boolean;
+  /**
+   * Marks every queued or running job that this process does not own as failed, with `reason`: the
+   * process that was running it is gone. Never run again. Returns how many.
+   */
+  failOrphans(owner: string, reason: string, at: string): number;
+  /** Removes finished jobs that finished before `notBefore` (an ISO time). Returns how many. */
+  purge(notBefore: string): number;
+  counts(): { queued: number; running: number };
+}
+
+export interface JournalEntry {
+  backend: string;
+  /** To the second, UTC, as an ISO time. */
+  at: string;
+  message: string;
 }
 
 export interface UsageRequest {
@@ -157,6 +325,8 @@ export interface UsageRequest {
 }
 
 export type StoreErrorReason =
+  /** A bounded list is full (tokens). */
+  | 'too-many'
   /** The file or its directory cannot be opened, or the store has been closed. */
   | 'unreadable'
   /** A reader was asked to open a store that has not been made yet. */
@@ -173,9 +343,6 @@ export type StoreErrorReason =
   | 'read-only'
   /** Another process held the store for too long. */
   | 'busy';
-
-/** How many rows of history are kept: the newest. Older ones go as new ones are added. */
-export const MAX_AUDIT_KEPT = 5000;
 
 /** The store as a whole cannot be used. The message is one plain line and holds no secret. */
 export class StoreError extends Error {
@@ -252,4 +419,66 @@ export const MAX_ACTOR_EMAIL_CHARS = 254;
 
 export function isSecretName(name: unknown): name is string {
   return typeof name === 'string' && name.length <= MAX_SECRET_NAME_CHARS && SECRET_NAME.test(name);
+}
+
+/** What a token is for: the read API, or provisioning people (SCIM). A token has exactly one kind. */
+export const TOKEN_KINDS = ['api', 'scim'] as const;
+export type TokenKind = (typeof TOKEN_KINDS)[number];
+
+/** The most tokens (active or not) one store holds, and the longest label and list of source ranges. */
+export const MAX_TOKENS = 500;
+export const MAX_TOKEN_LABEL_CHARS = 80;
+export const MAX_TOKEN_CIDRS = 20;
+
+/**
+ * A token as it may be listed. It has no secret and no hash: the secret is shown once, when the
+ * token is made, and only its SHA-256 is kept (to recognise it again). `id` is public: it is the
+ * first part of the token, so a person can tell which token is which.
+ */
+export interface TokenRecord {
+  id: string;
+  kind: TokenKind;
+  label: string;
+  scopes: string[];
+  createdAt: string;
+  createdBy: Actor;
+  expiresAt: string;
+  firstUsedAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  revokedBy: Actor | null;
+  /** Requests a minute this token may make. */
+  ratePerMinute: number;
+  /** Source ranges (CIDR) the token may be used from; empty means anywhere. */
+  cidrs: string[];
+}
+
+export interface NewToken {
+  id: string;
+  kind: TokenKind;
+  label: string;
+  scopes: readonly string[];
+  /** SHA-256 of the whole token, as 64 lower-case hex characters. */
+  hash: string;
+  expiresAt: string;
+  ratePerMinute: number;
+  cidrs: readonly string[];
+}
+
+export interface TokenStore {
+  /** Throws StoreError("too-many") past MAX_TOKENS. Writes a `token` `create` line to the history. */
+  create(token: NewToken, by: Actor): TokenRecord;
+  /** Newest first. */
+  list(): TokenRecord[];
+  /** The token whose hash this is, or null. Revoked and expired ones are returned: the caller decides. */
+  find(hash: string): TokenRecord | null;
+  /**
+   * Notes a use. The first use of a token writes a `token` `first-use` line to the history (the
+   * only use that is written there), and `first` is then true. Never throws for a token that is gone.
+   */
+  markUsed(id: string, at: string): { first: boolean };
+  /** True when there was an active token to revoke. Writes a `token` `revoke` line. */
+  revoke(id: string, by: Actor, at?: string): boolean;
+  /** How many tokens of this kind are neither revoked nor expired at `now`. */
+  countActive(kind: TokenKind, now: string): number;
 }

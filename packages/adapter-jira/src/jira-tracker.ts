@@ -39,12 +39,15 @@ import {
   gatherSliceNotes,
   type IncidentList,
   NoteMarkerSchema,
+  type NoteSigner,
   type NotesApart,
+  type NoteVerificationReport,
   notesApart,
   PERSON_GATE_MARKER,
   type PersonGateNote,
   POINTER_MARKER,
   PortUnavailableError,
+  type ProbeFinding,
   type RankSource,
   releasedWindowDays,
   riskOfLabels,
@@ -55,6 +58,7 @@ import {
   type StageHistoryOptions,
   type StageHistoryQuery,
   type StoryPlatforms,
+  shapeCause,
   type TaskList,
   type ToilList,
   type Tracker,
@@ -64,8 +68,10 @@ import { z } from 'zod';
 import { adfToText } from './adf.js';
 import { type BoardColumn, readBoardColumns } from './board-columns.js';
 import {
+  isFeatureIssueType,
   isImprovement,
   isSliceIssueType,
+  issueTypesOf,
   type JiraCredentials,
   type JiraTrackerConfig,
   platformRepos,
@@ -75,11 +81,20 @@ import {
   workKindOf,
 } from './config.js';
 import { splitDescription } from './examples.js';
-import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
+import { type ProjectIssueType, readProjectIssueTypes } from './issue-type-check.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
-import { accountOf, findMarkedTexts, findOwnNote, findOwnNotes, ownNotesOn, readNote } from './notes.js';
+import {
+  accountOf,
+  findMarkedTexts,
+  findOwnNote,
+  findOwnNotes,
+  ownNotesOn,
+  readNote,
+  verifyOwnNotes,
+} from './notes.js';
 import {
   listed,
   type StoryGrouping,
@@ -87,6 +102,7 @@ import {
   sharedFeature,
   titleKeyOf,
 } from './platform-stories.js';
+import { PERMISSIONS_ASKED, permissionFindings } from './probe.js';
 import { listFields, RankFinder, type RankReading } from './rank-field.js';
 import { type SprintCall, SprintScope } from './sprint-scope.js';
 import { refineSliceStage } from './stage-labels.js';
@@ -219,6 +235,8 @@ const SearchPageSchema = z.object({
 
 export interface JiraTrackerOptions {
   fetch?: typeof fetch;
+  /** With it, `verifyNotes` says what is found of each note's signature. Left out, signing is not on. */
+  signer?: NoteSigner;
   /** The time in milliseconds, for tests that must not wait. Default: the clock. */
   now?: () => number;
 }
@@ -266,6 +284,21 @@ export class JiraTracker implements Tracker {
     this.#ignored = new Set(config.ignoreStatuses.map((name) => name.toLowerCase()));
     this.#blocked = new Set(config.blockedStatuses.map((name) => name.toLowerCase()));
     this.#urgent = new Set((config.defects?.urgentPriorities ?? []).map((name) => name.toLowerCase()));
+    const signer = options.signer;
+    if (signer) {
+      this.verifyNotes = async (sliceKey) => {
+        const key = this.#ownKey(sliceKey);
+        if (!key) return null;
+        const account = await this.#account();
+        const report = await verifyOwnNotes(
+          (path) => this.#request('GET', path, undefined, true),
+          key,
+          account,
+          signer,
+        );
+        return report === 'gone' ? null : report;
+      };
+    }
     // Only where the file names how to recognise them: without it the tracker has no such reading.
     if (config.incidents) {
       const how = config.incidents;
@@ -362,14 +395,17 @@ export class JiraTracker implements Tracker {
   readonly listFeatures?: () => Promise<FeatureList>;
 
   async #listFeatures(): Promise<FeatureList> {
-    const { projectKey, issueTypes, scope } = this.#config;
+    const { projectKey, scope } = this.#config;
+    const featureType = issueTypesOf(this.#config).feature;
+    // A project with no type above a slice has no features to read.
+    if (featureType === null) return { features: [], problems: [] };
     const named = scope?.features;
     const clauses = [
       // A feature may live in another project than its slices: where the scope names them, the keys say which.
       named !== undefined
         ? `key IN (${named.map(jqlString).join(', ')})`
         : `project = ${jqlString(projectKey)}`,
-      `issuetype = ${jqlString(issueTypes.feature)}`,
+      `issuetype = ${jqlString(featureType)}`,
       'statusCategory != Done',
       ...(scope?.label !== undefined ? [`labels = ${jqlString(scope.label)}`] : []),
       ...(scope?.jql !== undefined ? [`(${scope.jql})`] : []),
@@ -386,7 +422,7 @@ export class JiraTracker implements Tracker {
       (issue) => {
         const key = issue.key.toUpperCase();
         // Checked again here, so that an answer looser than the question lists nothing it should not.
-        if (!same(typeName(issue), issueTypes.feature) || isDone(issue)) return true;
+        if (!same(typeName(issue), featureType) || isDone(issue)) return true;
         if (wanted ? !wanted.has(key) : this.#ownKey(key) !== key) return true;
         if (found.has(key)) return true;
         if (found.size >= MAX_FEATURES) {
@@ -920,6 +956,7 @@ export class JiraTracker implements Tracker {
     return { defects, problems, tally, teamsKnown: this.#config.owningTeamField !== null };
   }
 
+  verifyNotes?: (sliceKey: string) => Promise<NoteVerificationReport | null>;
   listIncidents?: (query: { owningTeam?: string }) => Promise<IncidentList>;
   listToil?: (query: { owningTeam?: string }) => Promise<ToilList>;
   getIncident?: (key: string) => Promise<Incident | null>;
@@ -1203,7 +1240,7 @@ export class JiraTracker implements Tracker {
   async getFeature(key: string): Promise<Feature | null> {
     const teamField = this.#config.owningTeamField;
     const issue = await this.#issue(key, ['summary', 'issuetype', ...(teamField ? [teamField] : [])]);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return null;
     const team = this.#team(issue);
     return {
       key: issue.key,
@@ -1219,7 +1256,8 @@ export class JiraTracker implements Tracker {
 
   async listTasksFor(sliceKeys: readonly string[]): Promise<TaskList> {
     const asked = [...new Set(sliceKeys.flatMap((key) => this.#ownKey(key) ?? []))];
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const ignored = this.#config.ignoreStatuses.map(jqlString);
     const notIgnored = ignored.length > 0 ? `AND status NOT IN (${ignored.join(', ')}) ` : '';
     const tasks: Task[] = [];
@@ -1530,7 +1568,8 @@ export class JiraTracker implements Tracker {
    * of which title prefixes name a platform. Read and never kept.
    */
   async sliceTitles(): Promise<string[]> {
-    const { projectKey, issueTypes } = this.#config;
+    const { projectKey } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const titles: string[] = [];
     await this.#search(
       `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.slice)} ORDER BY updated DESC, key ASC`,
@@ -1652,6 +1691,37 @@ export class JiraTracker implements Tracker {
       authorization: this.#authorization,
       timeoutMs: this.#config.timeoutMs,
     });
+  }
+
+  /**
+   * What the configured account may do in the project, one finding per feature. Read-only: it asks
+   * Jira's "my permissions" and changes nothing. A failure to ask is thrown like any other.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const asked = PERMISSIONS_ASKED.join(',');
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/mypermissions?projectKey=${encodeURIComponent(this.#config.projectKey)}&permissions=${asked}`,
+      undefined,
+    );
+    return permissionFindings(body, {
+      tokenEnv: this.#config.auth.tokenEnv,
+      projectKey: this.#config.projectKey,
+      writesEnabled: this.#config.writes.enabled,
+    });
+  }
+
+  /**
+   * The issue types the project can use, for checking them against the mapping, or null when Jira
+   * did not say. Read-only. A failure to ask is thrown like any other.
+   */
+  async projectIssueTypes(): Promise<ProjectIssueType[] | null> {
+    const body = await this.#request(
+      'GET',
+      `/rest/api/3/project/${encodeURIComponent(this.#config.projectKey)}?expand=issueTypes`,
+      undefined,
+    );
+    return readProjectIssueTypes(body);
   }
 
   names(): Promise<JiraNames> {
@@ -2377,7 +2447,7 @@ export class JiraTracker implements Tracker {
     const key = this.#ownKey(featureKey);
     if (!key) return null;
     const issue = await this.#issue(key, ['issuetype']);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return null;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return null;
     const account = await this.#account();
     const found = await findOwnNote(
       (path) => this.#request('GET', path, undefined, true),
@@ -2398,7 +2468,7 @@ export class JiraTracker implements Tracker {
     const key = this.#ownKey(featureKey);
     if (!key || wanted.length === 0) return none;
     const issue = await this.#issue(key, ['issuetype']);
-    if (!issue || !same(typeName(issue), this.#config.issueTypes.feature)) return none;
+    if (!issue || !isFeatureIssueType(this.#config, typeName(issue))) return none;
     const account = await this.#account();
     const found = await findOwnNotes(
       (path) => this.#request('GET', path, undefined, true),
@@ -2885,7 +2955,7 @@ export class JiraTracker implements Tracker {
     const parent = issue.fields.parent as
       | { key?: unknown; fields?: { issuetype?: { name?: unknown } } }
       | undefined;
-    const parentIsFeature = same(text(parent?.fields?.issuetype?.name), this.#config.issueTypes.feature);
+    const parentIsFeature = isFeatureIssueType(this.#config, text(parent?.fields?.issuetype?.name));
     return parentIsFeature && text(parent?.key) ? text(parent?.key) : null;
   }
 
@@ -2974,6 +3044,22 @@ export class JiraTracker implements Tracker {
         maxResults: Math.min(PAGE_SIZE, limit - looked),
         ...(nextPageToken ? { nextPageToken } : {}),
       });
+      // Issues that come with no "fields" at all, though fields were asked for, are a different Jira
+      // (or an API that changed), not issues with nothing in them: say so, rather than show blanks.
+      const listed = (body as { issues?: unknown } | null)?.issues;
+      if (
+        fields.length > 0 &&
+        Array.isArray(listed) &&
+        listed.length > 0 &&
+        listed.every((one) => typeof one === 'object' && one !== null && !('fields' in one))
+      ) {
+        throw new PortUnavailableError(
+          'tracker',
+          new Error(
+            shapeCause('Jira', [{ path: ['issues', 0, 'fields'], code: 'invalid_type', expected: 'object' }]),
+          ),
+        );
+      }
       const result = parse(SearchPageSchema, body);
       for (const issue of result.issues) {
         looked += 1;
@@ -3024,7 +3110,7 @@ export class JiraTracker implements Tracker {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError(
         'tracker',
-        new JiraAnswer(response.status, this.#withoutCredential(`Jira answered ${response.status}${why}`)),
+        new JiraAnswer(response.status, this.#withoutCredential(`${failureWords(response)}${why}`)),
       );
     }
     return await readJson(response);

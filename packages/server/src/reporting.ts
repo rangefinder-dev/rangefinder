@@ -1,8 +1,11 @@
 import { stageLabel } from '@rangefinder-dev/board-summary';
 import { type Deps, movesOf, releaseSettings } from '@rangefinder-dev/compose';
 import {
+  type CapitalisationResponse,
+  CapitalisationResponseSchema,
   type CheckpointResponse,
   CheckpointResponseSchema,
+  capitalisation,
   checkpointView,
   compareRank,
   DEFAULT_HISTORY_WEEKS,
@@ -41,7 +44,13 @@ import {
   stageIndex,
   undecidedByWeek,
 } from '@rangefinder-dev/core';
-import { type NoteReader, notesOnce, PortUnavailableError, tenantConsole } from '@rangefinder-dev/ports';
+import {
+  type NoteReader,
+  notesOnce,
+  PortUnavailableError,
+  readsDeployments,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import { RELEASE_DECISION_MARKER, readDecisions } from '@rangefinder-dev/release';
 import { buildReport, type ReportBlocked, type ReportInput } from '@rangefinder-dev/reporting';
 import { readSpecification, SPEC_LOG_MARKER, SPEC_MARKER } from '@rangefinder-dev/specify';
@@ -287,6 +296,40 @@ export class Reporting {
       missing: bounded(base.missing),
     };
     return this.#checked(FlowResponseSchema, response, 'the measures');
+  }
+
+  /**
+   * Where the days in progress went, by slice, feature and kind of work: made from the history the
+   * measures already read, so it costs the tracker nothing more. Advice only, never by person.
+   */
+  async capitalisation(deps: ReportingDeps, team: string | null): Promise<CapitalisationResponse> {
+    const base = await this.#base(deps, team);
+    const window = historyWindow(
+      base.now,
+      deps.config.reporting?.weeks ?? DEFAULT_HISTORY_WEEKS,
+      base.historyFrom,
+    );
+    const features = new Map<string, string | null>();
+    for (const slice of base.slices ?? []) features.set(slice.key, slice.featureKey);
+    const from = window.from !== null && window.from > base.since ? window.from : base.since;
+    return this.#checked(
+      CapitalisationResponseSchema,
+      {
+        team: team === null ? null : team.slice(0, 200),
+        generatedAt: base.now.toISOString(),
+        capitalisation:
+          base.unknown !== null || base.history === null
+            ? null
+            : capitalisation({
+                history: base.history,
+                featureOf: (key) => features.get(key),
+                from,
+                to: base.now,
+              }),
+        missing: bounded(base.missing),
+      },
+      'the capitalisation report',
+    );
   }
 
   /**
@@ -723,7 +766,8 @@ export class Reporting {
         defects = read?.defects ?? [];
       }
 
-      // The DORA measures are of deployments. Nothing composes a source of them yet.
+      // The DORA measures are of deployments: read from GitHub or GitLab where the config says so,
+      // else the tracker's released fix versions where a fix version means a deployment.
       let deployments = null;
       if (deps.deployments) {
         const source = deps.deployments;
@@ -733,6 +777,16 @@ export class Reporting {
         if (read) {
           deployments = read.deployments;
           caveats.push(...read.notes);
+          // What a person recorded is not overridden without saying so.
+          if (
+            readsDeployments(source) &&
+            deps.releases &&
+            releaseSettings(deps.config).deploymentMeaning === 'deployment'
+          ) {
+            caveats.push(
+              `Fix versions marked released in the tracker are not counted as deployments here: deployments are read from ${source.source} instead.`,
+            );
+          }
         }
       }
 

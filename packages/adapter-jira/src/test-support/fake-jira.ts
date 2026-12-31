@@ -120,6 +120,17 @@ export interface FakeChange {
 
 export interface FakeJiraOptions {
   pageSize?: number;
+  /** Which of the permissions the account lacks, for GET /rest/api/3/mypermissions (default: it has all). */
+  deniedPermissions?: string[];
+  /** What mypermissions answers with instead, whatever its shape. */
+  permissionsAnswer?: unknown;
+  /** The issue type names the seed is laid out with (default: Epic, Story, Sub-task). */
+  typeNames?: FakeTypeNames;
+  /**
+   * The project's issue types, for GET /rest/api/3/project/{key}?expand=issueTypes (default: Epic at
+   * level 1, Story, Task and Bug at level 0, Sub-task at level -1). From memory; not verified.
+   */
+  projectIssueTypes?: Array<{ name: string; subtask?: boolean; hierarchyLevel?: number }>;
   /** Each issue's changelog, by key, for POST /rest/api/3/changelog/bulkfetch. */
   changelogs?: Record<string, FakeChange[]>;
   /** How many changes one page of the bulk fetch holds. Default: 1000. */
@@ -327,14 +338,23 @@ function jiraTime(iso: string): string {
   return shifted.replace('Z', '+1100');
 }
 
-export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
+/** The issue type names a project is laid out with: the classic ones, or the book's (slice = epic). */
+export interface FakeTypeNames {
+  feature: string;
+  slice: string;
+  task: string;
+}
+export const CLASSIC_TYPE_NAMES: FakeTypeNames = { feature: 'Epic', slice: 'Story', task: 'Sub-task' };
+export const BOOK_TYPE_NAMES: FakeTypeNames = { feature: 'Initiative', slice: 'Epic', task: 'Task' };
+
+export function seedToIssues(seed: TrackerSeed, names: FakeTypeNames = CLASSIC_TYPE_NAMES): JiraIssue[] {
   const issues: JiraIssue[] = [];
   for (const f of seed.features) {
     issues.push({
       key: f.key,
       fields: {
         summary: f.title,
-        issuetype: { name: 'Epic' },
+        issuetype: { name: names.feature },
         status: { name: f.stage ? STAGE_TO_STATUS[f.stage] : 'In Progress' },
       },
     });
@@ -348,9 +368,11 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
       key: s.key,
       fields: {
         summary: s.title,
-        issuetype: { name: 'Story' },
+        issuetype: { name: names.slice },
         status: { name: STAGE_TO_STATUS[s.stage] },
-        parent: s.featureKey ? { key: s.featureKey, fields: { issuetype: { name: 'Epic' } } } : undefined,
+        parent: s.featureKey
+          ? { key: s.featureKey, fields: { issuetype: { name: names.feature } } }
+          : undefined,
         description: lines.length ? { type: 'doc', version: 1, content: lines } : null,
         updated: jiraTime(s.updatedAt ?? '2026-11-20T00:00:00.000Z'),
         labels: [],
@@ -365,9 +387,9 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
       key: t.key,
       fields: {
         summary: t.title,
-        issuetype: { name: 'Sub-task' },
+        issuetype: { name: names.task },
         status: { name: STAGE_TO_STATUS[t.stage] },
-        parent: { key: t.sliceKey, fields: { issuetype: { name: 'Story' } } },
+        parent: { key: t.sliceKey, fields: { issuetype: { name: names.slice } } },
         labels: [...(t.repo ? ['backend', `repo:${t.repo}`] : []), ...(t.risk ? [`risk-${t.risk}`] : [])],
         updated: jiraTime('2026-11-20T00:00:00.000Z'),
         ...blockerFields(t.blockers),
@@ -381,7 +403,9 @@ export function seedToIssues(seed: TrackerSeed): JiraIssue[] {
         summary: d.title,
         issuetype: { name: 'Bug', subtask: false },
         status: { name: STAGE_TO_STATUS[d.stage] },
-        parent: d.featureKey ? { key: d.featureKey, fields: { issuetype: { name: 'Epic' } } } : undefined,
+        parent: d.featureKey
+          ? { key: d.featureKey, fields: { issuetype: { name: names.feature } } }
+          : undefined,
         // Written from memory of Jira Cloud and not verified: the priority is an object with a name.
         priority: d.priority ? { id: '2', name: d.priority } : null,
         updated: d.updatedAt ? jiraTime(d.updatedAt) : undefined,
@@ -571,7 +595,7 @@ function commentProblem(body: unknown): string | null {
 export const FAKE_ACCOUNT = 'rangefinder-account';
 
 export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): FakeJira {
-  const issues = [...seedToIssues(seed), ...(options.extraIssues ?? [])];
+  const issues = [...seedToIssues(seed, options.typeNames), ...(options.extraIssues ?? [])];
   const pageSize = options.pageSize ?? 2;
   const createdHere = new Set<string>();
   const comments = new Map<string, JiraComment[]>();
@@ -678,6 +702,20 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
     };
     // What the site has, for whoever asks with the names in the site's own language: the
     // configured account's view. From memory of Jira Cloud's REST API v3; not verified.
+    if (method === 'GET' && /^\/rest\/api\/3\/project\/[^/]+$/.test(url.pathname)) {
+      const listed = options.projectIssueTypes ?? [
+        { name: 'Epic', subtask: false, hierarchyLevel: 1 },
+        { name: 'Story', subtask: false, hierarchyLevel: 0 },
+        { name: 'Task', subtask: false, hierarchyLevel: 0 },
+        { name: 'Bug', subtask: false, hierarchyLevel: 0 },
+        { name: 'Sub-task', subtask: true, hierarchyLevel: -1 },
+      ];
+      return json(200, {
+        id: '10000',
+        key: url.pathname.split('/').pop(),
+        issueTypes: listed.map((type) => ({ id: typeId(type.name), ...type })),
+      });
+    }
     const projectStatuses = url.pathname.match(/^\/rest\/api\/3\/project\/([^/]+)\/statuses$/);
     if (method === 'GET' && projectStatuses) {
       const statuses = [
@@ -1072,6 +1110,18 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         ],
       });
     }
+    if (method === 'GET' && url.pathname === '/rest/api/3/mypermissions') {
+      if (options.permissionsAnswer !== undefined) return json(200, options.permissionsAnswer);
+      const asked = (url.searchParams.get('permissions') ?? '').split(',').filter(Boolean);
+      return json(200, {
+        permissions: Object.fromEntries(
+          asked.map((key) => [
+            key,
+            { key, havePermission: !(options.deniedPermissions ?? []).includes(key) },
+          ]),
+        ),
+      });
+    }
     if (method === 'GET' && url.pathname === '/rest/api/3/myself') {
       if (account) {
         return json(200, {
@@ -1159,7 +1209,10 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
       else if (/[\r\n]/.test(summary))
         errors.summary = 'The summary is invalid because it contains newline characters.';
       // A feature has no parent; a story or sub-task made under something must name one that exists.
-      if ((fields.parent !== undefined || type === 'Sub-task') && !issues.some((i) => i.key === parent))
+      if (
+        (fields.parent !== undefined || type === (options.typeNames ?? CLASSIC_TYPE_NAMES).task) &&
+        !issues.some((i) => i.key === parent)
+      )
         errors.parent = 'Could not find issue by id or key.';
       for (const required of options.requiredOnCreate?.[type] ?? []) {
         if (fields[required] === undefined || fields[required] === null)
@@ -1189,7 +1242,14 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
           status: { name: options.initialStatus ?? 'Backlog' },
           ...(fields.parent === undefined
             ? {}
-            : { parent: { key: parent, fields: { issuetype: { name: 'Story' } } } }),
+            : {
+                parent: {
+                  key: parent,
+                  fields: {
+                    issuetype: issues.find((i) => i.key === parent)?.fields.issuetype ?? { name: 'Story' },
+                  },
+                },
+              }),
           labels,
           description: fields.description ?? null,
           ...(fields[TEAM_FIELD] === undefined ? {} : { [TEAM_FIELD]: fields[TEAM_FIELD] }),

@@ -281,6 +281,41 @@ describe('the release page', () => {
     expect(screen.getAllByText(/^Flag: /)).toHaveLength(1);
   });
 
+  it('shows what the flag service says of a slice’s flag beside the record, marked as read from there, with a difference as advice', async () => {
+    const flagService = {
+      service: 'LaunchDarkly',
+      flagKey: 'claims.photo-upload',
+      status: 'read',
+      existence: 'there',
+      environment: 'production',
+      rung: 'group',
+      audience: '25% of users',
+      environments: [{ name: 'production', on: true }],
+      changedAt: '2026-12-01T10:00:00.000Z',
+      advice: [
+        'The ladder records the flag as off, and LaunchDarkly shows it as on for a group in production.',
+      ],
+    };
+    answering(() =>
+      jsonResponse(200, {
+        ...pack,
+        items: pack.items.map((one) => (one.key === 'CLAIM-1' ? { ...one, flagService } : one)),
+      }),
+    );
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Release 2026.11' });
+    const group = screen.getByRole('region', { name: 'Proved and ready (1)' });
+    expect(
+      within(group).getByText(
+        'Read from LaunchDarkly: on for a group (25% of users) in production, last changed 2026-12-01.',
+      ),
+    ).toBeVisible();
+    expect(
+      within(group).getByText(/The ladder records the flag as off, and LaunchDarkly shows it/),
+    ).toBeVisible();
+    expect(screen.getAllByText(/Read from LaunchDarkly/)).toHaveLength(1);
+  });
+
   it('offers the move to Released beside a slice the server says it of, and beside no other', async () => {
     answering(() =>
       jsonResponse(200, {

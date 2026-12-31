@@ -53,6 +53,18 @@ A line at the top of every page says the role is viewer. Under it everything rea
 
 `rangefinder check` says, under Identity, the default role and how many addresses and group names are listed, and says so when the default is viewer and nobody can be a member.
 
+## Tokens are not a role
+
+An access token ([api.md](api.md)) or a SCIM token ([scim.md](scim.md)) is a service principal, not a person, and has no role. It is never an admin and cannot be made one by `admins`, `roles` or a group: it reads the `GET` routes of `/api/v1/` that its scopes allow, and every other route refuses it. Only a signed-in admin makes, lists or revokes tokens.
+
+## SCIM can give a role
+
+Where your identity provider provisions people over SCIM ([scim.md](scim.md)), the groups a person is in there can give a role: `scim.memberGroups` gives member and `scim.viewerGroups` gives viewer (the file's `roles.memberGroups` and `roles.viewerGroups` count too). That role takes the place of `roles.defaultRole` for that person. It never beats a line above (an admin address, a viewer or member address list, a group from the sign-in claim), it is never admin, and where a person's groups give both, member wins. Nothing else in this page changes.
+
 ## What roles are not
 
 They are not per-team or per-project permissions, and they do not limit what a person can read: a viewer reads whatever a member reads. The tracker and source control still decide what each person's own credential may do; roles only decide whether Rangefinder will act at all.
+
+## Sessions and deactivation
+
+Every signed-in person, a viewer too, can see their own open sessions on **My sessions** and end any of them (`GET /api/me/sessions`, `POST /api/me/sessions/end-all`, `POST /api/me/sessions/end`, body `{ "id" }`). That changes nothing but their own sign-in, so it is open to viewers. Admins see and end anyone's sessions, end all but their own, and deactivate or reactivate a person by address, on **Sessions and access** (`GET /api/sessions`, `POST /api/sessions/revoke`, body `{ "id" }`, `POST /api/sessions/revoke-person`, `POST /api/sessions/revoke-all`, `GET /api/people/deactivated`, `POST /api/people/deactivate`, `POST /api/people/reactivate`). An admin cannot deactivate themselves. A deactivated person's sessions end at once and their sign-in is refused with "this account has been deactivated" until an admin reactivates them. See [sign-in.md](sign-in.md).

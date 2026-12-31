@@ -1,4 +1,10 @@
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import {
+  badBodyCause,
+  PortUnavailableError,
+  retryAfterWords,
+  shapeCause,
+  statusNote,
+} from '@rangefinder-dev/ports';
 import type { z } from 'zod';
 
 /** No answer this adapter asks for comes near this size; anything larger is not read. */
@@ -31,10 +37,11 @@ export async function readJson(response: Response, max = MAX_RESPONSE_BYTES): Pr
       throw unavailable(`Jira could not be reached: ${describeFailure(error)}`);
     }
   }
+  const bytes = Buffer.concat(chunks);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
-    throw unavailable('Jira answered with something that is not JSON');
+    throw unavailable(badBodyCause('Jira', bytes, response.headers.get('content-type')));
   }
 }
 
@@ -55,6 +62,22 @@ export function describeFailure(error: unknown): string {
 /** Jira's answer in the shape we expect, or an outage: the message quotes none of what came back. */
 export function parseAnswer<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
-  if (!result.success) throw unavailable('Jira answered in a shape this adapter does not understand');
+  if (!result.success) throw unavailable(shapeCause('Jira', result.error.issues));
   return result.data;
+}
+
+/**
+ * What Jira's refusal is called in an error: the status, with a plain note where the number alone
+ * does not say (a sign-in page in the way, a fault at Jira's end), and for rate limiting how long to wait.
+ * Quotes nothing from the answer.
+ */
+export function failureWords(response: Response): string {
+  if (response.status >= 300 && response.status < 400) {
+    return 'Jira answered with a redirect, which is never followed';
+  }
+  if (response.status === 429) {
+    const wait = retryAfterWords(response.headers.get('retry-after')) ?? 'retry later';
+    return `Jira is limiting how often this token may ask (answered 429); ${wait}`;
+  }
+  return `Jira answered ${response.status}${statusNote(response)}`;
 }

@@ -3,6 +3,7 @@ import {
   DEPLOYMENT_COLUMNS,
   DEPLOYMENT_ROW_WORDS,
   DEPLOYMENT_ROWS,
+  DEPLOYMENT_STATE_WORDS,
   type DeploymentBoardResponse,
   type DeploymentCard,
 } from '@rangefinder-dev/core/model';
@@ -59,6 +60,30 @@ function Board({ data }: { data: DeploymentBoardResponse }) {
       <p className="muted">
         Tasks and defects of {data.version?.name ?? 'no deployment'}. Nothing here is moved or stopped.
       </p>
+      {data.read && (
+        <section aria-label={`Read from ${data.read.source}`}>
+          <h3>Read from {data.read.source}</h3>
+          <p className="muted">{data.read.words}</p>
+          {data.read.deployments.length > 0 && (
+            <ul>
+              {data.read.deployments.map((one) => (
+                <li key={`${one.repo}:${one.environment}:${one.sha}:${one.at}`}>
+                  {one.url ? (
+                    <a href={one.url} target="_blank" rel="noreferrer noopener">
+                      {one.repo}
+                    </a>
+                  ) : (
+                    one.repo
+                  )}{' '}
+                  to {one.environment}: {DEPLOYMENT_STATE_WORDS[one.state]}{' '}
+                  {one.at.slice(0, 16).replace('T', ' ')} UTC ({one.ref}
+                  {one.sha ? `, ${one.sha}` : ''})
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
       <UiBoard className="deployment-board">
         {DEPLOYMENT_COLUMNS.map((column) => {
           const inColumn = data.cards.filter((card) => card.column === column);

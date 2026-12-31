@@ -534,32 +534,43 @@ test('the lookup, which makes the server reach out to an address an admin typed,
   expect(statuses).toContain(429);
 });
 
-test('GET returns the backends of every category, planned ones marked, to an admin only', async () => {
+test('GET returns the backends of every category, each with its status, to an admin only', async () => {
   const read = await call('acme', ACME, 'GET', '/api/tenant-settings');
   const backends = read.json.backends as Record<
     string,
     { kinds: Array<{ id: string; status: string; fields: unknown[] }> }
   >;
-  expect(Object.keys(backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+  expect(Object.keys(backends).sort()).toEqual([
+    'deployments',
+    'documents',
+    'flagService',
+    'notifier',
+    'observability',
+    'sourceControl',
+    'tracker',
+  ]);
   const planned = (name: string) => backends[name]?.kinds.filter((one) => one.status === 'planned');
-  expect(planned('sourceControl')?.map((one) => one.id)).toEqual(['azure-repos']);
-  expect(planned('tracker')?.map((one) => one.id)).toEqual(['azure-boards', 'jira-server']);
+  // Every kind has an adapter now, so none is only planned.
+  expect(planned('sourceControl')?.map((one) => one.id)).toEqual([]);
+  expect(planned('tracker')?.map((one) => one.id)).toEqual([]);
+  expect(backends.tracker?.kinds.find((one) => one.id === 'jira-server')?.status).toBe('available');
+  expect(backends.tracker?.kinds.find((one) => one.id === 'azure-boards')?.status).toBe('available');
+  expect(backends.sourceControl?.kinds.find((one) => one.id === 'azure-repos')?.status).toBe('available');
   expect(backends.sourceControl?.kinds.find((one) => one.id === 'github')?.fields.length).toBeGreaterThan(0);
   // Nothing of any tenant is in it, and a person who is not an admin is not told it.
   expect(read.text).not.toContain('acme.atlassian');
   const stranger = await call('acme', 'someone@acme.example', 'GET', '/api/tenant-settings');
   expect(stranger.status).toBe(403);
-  expect(stranger.text).not.toContain('azure-repos');
+  expect(stranger.text).not.toContain('azure-boards');
 });
 
-test('a planned or unknown backend is refused by check and by save, however the request is made', async () => {
+test('an unknown backend is refused by check and by save, however the request is made', async () => {
   const before = platformStore.get('acme');
   let checked = 0;
   for (const section of [
-    { sourceControl: { kind: 'azure-repos', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
-    { sourceControl: { kind: 'azure-repos' } },
-    { tracker: { kind: 'azure-boards' } },
-    { tracker: { kind: 'jira-server' } },
+    { tracker: { kind: 'trac' } },
+    { tracker: { kind: 'trac', tokenEnv: 'GL_TOKEN' } },
+    { sourceControl: { kind: 'cvs', tokenEnv: 'GL_TOKEN', repos: ['acme/x'] } },
     { sourceControl: { kind: 'svn' } },
     { sourceControl: { kind: ['github'] } },
     { sourceControl: { kind: 'GitHub ' } },
@@ -576,9 +587,10 @@ test('a planned or unknown backend is refused by check and by save, however the 
     expect(save.json.error).toBe('invalid_settings');
   }
   const named = await call('acme', ACME, 'POST', '/api/tenant-settings/check', {
-    sections: { sourceControl: { kind: 'azure-repos' } },
+    sections: { tracker: { kind: 'trac' } },
   });
-  expect(JSON.stringify(named.json.problems)).toContain('Azure Repos is not available yet');
+  expect(JSON.stringify(named.json.problems)).toContain('not a kind of backend this server knows');
+  expect(JSON.stringify(named.json)).not.toContain('"trac"');
   expect(platformStore.get('acme')).toEqual(before);
 });
 
@@ -638,4 +650,53 @@ test('a sign-in that another tenant already has is a 409 that names both tenants
   expect(saved.text).not.toMatch(/shared-client/i);
   // Nothing was saved.
   expect(JSON.parse(platformStore.get('acme')?.config ?? '{}').identity.kind).toBe('trusted-proxy');
+});
+
+test('a tenant that chooses Jira Server is read with its token, through the fake, and its work is on the list', async () => {
+  const { fakeJiraServer, jiraServerSeed, TOKEN } = await import(
+    '../../adapter-jira-server/src/test-support/fake-jira-server.js'
+  );
+  const slice = (key: string) => ({
+    key,
+    title: `Slice of acme: ${key}`,
+    stage: 'ready' as const,
+    featureKey: null,
+    owningTeam: 'claims',
+    intent: '',
+    examples: [],
+    blockers: [],
+    updatedAt: '2026-11-20T10:00:00.000Z',
+    rank: null,
+  });
+  const fake = fakeJiraServer(
+    jiraServerSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+    { pageSize: 100 },
+  );
+  vi.stubGlobal('fetch', fake.fetch);
+  try {
+    await call('acme', ACME, 'PUT', '/api/secrets/JS_TOKEN', { value: TOKEN });
+    const saved = await call('acme', ACME, 'PUT', '/api/tenant-settings', {
+      sections: {
+        tracker: {
+          kind: 'jira-server',
+          baseUrl: 'https://jira.example/jira',
+          projectKey: 'CLAIM',
+          tokenEnv: 'JS_TOKEN',
+        },
+      },
+      version: 1,
+    });
+    expect(saved.status, saved.text).toBe(200);
+    const list = await call('acme', ACME, 'GET', '/api/slices');
+    expect(list.status, list.text).toBe(200);
+    expect((list.json.slices as Array<{ title: string }>).map((one) => one.title).sort()).toEqual([
+      'Slice of acme: X-1',
+      'Slice of acme: X-2',
+    ]);
+    expect(list.json.problems).toEqual([]);
+    expect(list.text).not.toContain(TOKEN);
+    expect(fake.forbidden).toEqual([]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

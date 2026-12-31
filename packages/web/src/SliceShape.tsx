@@ -7,6 +7,7 @@ import {
   MAX_SHAPE_NAME,
   MAX_SHAPE_NONE_NEEDED,
   MAX_SHAPE_URL,
+  MAX_TIME_BOX_DAYS,
   type ShapeResponse,
   ShapeResponseSchema,
   solutionDesignPrompt,
@@ -470,6 +471,38 @@ function ShapeSection({
             show(nameForm('technical-lead', 'Technical lead')),
           )}
         </p>
+      )}
+      {data.spike === true && (
+        <>
+          <h3>Time box</h3>
+          {data.timeBox ? (
+            <p className={data.timeBox.state === 'over' ? 'notice' : undefined}>{data.timeBox.said}</p>
+          ) : (
+            <p className="muted">
+              A spike is a question with a time box. None is set, so there is nothing to compare the days
+              spent against.
+            </p>
+          )}
+          <p className="muted">
+            Counted in calendar days from the day the box was set. It advises only: nothing is stopped,
+            blocked or moved when it runs out.
+          </p>
+          {data.canWrite && (
+            <p>
+              {act(data.timeBox ? 'Change the time box' : 'Set a time box', () =>
+                show({
+                  form: 'line',
+                  label: `Days given to this spike (1 to ${MAX_TIME_BOX_DAYS})`,
+                  button: 'Keep this time box',
+                  max: 2,
+                  make: (text) => ({ type: 'set-time-box', days: Number(text) }),
+                }),
+              )}{' '}
+              {data.timeBox &&
+                act('Take the time box away', () => void send({ type: 'clear-time-box' }, false))}
+            </p>
+          )}
+        </>
       )}
       {(kept?.earlier ?? []).length > 0 && (
         <>

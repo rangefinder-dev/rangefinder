@@ -1,4 +1,5 @@
 import { expect, test } from '../support/fixtures.ts';
+import { openUserMenu } from '../support/pages.ts';
 
 test.describe('when the data is not there', () => {
   test.describe('with no tracker', () => {
@@ -56,6 +57,24 @@ test.describe('when the data is not there', () => {
     await alert.getByRole('button', { name: 'Try again' }).click();
     await expect(alert).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Signed in as Ada Admin' })).toBeVisible();
+  });
+
+  test('a tracker that cannot be reached points an admin to the Setup check, which opens', async ({
+    page,
+  }) => {
+    await page.route('**/api/slices*', (route) =>
+      route.fulfill({
+        status: 502,
+        contentType: 'application/json',
+        body: '{"error":"tracker_unavailable"}',
+      }),
+    );
+    await page.goto('/');
+    const alert = page.getByRole('alert').filter({ hasText: 'The tracker could not be reached' });
+    await expect(alert).toContainText('Open Setup check in the menu');
+    await expect(alert).toContainText('rangefinder diagnostics');
+    await (await openUserMenu(page)).getByRole('link', { name: 'Setup check' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Setup check' })).toBeVisible();
   });
 
   test('a network failure is told apart from a refusal', async ({ page }) => {

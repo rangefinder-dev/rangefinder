@@ -2,16 +2,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import {
+  apiOf,
   BadTeamError,
   ConfigError,
   chooseTeam,
   type Deps,
   fixedLive,
+  isAdmin,
   type Live,
   movesOf,
   type RateLimiter,
   releaseSettings,
   roleOf,
+  scimRoleOf,
   type TenantSettingsEditor,
   TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
@@ -19,6 +22,7 @@ import type {
   AuthoredResponse,
   BoardColumnsResponse,
   BoardTopRow,
+  CapitalisationResponse,
   ChangesResponse,
   CheckpointResponse,
   ConnectionResponse,
@@ -32,6 +36,9 @@ import type {
   HandoffView,
   IncidentPage,
   MeResponse,
+  MergePreview,
+  MergeResponse,
+  NoteSigningResponse,
   PackLineResponse,
   PlanCheckResponse,
   PlanContextResponse,
@@ -45,6 +52,7 @@ import type {
   ReleaseResponse,
   Replenishment,
   ReportResponse,
+  ReworkCausesResponse,
   RitualsResponse,
   RoadmapResponse,
   ShapedAhead,
@@ -55,6 +63,7 @@ import type {
   SlicesResponse,
   SpecifyGatherResponse,
   SpecifyPageResponse,
+  SpecifyTermsResponse,
   SystemsResponse,
   TeamsResponse,
   ToilPage,
@@ -66,6 +75,7 @@ import {
   CloudHandoffCheckSchema,
   CloudHandoffStartSchema,
   type CloudHandoffView,
+  type CloudPlanDraftView,
   DEFAULT_LINK_CHECK_DAYS,
   DecisionFactsActSchema,
   DiagnosisRequestSchema,
@@ -75,6 +85,7 @@ import {
   HandoffStartSchema,
   LeftBehindActSchema,
   LinkCheckActSchema,
+  MergeRequestBodySchema,
   OccurrenceActSchema,
   PositionWhyRequestSchema,
   RequestTextSchema,
@@ -88,17 +99,55 @@ import {
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
 import {
+  currentTenantId,
   isPullNumber,
   isRepo,
   PortUnavailableError,
   SliceStoriesRefusedError,
+  type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
+import type { Store } from '@rangefinder-dev/store';
+import { MAX_AUDIT_LISTED } from '@rangefinder-dev/store';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import {
+  AgentJobs,
+  isJobKind,
+  type JobDetail,
+  JobsRequestError,
+  type JobView,
+  StartJobSchema,
+} from './agent-jobs.js';
+import { bearerOf, clientAddress, looksLikeToken, TokenAuthority, TokensRequestError } from './api-tokens.js';
+import {
+  API_V1_PREFIX,
+  matchV1,
+  paginate,
+  transformV1,
+  V1_KEY,
+  V1_ROUTES,
+  V1Error,
+  v1ErrorOf,
+} from './api-v1.js';
 import { runAudit } from './audit.js';
+import {
+  AUDIT_LOG_CSV_HEADER,
+  type AuditLogFilter,
+  type AuditLogResponse,
+  type AuditLogStatusResponse,
+  type AuditLogVerifyResponse,
+  auditLogCsvRow,
+  auditLogRows,
+  auditLogStatus,
+  noteExport,
+  queryOf,
+  readAuditLog,
+  verifyAuditLog,
+} from './audit-log.js';
+import type { AuditLogService } from './audit-log-service.js';
 import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
@@ -123,7 +172,9 @@ import {
   checkSectionsFor,
   checkSymptomsFor,
 } from './check-routes.js';
+import { checkCloudPlanDraft, readCloudPlanDraftView, startCloudPlanDraft } from './cloud-plan-draft.js';
 import { DiagnosisRequestError, diagnose, saveFirstDiagnosis } from './diagnosis.js';
+import { diagnosticsFor, type ErrorJournal, journalFor } from './diagnostics.js';
 import { readSliceGateLog, withGateNotices } from './gate-log.js';
 import { gateComments, gatesSitting } from './gates.js';
 import { GithubConnections, GithubRequestError } from './github-connection.js';
@@ -132,9 +183,11 @@ import { checkCloudHandoff, readCloudHandoffView, startCloudHandoff } from './ha
 import { boardIncidents, incidentPage, OperateItemError, recordLeftBehind } from './incidents.js';
 import { withLearnNotesOnce } from './learn.js';
 import { boardLearn } from './learn-undecided.js';
+import { makeLinkReader } from './link-reach.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { type OnboardingResponse, offerOnboarding, onboardingFor } from './onboarding.js';
-import { DraftGate, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
+import { openApiJson } from './openapi.js';
+import { DraftGate, draftAvailability, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
   checkPlanText,
@@ -166,12 +219,14 @@ import {
   readPositionWhy,
   writePositionWhy,
 } from './position-why.js';
+import { PrActionError, PrActions } from './pr-actions.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
 import { buildReleaseView } from './release-view.js';
 import { buildReplenishment } from './replenishment.js';
 import { Reporting, type ReportingOptions, ReportingRequestError } from './reporting.js';
+import { requestTelemetry } from './request-telemetry.js';
 import { ReviewInputError } from './review-run.js';
 import {
   DecisionRequestSchema,
@@ -182,7 +237,27 @@ import {
   readReviewPage,
   runReviewPage,
 } from './reviews.js';
+import { reworkCauses } from './rework-causes.js';
 import { buildRoadmap } from './roadmap.js';
+import { scimStateFor } from './scim-admin.js';
+import { scimRoutes } from './scim-routes.js';
+import {
+  currentSessionId,
+  type DeactivatedResponse,
+  deactivate,
+  endAllMine,
+  endMine,
+  listAll,
+  listDeactivated,
+  listMine,
+  mustBeAdmin,
+  reactivate,
+  revokeEveryone,
+  revokeOne,
+  revokePerson,
+  SessionBodies,
+  type SessionsResponse,
+} from './sessions.js';
 import {
   type AuditResponse,
   checkDriftFor,
@@ -209,6 +284,7 @@ import {
   suggestStatusMapFor,
   suggestTeamIdsFor,
   type TeamIdSuggestionResponse,
+  telemetryStatusFor,
   unlinkedSlicesFor,
 } from './settings.js';
 import {
@@ -238,6 +314,7 @@ import {
   suggestTenantJiraStatuses,
 } from './tenant-settings.js';
 import { recordOccurrence, toilPage } from './toil.js';
+import { accessOf, listTokensFor, makeTokenFor, revokeTokenFor } from './tokens-routes.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
@@ -254,7 +331,34 @@ const RunRequestSchema = z.strictObject({ model: z.boolean() });
 /** Drafting takes no input but the slice in the address. */
 const DraftRequestSchema = z.strictObject({});
 
+export interface JobsResponse {
+  /** False where there is no store: jobs are kept in it. */
+  available: boolean;
+  jobs: JobView[];
+}
+export interface SliceJobsResponse extends JobsResponse {
+  /** How many more this person may start today, or null when it cannot be told. */
+  leftToday: number | null;
+}
+/** A kind named in a query, only if it is one: anything else is no filter. */
+const jobKindFilter = (kind: string | undefined): { kind?: string } =>
+  kind !== undefined && isJobKind(kind) ? { kind } : {};
+
 export interface AppOptions {
+  /** Prunes this tenant's audit log by age and sends it on where a destination is set (docs/audit-log.md). Left out: neither. */
+  auditLog?: Pick<AuditLogService, 'maybe' | 'state'>;
+  /**
+   * On a shared server: what the platform admin allows this tenant to do with access tokens,
+   * asked on each request (a number is the most; left out means off). Left out of the options, the config file's
+   * `api` section decides (docs/api.md).
+   */
+  access?: () => { apiTokens?: number; scimPeople?: number };
+  /** For tests: the clock access tokens are checked and rate limited by. */
+  tokenNow?: () => number;
+  /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
+  tenantTelemetry?: { status(): Promise<unknown>; maybe(): void };
+  /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nothing is measured. */
+  telemetry?: Telemetry;
   /**
    * On a shared (multi-tenant) server: the editor that lets this tenant's own admins change its
    * connections, admins, sign-in and modules from the app. Bound to this tenant by whoever builds
@@ -270,6 +374,8 @@ export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
+  /** Where the last errors of each backend are kept, for the diagnostics bundle. Left out, the app keeps its own. */
+  errorJournal?: ErrorJournal;
   /** For tests: how long a Team board view waits for the code host. Left out, BUILD_BUDGET_MS. */
   buildBudgetMs?: number;
   /** Shown by /healthz so a deployment can be confirmed. */
@@ -292,6 +398,11 @@ export interface AppOptions {
   moves?: Pick<MovesOptions, 'now'>;
   /** For a second opinion on a plan: its clock and daily limits. Tests pass their own. */
   secondOpinion?: SecondOpinionOptions;
+  /**
+   * The runner of jobs (docs/design/agent-jobs.md). Left out, the app makes its own. A server that
+   * runs a schedule makes it first, so the schedule and the app share one.
+   */
+  jobs?: AgentJobs;
   /** For the Specify module: the clock its daily counts go by. Tests pass one. */
   specify?: Pick<SpecifyOptions, 'now'>;
   /** For the reporting module: how long its readings are held, and by which clock. Tests pass their own. */
@@ -309,9 +420,21 @@ export interface AppOptions {
 
 export const DEV_VERSION = '0.0.0-dev';
 
+/** A request made with an access token: who it is, and what it may read. Never holds the secret. */
+export interface TokenPrincipal {
+  id: string;
+  label: string;
+  scopes: readonly string[];
+  expiresAt: string;
+}
+
 type Env = {
-  Variables: { user: User; deps: Deps };
-  Bindings: { incoming?: { socket?: { remoteAddress?: string } } };
+  Variables: { user: User; deps: Deps; principal?: TokenPrincipal };
+  Bindings: {
+    incoming?: { socket?: { remoteAddress?: string } };
+    /** Set only by this app, on a request it makes to itself for a v1 route (see readThrough). Never by a client. */
+    internal?: { user: User };
+  };
 };
 
 const NoteKeepSchema = z.strictObject({
@@ -329,10 +452,29 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // whether this is a demo. Everything a request is answered with comes from `live`, per request.
   const { identity, config } = deps;
   const live = options.live ?? fixedLive(deps);
-  const logError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
+  const writeError = options.logError ?? ((error: unknown) => tenantConsole.error(error));
+  // The last few outages of each backend, for the diagnostics bundle: this app's own, so a tenant never sees another's.
+  const journal = options.errorJournal ?? journalFor(live, options.check?.env ?? process.env);
+  const logError = (error: unknown): void => {
+    journal.record(error);
+    writeError(error);
+  };
   const app = new Hono<Env>();
+  // First of all, so that it sees every request and how it ended (nothing, where telemetry is off).
+  if (options.telemetry?.enabled) app.use('*', requestTelemetry(options.telemetry));
+  // A tenant's own exporter follows its settings: looked at again (at most every few seconds) as the tenant is used.
+  const tenantTelemetry = options.tenantTelemetry;
+  if (tenantTelemetry) {
+    app.use('/api/*', async (_c, next) => {
+      tenantTelemetry.maybe();
+      await next();
+    });
+  }
 
   app.onError((error, c) => {
+    // A refused request about access tokens: a code and a fixed sentence, never a secret.
+    if (error instanceof TokensRequestError) return c.json(error.body, error.status);
+    if (error instanceof V1Error) return c.json(error.body, error.status);
     // A team name that could not be one is the caller's mistake, not a fault to log.
     if (error instanceof BadTeamError) return c.json<ErrorResponse>({ error: 'bad_team' }, 400);
     // What was asked for cannot be done as asked: also the caller's, and said in a word the app can show.
@@ -394,9 +536,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (error instanceof SettingsRequestError) {
       return c.json({ error: error.code, ...(error.issues ? { issues: error.issues } : {}) }, error.status);
     }
+    // A job that cannot be started or found: a code and a sentence of our own.
+    if (error instanceof JobsRequestError) {
+      return c.json<ErrorResponse>({ error: error.code, reason: error.reason }, error.status);
+    }
     // A move or a connection that was refused: a word and its fixed phrase. Never logged from
     // here: the body that was sent may hold a person's token.
-    if (error instanceof MovesRequestError || error instanceof GithubRequestError) {
+    if (
+      error instanceof MovesRequestError ||
+      error instanceof GithubRequestError ||
+      error instanceof PrActionError
+    ) {
       return c.json(error.body, error.status);
     }
     // The same for making a feature or a slice: a code and a sentence of our own, never Jira's words.
@@ -519,6 +669,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const done = await signIn.finish(
         { code: c.req.query('code'), state: c.req.query('state'), error: c.req.query('error') },
         c.req.header('cookie'),
+        { userAgent: c.req.header('user-agent') },
       );
       if ('failed' in done) {
         for (const cookie of done.setCookies) c.header('Set-Cookie', cookie, { append: true });
@@ -530,7 +681,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       c.header('Cache-Control', 'no-store');
       // Another site must not be able to end someone's session.
       if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
-      for (const cookie of signIn.end()) c.header('Set-Cookie', cookie, { append: true });
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
       return c.json({ ok: true });
     });
     // The session is a cookie, which a browser sends on its own: no write may come from another site.
@@ -544,12 +696,93 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   app.get('/healthz', (c) => c.json({ status: 'ok', version: options.version ?? DEV_VERSION }));
 
+  const tokenAuthority = new TokenAuthority(options.tokenNow ? { now: options.tokenNow } : {});
+  const accessNow = () => accessOf(live, options.access);
+  // SCIM for an identity provider (docs/scim.md): its own token kind, checked in its own routes. Nothing under /api is used.
+  app.route('/scim/v2', scimRoutes({ live, access: accessNow, authority: tokenAuthority, logError }));
+  /** The principal of an access token, as a person the rest of the app can name. It has no rights beyond reading v1. */
+  const principalUser = (id: string, label: string): User => ({
+    id: `token:${id}`,
+    name: `Token ${label}`.slice(0, 120),
+    email: `token-${id.toLowerCase()}@tokens.invalid`,
+  });
+  const tokenRefusal = (c: Context<Env>, error: V1Error): Response => {
+    if (error.status === 401) {
+      c.header('WWW-Authenticate', `Bearer error="invalid_token", error_description="${error.code}"`);
+    }
+    return c.json(error.body, error.status);
+  };
+
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
+    // A request this app made to itself, for a v1 route, as the person or token that asked: no
+    // sign-in is looked for, and nothing but a read is let through.
+    const internal = c.env?.internal;
+    if (internal) {
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD')
+        return c.json<ErrorResponse>({ error: 'read_only' }, 403);
+      c.set('user', internal.user);
+      c.set('deps', live.deps());
+      return next();
+    }
     const headers: Record<string, string | undefined> = {};
     c.req.raw.headers.forEach((value, name) => {
       headers[name.toLowerCase()] = value;
     });
+    // An access token (rft_...): checked here, held to the v1 routes and its scopes, and never
+    // handed on to the sign-in as if it were a person's credential.
+    const bearer = bearerOf(headers.authorization);
+    if (bearer !== null && looksLikeToken(bearer)) {
+      const access = accessNow();
+      if (!access.tokens || !live.store) {
+        return c.json(
+          new V1Error(403, 'tokens_disabled', 'Access tokens are not switched on here.').body,
+          403,
+        );
+      }
+      const ip = clientAddress(
+        c.env?.incoming?.socket?.remoteAddress ?? '',
+        headers['x-forwarded-for'],
+        apiOf(live.file).trustedProxyHops,
+      );
+      const verdict = tokenAuthority.authenticate(live.store, bearer, { ip, kind: 'api' });
+      if (verdict.rate) {
+        c.header('RateLimit-Limit', String(verdict.rate.limit));
+        c.header('RateLimit-Remaining', String(verdict.rate.remaining));
+        c.header('RateLimit-Reset', String(verdict.rate.resetSeconds));
+      }
+      if (!verdict.ok) {
+        if (verdict.retryAfterSeconds !== undefined)
+          c.header('Retry-After', String(verdict.retryAfterSeconds));
+        return tokenRefusal(c, new V1Error(verdict.status, verdict.code, verdict.reason));
+      }
+      const route = matchV1(c.req.method, c.req.path);
+      if (!route) {
+        return c.json(
+          new V1Error(403, 'route_not_allowed', 'An access token may use only the GET routes under /api/v1/.')
+            .body,
+          403,
+        );
+      }
+      if (route.scope !== null && !verdict.token.scopes.includes(route.scope)) {
+        return c.json(
+          new V1Error(403, 'scope_missing', `This token does not have the scope ${route.scope}.`, {
+            required_scope: route.scope,
+          }).body,
+          403,
+        );
+      }
+      tokenAuthority.touch(live.store, verdict.token);
+      c.set('principal', {
+        id: verdict.token.id,
+        label: verdict.token.label,
+        scopes: verdict.token.scopes,
+        expiresAt: verdict.token.expiresAt,
+      });
+      c.set('user', principalUser(verdict.token.id, verdict.token.label));
+      c.set('deps', live.deps());
+      return next();
+    }
     const user = await identity.identify({
       headers,
       remoteAddress: c.env?.incoming?.socket?.remoteAddress ?? '',
@@ -566,9 +799,41 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         { error: 'unauthenticated', ...(signIn ? { signIn: true } : {}) },
         401,
       );
-    c.set('user', user);
+    // Deactivated by an admin: refused whoever signs them in, and whether or not a session is kept.
+    // Where the sign-in keeps sessions it has asked already and fails closed; for a proxy this is the
+    // only place it is asked, and a store that cannot answer does not lock everyone out.
+    if (live.store && !signIn) {
+      let deactivated = false;
+      try {
+        deactivated = live.store.access.isDeactivated(user.email);
+      } catch {
+        // Said by the settings routes that need the store; not a reason to refuse here.
+      }
+      if (deactivated) return c.json<ErrorResponse>({ error: 'deactivated' }, 403);
+    }
+    // What SCIM says of the person's groups, worked out afresh each request from what the identity
+    // provider provisioned: only a member or viewer role, and only in place of the default. Whatever a
+    // sign-in may have put in scimRole is dropped first: it is never read from there.
+    const { scimRole: _fromSignIn, ...signedIn } = user;
+    let known: User = signedIn;
+    if (live.store && accessNow().scim) {
+      try {
+        const role = scimRoleOf(live.file, live.store.scim.groupNamesOf(user.email));
+        if (role !== null) known = { ...signedIn, scimRole: role };
+      } catch {
+        // A store that cannot say must not turn a restriction into a right: the person can only look.
+        known = { ...signedIn, scimRole: 'viewer' };
+      }
+    }
+    c.set('user', known);
     // A viewer may look at everything and change nothing: not a move, a note, a model call or a decision.
-    if (roleOf(live.file, user) === 'viewer' && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    // Ending one's own sessions is no change of work, and is the person's to do whatever their role.
+    if (
+      roleOf(live.file, known) === 'viewer' &&
+      c.req.method !== 'GET' &&
+      c.req.method !== 'HEAD' &&
+      !c.req.path.startsWith('/api/me/sessions')
+    ) {
       return c.json<ErrorResponse>({ error: 'read_only' }, 403);
     }
     // Asked once per request: every part of one answer is made with the same settings.
@@ -607,9 +872,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // tracker.moves absent this answer is exactly what it always was.
   app.get('/api/me', (c) =>
     c.json<MeResponse>({
-      user: c.get('user'),
-      // Only where the file has roles: without them every answer is as it always was.
-      ...(live.file.roles ? { role: roleOf(live.file, c.get('user')) } : {}),
+      user: withoutScimRole(c.get('user')),
+      // Only where the file has roles (or SCIM gave this person one): without them every answer is as it always was.
+      ...(live.file.roles || c.get('user').scimRole ? { role: roleOf(live.file, c.get('user')) } : {}),
       // Only for an admin: the navigation then links the Setup check. The server still checks each request.
       ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
       // Only for an admin, where the list can be put away and has not been: the menu and the home page then offer it.
@@ -625,6 +890,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // Only where Rangefinder signs people in itself: the page then offers to sign out.
       ...(signIn ? { signOut: true as const } : {}),
       ...(config.systems?.environmentMap ? { environmentMap: true as const } : {}),
+      ...(c.get('deps').tracker.verifyNotes ? { noteSigning: true as const } : {}),
       ...(config.handoff?.enabled === true ? { handoff: true as const } : {}),
       ...(config.handoff?.cloud?.enabled === true ? { cloudHandoff: true as const } : {}),
     }),
@@ -752,6 +1018,26 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<GateLogResponse>({ entries: await readSliceGateLog(c.get('deps'), slice.key) });
   });
 
+  // Whether Rangefinder's own notes on the ticket are as it wrote them (docs/signed-notes.md). Only
+  // reads, and only advice: it never changes what a note says or whether it counts.
+  app.get('/api/slices/:key/note-signing', async (c) => {
+    const key = c.req.param('key');
+    const { tracker } = c.get('deps');
+    const slice = await tracker.getSlice(key);
+    if (!slice) {
+      return c.json<ErrorResponse>({ error: 'slice_not_found', key }, 404);
+    }
+    const report = tracker.verifyNotes ? await tracker.verifyNotes(slice.key) : null;
+    if (report === null) return c.json<NoteSigningResponse>({ enabled: false, notes: [], personal: 0 });
+    return c.json<NoteSigningResponse>({
+      enabled: true,
+      notes: report.notes
+        .map((note) => ({ marker: note.marker, state: note.state, at: note.at }))
+        .sort((x, y) => x.marker.localeCompare(y.marker)),
+      personal: report.personal,
+    });
+  });
+
   // Why a slice is where it is in the order: a note on the slice, by a person. See ./position-why.ts.
   app.get('/api/slices/:key/position-why', async (c) => {
     if (c.req.query('with') !== 'card') {
@@ -799,6 +1085,23 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json<PositionWhysResponse>(await positionWhysFor(c.get('deps'), keys));
   });
 
+  // Reading what linked documents point at: only where the file lists hosts, through the tenant's
+  // guarded fetch where it has one. One reader for the app, so that what it learned is kept a while.
+  const reading = config.specify?.linkReading;
+  const linkReading =
+    reading && reading.hosts.length > 0
+      ? {
+          reader: makeLinkReader({
+            hosts: reading.hosts,
+            fetch: (input, init) => (live.outbound?.fetch ?? fetch)(input, init),
+            timeoutMs: reading.timeoutSeconds * 1000,
+            maxBytes: reading.maxBytes,
+            cacheMs: reading.cacheMinutes * 60_000,
+          }),
+          maxLinks: reading.maxLinks,
+        }
+      : undefined;
+
   /** The walk-the-board summary as the board page and the chat message are both made from it. */
   const drawBoard = async (c: Context<Env>): Promise<BoardResponse> => {
     const deps = c.get('deps');
@@ -819,7 +1122,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       // Linked documents never checked against the code, or not lately. Only with Specify on
       // and the number of days set: off, nothing is read for it.
       ...(config.modules.specify === true && linkCheckDays !== null
-        ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays) }
+        ? { links: (slices) => boardLinkChecks(deps, slices, linkCheckDays, linkReading) }
         : {}),
       // With moves on, the walk also points out the slices sitting past a gate with no comment
       // recorded: what was moved in Jira itself. With moves off there are no gates at all.
@@ -1041,6 +1344,31 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     reviewTarget(c.req.param('owner') ?? '', c.req.param('rest') ?? '', c.req.param('number') ?? '');
   const REVIEW = '/api/reviews/:owner/:rest{.+}/:number';
 
+  // Merging as the person (docs/pr-actions.md). Under its own address, not under the review's: the
+  // router would otherwise take a greedy "owner/name/number/merge" for the review page of a pull
+  // request numbered "merge". Off, and for anyone who has not connected their own GitHub account,
+  // the answer says so and nothing more. A module that is switched off is not there either.
+  const MERGE = '/api/pr-merge/:owner/:rest{.+}/:number';
+  app.all('/api/pr-merge/*', async (c, next) => {
+    if (!config.modules.review) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    await next();
+  });
+  app.get(MERGE, async (c) => {
+    const target = targetOf(c);
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    return c.json<MergePreview>(await prActions.preview(c.get('deps'), target, c.get('user')));
+  });
+  app.post(MERGE, async (c) => {
+    if (fromAnotherSite(c)) return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    const target = targetOf(c);
+    if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = MergeRequestBodySchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<MergeResponse>(await prActions.merge(c.get('deps'), target, request.data, c.get('user')));
+  });
+
   app.get(REVIEW, async (c) => {
     const target = targetOf(c);
     if (!target) return c.json<ErrorResponse>({ error: 'pull_request_not_found' }, 404);
@@ -1233,6 +1561,27 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     );
   });
 
+  // A plan draft asked of a read-only planner session in the slice's cloud space, off unless
+  // handoff.cloud.spaces.planDraft is set. What comes back is checked as a local draft is, and kept nowhere.
+  app.use('/api/slices/:key/cloud-plan-draft*', async (c, next) => {
+    if (c.req.method !== 'GET' && fromAnotherSite(c))
+      return c.json<ErrorResponse>({ error: 'cross_site' }, 403);
+    await next();
+  });
+  app.get('/api/slices/:key/cloud-plan-draft', async (c) =>
+    c.json<CloudPlanDraftView>(await readCloudPlanDraftView(c.get('deps'), c.req.param('key'))),
+  );
+  app.post('/api/slices/:key/cloud-plan-draft', async (c) =>
+    c.json<CloudPlanDraftView>(
+      await startCloudPlanDraft(c.get('deps'), c.req.param('key'), c.get('user'), cloudOptions()),
+    ),
+  );
+  app.post('/api/slices/:key/cloud-plan-draft/check', async (c) =>
+    c.json<CloudPlanDraftView>(
+      await checkCloudPlanDraft(c.get('deps'), c.req.param('key'), c.get('user'), cloudOptions()),
+    ),
+  );
+
   // The rules' view of a plan in a text. Nothing is kept or logged, so it needs no writing.
   app.post('/api/slices/:key/plan/check', async (c) => {
     const sent = await jsonBody(c);
@@ -1385,6 +1734,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       await specifying.gather(c.get('deps'), c.req.param('key'), request.data, c.get('user')),
     );
   });
+  // The check of a slice's words against the program's business terms. By rule on a GET, with no
+  // model; a model's reading only on a POST, and only where the config allows it. A report only.
+  app.get('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: false }),
+    ),
+  );
+  app.post('/api/slices/:key/specify/terms-check', async (c) =>
+    c.json<SpecifyTermsResponse>(
+      await specifying.termsCheck(c.get('deps'), c.req.param('key'), c.get('user'), { model: true }),
+    ),
+  );
   // Accessibility examples for a slice whose shape links a design: offers only, nothing is kept.
   app.post('/api/slices/:key/specify/accessibility', async (c) =>
     c.json(await specifying.accessibilityExamples(c.get('deps'), c.req.param('key'), c.get('user'))),
@@ -1508,6 +1869,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const verdict = checkLimiter.take(c.get('user').id);
       if (!verdict.ok) {
         c.header('Retry-After', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
+        options.telemetry?.count('rangefinder.limit.hits', 1, { 'rangefinder.limit': 'rate' });
         return c.json<ErrorResponse>({ error: 'rate_limited' }, 429);
       }
       await next();
@@ -1515,6 +1877,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     for (const path of [
       '/api/check',
       '/api/check/*',
+      '/api/diagnostics',
       '/api/tenant-settings/check',
       '/api/tenant-settings/jira-statuses',
       '/api/settings/suggest/*',
@@ -1538,6 +1901,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   app.get('/api/check', async (c) =>
     c.json<CheckResponse>(await checkAllFor(live, c.get('user'), options.check ?? {})),
   );
+  // The bundle to paste into a chat when something differs from the fakes. Admin only; reads only.
+  app.get('/api/diagnostics', async (c) => {
+    const bundle = await diagnosticsFor(live, c.get('user'), {
+      ...(options.check ?? {}),
+      journal,
+      version: options.version ?? DEV_VERSION,
+    });
+    c.header('Content-Disposition', 'attachment; filename="rangefinder-diagnostics.json"');
+    c.header('Cache-Control', 'no-store');
+    return c.json(bundle);
+  });
 
   // --- the first-run checklist: what is in place, worked out from the settings. Admin only; reads only. ---
 
@@ -1589,6 +1963,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     c.json(await suggestIdentityFor(live, c.get('user'), c.req.query('team'), c.req.query('issuer'))),
   );
   app.get('/api/settings/drift', async (c) => c.json(await checkDriftFor(live, c.get('user'))));
+  // How this tenant's own telemetry exporter stands: a state word, a host and counters. Admin only.
+  app.get('/api/settings/telemetry', async (c) => {
+    const status = await telemetryStatusFor(live, c.get('user'), options.tenantTelemetry);
+    return status === null ? c.json({ error: 'not_found' }, 404) : c.json(status);
+  });
   app.get('/api/settings/suggest/board-limits', async (c) =>
     c.json(await suggestBoardLimitsFor(live, c.get('user'), c.req.query('board'))),
   );
@@ -1614,6 +1993,110 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json<SettingsResponse>(deleteSetting(live, c.get('user'), c.req.param('key')));
+  });
+
+  // --- sessions and deactivation: see ./sessions.ts and docs/sign-in.md ---
+
+  const sessionNow = () => new Date();
+  const thisSession = (c: Context<Env>): string | null =>
+    currentSessionId(signIn?.currentSession?.(c.req.header('cookie')) ?? null);
+  app.get('/api/me/sessions', (c) =>
+    c.json<SessionsResponse>(listMine(live, c.get('user'), thisSession(c), sessionNow(), Boolean(signIn))),
+  );
+  app.post('/api/me/sessions/end-all', (c) => {
+    const done = endAllMine(live, c.get('user'), undefined, sessionNow());
+    // This browser's cookies go too: the person asked to be signed out everywhere.
+    if (signIn)
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
+    return c.json(done);
+  });
+  app.post('/api/me/sessions/end', async (c) => {
+    const sent = await jsonBody(c);
+    const body = SessionBodies.IdBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    const id = body.data.id;
+    const done = endMine(live, c.get('user'), id, sessionNow());
+    if (signIn && id === thisSession(c)) {
+      for (const cookie of signIn.end(c.req.header('cookie')))
+        c.header('Set-Cookie', cookie, { append: true });
+    }
+    return c.json(done);
+  });
+  app.get('/api/sessions', (c) => {
+    const email = c.req.query('email');
+    return c.json<SessionsResponse>(
+      listAll(
+        live,
+        c.get('user'),
+        thisSession(c),
+        email === '' ? undefined : email,
+        sessionNow(),
+        Boolean(signIn),
+      ),
+    );
+  });
+  app.post('/api/sessions/revoke-all', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.RevokeAllBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokeEveryone(live, c.get('user'), body.data.includeMine, thisSession(c), sessionNow()));
+  });
+  app.post('/api/sessions/revoke-person', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokePerson(live, c.get('user'), body.data.email, thisSession(c), sessionNow()));
+  });
+  app.post('/api/sessions/revoke', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.IdBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokeOne(live, c.get('user'), body.data.id, sessionNow()));
+  });
+  app.get('/api/people/deactivated', (c) =>
+    c.json<DeactivatedResponse>(listDeactivated(live, c.get('user'))),
+  );
+  app.post('/api/people/deactivate', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(deactivate(live, c.get('user'), body.data.email, sessionNow()));
+  });
+  app.post('/api/people/reactivate', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.EmailBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(reactivate(live, c.get('user'), body.data.email));
   });
 
   // A tenant's own admins change their tenant's config from here, where there is no file to edit.
@@ -1685,12 +2168,264 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json(done.body, done.status);
   });
 
+  // --- jobs: a run of a model or an agent that is started, left, and collected later ---
+
+  // Local drafting starts an agent on this machine, so a job that starts one answers to loopback names only.
+  if (config.plan.draft !== undefined) app.use('/api/jobs', loopbackOnly);
+  const jobs = options.jobs ?? new AgentJobs(live, { logError });
+  jobs.useDrafting(
+    drafting
+      ? {
+          availability: (d, slice, user) => drafting.availability(d, slice, user),
+          draft: (d, key, actor, signal) => drafting.draft(d, key, actor, { signal }),
+        }
+      : config.plan.draft !== undefined
+        ? {
+            availability: (d, slice) => draftAvailability(d, slice),
+            draft: (d, key, actor, signal) => draftPlan(d, key, actor, { gate: drafts, logError, signal }),
+          }
+        : null,
+  );
+  app.get('/api/jobs', (c) =>
+    c.json<JobsResponse>({
+      available: jobs.available,
+      jobs: jobs.list(c.get('user'), jobKindFilter(c.req.query('kind'))),
+    }),
+  );
+  app.post('/api/jobs', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    const request = StartJobSchema.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (!request.success) return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    return c.json<JobView>(await jobs.start(request.data, c.get('user')), 202);
+  });
+  // The jobs about one slice's plan that this person may see, for its page; with how many they may start.
+  app.get('/api/slices/:key/jobs', (c) => {
+    if (!config.modules.plan) return c.json<ErrorResponse>({ error: 'not_found' }, 404);
+    return c.json<SliceJobsResponse>({
+      available: jobs.available,
+      leftToday: jobs.leftToday(c.get('user')),
+      jobs: jobs.listFor(c.get('user'), c.req.param('key')),
+    });
+  });
+  app.get('/api/jobs/:id', (c) => c.json<JobDetail>(jobs.get(c.req.param('id'), c.get('user'))));
+  app.post('/api/jobs/:id/cancel', async (c) => {
+    const sent = await jsonBody(c);
+    if (sent.status === 415) return c.json<ErrorResponse>({ error: 'json_needed' }, 415);
+    if (!DraftRequestSchema.safeParse(sent.status === 200 ? sent.body : undefined).success) {
+      return c.json<ErrorResponse>({ error: 'bad_request' }, 400);
+    }
+    return c.json<JobView>(jobs.cancel(c.req.param('id'), c.get('user')));
+  });
+
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));
+
+  // --- the audit log: who did what, kept in a chain a person can check (docs/audit-log.md) ---
+
+  const auditLogService = options.auditLog;
+  if (auditLogService) {
+    app.use('/api/audit-log', async (_c, next) => {
+      auditLogService.maybe();
+      await next();
+    });
+    app.use('/api/audit-log/*', async (_c, next) => {
+      auditLogService.maybe();
+      await next();
+    });
+  }
+  const auditFilterOf = (c: Context<Env>): AuditLogFilter => ({
+    action: c.req.query('action'),
+    person: c.req.query('person'),
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+    cursor: c.req.query('cursor'),
+    limit: c.req.query('limit'),
+  });
+  app.get('/api/audit-log', (c) =>
+    c.json<AuditLogResponse>(readAuditLog(live, c.get('user'), auditFilterOf(c))),
+  );
+  app.get('/api/audit-log/status', (c) =>
+    c.json<AuditLogStatusResponse>(auditLogStatus(live, c.get('user'), auditLogService?.state ?? null)),
+  );
+  app.get('/api/audit-log/verify', (c) =>
+    c.json<AuditLogVerifyResponse>(verifyAuditLog(live, c.get('user'))),
+  );
+  app.get('/api/audit-log/export', (c) => {
+    const user = c.get('user');
+    const format = c.req.query('format') ?? 'csv';
+    if (format !== 'csv' && format !== 'json') throw new SettingsRequestError(400, 'bad_filter');
+    // The filters are read before anything is noted or sent: a bad one is refused whole.
+    const query = queryOf(auditFilterOf(c));
+    delete query.limit;
+    delete query.before;
+    noteExport(live, user, format);
+    const store = live.store as Store;
+    const tenant = currentTenantId();
+    const pages = auditLogRows(store, query, tenant);
+    const encoder = new TextEncoder();
+    let first = true;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        try {
+          const next = pages.next();
+          if (next.done) {
+            if (first) controller.enqueue(encoder.encode(format === 'csv' ? AUDIT_LOG_CSV_HEADER : '['));
+            if (format === 'json') controller.enqueue(encoder.encode(']\n'));
+            controller.close();
+            return;
+          }
+          let text = '';
+          for (const entry of next.value) {
+            if (format === 'csv') text += (first ? AUDIT_LOG_CSV_HEADER : '') + auditLogCsvRow(entry);
+            else text += `${first ? '[\n' : ',\n'}${JSON.stringify(entry)}`;
+            first = false;
+          }
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          // Headers are gone: the file ends short, and says nothing of why.
+          logError(new Error('The audit log export failed.'));
+          controller.error(new Error('The audit log export failed.'));
+        }
+      },
+      cancel() {
+        pages.return(undefined);
+      },
+    });
+    const day = new Date().toISOString().slice(0, 10);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="audit-log-${tenant}-${day}.${format}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
+
+  // --- access tokens (docs/api.md): an admin makes, lists and revokes them. A token cannot reach any of this ---
+  app.get('/api/tokens', (c) => c.json(listTokensFor(live, c.get('user'), accessNow())));
+  app.post('/api/tokens', async (c) => {
+    const body = await jsonBody(c);
+    if (body.status !== 200) return c.json<ErrorResponse>({ error: 'bad_request' }, body.status);
+    // The one answer that holds the secret: never cached, and never logged.
+    c.header('Cache-Control', 'no-store');
+    return c.json(
+      makeTokenFor(live, c.get('user'), accessNow(), body.body, new Date((options.tokenNow ?? Date.now)())),
+      201,
+    );
+  });
+  app.delete('/api/tokens/:id', (c) => {
+    revokeTokenFor(live, c.get('user'), c.req.param('id'), new Date((options.tokenNow ?? Date.now)()));
+    return c.json(listTokensFor(live, c.get('user'), accessNow()));
+  });
+
+  // --- SCIM (docs/scim.md): what an admin sees about it. The token routes above make and revoke its tokens ---
+  app.get('/api/scim', (c) => {
+    const origin = config.server.publicUrl?.replace(/\/+$/, '') ?? new URL(c.req.url).origin;
+    return c.json(scimStateFor(live, c.get('user'), accessNow(), `${origin}/scim/v2`));
+  });
+
+  // --- the public read API, version 1 (docs/api.md). The table in ./api-v1.ts is the one description of it ---
+  app.get('/api/openapi.json', (c) => {
+    if (!isAdmin(live.file, c.get('user'))) return c.json<ErrorResponse>({ error: 'not_admin' }, 403);
+    return c.body(openApiJson(), 200, { 'content-type': 'application/json; charset=utf-8' });
+  });
+  /** Asks this app's own router for what the app already reads, as the person or token that asked. */
+  const readThrough = async (c: Context<Env>, path: string, query: URLSearchParams) => {
+    const url = new URL(c.req.url);
+    url.pathname = path;
+    url.search = query.toString();
+    const headers = new Headers({ accept: 'application/json' });
+    const host = c.req.header('host');
+    if (host) headers.set('host', host);
+    const res = await app.fetch(new Request(url, { method: 'GET', headers }), {
+      ...(c.env ?? {}),
+      internal: { user: c.get('user') },
+    });
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      // Not JSON: said as unavailable below.
+    }
+    return { status: res.status, body };
+  };
+  for (const route of V1_ROUTES) {
+    app.get(route.path, async (c) => {
+      const key = route.path.includes(':key') ? (c.req.param('key') ?? '') : '';
+      if (route.path.includes(':key') && !V1_KEY.test(key)) {
+        throw new V1Error(404, 'not_found', 'There is nothing at that address.');
+      }
+      if (
+        route.adminSession === true &&
+        c.get('principal') === undefined &&
+        !isAdmin(live.file, c.get('user'))
+      ) {
+        throw new V1Error(403, 'admin_required', 'Only an admin may read this.');
+      }
+      const page = { limit: c.req.query('limit'), cursor: c.req.query('cursor') };
+      if (!route.paged && (page.limit !== undefined || page.cursor !== undefined)) {
+        throw new V1Error(400, 'not_paged', 'This route is not paged.');
+      }
+      if (route.id === 'getMe') {
+        const principal = c.get('principal');
+        return c.json({
+          data: principal
+            ? {
+                kind: 'token',
+                id: principal.id,
+                label: principal.label,
+                scopes: [...principal.scopes],
+                expiresAt: principal.expiresAt,
+              }
+            : {
+                kind: 'person',
+                id: c.get('user').id,
+                label: c.get('user').name,
+                scopes: [],
+                expiresAt: null,
+              },
+        });
+      }
+      if (route.id === 'getFeature') {
+        const feature = await c.get('deps').tracker.getFeature(key);
+        if (!feature) throw new V1Error(404, 'feature_not_found', 'There is no feature with that key.');
+        return c.json({ data: feature });
+      }
+      if (route.id === 'listAudit') {
+        const entries = live.store ? live.store.audit.list(MAX_AUDIT_LISTED) : [];
+        return c.json(paginate(entries, page));
+      }
+      if (!route.from) throw new V1Error(404, 'not_found', 'There is nothing at that address.');
+      const inner = new URLSearchParams();
+      for (const one of route.query) {
+        const given = one.name === 'feature' ? undefined : c.req.query(one.name);
+        if (given !== undefined && given.length <= 200) inner.set(one.name, given);
+      }
+      const answer = await readThrough(c, route.from.replace(':key', encodeURIComponent(key)), inner);
+      if (answer.status !== 200) throw v1ErrorOf(answer.status, answer.body);
+      return c.json(
+        transformV1(route, (answer.body ?? {}) as Record<string, unknown>, {
+          ...page,
+          feature: c.req.query('feature'),
+        }),
+      );
+    });
+  }
+  // Anything else under /api/v1/ is not there: said in the v1 error shape, not the app's.
+  app.all(`${API_V1_PREFIX}/*`, (c) =>
+    c.json(new V1Error(404, 'not_found', 'There is nothing at that address.').body, 404),
+  );
 
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 
   const moves = new Moves(live, { ...options.moves, logError });
   const github = new GithubConnections(live, {
+    logError,
+    ...(options.moves?.now ? { now: options.moves.now } : {}),
+  });
+  const prActions = new PrActions(live, github, {
     logError,
     ...(options.moves?.now ? { now: options.moves.now } : {}),
   });
@@ -1886,6 +2621,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     app.get('/api/reporting/flow', async (c) =>
       c.json<FlowResponse>(await reporting.flow(c.get('deps'), chooseTeam(config, c.req.query('team')))),
     );
+    // Where the days in progress went, by slice, feature and kind of work: advice only, never per person.
+    app.get('/api/reporting/capitalisation', async (c) =>
+      c.json<CapitalisationResponse>(
+        await reporting.capitalisation(c.get('deps'), chooseTeam(config, c.req.query('team'))),
+      ),
+    );
     // The rituals' views (the fortnight, the slices passed over): made from the history the measures read.
     app.get('/api/reporting/rituals', async (c) =>
       c.json<RitualsResponse>(
@@ -1908,6 +2649,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         await gateComments(c.get('deps'), chooseTeam(config, c.req.query('team')), {
           movesOn: movesOf(live.file) !== null,
         }),
+      ),
+    );
+    // Why work was reopened or sent back, counted by cause for one team: never by person.
+    app.get('/api/reporting/rework-causes', async (c) =>
+      c.json<ReworkCausesResponse>(
+        await reworkCauses(c.get('deps'), chooseTeam(config, c.req.query('team'))),
       ),
     );
     app.get('/api/reporting/report', async (c) =>
@@ -2068,6 +2815,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   }
 
   return app;
+}
+
+/** A person as the page is told of them: the role SCIM worked out stays on the server. */
+function withoutScimRole(user: User): User {
+  const { scimRole: _kept, ...visible } = user;
+  return visible;
 }
 
 function readIndexHtml(staticDir: string): string {

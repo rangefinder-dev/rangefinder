@@ -1,0 +1,66 @@
+# Jira for the work, GitHub for the code, and GitHub deployments for what went to production.
+# Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/configuration.md, docs/jira.md and docs/deployments.md.
+# Secrets never go in this file: where one is needed, give the NAME of an environment variable.
+#
+# The GitHub (and GitLab) deployments API shapes were written from memory and have not been run
+# against a real service: read docs/deployments.md before relying on it.
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+  # The deployment board and the DORA words are the release module's; "What changed" is Operate's.
+  release: true
+  operate: true
+  reporting: true
+tracker:
+  kind: jira
+  baseUrl: https://your-site.atlassian.net
+  projectKey: CLAIM
+  auth:
+    emailEnv: RANGEFINDER_JIRA_EMAIL
+    tokenEnv: RANGEFINDER_JIRA_TOKEN
+  statusMap:
+    To Do: planning
+    In Dev: in-build
+    Code Review: in-review
+    In QA: in-testing
+    Ready for Release: proved
+    Done: released
+sourceControl:
+  kind: github
+  tokenEnv: RANGEFINDER_GITHUB_TOKEN
+  repos:
+    - your-org/claims-service
+# Where deployments are read from (docs/deployments.md). Read-only. Its own connection: a token that
+# can read deployments and nothing more is enough.
+deployments:
+  kind: github
+  # For GitHub Enterprise, its API address (an origin, no path). Left out, https://api.github.com.
+  # apiUrl: https://api.your-enterprise.example
+  # The NAME of the variable that holds the token ("Deployments: read" and "Metadata: read" on the
+  # repositories, or a classic token with the repo scope).
+  tokenEnv: RANGEFINDER_DEPLOYMENTS_TOKEN
+  repos:
+    - your-org/claims-service
+  # The environments counted as production, by the name GitHub gives them. Left out, production.
+  productionEnvironments:
+    - production
+  # For GitLab instead:
+  # deployments:
+  #   kind: gitlab
+  #   baseUrl: https://gitlab.com/api/v4
+  #   tokenEnv: RANGEFINDER_DEPLOYMENTS_TOKEN
+  #   repos:
+  #     - your-group/platform/claims-service
+identity:
+  kind: local
+  user:
+    id: you
+    name: Your Name
+    email: you@example.com
+defaultTeam: null

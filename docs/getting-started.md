@@ -2,6 +2,8 @@
 
 This takes you from nothing to a running shared deployment that reads your own tracker, using the published image and a private repo for your own configuration. Use your own values wherever the page says "your". Nothing here is specific to any organisation.
 
+A shorter, printable version of the setup and the first week of use, for a system admin and a tenant admin signing an organisation up, is [the setup and use guide as a PDF](../site/public/rangefinder/downloads/Rangefinder-setup-and-use-guide.pdf). It is built from these docs at one point in time, so where they differ these docs are newer.
+
 If you only want to look around first, run the sample data: `docker run -d -p 127.0.0.1:4400:4400 ghcr.io/rangefinder-dev/rangefinder:main`, then open http://127.0.0.1:4400. It needs no config and holds no data.
 
 ## 1. What you need

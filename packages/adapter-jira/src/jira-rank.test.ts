@@ -247,7 +247,10 @@ describe('when rank cannot be had', () => {
     // A 400 is the one answer whose own words the adapter repeats elsewhere. Never here.
     [400, 'the list of fields could not be read (Jira answered 400)'],
     [403, 'the list of fields could not be read (Jira answered 403)'],
-    [500, 'the list of fields could not be read (Jira answered 500)'],
+    [
+      500,
+      'the list of fields could not be read (Jira answered 500, a fault at the service, not a setting here)',
+    ],
     [
       'network' as const,
       'the list of fields could not be read (Jira could not be reached: the request failed)',

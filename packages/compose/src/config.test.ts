@@ -5,8 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { roadmapOn } from '@rangefinder-dev/core';
 import { expect, test } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { assertSafeToServe, makeSourceControl } from './compose.js';
-import { ConfigError, loadConfig, RangefinderConfigSchema } from './config.js';
+import {
+  assertSafeToServe,
+  makeDeployments,
+  makeFlagService,
+  makeSourceControl,
+  makeTracker,
+} from './compose.js';
+import { ConfigError, diagnosticsSettings, loadConfig, RangefinderConfigSchema } from './config.js';
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 
@@ -62,6 +68,8 @@ test('the example Jira config in the repo is valid', () => {
   const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira.yaml', import.meta.url)));
   expect(c.tracker.kind).toBe('jira');
   expect(c.demo).toBe(false);
+  // A new setup copied from the example follows the book, and says so in its own file.
+  if (c.tracker.kind === 'jira') expect(c.tracker.mapping).toBe('slice-epic');
 });
 
 test('the example GitLab config in the repo is valid, and builds a source control that reads the one token it names', () => {
@@ -73,6 +81,52 @@ test('the example GitLab config in the repo is valid, and builds a source contro
     c.sourceControl.repos,
   );
   expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_GITLAB_TOKEN/);
+});
+
+test('the example Azure Boards config in the repo is valid, and builds a tracker that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.azure-boards.yaml', import.meta.url)));
+  expect(c.tracker.kind).toBe('azure-boards');
+  if (c.tracker.kind !== 'azure-boards') return;
+  expect(c.tracker.project).toBe('Claims');
+  expect(c.tracker.writes.enabled).toBe(false);
+  const env = { RANGEFINDER_AZURE_DEVOPS_TOKEN: 'a-token' };
+  const made = makeTracker(c, env);
+  expect(made.tracker).toBeDefined();
+  // Reading only until writes are asked for, and moving and authoring work are Jira's.
+  expect(made.trackerWriter).toBeNull();
+  expect(made.trackerMoves).toBeNull();
+  expect(made.releases).toBeNull();
+  expect(
+    makeTracker({ ...c, tracker: { ...c.tracker, writes: { enabled: true } } }, env).trackerWriter,
+  ).not.toBeNull();
+  const error = (() => {
+    try {
+      makeTracker(c, {});
+    } catch (e) {
+      return e as Error;
+    }
+  })();
+  expect(error?.message).toMatch(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
+});
+
+test('the example Jira Server config in the repo is valid, and builds a tracker that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.jira-server.yaml', import.meta.url)));
+  expect(c.tracker.kind).toBe('jira-server');
+  if (c.tracker.kind !== 'jira-server') return;
+  expect(c.tracker.projectKey).toBe('CLAIM');
+  expect(c.tracker.writes.enabled).toBe(false);
+  const env = { RANGEFINDER_JIRA_SERVER_TOKEN: 'a-token' };
+  const made = makeTracker(c, env);
+  expect(made.tracker).toBeDefined();
+  // Reading only until writes are asked for, and moving and authoring work are Jira Cloud's.
+  expect(made.trackerWriter).toBeNull();
+  expect(made.trackerMoves).toBeNull();
+  expect(made.trackerAuthoring).toBeNull();
+  expect(made.releases).toBeNull();
+  expect(
+    makeTracker({ ...c, tracker: { ...c.tracker, writes: { enabled: true } } }, env).trackerWriter,
+  ).not.toBeNull();
+  expect(() => makeTracker(c, {})).toThrow(/RANGEFINDER_JIRA_SERVER_TOKEN/);
 });
 
 test('the example Bitbucket config in the repo is valid, and builds a source control that reads the one token it names', () => {
@@ -90,6 +144,50 @@ test('the example Bitbucket config in the repo is valid, and builds a source con
   expect(
     makeSourceControl(basic, { RANGEFINDER_BITBUCKET_TOKEN: 'a-token', BB_USER: 'ada' })?.listRepos?.(),
   ).toEqual(c.sourceControl.repos);
+});
+
+test('the example LaunchDarkly config in the repo is valid, and builds a flag service that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.launchdarkly.yaml', import.meta.url)));
+  expect(c.flagService).toMatchObject({
+    kind: 'launchdarkly',
+    projectKey: 'your-project',
+    environment: 'production',
+    baseUrl: 'https://app.launchdarkly.com',
+  });
+  const service = makeFlagService(c, { RANGEFINDER_LAUNCHDARKLY_TOKEN: 'a-token' });
+  expect(service?.name).toBe('LaunchDarkly');
+  expect(service?.environment).toBe('production');
+  expect(() => makeFlagService(c, {})).toThrow(/RANGEFINDER_LAUNCHDARKLY_TOKEN/);
+  // Left out, no flag service is made.
+  expect(makeFlagService({ ...c, flagService: undefined }, {})).toBeNull();
+});
+
+test('a flag service has no setting that could switch a flag, and a token written where its name belongs is refused', () => {
+  const base = { kind: 'launchdarkly', tokenEnv: 'X_TOKEN', projectKey: 'p' };
+  const parse = (flagService: unknown) =>
+    RangefinderConfigSchema.safeParse({
+      modules: { plan: false, review: false, boardSummary: false },
+      identity: { kind: 'local', user: { id: 'a', name: 'A', email: 'a@example.test' } },
+      tracker: { kind: 'none' },
+      flagService,
+    }).success;
+  expect(parse(base)).toBe(true);
+  for (const extra of [{ write: true }, { allowSwitching: true }, { toggle: true }]) {
+    expect(parse({ ...base, ...extra })).toBe(false);
+  }
+  expect(parse({ ...base, tokenEnv: 'api-1234-abcd' })).toBe(false);
+});
+
+test('the example Azure Repos config in the repo is valid, and builds a source control that reads the one token it names', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.azure-repos.yaml', import.meta.url)));
+  expect(c.sourceControl.kind).toBe('azure-repos');
+  if (c.sourceControl.kind !== 'azure-repos') return;
+  expect(c.sourceControl.baseUrl).toBe('https://dev.azure.com/your-organisation');
+  expect(c.sourceControl.repos).toEqual(['your-project/claims-service', 'your-project/ios-app']);
+  expect(makeSourceControl(c, { RANGEFINDER_AZURE_DEVOPS_TOKEN: 'a-token' })?.listRepos?.()).toEqual(
+    c.sourceControl.repos,
+  );
+  expect(() => makeSourceControl(c, {})).toThrow(/RANGEFINDER_AZURE_DEVOPS_TOKEN/);
 });
 
 test('a mistake inside the Jira settings is named by its full path', () => {
@@ -350,7 +448,12 @@ const viaPlatform = (over: Record<string, unknown> = {}) => ({
 
 test('identity.kind platform takes only how long a session lasts, and whether an admin needs a verified address', () => {
   const parsed = RangefinderConfigSchema.parse(viaPlatform());
-  expect(parsed.identity).toEqual({ kind: 'platform', sessionHours: 8, adminsNeedVerifiedEmail: true });
+  expect(parsed.identity).toEqual({
+    kind: 'platform',
+    sessionHours: 8,
+    idleMinutes: 120,
+    adminsNeedVerifiedEmail: true,
+  });
   expect(
     RangefinderConfigSchema.safeParse(
       viaPlatform({ identity: { kind: 'platform', issuer: 'https://x.example' } }),
@@ -397,4 +500,45 @@ test('a platform sign-in cannot map groups to roles: it passes none on', () => {
   expect(
     RangefinderConfigSchema.safeParse(viaPlatform({ roles: { defaultRole: 'viewer', viewers: [] } })).success,
   ).toBe(true);
+});
+
+test('diagnostics.retentionDays: 14 days when left out, 1 to 90 whole days when given, nothing else', () => {
+  expect(diagnosticsSettings(RangefinderConfigSchema.parse(valid())).retentionDays).toBe(14);
+  const given = RangefinderConfigSchema.parse({ ...valid(), diagnostics: { retentionDays: 3 } });
+  expect(diagnosticsSettings(given).retentionDays).toBe(3);
+  for (const bad of [0, 91, 1.5, '7']) {
+    expect(() =>
+      RangefinderConfigSchema.parse({ ...valid(), diagnostics: { retentionDays: bad } }),
+    ).toThrow();
+  }
+  expect(() => RangefinderConfigSchema.parse({ ...valid(), diagnostics: { keepForever: true } })).toThrow();
+});
+
+test('the example deployments config in the repo is valid, builds a source that says what it is, and names its one token', () => {
+  const c = loadConfig(fileURLToPath(new URL('../../../config/example.deployments.yaml', import.meta.url)));
+  expect(c.deployments?.kind).toBe('github');
+  expect(c.deployments?.repos).toEqual(['your-org/claims-service']);
+  expect(c.deployments?.productionEnvironments).toEqual(['production']);
+  expect(makeDeployments(c, { RANGEFINDER_DEPLOYMENTS_TOKEN: 'a-token' })?.source).toBe('GitHub deployments');
+  // A missing token names the variable and the setting, never a value.
+  expect(() => makeDeployments(c, {})).toThrow(/RANGEFINDER_DEPLOYMENTS_TOKEN.*deployments\.tokenEnv/);
+});
+
+test('deployments are optional and read-only: left out there is none, and a secret pasted in place of a name is refused', () => {
+  const base = {
+    modules: { plan: false, review: false, boardSummary: false },
+    identity: { kind: 'local', user: { id: 'a', name: 'A', email: 'a@example.test' } },
+    tracker: { kind: 'none' },
+  };
+  expect(makeDeployments(RangefinderConfigSchema.parse(base), {})).toBeNull();
+  const pasted = RangefinderConfigSchema.safeParse({
+    ...base,
+    deployments: { kind: 'gitlab', tokenEnv: 'glpat-abc123def456/xyz', repos: ['a/b'] },
+  });
+  expect(pasted.success).toBe(false);
+  const fromGitlab = RangefinderConfigSchema.parse({
+    ...base,
+    deployments: { kind: 'gitlab', tokenEnv: 'GL_DEPLOY', repos: ['a/b/c'] },
+  });
+  expect(makeDeployments(fromGitlab, { GL_DEPLOY: 'x' })?.source).toBe('GitLab deployments');
 });

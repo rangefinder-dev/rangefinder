@@ -30,6 +30,8 @@ export interface CheckOptions {
   sectionTimeoutMs?: number;
   /** Changes the integrations the check is given, for tests: a fake tracker in place of a real one. */
   parts?: (parts: CheckParts) => CheckParts;
+  /** How the running server's telemetry exporter has done (the Telemetry section's last send). Left out: not known. */
+  telemetryStatus?: CheckParts['telemetryStatus'];
 }
 
 export interface CheckSectionsResponse {
@@ -57,14 +59,23 @@ export function checkSectionsFor(live: Live, user: User): CheckSectionsResponse 
   };
 }
 
-function partsFor(live: Live, options: CheckOptions): { parts: CheckParts; secrets: string[] } {
+/**
+ * What the check is given for a composition, and the secrets to take out of what it says. Reads
+ * only. Where the composition has outbound controls (a tenant of a shared server), every call
+ * goes through that tenant's own guarded fetch. Not behind an admin check: whoever calls it
+ * (the routes below, which check, or the command line, which is run by whoever runs the server)
+ * answers for that.
+ */
+export function checkPartsFor(live: Live, options: CheckOptions): { parts: CheckParts; secrets: string[] } {
   const env = options.env ?? process.env;
   const inUse = live.deps().config;
   const made: CheckParts = {
-    ...checkParts(inUse, 'the config file', env),
+    // On a shared server the tenant's own guarded fetch: the addresses are the tenant admin's.
+    ...checkParts(inUse, 'the config file', env, live.outbound),
     // Told the file's own config: it works out for itself what the store changes, and why not.
     settings: () => describeSettings(live.file, env),
     ...(options.sectionTimeoutMs !== undefined ? { sectionTimeoutMs: options.sectionTimeoutMs } : {}),
+    ...(options.telemetryStatus ? { telemetryStatus: options.telemetryStatus } : {}),
     env,
     testAgent: false,
   };
@@ -81,7 +92,7 @@ export async function checkSectionFor(
   mustBeAdmin(live, user);
   const known = checkSectionNames(live.deps().config).find((one) => one === name);
   if (!known) throw new SettingsRequestError(404, 'unknown_section');
-  const { parts, secrets } = partsFor(live, options);
+  const { parts, secrets } = checkPartsFor(live, options);
   const report = withoutSecrets({ ok: true, sections: [await checkSection(parts, known)] }, secrets);
   return { section: report.sections[0] as CheckSection };
 }
@@ -89,7 +100,7 @@ export async function checkSectionFor(
 /** Every section at once, as the command does. Admin only. */
 export async function checkAllFor(live: Live, user: User, options: CheckOptions): Promise<CheckResponse> {
   mustBeAdmin(live, user);
-  const { parts, secrets } = partsFor(live, options);
+  const { parts, secrets } = checkPartsFor(live, options);
   const names = checkSectionNames(live.deps().config);
   const sections = await Promise.all(names.map((name) => checkSection(parts, name)));
   return withoutSecrets({ ok: sections.every((s) => s.status !== 'problem'), sections }, secrets);

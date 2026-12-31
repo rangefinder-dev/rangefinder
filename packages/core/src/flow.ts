@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { limitColumn, STAGES, type Stage, StageSchema, stageIndex } from './stage.js';
 
 /**
- * Flow measures (the book's chapters 14 and 21): throughput and cycle time in place of points and
+ * Flow measures (the book's chapters 15 and 23): throughput and cycle time in place of points and
  * velocity, work in progress, ageing and rework beside them, and a forecast as a range.
  *
  * Everything here is pure and is worked out from the tracker's own record of when work entered
@@ -129,7 +129,7 @@ export const StageHistorySchema = z.strictObject({
 });
 export type StageHistory = z.infer<typeof StageHistorySchema>;
 
-/** One deployment, as a source of deployments would give it. Nothing gives one yet: see the `Deployments` port. */
+/** One deployment, as a source of deployments gives it (see the `Deployments` port: GitHub and GitLab are read, and released fix versions stand in where a fix version means a deployment). */
 export const DeploymentSchema = z.strictObject({
   id: z.string().min(1).max(200),
   at: When,

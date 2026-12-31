@@ -1,7 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { ConfigError, type Deps } from '@rangefinder-dev/compose';
-import { checkpointMarkdown, formatFlow, reportMarkdown, reportPeriod } from '@rangefinder-dev/core';
+import {
+  capitalisationText,
+  checkpointMarkdown,
+  formatFlow,
+  reportMarkdown,
+  reportPeriod,
+} from '@rangefinder-dev/core';
 import { Reporting, ReportingRequestError } from '@rangefinder-dev/server';
 import { outDirRefusal, settled, writeFresh } from './audit-command.js';
 import { InputError, type Lines } from './plan-commands.js';
@@ -101,6 +107,25 @@ export async function flowCommand(
   const data = await reporting(err).flow(deps, options.team);
   for (const note of data.missing) err.push(`Warning: ${note}`);
   return { out: options.json ? [JSON.stringify(data, null, 2)] : formatFlow(data), err };
+}
+
+/** Where the days in progress went, printed. Reads only, advises only, never by person. */
+export async function capitalisationCommand(
+  deps: ReportingDeps,
+  options: { team: string | null; json: boolean },
+): Promise<Lines> {
+  moduleOrFail(deps);
+  const err: string[] = [];
+  const data = await reporting(err).capitalisation(deps, options.team);
+  for (const note of data.missing) err.push(`Warning: ${note}`);
+  if (options.json) return { out: [JSON.stringify(data, null, 2)], err };
+  if (data.capitalisation === null) {
+    return {
+      out: ['Where the days in progress went: not known, because the history could not be read.'],
+      err,
+    };
+  }
+  return { out: capitalisationText(data.capitalisation), err };
 }
 
 export { formatFlow };

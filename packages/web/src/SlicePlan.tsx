@@ -19,8 +19,9 @@ import { useCallback, useId, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
-import { errorMessage, Loading, TableRegion, useLoad } from './load';
+import { ErrorHelp, errorMessage, Loading, TableRegion, useLoad } from './load';
 import { useModules } from './modules';
+import { SliceJobs } from './SliceJobs';
 import { PackCheck } from './SlicePlanPackCheck';
 import { SecondOpinion } from './SlicePlanSecondOpinion';
 import { heedNotice, shownHeaders } from './slice-shown';
@@ -1388,7 +1389,7 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
       {state.status === 'loading' && <Loading>Loading the plan</Loading>}
       {state.status === 'failed' && !fresh && (
         <p className="muted">
-          {errorMessage(state.error)}{' '}
+          {errorMessage(state.error)} <ErrorHelp error={state.error} />{' '}
           <button type="button" className="button" onClick={retry}>
             Retry
           </button>
@@ -1416,6 +1417,8 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
               <StoredPlan stored={data.plan} />
               {/* Beside the check: advice from a model that saw only the plan and the guidance. */}
               <SecondOpinion key={data.plan.hash} sliceKey={sliceKey} canWrite={data.canWrite} />
+              {/* Runs that go on in the server: the model pass, and a draft to come back to. */}
+              <SliceJobs sliceKey={sliceKey} hasPlan planHash={data.plan.hash} />
               <Approval
                 stored={data.plan}
                 canWrite={data.canWrite}
@@ -1466,6 +1469,7 @@ function PlanSection({ sliceKey, onRecorded }: { sliceKey: string; onRecorded?: 
             <>
               <p className="notice">No plan has been kept on this slice yet.</p>
               {box(data.canWrite, false)}
+              <SliceJobs sliceKey={sliceKey} hasPlan={false} planHash={null} />
             </>
           )}
         </>

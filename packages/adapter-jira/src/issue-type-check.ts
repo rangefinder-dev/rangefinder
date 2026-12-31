@@ -1,0 +1,131 @@
+import { z } from 'zod';
+import { type IssueMapping, issueTypesOf, type JiraTrackerConfig, mappingOf } from './config.js';
+
+/*
+ * Whether the issue types a config reads features, slices and tasks as are ones the project can use
+ * the way that mapping needs. Read-only. The shape of Jira's answer is written from memory and NOT
+ * checked against a real site: GET /rest/api/3/project/{key}?expand=issueTypes lists the project's
+ * issue types, each with a name, `subtask` and (on current Jira Cloud) `hierarchyLevel`: -1 for a
+ * sub-task, 0 for a story, task or bug, 1 for an epic, 2 and up for the levels a plan adds above it.
+ * A field that is not there is not guessed: that part of the check is skipped and said so.
+ */
+
+export interface ProjectIssueType {
+  name: string;
+  subtask: boolean | null;
+  /** -1 sub-task, 0 standard, 1 epic, higher above; null when Jira did not say. */
+  level: number | null;
+}
+
+const Answer = z.object({
+  issueTypes: z
+    .array(
+      z.object({
+        name: z.string(),
+        subtask: z.boolean().optional(),
+        hierarchyLevel: z.number().int().optional(),
+      }),
+    )
+    .optional(),
+});
+
+/** The project's issue types from Jira's answer, or null when it did not say. Nothing of it is quoted. */
+export function readProjectIssueTypes(body: unknown): ProjectIssueType[] | null {
+  const parsed = Answer.safeParse(body);
+  if (!parsed.success || parsed.data.issueTypes === undefined) return null;
+  return parsed.data.issueTypes.map((type) => ({
+    name: type.name,
+    subtask: type.subtask ?? (type.hierarchyLevel === undefined ? null : type.hierarchyLevel < 0),
+    level: type.hierarchyLevel ?? (type.subtask === true ? -1 : null),
+  }));
+}
+
+export interface MappingFinding {
+  message: string;
+  fix: string;
+}
+
+const WORDS: Record<IssueMapping, string> = {
+  'feature-epic': 'Epic = feature, Story = slice, Sub-task = task',
+  'slice-epic': "Epic = slice, a level above it = feature, Story or Task = task (the book's)",
+};
+
+/** What a config says about the mapping, from the config alone (no Jira needed). */
+export function mappingLines(config: Pick<JiraTrackerConfig, 'issueTypes' | 'mapping'>): string[] {
+  const { mapping, named } = mappingOf(config);
+  const types = issueTypesOf(config);
+  const feature = types.feature === null ? 'none (no feature is read)' : `"${types.feature}"`;
+  return [
+    named
+      ? `Issue type mapping: ${mapping} (tracker.mapping), ${WORDS[mapping]}.`
+      : `Issue type mapping: ${mapping}, because tracker.mapping is not set (${WORDS[mapping]}). A new setup follows the book (slice-epic): name tracker.mapping to say which this project uses.`,
+    `Read as: feature ${feature}, slice "${types.slice}", task "${types.task}".`,
+  ];
+}
+
+/**
+ * What the project's issue types say against the mapping: a type the project does not have, and a
+ * pairing Jira does not allow (a task that is a sub-task under an epic, a slice that is a sub-task,
+ * a feature level that is not above the slice's). Each finding names the setting to change.
+ */
+export function mappingFindings(
+  config: Pick<JiraTrackerConfig, 'issueTypes' | 'mapping'>,
+  projectTypes: readonly ProjectIssueType[],
+): MappingFinding[] {
+  const { mapping, named } = mappingOf(config);
+  const types = issueTypesOf(config);
+  const find = (name: string) => projectTypes.find((one) => one.name.toLowerCase() === name.toLowerCase());
+  const found: MappingFinding[] = [];
+  const how = named
+    ? `tracker.mapping is ${mapping}`
+    : `tracker.mapping is not set, so it reads as ${mapping}`;
+
+  for (const kind of ['feature', 'slice', 'task'] as const) {
+    const name = types[kind];
+    if (name === null || find(name)) continue;
+    found.push({
+      message: `The project has no issue type "${name}", which is read as the ${kind} (${how}).`,
+      fix:
+        kind === 'feature'
+          ? 'Name the type your plan has above a slice in tracker.issueTypes.feature, or set it to null if there is none (Jira has a level above epic only on some plans; no feature is read then).'
+          : `Name the issue type the project uses in tracker.issueTypes.${kind}, or add "${name}" to the project's issue types.`,
+    });
+  }
+
+  const slice = find(types.slice);
+  const task = find(types.task);
+  const feature = types.feature === null ? undefined : find(types.feature);
+  if (slice?.subtask === true) {
+    found.push({
+      message: `"${slice.name}" is a sub-task type, so it cannot be a slice (${how}).`,
+      fix: 'Name a standard issue type in tracker.issueTypes.slice.',
+    });
+  }
+  if (task && slice && task.subtask !== null) {
+    if (mapping === 'slice-epic' && task.subtask) {
+      found.push({
+        message: `"${task.name}" is a sub-task type, and a sub-task cannot have an epic as its parent, but the slice is "${slice.name}" (${how}).`,
+        fix: 'Name a standard type (Task or Story) in tracker.issueTypes.task, as the book does, or set tracker.mapping to feature-epic.',
+      });
+    }
+    if (mapping === 'feature-epic' && !task.subtask && slice.level === 0) {
+      found.push({
+        message: `"${task.name}" is not a sub-task type, and a standard issue cannot have a story as its parent, but the slice is "${slice.name}" (${how}).`,
+        fix: 'Name the sub-task type in tracker.issueTypes.task, or set tracker.mapping to slice-epic so that tasks sit under an epic.',
+      });
+    }
+  }
+  if (mapping === 'slice-epic' && slice && slice.level !== null && slice.level !== 1 && !slice.subtask) {
+    found.push({
+      message: `"${slice.name}" is not at Jira's epic level here (level ${slice.level}), so a task cannot sit under it as a child (${how}).`,
+      fix: 'Name the epic type in tracker.issueTypes.slice.',
+    });
+  }
+  if (feature && slice && feature.level !== null && slice.level !== null && feature.level <= slice.level) {
+    found.push({
+      message: `"${feature.name}" (level ${feature.level}) is not above "${slice.name}" (level ${slice.level}), so a slice cannot have it as its parent.`,
+      fix: 'Name a type above the slice in tracker.issueTypes.feature, or set it to null.',
+    });
+  }
+  return found;
+}

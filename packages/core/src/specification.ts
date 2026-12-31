@@ -123,7 +123,7 @@ export const SpecOutOfScopeSchema = z.strictObject({
 export type SpecOutOfScope = z.infer<typeof SpecOutOfScopeSchema>;
 
 /**
- * One health signal (the book's chapter 13): what healthy looks like once the slice is released,
+ * One health signal (the book's chapter 14): what healthy looks like once the slice is released,
  * where somebody would look to see it, and who is told when it is not so. Written by a person
  * before release. Rangefinder never looks: the place is shown, a link is never fetched.
  */

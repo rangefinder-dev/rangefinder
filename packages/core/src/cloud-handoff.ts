@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CloudSpaceViewSchema } from './cloud-spaces.js';
 import {
   CLOUD_SESSION_ID,
   type HandoffLine,
@@ -370,9 +371,17 @@ export function cloudEndOf(
   return null;
 }
 
-/** The cloud lines of a record, in the order they were made. */
+/** The preset a line carries when it is a plan DRAFT asked of a read-only planner session (docs/design/cloud-spaces.md). */
+export const CLOUD_PLANNER_PRESET = 'cloud-agents-planner';
+
+/** The cloud lines of a record that are work handed off, in the order they were made. A planner session's lines are not these. */
 export function cloudLines(record: HandoffRecord | null): HandoffLine[] {
-  return (record?.lines ?? []).filter((one) => one.mode === 'cloud');
+  return (record?.lines ?? []).filter((one) => one.mode === 'cloud' && one.preset !== CLOUD_PLANNER_PRESET);
+}
+
+/** The lines of plan drafts asked of a planner session in the cloud, in the order they were made. */
+export function plannerLines(record: HandoffRecord | null): HandoffLine[] {
+  return (record?.lines ?? []).filter((one) => one.mode === 'cloud' && one.preset === CLOUD_PLANNER_PRESET);
 }
 
 /** The record with its cloud lines taken out: what the local hand-off, which knows nothing of them, reads. */
@@ -444,6 +453,10 @@ export const CLOUD_PROBLEM_CODES = [
   'unreachable',
   'timeout',
   'bad_answer',
+  'plan_not_approved',
+  'space_closed',
+  'space_not_found',
+  'spaces_unavailable',
 ] as const;
 export type CloudProblemCode = (typeof CLOUD_PROBLEM_CODES)[number];
 
@@ -472,6 +485,8 @@ export const CloudHandoffViewSchema = z.strictObject({
   /** Why the run could not be read just now, as a state a person can act on. Null when it was read. */
   problem: z.strictObject({ code: z.enum(CLOUD_PROBLEM_CODES), words: z.string().max(600) }).nullable(),
   notes: z.array(z.string().max(600)).max(10),
+  /** The slice's space in cloud-agents, where `handoff.cloud.spaces.enabled` is on. Left out otherwise. */
+  space: CloudSpaceViewSchema.nullable().optional(),
 });
 export type CloudHandoffView = z.infer<typeof CloudHandoffViewSchema>;
 

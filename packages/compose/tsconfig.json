@@ -29,13 +29,34 @@
       "path": "../adapter-gitlab"
     },
     {
+      "path": "../adapter-azure-boards"
+    },
+    {
       "path": "../adapter-bitbucket"
+    },
+    {
+      "path": "../adapter-jira-server"
+    },
+    {
+      "path": "../adapter-flags-launchdarkly"
+    },
+    {
+      "path": "../adapter-azure-repos"
+    },
+    {
+      "path": "../adapter-observability"
+    },
+    {
+      "path": "../adapter-deployments"
     },
     {
       "path": "../adapter-identity-proxy"
     },
     {
       "path": "../adapter-jira"
+    },
+    {
+      "path": "../adapter-mailer-resend"
     },
     {
       "path": "../adapter-memory"
@@ -63,6 +84,9 @@
     },
     {
       "path": "../store"
+    },
+    {
+      "path": "../telemetry"
     }
   ]
 }

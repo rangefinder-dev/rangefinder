@@ -20,7 +20,25 @@
       "path": "packages/adapter-gitlab"
     },
     {
+      "path": "packages/adapter-azure-boards"
+    },
+    {
       "path": "packages/adapter-bitbucket"
+    },
+    {
+      "path": "packages/adapter-jira-server"
+    },
+    {
+      "path": "packages/adapter-flags-launchdarkly"
+    },
+    {
+      "path": "packages/adapter-azure-repos"
+    },
+    {
+      "path": "packages/adapter-observability"
+    },
+    {
+      "path": "packages/adapter-deployments"
     },
     {
       "path": "packages/adapter-agent-command"
@@ -56,10 +74,16 @@
       "path": "packages/reporting"
     },
     {
+      "path": "packages/adapter-mailer-resend"
+    },
+    {
       "path": "packages/adapter-notifier-webhook"
     },
     {
       "path": "packages/adapter-notifier-teams"
+    },
+    {
+      "path": "packages/telemetry"
     },
     {
       "path": "packages/review"

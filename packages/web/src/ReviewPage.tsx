@@ -6,6 +6,7 @@ import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
 import { LinkedText } from './LinkedText';
 import { errorMessage, LoadError, Loading, useLoad, usePageTitle } from './load';
+import { MergeControl } from './MergeControl';
 import { Notices } from './Notices';
 import { heedNotice } from './slice-shown';
 import { PageHeader } from './ui/PageHeader';
@@ -34,6 +35,16 @@ const FindingSchema = z.object({
   checkNote: z.string().optional(),
   /** The out-of-scope line of the specification the finding says the change goes against. */
   outOfScope: z.object({ id: z.string(), text: z.string() }).optional(),
+});
+const NamedFilesSchema = z.object({ files: z.array(z.string()), more: z.number() }).optional();
+const PreScanSchema = z.object({
+  rows: z.array(z.object({ id: z.string(), label: z.string(), count: z.number() })),
+  size: z.object({ files: z.number(), changedLines: z.number(), large: z.boolean() }),
+  lookFirst: z.array(z.string()),
+  lookFirstMore: z.number().default(0),
+  contracts: NamedFilesSchema,
+  flows: NamedFilesSchema,
+  untested: NamedFilesSchema,
 });
 const CHECK_TEXT = {
   stands: 'Checked by a second pass: it stands.',
@@ -143,6 +154,8 @@ const ReviewPageSchema = z.object({
           earlier: z.number().optional(),
         })
         .default({}),
+      /** By rule, from the diff, no model: what the change touches and where to look first. */
+      preScan: PreScanSchema.nullable().default(null),
       /** Which slice the change was tied to, and why. */
       sliceTie: z.string().nullable().default(null),
       /** Whether the change was held against a specification. */
@@ -425,6 +438,67 @@ function CommitPractice({ practice }: { practice: ReviewPageData['commitPractice
 }
 
 /** A cut list says what it does not show. */
+/** What the change touches, by rule, before any finding: counts, the files behind them, where to look first. */
+function PreScan({ scan }: { scan: z.infer<typeof PreScanSchema> }) {
+  const lists: Array<[string, z.infer<typeof NamedFilesSchema>]> = [
+    ['Public contracts', scan.contracts],
+    ['Production flows', scan.flows],
+    ['Source files with no changed test of the same name', scan.untested],
+  ];
+  return (
+    <section className="panel" aria-label="Pre-scan">
+      <h2>Before you open the diff</h2>
+      <p className="muted">
+        Found by rule from the diff, with no model, so the same diff always gives the same answer. It points
+        at things; it decides nothing.
+      </p>
+      <p>
+        {scan.size.files} {scan.size.files === 1 ? 'file' : 'files'}, {scan.size.changedLines} changed lines.
+        {scan.size.large ? ' That is a large change for one review.' : ''}
+      </p>
+      <table>
+        <caption className="visually-hidden">What the change touches</caption>
+        <tbody>
+          {scan.rows.map((row) => (
+            <tr key={row.id}>
+              <th scope="row">{row.label}</th>
+              <td>{row.count}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {scan.lookFirst.length > 0 && (
+        <>
+          <h3>Where to look first</h3>
+          <ul>
+            {scan.lookFirst.map((line) => (
+              <li key={line}>
+                <LinkedText text={line} />
+              </li>
+            ))}
+          </ul>
+          <AndMore count={scan.lookFirstMore > 0 ? scan.lookFirstMore : undefined} />
+        </>
+      )}
+      {lists.map(([name, list]) =>
+        list && list.files.length > 0 ? (
+          <div key={name}>
+            <h3>{name}</h3>
+            <ul>
+              {list.files.map((file) => (
+                <li key={file}>
+                  <code>{file}</code>
+                </li>
+              ))}
+            </ul>
+            <AndMore count={list.more > 0 ? list.more : undefined} />
+          </div>
+        ) : null,
+      )}
+    </section>
+  );
+}
+
 function AndMore({ count }: { count: number | undefined }) {
   if (!count || count <= 0) return null;
   return (
@@ -468,12 +542,14 @@ export function reviewAddress(params: Readonly<Record<string, string | undefined
 }
 
 export function ReviewPage() {
-  const base = `/api/reviews/${reviewAddress(useParams())}`;
+  const address = reviewAddress(useParams());
+  const base = `/api/reviews/${address}`;
   const load = useCallback(() => call(base), [base]);
   const { state, retry } = useLoad(load);
   const [fresh, setFresh] = useState<ReviewPageData | null>(null);
   const [running, setRunning] = useState(false);
   const [runFailure, setRunFailure] = useState<string | null>(null);
+  const [merged, setMerged] = useState<string[] | null>(null);
   const data = fresh ?? (state.status === 'loaded' ? state.data : null);
   usePageTitle(data ? `Review: ${data.pullRequest.title}` : 'Review');
 
@@ -546,6 +622,8 @@ export function ReviewPage() {
         </section>
       )}
 
+      {review?.preScan && <PreScan scan={review.preScan} />}
+
       {/* By the tier of the task: who is asked to look. Words only: nothing here asks anybody for a review. */}
       {data.route && data.route.lines.length > 0 && (
         <section className="panel">
@@ -567,6 +645,15 @@ export function ReviewPage() {
 
       <MergeConditions conditions={data.mergeConditions} />
       <CommitPractice practice={data.commitPractice} />
+      <MergeControl
+        address={address}
+        done={merged}
+        onMerged={(said) => {
+          setMerged(said);
+          setFresh(null);
+          retry();
+        }}
+      />
 
       {!review && <p className="notice">No review has been left on this pull request yet.</p>}
       {review && !review.upToDate && (

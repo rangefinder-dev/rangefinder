@@ -12,6 +12,22 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A Postgres for the tests of the store kept in Postgres (docs/testing.md). Throwaway: it lives
+    # for this job, holds only what the tests make, and is reached only from this runner.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RANGEFINDER_TEST_POSTGRES_URL: postgres://postgres:ci-only-not-a-secret@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +43,9 @@ jobs:
       # Line coverage per package in the job summary; fails if it drops more than 2 points below coverage-baseline.json.
       - run: pnpm coverage --check
       - run: pnpm build
+      # The website (site/): static files from the docs and the committed screenshots. Its link and build
+      # tests run with the rest of the suite above; its accessibility check runs in the e2e job.
+      - run: pnpm --filter site build
 
   # The web app in a real browser, against fakes only (docs/testing.md).
   e2e:
@@ -58,6 +77,8 @@ jobs:
       - if: steps.browsers.outputs.cache-hit == 'true'
         run: pnpm --filter @rangefinder-dev/e2e exec playwright install-deps chromium
       - run: pnpm e2e
+      # The website in a real browser: axe on its pages, the keyboard, the search, a phone width.
+      - run: pnpm --filter site a11y
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -83,3 +104,65 @@ jobs:
         run: docker compose logs
       - if: always()
         run: docker compose down
+
+  # Dependency audit and supply-chain file checks. Needs no secret and no install: it reads the
+  # lockfile through the registry's audit service (docs/supply-chain.md).
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      # Every allowlist entry has a reason and a date, and none is past it.
+      - run: node scripts/audit-gate.mjs --check-allowlists
+      # Every FROM line has a digest (a notice, not a failure, until the owner has run the pin once).
+      - run: scripts/pin-base-images --check
+      # `pnpm audit` exits non-zero when it finds anything: the gate below decides, so its answer is kept.
+      - run: pnpm audit --prod --json > audit.json || true
+      - run: node scripts/audit-gate.mjs --audit audit.json
+
+  # The built image: an SBOM for it and for the lockfile (CycloneDX, kept as a workflow artifact),
+  # and a scan that fails on a fixable high or critical finding not on .trivyignore.yaml.
+  # Pull requests run this too; nothing is pushed, signed or published here (release.yml does that).
+  image-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --build-arg RANGEFINDER_VERSION=0.0.0-ci --tag rangefinder:scan .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: rangefinder:scan
+          format: cyclonedx
+          output: sbom-image.cdx.json
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: pnpm-lock.yaml
+          format: cyclonedx
+          output: sbom-lockfile.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: |
+            sbom-image.cdx.json
+            sbom-lockfile.cdx.json
+          retention-days: 30
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: rangefinder:scan
+          format: table
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore.yaml

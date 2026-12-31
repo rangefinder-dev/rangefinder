@@ -1,6 +1,6 @@
 import { DEFAULT_TENANT_ID } from '@rangefinder-dev/ports';
 import type { Env } from './compose.js';
-import { ConfigError, type RangefinderConfig } from './config.js';
+import { ConfigError, fileStoreOf, type RangefinderConfig } from './config.js';
 
 export { DEFAULT_TENANT_ID };
 
@@ -120,8 +120,8 @@ export class InMemoryTenantRegistry implements TenantRegistry {
       if (host !== undefined) {
         throw new ConfigError(`The host ${host} already belongs to the tenant "${other.id}".`);
       }
-      const path = tenant.config.store?.path;
-      if (path !== undefined && path === other.config.store?.path) {
+      const path = fileStoreOf(tenant.config.store)?.path;
+      if (path !== undefined && path === fileStoreOf(other.config.store)?.path) {
         throw new ConfigError(`The tenants "${other.id}" and "${tenant.id}" must not share a store file.`);
       }
     }
@@ -150,6 +150,12 @@ export class InMemoryTenantRegistry implements TenantRegistry {
  */
 export function notForSharedHosting(config: RangefinderConfig): string | null {
   if (config.demo) return 'demo mode answers to anyone.';
+  if (config.email !== undefined && config.email.kind !== 'none') {
+    return 'email sends from a key the server holds: a tenant has no sender of its own yet (the platform has one, platform.email).';
+  }
+  if (config.telemetry !== undefined) {
+    return "telemetry is the platform's (platform.telemetry); a tenant points its own at a collector under Settings, not in its file.";
+  }
   if (config.identity.kind === 'local') return 'local identity makes everyone one person.';
   if (config.plan.draft !== undefined) return 'plan.draft works in checkouts on the server itself.';
   if (config.handoff?.enabled === true) return 'handoff starts an agent on the server itself.';
@@ -159,6 +165,9 @@ export function notForSharedHosting(config: RangefinderConfig): string | null {
   if (config.handoff?.cloud?.enabled === true)
     return 'handoff.cloud sends work from the server to an agent service.';
   if (config.plan.serverDraft !== undefined) return 'plan.serverDraft clones into a directory on the server.';
+  if (config.store?.kind === 'postgres') {
+    return "a tenant's own store is a file for now: a store kept in Postgres is for a server with one tenant, or the platform store (docs/design/clustering.md).";
+  }
   return null;
 }
 

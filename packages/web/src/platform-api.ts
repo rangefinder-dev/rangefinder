@@ -3,8 +3,11 @@ import {
   PlatformDataKeyRotationResponseSchema,
   PlatformHealthResponseSchema,
   PlatformMeSchema,
+  PlatformTelemetryResponseSchema,
   PlatformTenantSchema,
   PlatformTenantsResponseSchema,
+  PlatformTenantUsageAnswerSchema,
+  PlatformUsageResponseSchema,
 } from '@rangefinder-dev/core/model';
 import { z } from 'zod';
 
@@ -31,7 +34,7 @@ const RejectedSchema = z.object({ id: z.string(), rejected: z.literal(true) });
 async function call<S extends z.ZodType>(
   path: string,
   schema: S,
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' = 'GET',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'GET',
   body?: unknown,
 ): Promise<z.infer<S>> {
   let response: Response;
@@ -129,6 +132,29 @@ export const platformApi = {
         dryRun ? { confirm, dryRun: true } : { confirm },
       )
     ).rotation,
+  /** Where telemetry goes and how sending is going. */
+  telemetry: () => call('/platform-api/telemetry', PlatformTelemetryResponseSchema),
+  /** The kill switch for one tenant's own exporter: stops it, or lets it go again. */
+  setExporterSuspended: (id: string, suspended: boolean) =>
+    call(
+      `/platform-api/telemetry/exporters/${encodeURIComponent(id)}/suspended`,
+      PlatformTelemetryResponseSchema,
+      'PUT',
+      { suspended },
+    ),
+  /** What each tenant has used and may use. */
+  usage: () => call('/platform-api/usage', PlatformUsageResponseSchema),
+  /** Sets a tenant's own limits: a number sets one, null takes it back to the platform's. */
+  setLimits: async (
+    id: string,
+    limits: {
+      requestsPerMinute?: number | null;
+      outboundPerHour?: number | null;
+      modelCallsPerDay?: number | null;
+      apiTokens?: number | null;
+      scimPeople?: number | null;
+    },
+  ) => (await call(`${tenantPath(id)}/limits`, PlatformTenantUsageAnswerSchema, 'PUT', limits)).usage,
   signOut: async (): Promise<void> => {
     await fetch('/auth/logout', { method: 'POST', headers: { accept: 'application/json' } });
   },

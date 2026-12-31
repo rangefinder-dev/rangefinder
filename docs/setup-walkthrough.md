@@ -59,13 +59,13 @@ Once the owning team field is set, **Suggest from Jira** on the team ids reads r
 
 On the limits form, **Suggest from the Jira board** reads the board's column maximums and proposes a limit for each Team board column that exactly one board column comes to by the status map. Do this after step 1, because it uses the map. Route: `GET /api/settings/suggest/board-limits`.
 
-### 5. Repos: "Suggest from GitHub" (or GitLab or Bitbucket)
+### 5. Repos: "Suggest from GitHub" (or GitLab, Bitbucket or Azure Repos)
 
-On the repo list, **Suggest from GitHub** lists the repos the credential can see, for the owners already named in the file, leaving out archived and disabled ones. It adds to the box and removes nothing. It can never add a new owner: that is a change to the file. On GitLab the button is **Suggest from GitLab**: it lists the projects the token can see in the top-level groups already named (subgroups included), skipping archived ones, and never adds a new top-level group. On Bitbucket Cloud the button is **Suggest from Bitbucket**: it lists the repositories the credential can see in the workspaces already named, as `workspace/repository`, and never adds a new workspace. A source control that cannot do this shows the button off, saying "Not available for this source control". Route: `GET /api/settings/suggest/repos`.
+On the repo list, **Suggest from GitHub** lists the repos the credential can see, for the owners already named in the file, leaving out archived and disabled ones. It adds to the box and removes nothing. It can never add a new owner: that is a change to the file. On GitLab the button is **Suggest from GitLab**: it lists the projects the token can see in the top-level groups already named (subgroups included), skipping archived ones, and never adds a new top-level group. On Bitbucket Cloud the button is **Suggest from Bitbucket**: it lists the repositories the credential can see in the workspaces already named, as `workspace/repository`, and never adds a new workspace. On Azure Repos the button is **Suggest from Azure Repos**: it lists the repositories the credential can see in the projects already named, as `project/repository`, and never adds a new project. A source control that cannot do this shows the button off, saying "Not available for this source control". Route: `GET /api/settings/suggest/repos`.
 
-### 6. Main line: "Suggest from GitHub" (or GitLab or Bitbucket)
+### 6. Main line: "Suggest from GitHub" (or GitLab, Bitbucket or Azure Repos)
 
-On `operate.mainLine`, **Suggest from GitHub** (or **Suggest from GitLab**, or **Suggest from Bitbucket**) replaces the box with each listed repo's default branch. Route: `GET /api/settings/suggest/main-line`.
+On `operate.mainLine`, **Suggest from GitHub** (or **Suggest from GitLab**, **Suggest from Bitbucket** or **Suggest from Azure Repos**) replaces the box with each listed repo's default branch. Route: `GET /api/settings/suggest/main-line`.
 
 ### 7. Stories that are really tasks (optional)
 
@@ -77,7 +77,7 @@ For a proxy kind of sign-in, **Find sign-in details** takes a Cloudflare Access 
 
 ### 9. "Who could be an admin"
 
-**Who could be an admin** lists who Jira and GitHub, GitLab or Bitbucket say run the place, to help you fill in `admins` (on GitLab: the owners and maintainers of each listed group, by username and name, because GitLab shows no email address there; ask each person which address they sign in with; on Bitbucket: the administrators of each listed workspace, by nickname and name, for the same reason). `admins` stays in the file on purpose, so you copy the addresses into it. Route: `GET /api/settings/suggest/admins`.
+**Who could be an admin** lists who Jira and GitHub, GitLab or Bitbucket say run the place (Azure Repos says nothing here: who administers an organisation is on another API that is not read), to help you fill in `admins` (on GitLab: the owners and maintainers of each listed group, by username and name, because GitLab shows no email address there; ask each person which address they sign in with; on Bitbucket: the administrators of each listed workspace, by nickname and name, for the same reason). `admins` stays in the file on purpose, so you copy the addresses into it. Route: `GET /api/settings/suggest/admins`.
 
 ### 10. "Slices with no repo link" (the unlinked-slices check)
 
@@ -85,9 +85,11 @@ For a proxy kind of sign-in, **Find sign-in details** takes a Cloudflare Access 
 
 ### 11. "Check against Jira and GitHub"
 
-**Check against Jira and GitHub** (or GitLab, or Bitbucket) compares the settings in use against what Jira and the code host say now, and points out where they have drifted apart (a status that was renamed, a repo or project that was archived (not on Bitbucket, which has no archiving), renamed, moved or deleted, a main-line branch that is no repo's default, and so on). It reads and reports; it never changes a setting or anything in Jira or GitHub. Route: `GET /api/settings/drift`. Run it again after any change to a workflow or the repo list.
+**Check against Jira and GitHub** (or GitLab, Bitbucket or Azure Repos) compares the settings in use against what Jira and the code host say now, and points out where they have drifted apart (a status that was renamed, a repo or project that was archived (not on Bitbucket, which has no archiving), renamed, moved or deleted, a main-line branch that is no repo's default, and so on). It reads and reports; it never changes a setting or anything in Jira or GitHub. Route: `GET /api/settings/drift`. Run it again after any change to a workflow or the repo list.
 
-<!-- SETUP CHECK PAGE: another change is adding a "Setup check" page. Describe it here once it has landed (what it checks, where it is in the menu, how it relates to step 11). Do not fill this in from memory. -->
+### 12. The Setup check page
+
+Admins have **Setup check** in the menu under their name and linked from the Settings page. It is `rangefinder check` for someone with no terminal: a card for each part you connected (config, tracker, source control, agent, notifier, identity, settings and store, and where the config turns them on documents, the flag service, deployments, alerts and measures, email, proof and release, reporting and the systems map), each with its own **Check now**. It only reads. Step 11 compares your settings with what the sites hold; the Setup check tries each connection. Run both, and the Setup check again after any change. What it does and does not try is in [settings.md](settings.md#the-setup-check-page).
 
 ## After the walkthrough
 
@@ -102,3 +104,5 @@ The Jira and GitHub reads behind these buttons were written from memory of their
 > GitLab's half of these helpers was written from memory of its REST API (v4) and tested only against a stand-in: it is **unverified against a real GitLab**. See [gitlab.md](gitlab.md).
 
 > Bitbucket Cloud's half is the same: written from memory of its REST API 2.0, tested only against a stand-in, and **unverified against a real Bitbucket**. See [bitbucket.md](bitbucket.md).
+
+> Azure Repos' half is the same: written from memory of the Azure DevOps REST API (7.1), tested only against a stand-in, and **unverified against a real Azure DevOps**. See [azure-repos.md](azure-repos.md).

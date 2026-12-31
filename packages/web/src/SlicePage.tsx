@@ -20,6 +20,7 @@ import { SliceHandoff } from './SliceHandoff';
 import { SliceIntent } from './SliceIntent';
 import { SliceLearn } from './SliceLearn';
 import { NextCard, nextAction, StageGroup } from './SliceNext';
+import { SliceNoteSigning } from './SliceNoteSigning';
 import { SlicePlan } from './SlicePlan';
 import { SlicePositionWhy } from './SlicePositionWhy';
 import { SlicePrompts } from './SlicePrompts';
@@ -466,6 +467,7 @@ function SliceDetail({
 
       <StageGroup id="history" title="History" open={false}>
         <SliceGateLog sliceKey={slice.key} version={recorded} />
+        <SliceNoteSigning sliceKey={slice.key} version={recorded} />
       </StageGroup>
     </article>
   );

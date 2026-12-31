@@ -39,6 +39,16 @@ export function tenantLogger(tenantId: string, log: (line: string) => void): (li
 type Sink = (...args: unknown[]) => void;
 
 /**
+ * Heard by telemetry: each console line the server writes through `tenantConsole`, with the level and
+ * the tenant it belongs to. One at a time for the process; null takes it away. A tap that throws is ignored.
+ */
+type ConsoleTap = (level: 'error' | 'warn', args: readonly unknown[], tenantId: string) => void;
+let consoleTap: ConsoleTap | null = null;
+export function setConsoleTap(tap: ConsoleTap | null): void {
+  consoleTap = tap;
+}
+
+/**
  * Writes to the console with the running tenant first. For the default tenant it is the plain
  * console call, with the same arguments. For another tenant the id is added as a leading
  * argument, so an error object is still logged as an object.
@@ -50,6 +60,13 @@ export const tenantConsole = {
 
 function emit(sink: Sink, args: unknown[]): void {
   const tenant = currentTenantId();
+  if (consoleTap) {
+    try {
+      consoleTap(sink === console.warn ? 'warn' : 'error', args, tenant);
+    } catch {
+      // Telemetry never stops a line from being written.
+    }
+  }
   const [first, ...rest] = args;
   if (tenant === DEFAULT_TENANT_ID) sink(...args);
   else if (typeof first === 'string') sink(tenantLine(first, tenant), ...rest);

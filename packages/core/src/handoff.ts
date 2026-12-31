@@ -73,14 +73,56 @@ export const HandoffLineSchema = z.strictObject({
 });
 export type HandoffLine = z.infer<typeof HandoffLineSchema>;
 
-export const HandoffRecordSchema = z.strictObject({
-  version: z.literal(1),
-  sliceKey: z.string().min(1).max(100),
-  /** Oldest first. */
-  lines: z.array(HandoffLineSchema).max(MAX_HANDOFF_LINES),
-  /** How many of the oldest lines were let go to stay within the bound. Left out when none. */
-  dropped: z.number().int().min(1).max(1_000_000).optional(),
+/** The id cloud-agents gives a space: letters, digits, hyphen and underscore, as its routes accept. */
+export const CLOUD_SPACE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The space made in cloud-agents for this slice (docs/design/cloud-spaces.md), remembered so a
+ * second press reuses it and never makes another. It holds what Rangefinder did and nothing the
+ * tracker or cloud-agents said: the space's id, the ticket key it was named by, and, once the
+ * approved plan was saved there as a DRAFT, the hash of that plan and the draft's version number.
+ * It says nothing of approval: the plan is approved in cloud-agents, and that is read, not kept.
+ */
+export const HandoffSpaceSchema = z.strictObject({
+  at: z.iso.datetime(),
+  id: z.string().regex(CLOUD_SPACE_ID),
+  /** The ticket key the space is named by. */
+  name: z.string().regex(ITEM_KEY),
+  /** Set once the slice's approved plan has been saved in the space as a draft. */
+  plan: z
+    .strictObject({
+      at: z.iso.datetime(),
+      /** The whole sha-256 of the approved plan that was saved (`planHash`). */
+      hash: z.string().regex(/^[0-9a-f]{64}$/),
+      /** The version number cloud-agents gave the draft. */
+      version: z.string().regex(/^\d{1,9}$/),
+    })
+    .optional(),
 });
+export type HandoffSpace = z.infer<typeof HandoffSpaceSchema>;
+
+/**
+ * The note. Version 1 is the note as it always was. Version 2 is the same note with `space`, and is
+ * written only once a space has been made for the slice (which is off unless
+ * `handoff.cloud.spaces.enabled` is set). A reader of this version reads both. A reader of an older
+ * version cannot read a version 2 note: it takes it for a note it cannot read, leaves it alone and
+ * starts no hand-off from it until it is put right, which is the safe way for it to fail. A note
+ * whose version says one thing and whose body the other (a version 1 with a space, a version 2
+ * without) is not read either.
+ */
+export const HandoffRecordSchema = z
+  .strictObject({
+    version: z.union([z.literal(1), z.literal(2)]),
+    sliceKey: z.string().min(1).max(100),
+    /** Oldest first. */
+    lines: z.array(HandoffLineSchema).max(MAX_HANDOFF_LINES),
+    /** How many of the oldest lines were let go to stay within the bound. Left out when none. */
+    dropped: z.number().int().min(1).max(1_000_000).optional(),
+    space: HandoffSpaceSchema.optional(),
+  })
+  .refine((record) => (record.version === 2) === (record.space !== undefined), {
+    message: 'a version 2 note has a space and a version 1 note has none',
+  });
 export type HandoffRecord = z.infer<typeof HandoffRecordSchema>;
 
 /**
@@ -113,10 +155,26 @@ export function addHandoffLine(
   const over = Math.max(0, all.length - MAX_HANDOFF_LINES);
   const dropped = (held?.dropped ?? 0) + over;
   return {
-    version: 1,
+    version: held?.space === undefined ? 1 : 2,
     sliceKey,
     lines: all.slice(over),
     ...(dropped > 0 ? { dropped } : {}),
+    ...(held?.space === undefined ? {} : { space: held.space }),
+  } as HandoffRecord;
+}
+
+/** The record with the slice's space set (made, or its plan draft saved). The lines are as they were. */
+export function withHandoffSpace(
+  held: HandoffRecord | null,
+  sliceKey: string,
+  space: HandoffSpace,
+): HandoffRecord {
+  return {
+    version: 2,
+    sliceKey,
+    lines: held?.lines ?? [],
+    ...(held?.dropped === undefined ? {} : { dropped: held.dropped }),
+    space,
   };
 }
 

@@ -14,7 +14,7 @@ import { PortUnavailableError, readStructuredNote } from '@rangefinder-dev/ports
 import { describe, expect, test } from 'vitest';
 import { createApp } from './app.js';
 
-// The toil list (book chapter 13): occurrences that grow, kept in a note on the toil item.
+// The toil list (book chapter 14): occurrences that grow, kept in a note on the toil item.
 
 const DEMO = fileURLToPath(new URL('../../../config/demo.yaml', import.meta.url));
 const JSON_HEADERS = { 'content-type': 'application/json' };

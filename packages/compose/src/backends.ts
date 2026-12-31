@@ -1,10 +1,19 @@
+import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
+import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import {
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
+} from '@rangefinder-dev/adapter-deployments';
+import { LaunchDarklyConfigSchema } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { GrafanaConfigSchema, PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import { TrackerAuthoringConfigSchema, TrackerMovesConfigSchema } from '@rangefinder-dev/ports';
 import { z } from 'zod';
 
@@ -22,12 +31,22 @@ import { z } from 'zod';
  * setting is, never what it holds.
  */
 
-export type BackendCategory = 'tracker' | 'sourceControl' | 'documents' | 'notifier';
+export type BackendCategory =
+  | 'tracker'
+  | 'sourceControl'
+  | 'documents'
+  | 'deployments'
+  | 'notifier'
+  | 'observability'
+  | 'flagService';
 export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'tracker',
   'sourceControl',
   'documents',
+  'deployments',
   'notifier',
+  'observability',
+  'flagService',
 ];
 
 /**
@@ -184,6 +203,85 @@ const JIRA: Registered = {
   },
 };
 
+const AZURE_BOARDS: Registered = {
+  id: 'azure-boards',
+  name: 'Azure Boards',
+  status: 'available',
+  schema: AzureBoardsConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Azure DevOps organisation address',
+      type: 'address',
+      required: true,
+      help: 'The organisation and nothing more, such as https://dev.azure.com/your-organisation. For Azure DevOps Server, its collection.',
+    },
+    {
+      path: 'project',
+      label: 'Project',
+      type: 'text',
+      required: true,
+      help: 'The project whose work is read, as it is named in its address.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token with the "Work Items (Read)" scope. Leave the user name out: Azure DevOps wants none.`,
+    },
+    {
+      path: 'keyPrefix',
+      label: 'Letters in front of a work item number',
+      type: 'text',
+      required: false,
+      help: 'How a work item is named here: AB-123 for number 123. Left out, AB.',
+    },
+  ],
+  example: {
+    kind: 'azure-boards',
+    baseUrl: 'https://dev.azure.com/example-organisation',
+    project: 'Example',
+    tokenEnv: 'EXAMPLE_AZURE_DEVOPS_TOKEN',
+  },
+};
+
+const JIRA_SERVER: Registered = {
+  id: 'jira-server',
+  name: 'Jira Server or Data Center',
+  status: 'available',
+  schema: JiraServerConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Jira address',
+      type: 'address',
+      required: true,
+      help: 'The site and its context path if it has one, such as https://jira.your-company.example or https://your-company.example/jira.',
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The capital letters in front of the numbers of its issues, such as CLAIM.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token (Jira 8.14 and later) of an account that can browse the project.`,
+    },
+  ],
+  example: {
+    kind: 'jira-server',
+    baseUrl: 'https://jira.example.com',
+    projectKey: 'EXAMPLE',
+    tokenEnv: 'EXAMPLE_JIRA_SERVER_TOKEN',
+  },
+};
+
 const GITHUB: Registered = {
   id: 'github',
   name: 'GitHub',
@@ -284,6 +382,42 @@ const BITBUCKET: Registered = {
   example: { kind: 'bitbucket', tokenEnv: 'EXAMPLE_BITBUCKET_TOKEN', repos: ['example/service'] },
 };
 
+const AZURE_REPOS: Registered = {
+  id: 'azure-repos',
+  name: 'Azure Repos',
+  status: 'available',
+  schema: AzureReposConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Azure DevOps organisation address',
+      type: 'address',
+      required: true,
+      help: 'The organisation and nothing more, such as https://dev.azure.com/your-organisation. For Azure DevOps Server, its collection, such as https://your-server/tfs/YourCollection.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the personal access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal access token with the "Code (Read)" scope, and "Code (Read & write)" where Rangefinder is to comment. Leave the user name out: Azure DevOps wants none.`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As project/repository, such as claims/claims-service. A project whose name has a space in it cannot be listed. Any other repository is treated as not there.',
+    },
+  ],
+  example: {
+    kind: 'azure-repos',
+    baseUrl: 'https://dev.azure.com/example-organisation',
+    tokenEnv: 'EXAMPLE_AZURE_DEVOPS_TOKEN',
+    repos: ['example/service'],
+  },
+};
+
 const CONFLUENCE: Registered = {
   id: 'confluence',
   name: 'Confluence Cloud',
@@ -328,6 +462,120 @@ const CONFLUENCE: Registered = {
   },
 };
 
+const LAUNCHDARKLY: Registered = {
+  id: 'launchdarkly',
+  name: 'LaunchDarkly',
+  status: 'available',
+  schema: LaunchDarklyConfigSchema,
+  fields: [
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the access token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} An API access token with a reader role: Rangefinder only reads flags and their change history, and never switches one.`,
+    },
+    {
+      path: 'projectKey',
+      label: 'Project key',
+      type: 'text',
+      required: true,
+      help: 'The key of the LaunchDarkly project that holds the flags of your slices, as it stands in the project settings.',
+    },
+    {
+      path: 'environment',
+      label: 'Environment key',
+      type: 'text',
+      required: false,
+      help: 'The environment customers use: the flag ladder is held against it. Production, if left out.',
+    },
+    {
+      path: 'baseUrl',
+      label: 'LaunchDarkly address',
+      type: 'address',
+      required: false,
+      help: 'Only for a region or an instance other than https://app.launchdarkly.com, such as https://app.eu.launchdarkly.com.',
+    },
+  ],
+  example: {
+    kind: 'launchdarkly',
+    tokenEnv: 'EXAMPLE_LAUNCHDARKLY_TOKEN',
+    projectKey: 'example-project',
+  },
+};
+
+const PRODUCTION_ENVIRONMENTS_FIELD: BackendField = {
+  path: 'productionEnvironments',
+  label: 'Environments that are production, one on each line',
+  type: 'lines',
+  required: false,
+  help: 'By the name the service gives them, such as production. Only these count in the DORA measures and in what changed. Left empty, production.',
+};
+
+const GITHUB_DEPLOYMENTS: Registered = {
+  id: 'github',
+  name: 'GitHub deployments',
+  status: 'available',
+  schema: GitHubDeploymentsConfigSchema,
+  fields: [
+    {
+      path: 'apiUrl',
+      label: 'GitHub API address',
+      type: 'address',
+      required: true,
+      help: 'https://api.github.com for github.com. For GitHub Enterprise, its API address.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitHub token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A token that can read deployments: for a fine-grained token, "Deployments: read" and "Metadata: read" on these repositories; for a classic one, repo (or public_repo).`,
+    },
+    {
+      path: 'repos',
+      label: 'Repositories, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As owner/name, such as acme/claims-service. Any other repository is never asked about.',
+    },
+    PRODUCTION_ENVIRONMENTS_FIELD,
+  ],
+  example: { kind: 'github', tokenEnv: 'EXAMPLE_GITHUB_DEPLOYMENTS_TOKEN', repos: ['example/service'] },
+};
+
+const GITLAB_DEPLOYMENTS: Registered = {
+  id: 'gitlab',
+  name: 'GitLab deployments',
+  status: 'available',
+  schema: GitLabDeploymentsConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'GitLab API address',
+      type: 'address',
+      required: true,
+      help: 'https://gitlab.com/api/v4 for gitlab.com. For a self-managed GitLab, its own address ending in /api/v4.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the GitLab token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A personal, project or group access token with the read_api scope, of an account that can read these projects' environments (Reporter or above).`,
+    },
+    {
+      path: 'repos',
+      label: 'Projects, one on each line',
+      type: 'lines',
+      required: true,
+      help: 'As group/project or group/subgroup/project. Any other project is never asked about.',
+    },
+    PRODUCTION_ENVIRONMENTS_FIELD,
+  ],
+  example: { kind: 'gitlab', tokenEnv: 'EXAMPLE_GITLAB_DEPLOYMENTS_TOKEN', repos: ['example/group/service'] },
+};
+
 const URL_ENV_FIELD: BackendField = {
   path: 'urlEnv',
   label: 'Name of the secret that holds the webhook address',
@@ -364,6 +612,65 @@ const TEAMS: Registered = {
   example: { kind: 'teams', urlEnv: 'EXAMPLE_TEAMS_URL' },
 };
 
+const PROMETHEUS: Registered = {
+  id: 'prometheus',
+  name: 'Prometheus',
+  status: 'available',
+  schema: PrometheusConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Prometheus address',
+      type: 'address',
+      required: true,
+      help: 'The server and its path if it has one, such as https://metrics.your-company.example. Only its read-only HTTP API is used.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds a bearer token',
+      type: 'secretName',
+      required: false,
+      help: `${SECRET_HELP} Leave it empty where the server asks for none. The measures to read (their names and queries) are on the Settings page.`,
+    },
+  ],
+  example: {
+    kind: 'prometheus',
+    baseUrl: 'https://metrics.example.com',
+    tokenEnv: 'EXAMPLE_PROMETHEUS_TOKEN',
+  },
+};
+
+const GRAFANA: Registered = {
+  id: 'grafana',
+  name: 'Grafana',
+  status: 'available',
+  schema: GrafanaConfigSchema,
+  fields: [
+    {
+      path: 'baseUrl',
+      label: 'Grafana address',
+      type: 'address',
+      required: true,
+      help: 'The site and its path if it has one, such as https://grafana.your-company.example.',
+    },
+    {
+      path: 'tokenEnv',
+      label: 'Name of the secret that holds the service account token',
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} A service account token with the Viewer role.`,
+    },
+    {
+      path: 'dashboardTag',
+      label: 'Tag of the dashboards to link',
+      type: 'text',
+      required: false,
+      help: 'Only dashboards with this tag are linked from a first diagnosis. Left empty, any.',
+    },
+  ],
+  example: { kind: 'grafana', baseUrl: 'https://grafana.example.com', tokenEnv: 'EXAMPLE_GRAFANA_TOKEN' },
+};
+
 /** A kind that is on the list so that it can be seen, and has no adapter yet. */
 const planned = (id: string, name: string): Registered => ({ id, name, status: 'planned', fields: [] });
 
@@ -383,8 +690,8 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
         example: { kind: 'memory' },
       },
       JIRA,
-      planned('azure-boards', 'Azure Boards'),
-      planned('jira-server', 'Jira Server or Data Center'),
+      AZURE_BOARDS,
+      JIRA_SERVER,
     ],
   },
   sourceControl: {
@@ -404,7 +711,7 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
       GITHUB,
       GITLAB,
       BITBUCKET,
-      planned('azure-repos', 'Azure Repos'),
+      AZURE_REPOS,
     ],
   },
   documents: {
@@ -413,10 +720,36 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
     // "None" here is not a config kind: it means the section is left out, so it has no schema.
     kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, CONFLUENCE],
   },
+  deployments: {
+    name: 'Where deployments are read from',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [
+      { id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] },
+      GITHUB_DEPLOYMENTS,
+      GITLAB_DEPLOYMENTS,
+    ],
+  },
   notifier: {
     name: 'Where posts go',
     absentWhenNone: false,
     kinds: [NONE, WEBHOOK, TEAMS],
+  },
+  observability: {
+    name: 'Where alerts and measures are read',
+    absentWhenNone: true,
+    // As for documents, "none" is not a config kind: it means the section is left out.
+    kinds: [
+      { id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] },
+      PROMETHEUS,
+      GRAFANA,
+    ],
+  },
+  flagService: {
+    name: 'Where flags are switched',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, so it has no schema.
+    kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, LAUNCHDARKLY],
   },
 };
 
@@ -458,8 +791,22 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
     tracker: REGISTRY.tracker.kinds,
     sourceControl: REGISTRY.sourceControl.kinds,
     documents: REGISTRY.documents.kinds,
+    deployments: REGISTRY.deployments.kinds,
     notifier: REGISTRY.notifier.kinds,
+    observability: REGISTRY.observability.kinds,
+    flagService: REGISTRY.flagService.kinds,
   };
+}
+
+/** For tests: a copy of the registry with one more kind that is only planned, to hand to `checkBackendChange`. */
+export function registryWithPlannedKind(
+  category: BackendCategory,
+  id: string,
+  name: string,
+): typeof REGISTRY {
+  const copy = { ...REGISTRY, [category]: { ...REGISTRY[category] } };
+  copy[category].kinds = [...REGISTRY[category].kinds, planned(id, name)];
+  return copy;
 }
 
 /** The `kind` values a schema (an object, or a union of objects) accepts. */
@@ -506,16 +853,18 @@ const isPlain = (value: unknown): value is Record<string, unknown> =>
  * where a request names it directly. Where the kind is a different one from the one saved, the
  * settings of the old kind are not carried over: any a request still sent are taken out, and the
  * settings the old kind had are named in a warning, so that no secret is named by a setting that
- * is no longer used.
+ * is no longer used. The registry is a parameter only so that a test can name a kind that is
+ * still planned (none may be, once every backend has an adapter).
  */
 export function checkBackendChange(
   sent: Record<string, unknown>,
   saved: Record<string, unknown>,
+  registry: typeof REGISTRY = REGISTRY,
 ): BackendChange {
   const out: BackendChange = { sent: { ...sent }, problems: [], warnings: [] };
   for (const category of BACKEND_CATEGORIES) {
     const section = sent[category];
-    const info = REGISTRY[category];
+    const info = registry[category];
     if (section === null && info.absentWhenNone) {
       const was = saved[category];
       const old = isPlain(was) ? info.kinds.find((one) => one.id === was.kind) : undefined;

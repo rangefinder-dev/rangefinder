@@ -14,7 +14,6 @@ const CARD = '/api/slices/CLAIM-2/card';
 const FULL = {
   tier: 'must-have',
   tierWhy: 'The pilot cannot start without it.',
-  neededBy: { name: 'Pilot start', date: '2027-03-01' },
   size: 'too-big',
   deferred: [{ what: 'Photos over 10 MB', to: 'CLAIM-9' }],
 };
@@ -60,27 +59,24 @@ test("the slice card is one person's act: a note of its own kind that reads on t
   expect(await card()).toEqual(page);
   const [note] = notes('CLAIM-2', SLICE_CARD_MARKER);
   expect(note?.text.split('\n').slice(0, 3)).toEqual([
-    'Slice card for CLAIM-2: must have (The pilot cannot start without it.). Needed by 2027-03-01 for Pilot start. Size: too big.',
+    'Slice card for CLAIM-2: must have (The pilot cannot start without it.). Size: too big.',
     '- Deferred: Photos over 10 MB. Went to: CLAIM-9.',
     'Written by Ana Lima on 2026-11-28.',
   ]);
   expect((await readGateLog(deps, 'CLAIM-2'))[0]).toMatchObject({
     by: 'Ana Lima',
-    what: 'Slice card written: must have, needed by 2027-03-01 for Pilot start, too big, 1 deferred',
+    what: 'Slice card written: must have, too big, 1 deferred',
   });
 });
 
-test('a must-have with no why is kept and never refused; a why that cannot be seen is refused; a date outside 2000 to 2100 is refused in plain words', async () => {
+test('a must-have with no why is kept and never refused; a why that cannot be seen is refused; a needed-by sent on the card is refused', async () => {
   const { post } = setup();
   const kept = await post(CARD, { tier: 'must-have' });
   expect(kept.status).toBe(200);
   expect(SliceCardResponseSchema.parse(await kept.json()).card).toMatchObject({ tier: 'must-have' });
   expect((await post(CARD, { tier: 'must-have', tierWhy: '​' })).status).toBe(400);
-  const dated = await post(CARD, { neededBy: { name: 'Pilot start', date: '2101-01-01' } });
-  expect(dated.status).toBe(400);
-  expect(((await dated.json()) as { reason: string }).reason).toBe(
-    'The needed-by date must be a real date between the years 2000 and 2100, written YYYY-MM-DD.',
-  );
+  // A needed-by is worked out from the release; a request that sends one is refused.
+  expect((await post(CARD, { neededBy: { name: 'Pilot start', date: '2027-03-01' } })).status).toBe(400);
 });
 
 test('writing another never deletes: the last five earlier versions are kept, newest first, and the one let go is said', async () => {

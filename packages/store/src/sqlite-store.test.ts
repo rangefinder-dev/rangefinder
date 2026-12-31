@@ -13,14 +13,8 @@ import { expect, test } from 'vitest';
 import { z } from 'zod';
 import { newKey, readKey, seal } from './seal.js';
 import { openMemoryStore, openStore, STORE_SCHEMA_VERSION } from './sqlite-store.js';
-import {
-  type Actor,
-  MAX_AUDIT_KEPT,
-  SettingRejectedError,
-  type Store,
-  StoreError,
-  VaultError,
-} from './store.js';
+import { type Actor, SettingRejectedError, type Store, StoreError, VaultError } from './store.js';
+import { UNDO_AUDIT_LOG_SQL } from './test-support/undo-audit-log.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
@@ -626,7 +620,7 @@ test('a file locked by another program costs a reader a short wait and a clear r
   store.close();
 });
 
-test('the history keeps its newest rows and no more; anything else that deletes or changes a row is still refused', () => {
+test('the history has no cap on how many rows it keeps; anything that deletes or changes a row from behind is refused', () => {
   const path = tmpPath();
   const store = openStore({ path, key: key(), schemas: schemas(), now: clock() });
   const raw = new DatabaseSync(path);
@@ -634,27 +628,20 @@ test('the history keeps its newest rows and no more; anything else that deletes 
   const insert = raw.prepare(
     "INSERT INTO audit (at, who_name, who_email, kind, target, action, before, after) VALUES ('t', 'n', 'e', 'setting', 'days', 'set', NULL, ?)",
   );
-  for (let n = 1; n <= MAX_AUDIT_KEPT + 20; n += 1) insert.run(String(n));
+  // The old cap was 5000 rows: more than that is kept now.
+  for (let n = 1; n <= 5020; n += 1) insert.run(String(n));
   raw.exec('COMMIT');
-  expect(MAX_AUDIT_KEPT).toBe(5000);
-  // The next change prunes as it is recorded.
   store.settings.set('days', 7, ada);
   const count = () => Number(raw.prepare('SELECT COUNT(*) AS n FROM audit').get()?.n);
-  expect(count()).toBe(MAX_AUDIT_KEPT);
+  expect(count()).toBe(5021);
   expect(store.audit.list(1)[0]).toMatchObject({ after: '7', by: ada });
-  expect(
-    raw.prepare('SELECT MIN(CAST(after AS INTEGER)) AS oldest FROM audit WHERE who_name = ?').get('n'),
-  ).toEqual({
-    oldest: 22,
-  });
-  // The rows that are kept cannot be deleted or changed by anything.
   expect(() => raw.exec('DELETE FROM audit')).toThrow(/append-only/);
   expect(() => raw.exec('DELETE FROM audit WHERE id = (SELECT MIN(id) FROM audit)')).toThrow(/append-only/);
   expect(() => raw.exec('DELETE FROM audit WHERE id = (SELECT MAX(id) FROM audit)')).toThrow(/append-only/);
   expect(() => raw.exec("UPDATE audit SET who_name = 'x' WHERE id = (SELECT MIN(id) FROM audit)")).toThrow(
     /append-only/,
   );
-  expect(count()).toBe(MAX_AUDIT_KEPT);
+  expect(count()).toBe(5021);
   raw.close();
   store.close();
 });
@@ -667,12 +654,17 @@ test('a store made before the history was bounded is brought up to date when ope
   first.close();
   // As version 1 left it: every delete refused, and no record of version 2.
   const raw = new DatabaseSync(path);
+  raw.exec(UNDO_AUDIT_LOG_SQL);
   raw.exec(`
     DROP TRIGGER audit_no_delete;
     CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
       BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
     DROP TABLE usage;
     DROP TABLE people;
+    DROP TABLE error_journal;
+    DROP TABLE agent_jobs;
+    DROP TABLE sessions;
+    DROP TABLE deactivated;
     ALTER TABLE secrets DROP COLUMN purpose;
     DELETE FROM migrations WHERE version >= 2;
   `);
@@ -783,8 +775,13 @@ test('a store from before purposes is brought up to date: its secrets are "other
   const first = openStore({ path, key: k, schemas: schemas() });
   first.close();
   const db = new DatabaseSync(path);
+  db.exec(UNDO_AUDIT_LOG_SQL);
   db.exec('DROP TABLE usage');
   db.exec('DROP TABLE people');
+  db.exec('DROP TABLE error_journal');
+  db.exec('DROP TABLE agent_jobs');
+  db.exec('DROP TABLE sessions');
+  db.exec('DROP TABLE deactivated');
   db.exec('ALTER TABLE secrets DROP COLUMN purpose');
   db.exec('DELETE FROM migrations WHERE version >= 3');
   db.prepare('INSERT INTO secrets (name, sealed, who_name, who_email, at) VALUES (?, ?, ?, ?, ?)').run(

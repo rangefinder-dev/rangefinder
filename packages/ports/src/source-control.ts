@@ -302,8 +302,12 @@ export type ReviewResult = z.infer<typeof ReviewResultSchema>;
 /**
  * Where the code and its pull requests live (GitHub, ...).
  *
- * Rangefinder reads it, and where it writes it only ever adds comments. It never approves, requests
- * changes, merges, closes or changes code, and this interface gives no way to ask for any of those.
+ * Rangefinder reads it, and where it writes it adds comments. It never approves, requests changes,
+ * closes or changes code, and this interface gives no way to ask for any of those. Two writes exist
+ * beyond comments, both optional and both off unless an admin turns them on (docs/pr-actions.md):
+ * `mergePullRequest`, called only inside a request a signed-in person made, on a source control that
+ * `actingAs` that person (never the deployment's own credential), and `publishCommitStatus`, which
+ * leaves a success or failure mark on a commit and never blocks anything by itself.
  *
  * `repo` is `owner/name`. A repo, pull request, path or ref that does not exist, that is malformed, or
  * that the adapter is not allowed to see is "not found": the method resolves to null, and for the last
@@ -361,6 +365,24 @@ export interface SourceControl {
    * allow-list of repositories is unchanged. Not every adapter has a person to be (the memory one does not).
    */
   actingAs?(person: { token: string; login: string }): SourceControl;
+  /**
+   * Merges one pull request, with the credential this source control holds. Rangefinder only ever
+   * calls it on the copy made by `actingAs`, inside one signed-in person's request, after that
+   * person confirmed what would merge. It never forces, never asks the host to skip its rules and
+   * never merges when the host reports the pull request as blocked (an administrator's token can
+   * sometimes override a rule through the API; that is not used). The head commit the person saw is
+   * sent, so a push since is refused. Null when the repo or pull request is not found. An adapter
+   * that cannot (or must not) leaves this out, and a caller then says it is not available.
+   */
+  mergePullRequest?(repo: string, number: number, request: MergeRequest): Promise<MergeResult | null>;
+  /**
+   * Leaves a success or failure mark on a commit, under one fixed context, written with this source
+   * control's own (service) credential. True when it was left; false when the host refused it (the
+   * credential may not write statuses); null when the repo or commit is not found. It never blocks:
+   * a team may choose to require it in their own branch protection. An adapter that cannot leaves
+   * this out.
+   */
+  publishCommitStatus?(repo: string, sha: string, status: CommitStatus): Promise<boolean | null>;
   /**
    * The commits in `head` that are not in `base` (two branches, tags or commit ids). Null when the
    * repo or either ref is not found or is malformed. An adapter that cannot compare leaves this
@@ -420,6 +442,41 @@ export interface SourceControl {
    * the drift check. Reads only; a repo that cannot be read for a lasting reason is `missing`.
    */
   inspectRepos?(): Promise<RepoStanding[]>;
+}
+
+/** How a merge is made. Which one is the deployment's choice (prActions.mergeMethod); the host may allow fewer. */
+export const MERGE_METHODS = ['merge', 'squash', 'rebase'] as const;
+export type MergeMethod = (typeof MERGE_METHODS)[number];
+
+export interface MergeRequest {
+  /** The head commit the person saw and confirmed. The host merges only if it is still the head. */
+  expectedHeadSha: string;
+  method: MergeMethod;
+}
+
+/** Why a host or Rangefinder did not merge, as words of ours. A refusal changes nothing. */
+export const MERGE_REFUSAL_REASONS = [
+  'not_open',
+  'draft',
+  'head_changed',
+  'no_rights',
+  'blocked',
+  'not_ready',
+  'host_refused',
+] as const;
+export type MergeRefusalReason = (typeof MERGE_REFUSAL_REASONS)[number];
+
+export type MergeResult =
+  | { merged: true; sha: string | null }
+  | { merged: false; reason: MergeRefusalReason };
+
+/** A mark on a commit: its context is fixed by the caller, its words are fixed, and it only ever says how a review stands. */
+export interface CommitStatus {
+  state: 'success' | 'failure';
+  context: string;
+  /** One line, at most 140 characters (GitHub's limit). */
+  description: string;
+  targetUrl?: string;
 }
 
 /** The repos a credential can see, as an admin may choose from. */

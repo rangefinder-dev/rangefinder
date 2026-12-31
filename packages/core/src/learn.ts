@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FlagServiceViewSchema } from './flag-service.js';
 import { RUNG_WORDS, type Rung, RungSchema } from './flags.js';
 import { mondayOf } from './gates.js';
 import { hasVisibleCharacter } from './visible.js';
@@ -357,6 +358,16 @@ export const FlagRemovalSchema = z.object({
   whyNot: z.string().max(600).nullable().default(null),
   /** The key of the flag-removal task raised through Rangefinder, once one was. */
   task: z.string().max(100).nullable(),
+  /**
+   * Where `rung` comes from: a person's record on the slice, or (where nothing is recorded) what
+   * the flag service shows. Said on the page, so the two are never taken for each other.
+   */
+  rungFrom: z.enum(['recorded', 'service']).default('recorded'),
+  /**
+   * What the flag service says of the flag, where one is configured: whether it still has it, or
+   * when it was removed. Read beside the record and never in place of it.
+   */
+  service: FlagServiceViewSchema.optional(),
 });
 export type FlagRemoval = z.infer<typeof FlagRemovalSchema>;
 
@@ -579,5 +590,10 @@ export function dueLine(due: number): string | null {
 export const LearnReleasedSchema = z.strictObject({
   undecided: ReleasedNotDecidedSchema,
   due: LearnDueSchema,
+  /**
+   * The keys of the due slices whose expectation the person asking wrote: for them alone, so that
+   * the list can say "you wrote this". Left out by a server from before it.
+   */
+  mine: z.array(z.string().min(1).max(100)).max(30).default([]),
 });
 export type LearnReleased = z.infer<typeof LearnReleasedSchema>;

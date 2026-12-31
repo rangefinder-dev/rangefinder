@@ -20,6 +20,7 @@ export {
 } from './findings.js';
 export * from './lenses/index.js';
 export * from './merge-conditions.js';
+export * from './prescan.js';
 export {
   buildReviewPrompt,
   formatLineNumberedDiff,

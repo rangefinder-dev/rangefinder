@@ -10,7 +10,14 @@ import {
 } from '@rangefinder-dev/compose';
 import { GROUP_MOVE_CAP } from '@rangefinder-dev/core';
 import { freshReadingsPerMinute } from '@rangefinder-dev/ports';
-import { KeyError, openStore, readKey, type Store, StoreError } from '@rangefinder-dev/store';
+import {
+  KeyError,
+  openPostgresStore,
+  openStore,
+  readKey,
+  type Store,
+  StoreError,
+} from '@rangefinder-dev/store';
 
 /**
  * What "rangefinder check" and "rangefinder settings export" say about the store. Everything here
@@ -226,11 +233,10 @@ function describeMoves(config: RangefinderConfig, connected: number | null | 'un
 
 /** The store opened to read, or why not. A key that does not fit is said, and the store read without it. */
 function openToRead(
-  path: string,
+  openWith: (key: Buffer | null) => Store,
   key: Buffer | null,
 ): { store: Store | null; keyFits: boolean; absent: string | null; problem: StoreError | null } {
-  const open = (withKey: Buffer | null) =>
-    openStore({ path, key: withKey, schemas: settingSchemas(), readOnly: true });
+  const open = openWith;
   try {
     return { store: open(key), keyFits: key !== null, absent: null, problem: null };
   } catch (error) {
@@ -261,8 +267,36 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
   let connected: number | 'unread' = 'unread';
   let effectiveRead: Effective | null = null;
   let secretNames: { name: string; purpose: string }[] | null = null;
-  const { path, keyEnv } = config.store;
-  lines.push(`The store is ${path} (store.path).`);
+  const storeConfig = config.store;
+  const { keyEnv } = storeConfig;
+  const path = storeConfig.kind === 'postgres' ? null : storeConfig.path;
+  let openWith: (withKey: Buffer | null) => Store;
+  if (storeConfig.kind === 'postgres') {
+    lines.push(`The store is in Postgres, in the schema ${storeConfig.schema} (store.schema).`);
+    const url = env[storeConfig.urlEnv]?.trim();
+    if (!url) {
+      problems.push({
+        message: `${storeConfig.urlEnv} (store.urlEnv) is not set, so the Postgres server cannot be reached.`,
+        fix: `Set ${storeConfig.urlEnv} to the connection string of the Postgres server. The server does not start without it.`,
+      });
+      openWith = () => {
+        throw new StoreError('absent', 'No connection string is set.');
+      };
+    } else {
+      lines.push(`The connection string: ${storeConfig.urlEnv} is set (store.urlEnv).`);
+      openWith = (withKey) =>
+        openPostgresStore({
+          postgres: { url, schema: storeConfig.schema, poolMax: storeConfig.poolMax, create: false },
+          key: withKey,
+          schemas: settingSchemas(),
+          readOnly: true,
+        });
+    }
+  } else {
+    lines.push(`The store is ${storeConfig.path} (store.path).`);
+    openWith = (withKey) =>
+      openStore({ path: storeConfig.path, key: withKey, schemas: settingSchemas(), readOnly: true });
+  }
 
   let key: Buffer | null = null;
   try {
@@ -277,8 +311,8 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
     });
   }
 
-  const opened = openToRead(path, key);
-  if (opened.absent !== null) lines.push(`The store file is not there yet. ${opened.absent}`);
+  const opened = openToRead(openWith, key);
+  if (opened.absent !== null) lines.push(`The store is not there yet. ${opened.absent}`);
   if (opened.problem) {
     problems.push({
       message: opened.problem.message,
@@ -292,10 +326,12 @@ export function describeSettings(config: RangefinderConfig, env: Env): SettingsC
   if (store) {
     try {
       lines.push(
-        opened.keyFits ? 'The store file can be read, and the key fits it.' : 'The store file can be read.',
+        opened.keyFits
+          ? `The store ${path === null ? '' : 'file '}can be read, and the key fits it.`
+          : `The store ${path === null ? '' : 'file '}can be read.`,
       );
-      const mode = statSync(path).mode & 0o777;
-      if ((mode & 0o077) !== 0) {
+      const mode = path === null ? 0 : statSync(path).mode & 0o777;
+      if (path !== null && (mode & 0o077) !== 0) {
         problems.push({
           message: `The store file can be read by other users of this machine (its mode is ${mode.toString(8).padStart(3, '0')}).`,
           fix: `Make it its owner's alone: chmod 600 ${path}`,

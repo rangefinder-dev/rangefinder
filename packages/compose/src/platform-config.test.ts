@@ -305,7 +305,6 @@ test('limits refuses a mistake: unknown field, zero, a fraction, or a bad host',
 
 test('platformLimitsFromFile: no section gives the defaults, "off" gives none, fields override only themselves', () => {
   expect(platformLimitsFromFile(undefined)).toBeInstanceOf(PlatformLimits);
-  expect(platformLimitsFromFile('off')).toBeUndefined();
   // Default tenant request limit: burst 200. An override of 3 a minute has a burst of 5.
   const at = 0;
   const own = platformLimitsFromFile({ perTenantRequestsPerMinute: 3 }, () => at) as PlatformLimits;
@@ -317,4 +316,35 @@ test('platformLimitsFromFile: no section gives the defaults, "off" gives none, f
   // A field left out keeps its default: outbound and the deny list are still there.
   expect(own.outboundFor('acme')).toBeDefined();
   expect(platformLimitsFromFile({ allowHosts: ['jira.corp.example'] })?.outboundFor('acme')).toBeDefined();
+});
+
+test('"limits: off" turns off the request limits and the budgets but keeps the deny list for addresses a tenant controls', async () => {
+  const off = platformLimitsFromFile('off') as PlatformLimits;
+  expect(off).toBeInstanceOf(PlatformLimits);
+  // No request limit at all.
+  expect(Array.from({ length: 5000 }, () => off.admit('acme').ok).every(Boolean)).toBe(true);
+  // But a tenant's fetch refuses an internal address, and the address check says so too.
+  const outbound = off.outboundFor('acme');
+  expect(outbound).toBeDefined();
+  await expect(outbound?.fetch('https://169.254.169.254/latest/meta-data')).rejects.toThrow(
+    /not a public one/,
+  );
+  await expect(off.assertReachable('10.0.0.5')).rejects.toThrow();
+  // The default tenant (a single config file) is not touched.
+  expect(off.outboundFor('default')).toBeUndefined();
+});
+
+test('unsafeAllowPrivateTenantUrls is the one switch that lifts the deny list, with or without "limits: off"', async () => {
+  expect(platformLimitsFromFile('off', undefined, { unsafeAllowPrivateTenantUrls: true })).toBeUndefined();
+  expect(platformLimitsFromFile('off', undefined, { unsafeAllowPrivateTenantUrls: false })).toBeInstanceOf(
+    PlatformLimits,
+  );
+  const lifted = platformLimitsFromFile({ outboundPerHour: 5 }, undefined, {
+    unsafeAllowPrivateTenantUrls: true,
+  }) as PlatformLimits;
+  await expect(lifted.assertReachable('10.0.0.5')).resolves.toBeUndefined();
+  const kept = platformLimitsFromFile({ outboundPerHour: 5 }) as PlatformLimits;
+  await expect(kept.assertReachable('10.0.0.5')).rejects.toThrow();
+  expect(parseFile('unsafeAllowPrivateTenantUrls: true').success).toBe(true);
+  expect(parseFile('unsafeAllowPrivateTenantUrls: yes please').success).toBe(false);
 });

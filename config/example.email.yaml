@@ -1,0 +1,28 @@
+# Email for the product's own system messages, beside the usual connections. Copy it OUTSIDE this repository and edit it there.
+# Every setting is described in docs/email.md. Secrets never go in this file: give the NAME of an
+# environment variable.
+#
+# The Resend request shape was written from memory and has not been tried against Resend. Run
+#   rangefinder email test --config <this file> --to you@example.com
+# once to find out. A single-tenant deployment sends no system mail yet, so this serves the Setup
+# check and that command. For a deployment serving many organisations the same section is
+# "platform.email" in the platform file (docs/email.md).
+
+server:
+  host: 127.0.0.1
+  port: 4400
+modules:
+  plan: false
+  review: false
+  boardSummary: false
+tracker:
+  kind: none
+identity:
+  kind: local
+  user: { id: me, name: Me, email: me@example.com }
+email:
+  kind: resend
+  keyEnv: RESEND_API_KEY # the NAME of the variable that holds the key
+  from: noreply@mail.example.com # on a domain verified with Resend
+  fromName: Rangefinder
+  # replyTo: help@example.com

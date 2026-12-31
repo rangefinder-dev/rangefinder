@@ -339,6 +339,42 @@ describe('the settings page, for an admin', () => {
     expect(save).toHaveFocus();
   });
 
+  it('turns the signing of notes on and off with a plain On or Off, and sends true or false', async () => {
+    const user = userEvent.setup();
+    const signing = setting({
+      key: 'tracker.noteSigning.enabled',
+      label: 'Sign the notes Rangefinder writes',
+      hint: { kind: 'flag' },
+      value: false,
+      fileValue: false,
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({ '/api/settings': { ...base, settings: [...base.settings, signing] } }),
+      () =>
+        jsonResponse(200, {
+          ...base,
+          settings: [
+            ...base.settings,
+            { ...signing, value: true, source: 'app', by: ada, at: '2026-11-24T01:00:00.000Z' },
+          ],
+        }),
+    );
+    const section = await sectionOf('Sign the notes Rangefinder writes');
+    const box = within(section).getByRole('combobox', { name: 'Sign the notes Rangefinder writes' });
+    expect(box).toHaveValue('off');
+    await user.selectOptions(box, 'on');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PUT',
+      url: '/api/settings/tracker.noteSigning.enabled',
+      body: { value: true },
+      contentType: 'application/json',
+    });
+    expect(await within(section).findByText(/Changed in the app by Ada Admin/)).toBeVisible();
+  });
+
   it('sends an empty box of a limit that may be lifted as no limit', async () => {
     const user = userEvent.setup();
     const { sent } = start(
@@ -478,6 +514,55 @@ describe('the settings page, for an admin', () => {
     expect(await within(team).findByText(/More than one field fits, so none is chosen/)).toBeVisible();
     expect(within(team).getByRole('textbox', { name: /Field that holds the owning team/ })).toHaveValue('');
     expect(sent).toEqual([]);
+  });
+
+  it('edits the measures a first diagnosis reads a row at a time, and refuses a name used twice', async () => {
+    const user = userEvent.setup();
+    const held = [
+      {
+        name: 'checkout-errors',
+        label: 'Checkout error rate',
+        query: 'sum(rate(errors[5m]))',
+        unit: '%',
+        mode: 'range',
+      },
+    ];
+    const measures = setting({
+      key: 'observability.queries',
+      label: 'Measures read around an incident',
+      description: 'The queries.',
+      hint: { kind: 'measures', maxItems: 12, maxQueryLength: 500 },
+      value: held,
+      fileValue: held,
+    });
+    const base = settings();
+    const { sent } = start(
+      adminReads({ '/api/settings': { ...base, settings: [...base.settings, measures] } }),
+    );
+    const section = await sectionOf('Measures read around an incident');
+    expect(within(section).getByRole('textbox', { name: 'Name' })).toHaveValue('checkout-errors');
+    await user.click(within(section).getByRole('button', { name: 'Add a measure' }));
+    const names = within(section).getAllByRole('textbox', { name: 'Name' });
+    await user.type(names[1] as HTMLElement, 'checkout-errors');
+    await user.type(
+      within(section).getAllByRole('textbox', { name: 'Words for it' })[1] as HTMLElement,
+      'Again',
+    );
+    await user.type(within(section).getAllByRole('textbox', { name: 'Query' })[1] as HTMLElement, 'up');
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    expect(await within(section).findByText('This name is on another row.')).toBeVisible();
+    expect(sent).toEqual([]);
+    await user.clear(names[1] as HTMLElement);
+    await user.type(names[1] as HTMLElement, 'up-now');
+    await user.selectOptions(
+      within(section).getAllByRole('combobox', { name: 'Read as' })[1] as HTMLElement,
+      'instant',
+    );
+    await user.click(within(section).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.body).toEqual({
+      value: [...held, { name: 'up-now', label: 'Again', query: 'up', unit: null, mode: 'instant' }],
+    });
   });
 
   it('edits Jira team ids a row at a time, and fills them from recent tickets without saving', async () => {
@@ -1762,6 +1847,72 @@ describe('the settings page on Bitbucket', () => {
     );
     await screen.findByRole('heading', { name: 'Check against Jira and Bitbucket' });
     expect(screen.getByText(/Bitbucket repositories and/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/"insurer\/old" was not found/)).toBeVisible();
+  });
+});
+
+describe('the settings page on Azure Repos', () => {
+  const help = {
+    label: 'Azure Repos',
+    repos: true,
+    mainLine: true,
+    admins: false,
+    drift: true,
+  };
+  const repositories = setting({
+    key: 'sourceControl.repos',
+    label: 'Azure Repos repositories',
+    description: 'The repositories.',
+    hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
+    value: ['insurer/claims-service'],
+    fileValue: ['insurer/claims-service'],
+  });
+  const page = (extra: Record<string, unknown> = {}) => {
+    const base = settings();
+    return adminReads({
+      '/api/settings': { ...base, sourceControl: help, settings: [...base.settings, repositories] },
+      ...extra,
+    });
+  };
+
+  it('labels the button "Suggest from Azure Repos", says the repository shape, and adds repositories without removing any', async () => {
+    const user = userEvent.setup();
+    const { sent, asked } = start(
+      page({
+        '/api/settings/suggest/repos': {
+          repos: ['insurer/claims-service', 'insurer/ios-app'],
+          cut: false,
+        },
+      }),
+    );
+    const section = await sectionOf('Azure Repos repositories');
+    expect(within(section).getByText(/project\/repository/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Suggest from GitHub' })).toBeNull();
+    await user.click(within(section).getByRole('button', { name: 'Suggest from Azure Repos' }));
+    await waitFor(() =>
+      expect(within(section).getByRole('textbox', { name: /Azure Repos repositories/ })).toHaveValue(
+        'insurer/claims-service\ninsurer/ios-app',
+      ),
+    );
+    expect(await within(section).findByText(/from what the Azure Repos credential can see/)).toBeVisible();
+    expect(asked).toContain('/api/settings/suggest/repos');
+    expect(sent).toEqual([]);
+  });
+
+  it('names Azure Repos in the drift check, and shows what the server found', async () => {
+    const user = userEvent.setup();
+    start(
+      page({
+        '/api/settings/drift': {
+          compared: ['Azure Repos repositories against what the credential can see'],
+          items: [{ area: 'sourceControl.repos', message: '"insurer/old" was not found.' }],
+          notes: [],
+        },
+      }),
+    );
+    await screen.findByRole('heading', { name: 'Check against Jira and Azure Repos' });
+    expect(screen.getByText(/Azure Repos repositories and/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Check now' }));
     expect(await screen.findByText(/"insurer\/old" was not found/)).toBeVisible();
   });

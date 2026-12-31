@@ -2,7 +2,7 @@
 
 A slice is not finished when it is released: someone has to be able to tell whether it is healthy. So before release, say what healthy looks like and where to look (the health signals). When something goes wrong, the first question is "what changed recently". This guide covers what Rangefinder has for that today.
 
-**Rangefinder has no access to logs, measures or alerting, and is given none here.** Everything below is recorded by people, or read from the tracker and source control it already reads. It points things out; people decide. Nothing here blocks, moves, releases or switches anything.
+**Rangefinder reads no logs.** Everything below is recorded by people, or read from the tracker and source control it already reads. The one exception is optional: where an admin connects Prometheus or Grafana ([observability.md](observability.md)), the first diagnosis also shows the alerts that are firing and the measures the admin chose, read, with their source and time. It points things out; people decide. Nothing here blocks, moves, releases or switches anything.
 
 | Part                       | Where                                                                                        | Needs                                                                |
 | :------------------------- | :------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
@@ -64,17 +64,19 @@ The line is written by the account in `tracker.auth`, in the gate log Rangefinde
 
 The "What changed" tab (`/changes`) and `GET /api/changes?window=24h|3d|7d&team=...`. A list, **newest first**, for the last 24 hours (the default), 3 days or 7 days, of:
 
-| Kind              | From                                                                                                                                                                                                    |
-| :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Merge             | Source control, through the port Rangefinder already has: the merged pull requests into a main-line branch (`operate.mainLine`) that name a slice or task of the board, in the repos the tasks name.    |
-| Release           | The tracker's versions marked released on a day the window touches.                                                                                                                                     |
-| Flag step         | The flag steps people recorded on the slices ([release.md](release.md)), each with the flag's one name where one is known ("Flag claims.photo-upload recorded as off"). Only with `modules.release` on. |
-| Moved to Released | The tracker's own record of status changes.                                                                                                                                                             |
+| Kind              | From                                                                                                                                                                                                                           |
+| :---------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Merge             | Source control, through the port Rangefinder already has: the merged pull requests into a main-line branch (`operate.mainLine`) that name a slice or task of the board, in the repos the tasks name.                           |
+| Release           | The tracker's versions marked released on a day the window touches.                                                                                                                                                            |
+| Flag step         | The flag steps people recorded on the slices ([release.md](release.md)), each with the flag's one name where one is known ("Flag claims.photo-upload recorded as off"). Only with `modules.release` on.                        |
+| Flag change       | With a flag service connected ([launchdarkly.md](launchdarkly.md)): a change in its history ("Flag claims.photo-upload was switched on in production (read from LaunchDarkly)"). A time, a kind and an environment, never who. |
+| Moved to Released | The tracker's own record of status changes.                                                                                                                                                                                    |
+| Deployment        | Only where `deployments` is set ([deployments.md](deployments.md)): a deployment to an environment named as production, read from GitHub or GitLab, with its state and "read from ..." on the line.                            |
 
 Each line says **when, what, and the slice or feature in plain words, with a link out**: "Merged to main in insurer/claims-service: pull request #17, ... CLAIM-11, a task of Claim for one item (CLAIM-1), part of Make a claim". A pull request opens in source control; a slice and a release open their page here.
 
 - **No people.** Who merged, who recorded a step and what they wrote in its note are read with each item and left behind. A line has no field for a person, and a test holds that.
-- **It says what it cannot see**, on the page and in the copy, every time: deployments (Rangefinder is told of none); configuration changed outside these systems (a setting changed by hand, a flag switched in a flag service, infrastructure, a secret, a database changed directly); and merges that name no slice or task, because a merge is found by the ticket key it names.
+- **It says what it cannot see**, on the page and in the copy, every time: deployments (Rangefinder is told of none, unless `deployments` is set: then only those GitHub or GitLab reports, to the environments named as production, and a line says it was "read from GitHub deployments", see [deployments.md](deployments.md)); configuration changed outside these systems (a setting changed by hand, a flag switched in a flag service unless one is connected, infrastructure, a secret, a database changed directly); and merges that name no slice or task, because a merge is found by the ticket key it names.
 - **A source that is not connected costs its own kind only.** With source control not connected, or not answering, the releases, flag steps and moves still show, and a note says merges are not listed. The same holds for each of the others.
 - **Team.** The team chosen in the header: its slices' merges, flag steps and moves. Releases are the whole project's and are listed whichever team is chosen, and a note says so.
 - **Copy as Markdown** puts the same lines, in the same order, on the clipboard, with what it cannot see. Text from the tracker and from source control is escaped.
@@ -93,7 +95,7 @@ One view asks the tracker for: the slices in flight and those released within th
 
 ## Incidents: what each one left behind
 
-The book's chapter 13: an incident that leaves nothing behind will happen again. So each incident says what it left: **a test** (an https link), **an alert** (its name, at most 200 characters), **a changed instruction** (an https link), **a toil item** (its key), **a slice** (its key), or **"nothing, because ..."** with a reason a person can see (at most 500 characters). One or more of them, at most 20.
+The book's chapter 14: an incident that leaves nothing behind will happen again. So each incident says what it left: **a test** (an https link), **an alert** (its name, at most 200 characters), **a changed instruction** (an https link), **a toil item** (its key), **a slice** (its key), or **"nothing, because ..."** with a reason a person can see (at most 500 characters). One or more of them, at most 20.
 
 **An incident is not a slice.** It has no specification, no plan, no proof, no ready conditions and no slice gates, and it is on no board's columns. It has a page, which is read-only apart from this one note.
 
@@ -152,7 +154,7 @@ Kept by Rangefinder. It reads the next line, so please leave it as it is.
 
 ## First diagnosis
 
-An incident's page, and a red build on the Team board, have a **First diagnosis**: what changed just before, when it started, the errors someone pasted, and what is linked, shown with no model. A model can be asked for hypotheses on a press of its own button, and what it says is shown apart as advice. Logs and measures are not read: the errors are what a person pasted. See [diagnosis.md](diagnosis.md). A person's own words can be saved on the incident as a note of kind `first-diagnosis`; nothing else is stored.
+An incident's page, and a red build on the Team board, have a **First diagnosis**: what changed just before, when it started, the errors someone pasted, and what is linked, shown with no model. A model can be asked for hypotheses on a press of its own button, and what it says is shown apart as advice. Logs are not read: the errors are what a person pasted. Where an admin has connected Prometheus or Grafana ([observability.md](observability.md)), the firing alerts, the measures the admin chose around the time the incident was raised, and links to dashboards are listed beside what changed, each with its source and the time it was read, and never interpreted. See [diagnosis.md](diagnosis.md). A person's own words can be saved on the incident as a note of kind `first-diagnosis`; nothing else is stored.
 
 ## Settings
 
@@ -187,14 +189,14 @@ The Team board's top row shows one open incident, OPS-1, and a main line that is
 
 ## Not built
 
-- **Logs and measures are not read.** A first diagnosis shows the errors a person pastes and nothing from a log, a metric or an alert.
-- **A scheduled document check.** Comparing a document with the code on a schedule needs agent dispatch on a timer, which Rangefinder does not have.
-- **A flag service.** A flag switched in one is not seen; only the steps recorded through Rangefinder are.
-- Deployments are not read: the `Deployments` port has no adapter.
+- **Logs are not read.** A first diagnosis shows the errors a person pastes and nothing from a log. Alerts and measures are read only where `observability` is set ([observability.md](observability.md)), and only the alerts the service lists as firing and the measures an admin wrote. The release board shows no measures after a release.
+- **A scheduled document check, on some agents.** Built for a command agent that reads the checked-out repos (see [documentation.md](documentation.md#checking-a-document-on-a-schedule)). Not built for the server-clone and `api` agents.
+- **A flag service, unless one is connected.** A flag switched in one is not seen; only the steps recorded through Rangefinder are. With `flagService` set ([launchdarkly.md](launchdarkly.md)), "What changed recently" also lists the changes in the service's own history for the flags that slices here name, as "Flag change" lines (a time, a kind, an environment, never who), marked as read from the service. Only the flags of the slices changed most lately are asked about (at most 40 slices and 30 flags), and a flag with no name on a slice is not asked about. What the service says never replaces a recorded step.
+- Deployments are read only from GitHub or GitLab, where `deployments` is set ([deployments.md](deployments.md)): a deployment made by a tool that does not report there is not here, and a deployment is not matched to the slices it carried.
 - Rangefinder creates no incident and no toil item: each is made in the tracker.
 - An incident's gate comments are not counted in the report, and the summary posted to chat says nothing of incidents closed with nothing recorded: both are on the walk in the app.
 - Nothing links an incident to the merges or flag steps near it: "What changed" is read beside it, by a person.
 
 ## Not yet proved
 
-Nothing here has been run against a real Jira or a real GitHub. In particular: that GitHub's list of pull requests gives `merged_at` for each merged one, as its single pull request does; that the fix versions' release day in your site is the day they were released; that a comment added to a toil item changes the ticket's `updated` time (the Toil page reads the most recently changed first); and that Jira gives `created` for an incident as the day it was opened.
+Nothing here has been run against a real Jira or a real GitHub (nor, for [observability.md](observability.md), a real Prometheus or Grafana). In particular: that GitHub's list of pull requests gives `merged_at` for each merged one, as its single pull request does; that the fix versions' release day in your site is the day they were released; that a comment added to a toil item changes the ticket's `updated` time (the Toil page reads the most recently changed first); and that Jira gives `created` for an incident as the day it was opened.

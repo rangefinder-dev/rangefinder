@@ -102,4 +102,104 @@ export const PlatformDataKeyRotationSchema = z.object({
   vacuumed: z.boolean(),
 });
 export type PlatformDataKeyRotation = z.infer<typeof PlatformDataKeyRotationSchema>;
+/** A tenant's limits set by a platform admin: a number, or left out where the platform's own applies. */
+export const PlatformTenantLimitsSchema = z.object({
+  requestsPerMinute: z.number().optional(),
+  outboundPerHour: z.number().optional(),
+  modelCallsPerDay: z.number().optional(),
+  /** The most access tokens active at once. Left out: tokens are off for this tenant. */
+  apiTokens: z.number().optional(),
+  /** The most people SCIM may keep active at once. Left out: SCIM is off for this tenant. */
+  scimPeople: z.number().optional(),
+});
+export type PlatformTenantLimits = z.infer<typeof PlatformTenantLimitsSchema>;
+
+const PlatformBudgetUseSchema = z.object({
+  used: z.number(),
+  limit: z.number(),
+  /** Milliseconds until the window ends, or null when none is open. */
+  resetInMs: z.number().nullable(),
+});
+
+/** One tenant's limits and use. Numbers only: never a tenant's work, address or secret. */
+export const PlatformTenantUsageSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: PlatformTenantStatusSchema,
+  /** Requests let in and turned away by the running server since it started (not kept across a restart). */
+  requests: z.object({ admitted: z.number(), refused: z.number(), sinceMs: z.number() }),
+  /** Outbound calls (an hour's window). Null where the platform has no such limit. */
+  outbound: PlatformBudgetUseSchema.nullable(),
+  /** Model calls (a day's window). Null where the platform has no such limit. */
+  models: PlatformBudgetUseSchema.nullable(),
+  /** The limit in force a minute, or null where there is none. */
+  requestsPerMinute: z.number().nullable(),
+  /** What a platform admin set for this tenant. */
+  limits: PlatformTenantLimitsSchema,
+  /** The platform's own numbers; null where that limit is off. */
+  platform: z.object({
+    requestsPerMinute: z.number().nullable(),
+    outboundPerHour: z.number().nullable(),
+    modelCallsPerDay: z.number().nullable(),
+  }),
+});
+export type PlatformTenantUsage = z.infer<typeof PlatformTenantUsageSchema>;
+export const PlatformUsageResponseSchema = z.object({
+  tenants: z.array(PlatformTenantUsageSchema),
+  /** False on a command line with no running server: use is then what was last saved, and requests are not counted. */
+  limitsOn: z.boolean(),
+});
+export type PlatformUsageResponse = z.infer<typeof PlatformUsageResponseSchema>;
+export const PlatformTenantUsageAnswerSchema = z.object({ usage: PlatformTenantUsageSchema });
+
 export const PlatformDataKeyRotationResponseSchema = z.object({ rotation: PlatformDataKeyRotationSchema });
+
+/**
+ * Where telemetry goes and what came of sending it (docs/telemetry.md). A host and counters and
+ * fixed words: never an address with a path, a header, a token or a tenant's own words.
+ */
+export const PlatformTelemetryStatusSchema = z.enum([
+  'ok',
+  'partial',
+  'rejected',
+  'server-error',
+  'unreachable',
+  'timeout',
+  'refused',
+  'not-sent',
+]);
+export type PlatformTelemetryStatus = z.infer<typeof PlatformTelemetryStatusSchema>;
+
+export const PlatformTelemetryExporterSchema = z.object({
+  /** "platform", or a tenant's id. */
+  id: z.string(),
+  kind: z.enum(['platform', 'tenant']),
+  enabled: z.boolean(),
+  /** The collector's host (and port) only. */
+  endpointHost: z.string(),
+  sampling: z.number(),
+  signals: z.object({ metrics: z.boolean(), traces: z.boolean(), logs: z.boolean() }),
+  /** An address, or "config file". */
+  setBy: z.string(),
+  setAt: z.string(),
+  /** The platform admin's kill switch. */
+  suspended: z.boolean(),
+  suspendedBy: z.string().nullable(),
+  suspendedAt: z.string().nullable(),
+  sent: z.number(),
+  dropped: z.number(),
+  failed: z.number(),
+  attributesDropped: z.number(),
+  lastStatus: PlatformTelemetryStatusSchema,
+  lastAt: z.string().nullable(),
+});
+export type PlatformTelemetryExporter = z.infer<typeof PlatformTelemetryExporterSchema>;
+
+export const PlatformTelemetryResponseSchema = z.object({
+  exporters: z.array(PlatformTelemetryExporterSchema),
+  /** Whether the platform file sets an exporter of its own. */
+  platformConfigured: z.boolean(),
+  /** `platform.telemetry.tenantExportersAllowed`: until it is true no tenant exports anything. */
+  tenantExportersAllowed: z.boolean(),
+});
+export type PlatformTelemetryResponse = z.infer<typeof PlatformTelemetryResponseSchema>;

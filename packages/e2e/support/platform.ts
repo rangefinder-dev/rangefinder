@@ -7,15 +7,40 @@ import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { sampleSourceControl } from '@rangefinder-dev/adapter-memory';
 import type { PlatformLimitsConfig } from '@rangefinder-dev/compose';
-import { PlatformLimits } from '@rangefinder-dev/compose';
+import {
+  PlatformLimits,
+  TelemetryHub,
+  TenantExporterPolicy,
+  telemetryRecorder,
+} from '@rangefinder-dev/compose';
 import { type RunningServer, startServer } from '@rangefinder-dev/server';
 import { newKey } from '@rangefinder-dev/store';
+import {
+  TOKEN as AZURE_BOARDS_TOKEN,
+  azureBoardsSeed,
+  type FakeAzureBoards,
+  fakeAzureBoards,
+} from '../../adapter-azure-boards/src/test-support/fake-azure-boards.ts';
+import {
+  TOKEN as AZURE_REPOS_TOKEN,
+  azureSeed,
+  type FakeAzureRepos,
+  type FakeAzureReposOptions,
+  fakeAzureRepos,
+} from '../../adapter-azure-repos/src/test-support/fake-azure-repos.ts';
 import {
   TOKEN as BITBUCKET_TOKEN,
   type FakeBitbucket,
   type FakeBitbucketOptions,
   fakeBitbucket,
 } from '../../adapter-bitbucket/src/test-support/fake-bitbucket.ts';
+import {
+  GITHUB_BASE as DEPLOYMENTS_BASE,
+  TOKEN as DEPLOYMENTS_TOKEN,
+  type FakeDeployments,
+  fakeGitHubDeployments,
+  sampleDeployments,
+} from '../../adapter-deployments/src/test-support/fake-deployments.ts';
 // The same stand-ins the unit tests use; see stack.ts.
 import { fakeGitHub, TOKEN as GITHUB_TOKEN } from '../../adapter-github/src/test-support/fake-github.ts';
 import {
@@ -26,6 +51,12 @@ import {
 } from '../../adapter-gitlab/src/test-support/fake-gitlab.ts';
 import { fakeProxy } from '../../adapter-identity-proxy/src/test-support/fake-proxy.ts';
 import { fakeJira, STAGE_TO_STATUS, TEAM_FIELD } from '../../adapter-jira/src/test-support/fake-jira.ts';
+import {
+  type FakeJiraServer,
+  fakeJiraServer,
+  TOKEN as JIRA_SERVER_TOKEN,
+  jiraServerSeed,
+} from '../../adapter-jira-server/src/test-support/fake-jira-server.ts';
 import { openPlatform, platformDeployment } from '../../cli/src/tenants-command.ts';
 import { answerOutside } from './outside.ts';
 import { freePort, WEB_DIST } from './stack.ts';
@@ -84,6 +115,11 @@ export interface PlatformStackOptions {
   limits?: PlatformLimitsConfig;
   /** Who the platform admins are. Default: PLATFORM_ADMIN. */
   platformAdmins?: string[];
+  /**
+   * Let tenants send their own telemetry (platform.telemetry.tenantExportersAllowed), to a collector at
+   * https://collector.e2e.example that this stack answers and records. Left out: the platform file has no telemetry.
+   */
+  telemetry?: { allowedHosts?: string[] };
 }
 
 export interface TenantInput {
@@ -95,6 +131,8 @@ export interface TenantInput {
   config?: Record<string, unknown>;
   /** Connect its Jira and GitHub to a fake of its own, with its own slices. */
   connected?: boolean;
+  /** Secrets written into the tenant's own vault as it is made, by name. */
+  secrets?: Record<string, string>;
 }
 
 export interface Answer {
@@ -199,6 +237,37 @@ export interface PlatformStack {
     token: string;
   };
   bitbucketOf(id: string): FakeBitbucket | null;
+  /**
+   * A fake Azure Boards for a tenant (https://devops.example/example-org, project "Claims Project"), with two
+   * slices ready to pick up, and its token (a personal access token, sent as a Basic credential).
+   */
+  fakeAzureBoardsFor(id: string): { azureBoards: FakeAzureBoards; token: string };
+  azureBoardsOf(id: string): FakeAzureBoards | null;
+  /**
+   * A fake Azure DevOps for a tenant (https://devops.example/example-org), with the sample repositories and pull
+   * requests, and its token (a personal access token, sent as a Basic credential). `more` adds repositories
+   * (copies of the first sample one) by project/repository; `fake` is the fake's own options.
+   */
+  fakeAzureReposFor(
+    id: string,
+    options?: { more?: string[]; fake?: FakeAzureReposOptions },
+  ): {
+    azure: FakeAzureRepos;
+    token: string;
+  };
+  azureReposOf(id: string): FakeAzureRepos | null;
+  /**
+   * A fake GitHub deployments API for a tenant (https://api.github.example), with the sample
+   * repositories example/service and example/worker, and its token (a bearer token). Reads only.
+   */
+  fakeDeploymentsFor(id: string): { deployments: FakeDeployments; token: string };
+  deploymentsOf(id: string): FakeDeployments | null;
+  /**
+   * A fake Jira Server for a tenant (https://jira.example/jira, project CLAIM), with two slices ready to pick up,
+   * and its token (a personal access token, sent as a bearer token).
+   */
+  fakeJiraServerFor(id: string): { jiraServer: FakeJiraServer; token: string };
+  jiraServerOf(id: string): FakeJiraServer | null;
   /** Sends the addresses the server makes without a port on to the server, for a browser context. */
   prepare(context: BrowserContext): Promise<void>;
   /** A new person's browser: its own cookies, as another computer; signed in as `email` where given. */
@@ -208,6 +277,8 @@ export interface PlatformStack {
    * person's signed assertion, as a proxy in front of the server would add it. null: nobody.
    */
   signInAs(context: BrowserContext, email: string | null): Promise<void>;
+  /** What the stand-in collector (https://collector.e2e.example) was sent, and a way to send what is held now. Null: telemetry is not on. */
+  telemetry: { requests: { url: string; text: string }[]; flush(): Promise<void> } | null;
   /** The platform's own environment and files, for a test that needs to see them. */
   env: Record<string, string>;
   dir: string;
@@ -281,6 +352,10 @@ export async function startPlatformStack(
   const githubs = new Map<string, ReturnType<typeof fakeGitHub>>();
   const gitlabs = new Map<string, FakeGitLab>();
   const bitbuckets = new Map<string, FakeBitbucket>();
+  const azureBoardsFakes = new Map<string, FakeAzureBoards>();
+  const azures = new Map<string, FakeAzureRepos>();
+  const deploymentFakes = new Map<string, FakeDeployments>();
+  const jiraServers = new Map<string, FakeJiraServer>();
   releases.push(
     answerOutside((target, init) => {
       const match = /^([a-z][a-z0-9-]*)\.atlassian\.net$/.exec(target.host);
@@ -312,6 +387,39 @@ export async function startPlatformStack(
         return auth === `Bearer ${BITBUCKET_TOKEN}` ? bitbucket.fetch(target.href, init) : null;
       return null;
     }),
+    // A tenant's Azure Boards, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      const expected = `Basic ${Buffer.from(`:${AZURE_BOARDS_TOKEN}`).toString('base64')}`;
+      for (const [, fake] of azureBoardsFakes)
+        return auth === expected ? fake.fetch(target.href, init) : null;
+      return null;
+    }),
+    // A tenant's Azure DevOps, at its own made-up address, with the token the fake expects as Basic ":token".
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://devops.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, azure] of azures)
+        return auth === `Basic ${Buffer.from(`:${AZURE_REPOS_TOKEN}`).toString('base64')}`
+          ? azure.fetch(target.href, init)
+          : null;
+      return null;
+    }),
+    // A tenant's GitHub deployments, at its own made-up API address, with the token the fake expects as a bearer token.
+    answerOutside((target, init) => {
+      if (target.origin !== DEPLOYMENTS_BASE) return null;
+      for (const [, fake] of deploymentFakes) return fake.fetch(target.href, init);
+      return null;
+    }),
+    // A tenant's Jira Server, at its own made-up address and context path, with the token the fake expects.
+    answerOutside((target, init) => {
+      if (target.origin !== 'https://jira.example') return null;
+      const auth = new Headers(init?.headers).get('authorization') ?? '';
+      for (const [, fake] of jiraServers)
+        return auth === `Bearer ${JIRA_SERVER_TOKEN}` ? fake.fetch(target.href, init) : null;
+      return null;
+    }),
     // The provider a tenant admin may point sign-in at from the Settings page.
     answerOutside((target) =>
       target.origin === SSO_ISSUER && target.pathname === '/.well-known/openid-configuration'
@@ -328,6 +436,17 @@ export async function startPlatformStack(
   );
 
   releases.push(answerOutside((target) => proxy.respond(target.href.split('?')[0] ?? '')));
+  // The stand-in collector for tenants' own telemetry: it records what it is sent and takes it.
+  const collected: { url: string; text: string }[] = [];
+  if (options.telemetry) {
+    releases.push(
+      answerOutside(async (target, init) => {
+        if (target.hostname !== 'collector.e2e.example') return null;
+        collected.push({ url: target.href, text: String(init?.body ?? '') });
+        return Response.json({});
+      }),
+    );
+  }
   const proxied = (name: string) => ({ kind: 'trusted-proxy', header: HEADER, ...proxy.settings(name) });
 
   const file: Record<string, unknown> = {
@@ -340,6 +459,16 @@ export async function startPlatformStack(
       passableEnv: ['TENANT_'],
     },
     tenants: [] as unknown[],
+    ...(options.telemetry
+      ? {
+          telemetry: {
+            enabled: false,
+            endpoint: 'https://platform-collector.e2e.example:4318',
+            tenantExportersAllowed: true,
+            ...(options.telemetry.allowedHosts ? { tenantAllowedHosts: options.telemetry.allowedHosts } : {}),
+          },
+        }
+      : {}),
   };
   if (options.signup) {
     file.signup = {
@@ -380,7 +509,29 @@ export async function startPlatformStack(
 
   const opened = openPlatform(filePath, env, 'needed');
   const limits = options.limits ? PlatformLimits.withDefaults(options.limits) : undefined;
-  const parts = platformDeployment(opened, env, WEB_DIST, 'e2e', (line) => lines.push(line), limits);
+  // Tenants' own exporters: the hub sends through the global fetch, which this stack answers (the guarded fetch is tried in the unit tests).
+  const recorder = telemetryRecorder(opened.store);
+  const hub = options.telemetry
+    ? new TelemetryHub({
+        version: 'e2e',
+        tenantFetch: () => (input, init) => fetch(input, init),
+        onStats: (id, kind, stats) => recorder.onStats(id, kind, stats),
+      })
+    : undefined;
+  const telemetryFile = opened.platform.file.telemetry;
+  const exporters =
+    hub && telemetryFile
+      ? new TenantExporterPolicy({ file: telemetryFile, hub, store: opened.store })
+      : undefined;
+  const parts = platformDeployment(
+    opened,
+    env,
+    WEB_DIST,
+    'e2e',
+    (line) => lines.push(line),
+    limits,
+    hub ? { hub, ...(exporters ? { exporters } : {}) } : undefined,
+  );
   let server: RunningServer;
   try {
     server = await startServer(
@@ -393,7 +544,14 @@ export async function startPlatformStack(
         ...(parts.signup ? { signup: parts.signup } : {}),
         onClose: opened.close,
       },
-      { env, staticDir: WEB_DIST, version: 'e2e', log: (line) => lines.push(line) },
+      {
+        env,
+        staticDir: WEB_DIST,
+        version: 'e2e',
+        log: (line) => lines.push(line),
+        ...(hub ? { telemetryHub: hub, telemetryPropagateTo: [] } : {}),
+        ...(exporters ? { tenantExporters: exporters } : {}),
+      },
     );
   } catch (error) {
     opened.close();
@@ -491,6 +649,7 @@ export async function startPlatformStack(
         admins: input.admins,
         identity: proxied(input.id),
         config,
+        ...(input.secrets ? { secrets: input.secrets } : {}),
       });
       if (made.status >= 300) throw new Error(`could not make tenant ${input.id}: ${made.text}`);
     },
@@ -552,8 +711,66 @@ export async function startPlatformStack(
       return { bitbucket, token: BITBUCKET_TOKEN };
     },
     bitbucketOf: (id) => bitbuckets.get(id) ?? null,
+    fakeAzureBoardsFor(id) {
+      const slice = (key: string) => ({
+        key,
+        title: `Slice of ${id}: ${key}`,
+        stage: 'ready' as const,
+        featureKey: null,
+        owningTeam: 'claims',
+        intent: '',
+        examples: [],
+        blockers: [],
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        rank: null,
+      });
+      const azureBoards = fakeAzureBoards(
+        azureBoardsSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+        { pageSize: 100, now: () => Date.parse('2026-11-23T00:00:00.000Z') },
+      );
+      azureBoardsFakes.set(id, azureBoards);
+      return { azureBoards, token: AZURE_BOARDS_TOKEN };
+    },
+    azureBoardsOf: (id) => azureBoardsFakes.get(id) ?? null,
+    fakeAzureReposFor(id, options = {}) {
+      const seed = azureSeed();
+      const first = seed.repos[0];
+      if (first) for (const repo of options.more ?? []) seed.repos.push({ ...structuredClone(first), repo });
+      const azure = fakeAzureRepos(seed, options.fake);
+      azures.set(id, azure);
+      return { azure, token: AZURE_REPOS_TOKEN };
+    },
+    azureReposOf: (id) => azures.get(id) ?? null,
+    fakeDeploymentsFor(id) {
+      const deployments = fakeGitHubDeployments(sampleDeployments(new Date()));
+      deploymentFakes.set(id, deployments);
+      return { deployments, token: DEPLOYMENTS_TOKEN };
+    },
+    deploymentsOf: (id) => deploymentFakes.get(id) ?? null,
+    fakeJiraServerFor(id) {
+      const slice = (key: string) => ({
+        key,
+        title: `Slice of ${id}: ${key}`,
+        stage: 'ready' as const,
+        featureKey: null,
+        owningTeam: 'claims',
+        intent: '',
+        examples: [],
+        blockers: [],
+        updatedAt: '2026-11-20T10:00:00.000Z',
+        rank: null,
+      });
+      const jiraServer = fakeJiraServer(
+        jiraServerSeed({ features: [], slices: [slice('X-1'), slice('X-2')], tasks: [] } as never),
+        { pageSize: 100, now: () => Date.parse('2026-11-23T00:00:00.000Z') },
+      );
+      jiraServers.set(id, jiraServer);
+      return { jiraServer, token: JIRA_SERVER_TOKEN };
+    },
+    jiraServerOf: (id) => jiraServers.get(id) ?? null,
     jiraOf: (id) => jiras.get(id) ?? null,
     githubOf: (id) => githubs.get(id) ?? null,
+    telemetry: hub ? { requests: collected, flush: () => hub.flush() } : null,
     prepare,
     signInAs,
     async newPerson(browser, email) {

@@ -166,6 +166,7 @@ test('every other setting the app can change is still one with moves on', async 
     'board.upstreamLimit',
     'board.selectedLimit',
     'board.shapedLimit',
+    'board.reviewLimit',
     'tracker.defects.urgentPriorities',
     'tracker.statusMap',
     'tracker.owningTeamField',
@@ -173,7 +174,18 @@ test('every other setting the app can change is still one with moves on', async 
     'tracker.sliceOwnerField',
     'tracker.teamIds',
     'operate.mainLine',
+    'agentJobs.maxConcurrent',
+    'agentJobs.retentionDays',
+    'agentJobs.paused',
     'onboarding.dismissed',
+    'api.tokenMaxDays',
+    'api.defaultRatePerMinute',
+    'scim.memberGroups',
+    'scim.viewerGroups',
+    'scim.maxPeople',
+    'tenantTelemetry',
+    'auditLog.retentionDays',
+    'auditLog.stream',
   ]);
 });
 

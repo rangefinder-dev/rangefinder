@@ -2,8 +2,8 @@ import { DEFAULT_ACTIVE_SLICES_LIMIT, DEFAULT_SLICE_NAME_FORM, isSliceNameForm }
 import { z } from 'zod';
 
 /**
- * The columns a team works in, in board order. Work before specifying (backlog, proposed, being
- * shaped, committed) has not started, and proved and beyond are done for the team, so none of them
+ * The columns a team works in, in board order. Work before specifying (backlog, proposed, selected,
+ * sliced, committed) has not started, and proved and beyond are done for the team, so none of them
  * is a column here. `ready` is the Planning column under the name it had: the limit set for it is
  * Planning's, and a task or a defect at Ready is counted in it.
  */
@@ -18,8 +18,8 @@ export type BoardColumn = z.infer<typeof BoardColumnSchema>;
 const limit = z.number().int().min(1).max(1000).nullable().optional();
 
 /**
- * The limits the book suggests, in use for a column the team gave none: Planning (Ready) 6, In
- * build 4, In testing 3. It suggests that a team sets one for In review and gives no number for it, so In
+ * The limits the book suggests, in use for a column the team gave none: Planning (Ready) 2 and
+ * In testing 2 (In build is covered by the slice limit). It suggests that a team sets one for In review and gives no number for it, so In
  * review and Handover have no limit until one is set. A limit only advises.
  */
 export const SUGGESTED_LIMITS: Readonly<Record<BoardColumn, number | null>> = {
@@ -93,6 +93,12 @@ export const BoardSummaryFileSchema = z.strictObject({
    * advises and is no gate. Null turns the advice off.
    */
   shapedLimit: z.number().int().min(1).max(1000).nullable().default(1),
+  /**
+   * The review limit: the most changes (tasks In review) one team may have waiting for a review at
+   * once. The book suggests three or four, so a change is not left waiting while more are started.
+   * More is said on the team board and in `check`; it advises and is no gate. Null turns it off.
+   */
+  reviewLimit: z.number().int().min(1).max(1000).nullable().default(3),
   /**
    * How many of the first slices of Committed count as "near the top" for improvement work (the
    * book's chapter 5). Only used with `improvementAgeWeeks`. Only ever set in the file.
@@ -222,8 +228,16 @@ export type BoardSummaryConfigInput = z.input<typeof BoardSummaryConfigSchema>;
  * use, each given, and nothing that was worked out.
  */
 export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInput {
-  const { limits, staleAfterDays, countBy, releasedWithinDays, upstreamLimit, shapedLimit, selectedLimit } =
-    config;
+  const {
+    limits,
+    staleAfterDays,
+    countBy,
+    releasedWithinDays,
+    upstreamLimit,
+    shapedLimit,
+    reviewLimit,
+    selectedLimit,
+  } = config;
   return {
     limits,
     staleAfterDays,
@@ -231,6 +245,7 @@ export function boardSettings(config: BoardSummaryConfig): BoardSummaryConfigInp
     releasedWithinDays,
     upstreamLimit,
     shapedLimit,
+    reviewLimit,
     selectedLimit,
   };
 }

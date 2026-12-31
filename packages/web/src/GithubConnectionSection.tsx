@@ -153,7 +153,9 @@ function GithubConnection() {
       </h2>
       <p className="muted">
         Where Rangefinder leaves a comment on a pull request for you, it is left as your own GitHub account,
-        and only when you ask. It never approves, requests changes, merges or pushes.
+        and only when you ask. It never approves, requests changes or pushes. Where an admin has turned
+        merging on, you can also merge a pull request from its review page, with this same account, when you
+        ask: it never merges anything by itself.
       </p>
       {failed !== null && (
         <div className="notice notice-error" role="alert">

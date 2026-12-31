@@ -1,3 +1,4 @@
+import { AzureReposSourceControl } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { GitHubSourceControl } from '@rangefinder-dev/adapter-github';
 import { GitLabSourceControl } from '@rangefinder-dev/adapter-gitlab';
@@ -182,7 +183,7 @@ test('GitHub keeps its own words and its own rule: owner/name only', () => {
   expect(repos.check?.(gh, ['acme/api'])).toEqual([]);
   expect(repos.check?.(gh, ['acme/group/api'])?.length).toBeGreaterThan(0);
   expect(repos.read(config({ kind: 'memory' }))).toMatchObject({
-    whyNot: expect.stringContaining('not GitHub'),
+    whyNot: expect.stringContaining('none of them'),
   });
 });
 
@@ -273,5 +274,84 @@ test('the repositories setting applies to Bitbucket, in Bitbucket’s words: wor
   expect(named).toMatchObject({ label: 'Bitbucket repositories', applies: true });
   expect(repos.write(bb, ['insurer/claims-service'])).toMatchObject({
     sourceControl: { kind: 'bitbucket', repos: ['insurer/claims-service'] },
+  });
+});
+
+const azure = (reads: Record<string, unknown>): AzureReposSourceControl =>
+  Object.assign(Object.create(AzureReposSourceControl.prototype), reads) as AzureReposSourceControl;
+const AZ = {
+  kind: 'azure-repos',
+  baseUrl: 'https://dev.azure.com/example-organisation',
+  tokenEnv: 'AZ',
+  repos: ['insurer/claims-service', 'insurer/ios-app'],
+};
+
+test('Azure Repos says what it can do: no administrators, and the note says how to find them', async () => {
+  expect(
+    sourceHelpOf(
+      azure({
+        suggestRepos: async () => ({ repos: [], cut: false }),
+        defaultBranches: async () => [],
+        inspectRepos: async () => [],
+      }),
+    ),
+  ).toEqual({ label: 'Azure Repos', repos: true, mainLine: true, admins: false, drift: true });
+  const got = await suggestAdminsFrom({}, azure({}));
+  expect(got.owners).toEqual([]);
+  expect(got.sourceLabel).toBe('Azure Repos');
+  expect(got.notes.join(' ')).toContain('does not say here who administers a project');
+});
+
+test('the drift check names Azure Repos, and says a repository that is gone or disabled', async () => {
+  const cfg = config(AZ);
+  const input = driftInputOf(cfg);
+  expect(input.repos).toEqual(['insurer/claims-service', 'insurer/ios-app']);
+  const ok = await checkDriftFrom(
+    input,
+    null,
+    azure({
+      inspectRepos: async () => [
+        { repo: 'insurer/claims-service', state: 'archived' },
+        { repo: 'insurer/ios-app', state: 'missing' },
+      ],
+    }),
+  );
+  expect(ok.compared).toContain('Azure Repos repositories against what the credential can see');
+  expect(ok.items.map((one) => one.message)).toEqual([
+    expect.stringContaining('"insurer/claims-service" is disabled'),
+    expect.stringContaining(
+      '"insurer/ios-app" was not found: it was deleted, or the credential cannot see it',
+    ),
+    // Neither repository is there to say a default branch, so none is a main line.
+    expect.stringContaining('No listed repo has "main"'),
+  ]);
+  const broken = await checkDriftFrom(
+    input,
+    null,
+    azure({
+      inspectRepos: async () => {
+        throw new Error('boom');
+      },
+    }),
+  );
+  expect(broken.notes).toContain('Azure Repos did not say how the listed repositories stand.');
+});
+
+test('the repositories setting applies to Azure Repos, in its words: project/repository only, in listed projects only', () => {
+  if (!repos) throw new Error('missing');
+  const az = config(AZ);
+  expect(repos.read(az)).toEqual({ value: AZ.repos });
+  expect(repos.check?.(az, ['insurer/claims-service', 'insurer/new-one'])).toEqual([]);
+  expect(repos.check?.(az, ['intruder/x'])).toEqual([
+    { path: '0', message: 'is not of an owner the config file lists in sourceControl.repos' },
+  ]);
+  expect(repos.check?.(az, ['insurer/deep/er/project'])?.length).toBeGreaterThan(0);
+  expect(repos.check?.(az, ['insurer/a', 'insurer/A'])?.length).toBeGreaterThan(0);
+  const named = effectiveConfig(az, { overrides: [], problems: [] }).settings.find(
+    (one) => one.key === 'sourceControl.repos',
+  );
+  expect(named).toMatchObject({ label: 'Azure Repos repositories', applies: true });
+  expect(repos.write(az, ['insurer/claims-service'])).toMatchObject({
+    sourceControl: { kind: 'azure-repos', repos: ['insurer/claims-service'] },
   });
 });

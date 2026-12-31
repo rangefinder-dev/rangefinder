@@ -213,20 +213,47 @@ export async function openingStep(ctx: Ctx): Promise<Opening | null> {
 
 const squash = (name: string) => name.toLowerCase().replace(/[\s_-]+/g, '');
 
-const WANTED_TYPES = [
+interface WantedType {
+  word: string;
+  config: 'feature' | 'slice' | 'task' | null;
+  aliases: readonly string[];
+  /** Not needed: without it the config says there is none, and goes on. */
+  optional?: boolean;
+}
+
+/** The classic mapping: Epic = feature, Story = slice, Sub-task = task. */
+const CLASSIC_TYPES: readonly WantedType[] = [
   { word: 'Epic', config: 'feature', aliases: ['epic'] },
   { word: 'Story', config: 'slice', aliases: ['story'] },
   { word: 'Sub-task', config: 'task', aliases: ['subtask'] },
   { word: 'Bug', config: null, aliases: ['bug'] },
-] as const;
+];
+
+/**
+ * The book's mapping: Epic = slice, so that each task has its slice as its parent; a level above epic
+ * = feature, where the plan has one (Jira's own name for it is Initiative); Task = task. A level above
+ * epic is a Jira plan matter and cannot be added by the API, so it is optional here.
+ */
+const BOOK_TYPES: readonly WantedType[] = [
+  { word: 'Initiative', config: 'feature', aliases: ['initiative'], optional: true },
+  { word: 'Epic', config: 'slice', aliases: ['epic'] },
+  { word: 'Task', config: 'task', aliases: ['task'] },
+  { word: 'Bug', config: null, aliases: ['bug'] },
+];
 
 export async function issueTypesStep(ctx: Ctx, opening: Opening): Promise<void> {
   const here = (aliases: readonly string[]) => opening.types.find((t) => aliases.includes(squash(t.name)));
-  for (const wanted of WANTED_TYPES) {
+  for (const wanted of ctx.args.mapping === 'slice-epic' ? BOOK_TYPES : CLASSIC_TYPES) {
     const found = here(wanted.aliases);
     if (found) {
       already(ctx, `issue type ${found.name}`);
       if (wanted.config) ctx.facts.issueTypes[wanted.config] = found.name;
+    } else if (wanted.optional && wanted.config === 'feature') {
+      ctx.facts.issueTypes.feature = null;
+      sentence(
+        ctx,
+        `no issue type ${wanted.word} (a level above epic) in this project: written as ${wanted.config}: null, so no ${wanted.config} is read. Where the Jira plan has such a level, add it by hand, then run the script again.`,
+      );
     } else {
       const words =
         opening.teamManaged === false
@@ -564,6 +591,15 @@ async function topUpOptions(ctx: Ctx, fieldId: string, plan: FieldPlan): Promise
   }
 }
 
+/** The issue types that carry the owning team: the slice's, the task's and Bug, or only the first. */
+function typeWords(ctx: Ctx, first?: boolean): string {
+  const book = ctx.args.mapping === 'slice-epic';
+  const names = book ? ['Epic', 'Task', 'Bug'] : ['Story', 'Sub-task', 'Bug'];
+  if (first === true) return names[0] ?? '';
+  const rest = first === false ? names.slice(1) : names;
+  return rest.length > 1 ? `${rest.slice(0, -1).join(', ')} and ${rest[rest.length - 1]}` : (rest[0] ?? '');
+}
+
 export function owningTeamStep(ctx: Ctx, opening: Opening): Promise<void> {
   const teams = ctx.args.teams;
   return fieldStep(ctx, opening, {
@@ -576,8 +612,8 @@ export function owningTeamStep(ctx: Ctx, opening: Opening): Promise<void> {
     options: teams,
     handWords:
       opening.teamManaged === false
-        ? `Jira settings, Issues, Custom fields, Create custom field: Select List (single choice) named "Owning team"${teams.length ? ` with the options ${teams.join(', ')}` : ''}; add it to the screens of Story, Sub-task and Bug. Then run this script again so it can read the field's id.`
-        : `Project settings, Issue types: open Story, then Add field, Create new field: Dropdown named "Owning team"${teams.length ? ` with the options ${teams.join(', ')}` : ''}. Do the same for Sub-task and Bug. Then run this script again so it can read the field's id.`,
+        ? `Jira settings, Issues, Custom fields, Create custom field: Select List (single choice) named "Owning team"${teams.length ? ` with the options ${teams.join(', ')}` : ''}; add it to the screens of ${typeWords(ctx)}. Then run this script again so it can read the field's id.`
+        : `Project settings, Issue types: open ${typeWords(ctx, true)}, then Add field, Create new field: Dropdown named "Owning team"${teams.length ? ` with the options ${teams.join(', ')}` : ''}. Do the same for ${typeWords(ctx, false)}. Then run this script again so it can read the field's id.`,
     short: 'Owning team field: add it by hand (see the report), then run the script again for its id.',
     assign: (id) => {
       ctx.facts.owningTeamField = id;
@@ -838,13 +874,13 @@ const SearchSchema = z.object({
 });
 
 interface SampleIssue {
-  kind: 'Epic' | 'Story' | 'Sub-task' | 'Bug';
+  kind: 'Initiative' | 'Epic' | 'Story' | 'Sub-task' | 'Task' | 'Bug';
   summary: string;
   parent: number | null;
 }
 
 /** In the order they are made: a parent before its children, and the bug last. */
-const SAMPLES: SampleIssue[] = [
+const CLASSIC_SAMPLES: SampleIssue[] = [
   { kind: 'Epic', summary: 'Sample: Customers can see their orders', parent: null },
   { kind: 'Story', summary: 'Sample: A customer can open the list of their orders', parent: 0 },
   { kind: 'Story', summary: 'Sample: A customer can filter the list by date', parent: 0 },
@@ -852,7 +888,27 @@ const SAMPLES: SampleIssue[] = [
   { kind: 'Bug', summary: 'Sample: The order list shows a blank page when it is empty', parent: null },
 ];
 
+/** The book's mapping: slices are epics, a task is a child of its slice, a feature (where there is a type for it) is above. */
+const BOOK_SAMPLES: SampleIssue[] = [
+  { kind: 'Initiative', summary: 'Sample: Customers can see their orders', parent: null },
+  { kind: 'Epic', summary: 'Sample: A customer can open the list of their orders', parent: 0 },
+  { kind: 'Epic', summary: 'Sample: A customer can filter the list by date', parent: 0 },
+  { kind: 'Task', summary: 'Sample: Add the orders endpoint', parent: 1 },
+  { kind: 'Bug', summary: 'Sample: The order list shows a blank page when it is empty', parent: null },
+];
+
+/** Without a type above a slice the slices stand alone and the sample feature is left out. */
+function samplesFor(ctx: Ctx): SampleIssue[] {
+  if (ctx.args.mapping !== 'slice-epic') return CLASSIC_SAMPLES;
+  if (ctx.facts.issueTypes.feature !== null) return BOOK_SAMPLES;
+  return BOOK_SAMPLES.slice(1).map((sample) => ({
+    ...sample,
+    parent: sample.parent === null || sample.parent === 0 ? null : sample.parent - 1,
+  }));
+}
+
 export async function sampleIssuesStep(ctx: Ctx, opening: Opening): Promise<void> {
+  const SAMPLES = samplesFor(ctx);
   if (!ctx.args.sampleIssues) {
     sentence(ctx, 'not asked for (--sample-issues): nothing to do');
     return;

@@ -17,6 +17,7 @@ import { z } from 'zod';
 import {
   LearnRequestError,
   learnFor,
+  personName,
   raiseFlagRemovalTask,
   readLearn,
   recordLearnDecision,
@@ -121,9 +122,11 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
       const deps = c.get('deps');
       const team = chooseTeam(deps.config, c.req.query('team'));
       const reading = await readReleasedLearn(deps, team);
+      const mine = await dueForReview(deps, team, reading, { writtenBy: personName(c.get('user')) });
       return {
         undecided: await releasedNotDecidedFor(deps, team, reading),
         due: await dueForReview(deps, team, reading),
+        mine: mine.due.map((one) => one.key),
       };
     }),
   );
@@ -134,6 +137,14 @@ export function registerLearnRoutes(app: Hono<Env>, on: boolean, options: LearnR
       const deps = c.get('deps');
       return dueForReview(deps, chooseTeam(deps.config, c.req.query('team')));
     }),
+  );
+  // The reviews due that this person wrote the expectation for: their own reminders, in the app only.
+  // Nothing is sent. The answer has the shape of the diary and names nobody.
+  app.get(
+    '/api/learn/mine',
+    answering<LearnDue>((c) =>
+      dueForReview(c.get('deps'), null, undefined, { writtenBy: personName(c.get('user')) }),
+    ),
   );
   // The review dates of a team as a calendar file, made when asked for: nothing is ever sent.
   app.get('/api/learn/reviews.ics', async (c) => {

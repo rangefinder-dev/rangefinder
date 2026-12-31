@@ -7,7 +7,7 @@ import {
   MIN_FORECAST_WEEKS,
   mulberry32,
 } from './flow.js';
-import { isRealDay, isReviewDay } from './learn.js';
+import { isRealDay } from './learn.js';
 import { PositionWhyResponseSchema, PositionWhySchema } from './position-why.js';
 import { roadmapDay } from './roadmap.js';
 import { hasVisibleCharacter } from './visible.js';
@@ -104,12 +104,9 @@ export const SliceCardRequestSchema = z
   .strictObject({
     tier: SliceTierSchema.optional(),
     tierWhy: said(MAX_TIER_WHY).optional(),
-    neededBy: z
-      .strictObject({
-        name: said(MAX_NEEDED_BY_NAME),
-        date: z.string().refine(isReviewDay, NEEDED_BY_DATE_RULE),
-      })
-      .optional(),
+    // No needed-by here. The book says a slice's needed-by point is worked out from its release and
+    // never set by itself, so the request has no field for one: a request that sends one is refused
+    // by the strict schema, and a card written before keeps the value it holds (see `writeSliceCard`).
     size: SliceSizeSchema.optional(),
     deferred: z
       .array(z.strictObject({ what: said(MAX_DEFERRED_WHAT), to: said(MAX_DEFERRED_TO) }))

@@ -9,7 +9,10 @@ import { hasVisibleCharacter, withoutHiddenCharacters } from './visible.js';
  * about the pack: they are advice, each must cite evidence that is in the pack, and nothing a
  * model says can remove or hide anything from the pack.
  *
- * Logs and measures are not read. What is shown of errors is what a person pasted.
+ * Logs are not read. What is shown of errors is what a person pasted. Where an admin has connected
+ * a metrics or alerting service (docs/observability.md), the alerts that are firing and the
+ * measures the admin chose are read as well, shown with their source and the time they were read,
+ * as data and never as an instruction.
  *
  * Schemas, types and pure rules only, so a browser can load this.
  */
@@ -19,7 +22,7 @@ export const MAX_HYPOTHESES = 5;
 export const MAX_PASTED_CHARS = 6000;
 /** The most changes the pack lists; the rest are counted and said. */
 export const MAX_PACK_CHANGES = 15;
-export const MAX_EVIDENCE = 40;
+export const MAX_EVIDENCE = 60;
 export const MAX_FIRST_DIAGNOSIS_CHARS = 4000;
 export const MAX_FIRST_DIAGNOSIS_ENTRIES = 10;
 /** The most characters of an answer from a model that are read at all. */
@@ -31,12 +34,31 @@ export const DIAGNOSIS_CANNOT_SEE = [
   'Who is affected is not known to Rangefinder: say it in the pasted text, or in the ticket.',
 ] as const;
 
+/**
+ * What no reading can see where a metrics or alerting service is connected: logs are still not
+ * read, and the alerts and measures are only those an admin chose.
+ */
+export const DIAGNOSIS_CANNOT_SEE_OBSERVED = [
+  'Logs are not read: Rangefinder has no access to them. What is shown of the errors is what a person pasted.',
+  'Only the alerts the service lists as firing or pending, and the measures an admin chose, are shown, each with its source and the time it was read. Anything else about the system was not looked at.',
+  'Who is affected is not known to Rangefinder: say it in the pasted text, or in the ticket.',
+] as const;
+
 export const ADVICE_WORDS =
   'From a model. Advice only: it is not kept, it changes nothing, and nothing in the pack above was removed or hidden because of it.';
 
 const evidenceId = z.string().regex(/^E\d{1,3}$/);
 
-export const DIAGNOSIS_EVIDENCE_KINDS = ['changed', 'started', 'errors', 'linked', 'build'] as const;
+export const DIAGNOSIS_EVIDENCE_KINDS = [
+  'changed',
+  'started',
+  'errors',
+  'linked',
+  'build',
+  'alert',
+  'measure',
+  'dashboard',
+] as const;
 export const DiagnosisEvidenceSchema = z.strictObject({
   id: evidenceId,
   kind: z.enum(DIAGNOSIS_EVIDENCE_KINDS),
@@ -44,6 +66,10 @@ export const DiagnosisEvidenceSchema = z.strictObject({
   text: z.string().min(1).max(MAX_PASTED_CHARS),
   at: z.iso.datetime().nullable(),
   url: z.string().max(2000).nullable(),
+  /** For an alert, a measure or a dashboard: which service it was read from (prometheus, grafana). */
+  source: z.string().min(1).max(40).optional(),
+  /** For the same: when it was read. */
+  readAt: z.iso.datetime().optional(),
 });
 export type DiagnosisEvidence = z.infer<typeof DiagnosisEvidenceSchema>;
 
@@ -74,6 +100,16 @@ export const DiagnosisPackSchema = z.strictObject({
       cut: z.boolean(),
     })
     .nullable(),
+  /** Where alerts and measures were read from, and when. Left out where none is connected. */
+  observed: z
+    .strictObject({
+      source: z.string().min(1).max(40),
+      readAt: z.iso.datetime(),
+      alerts: z.number().int().min(0),
+      measures: z.number().int().min(0),
+      dashboards: z.number().int().min(0),
+    })
+    .optional(),
   cannotSee: z.array(z.string().min(1).max(600)).max(10),
   notes: z.array(z.string().min(1).max(600)).max(10),
 });
@@ -85,6 +121,9 @@ export const evidenceIdsOf = (pack: Pick<DiagnosisPack, 'evidence'>): Set<string
 const shown = (max: number) =>
   z.string().max(max).refine(hasVisibleCharacter, 'must say something that can be seen');
 
+export const MAX_SET_ASIDE = 5;
+export const MAX_NEED_TO_SEE = 5;
+
 /** What a model is asked to give for each hypothesis, and all that is read of it. */
 export const HypothesisSchema = z.strictObject({
   title: shown(200),
@@ -93,6 +132,10 @@ export const HypothesisSchema = z.strictObject({
   confirms: shown(300),
   disproves: shown(300),
   firstCheck: shown(300),
+  /** How sure the model is, in its own view. Advice about the advice: never a number, never a reason to skip a check. */
+  confidence: z.enum(['low', 'medium', 'high']).optional(),
+  /** Whether the first check would change production. The book asks for these to be marked so a person looks twice. */
+  changesProduction: z.boolean().optional(),
 });
 export type Hypothesis = z.infer<typeof HypothesisSchema>;
 
@@ -101,6 +144,10 @@ export const DiagnosisAnswerSchema = z.strictObject({
   fromModel: z.literal(true),
   agent: z.string().min(1).max(80),
   hypotheses: z.array(HypothesisSchema).max(MAX_HYPOTHESES),
+  /** Other causes the model considered and why it set each aside. */
+  setAside: z.array(shown(400)).max(MAX_SET_ASIDE).default([]),
+  /** What else the model would need to see before it could say more. Asked for instead of a guess. */
+  needToSee: z.array(shown(400)).max(MAX_NEED_TO_SEE).default([]),
   /** Hypotheses dropped because they cite evidence that is not in the pack. */
   droppedUnknownEvidence: z.number().int().min(0),
   /** Hypotheses dropped because they were not in the shape asked for. */
@@ -119,6 +166,8 @@ export type DiagnosisAnswer = z.infer<typeof DiagnosisAnswerSchema>;
 
 export interface ParsedAnswer {
   hypotheses: Hypothesis[];
+  setAside: string[];
+  needToSee: string[];
   droppedUnknownEvidence: number;
   droppedMalformed: number;
   notShown: number;
@@ -129,6 +178,8 @@ export interface ParsedAnswer {
 
 const NOTHING: ParsedAnswer = {
   hypotheses: [],
+  setAside: [],
+  needToSee: [],
   droppedUnknownEvidence: 0,
   droppedMalformed: 0,
   notShown: 0,
@@ -189,7 +240,23 @@ export function parseDiagnosisAnswer(text: string, known: ReadonlySet<string>): 
     return { ...NOTHING, notRead: true };
   }
   const raw = parsed as { hypotheses: unknown[] } & Record<string, unknown>;
-  let ignored = Object.keys(raw).filter((name) => name !== 'hypotheses').length;
+  let ignored = Object.keys(raw).filter(
+    (name) => !['hypotheses', 'setAside', 'needToSee'].includes(name),
+  ).length;
+  const lines = (value: unknown, max: number): string[] => {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) {
+      ignored += 1;
+      return [];
+    }
+    const kept = value
+      .filter((one): one is string => typeof one === 'string')
+      .map((one) => withoutHiddenCharacters(one).replace(/\s+/g, ' ').trim().slice(0, 400))
+      .filter((one) => hasVisibleCharacter(one));
+    return kept.slice(0, max);
+  };
+  const setAside = lines(raw.setAside, MAX_SET_ASIDE);
+  const needToSee = lines(raw.needToSee, MAX_NEED_TO_SEE);
   const hypotheses: Hypothesis[] = [];
   let droppedUnknownEvidence = 0;
   let droppedMalformed = 0;
@@ -200,7 +267,15 @@ export function parseDiagnosisAnswer(text: string, known: ReadonlySet<string>): 
       continue;
     }
     const record = item as Record<string, unknown>;
-    const wanted = ['title', 'evidence', 'confirms', 'disproves', 'firstCheck'];
+    const wanted = [
+      'title',
+      'evidence',
+      'confirms',
+      'disproves',
+      'firstCheck',
+      'confidence',
+      'changesProduction',
+    ];
     const extra = Object.keys(record).filter((name) => !wanted.includes(name)).length;
     const clean = (value: unknown): unknown =>
       typeof value === 'string'
@@ -224,7 +299,16 @@ export function parseDiagnosisAnswer(text: string, known: ReadonlySet<string>): 
     if (hypotheses.length >= MAX_HYPOTHESES) over += 1;
     else hypotheses.push({ ...read.data, evidence: [...new Set(read.data.evidence)] });
   }
-  return { ...NOTHING, hypotheses, droppedUnknownEvidence, droppedMalformed, notShown: over, ignored };
+  return {
+    ...NOTHING,
+    hypotheses,
+    setAside,
+    needToSee,
+    droppedUnknownEvidence,
+    droppedMalformed,
+    notShown: over,
+    ignored,
+  };
 }
 
 /** What a request for a first diagnosis answers: the pack, and beside it, apart, what a model said of it. */

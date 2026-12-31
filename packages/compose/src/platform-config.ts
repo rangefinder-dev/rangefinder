@@ -5,19 +5,22 @@ import {
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { z } from 'zod';
+import { AUDIT_RETENTION_DEFAULT_DAYS, AUDIT_RETENTION_MAX_DAYS } from './audit-log.js';
 import type { Env } from './compose.js';
 import {
   asciiLower,
   ConfigError,
+  FileStoreConfigSchema,
   loadConfig,
   type RangefinderConfig,
   RangefinderConfigSchema,
   readConfigData,
-  StoreConfigSchema,
 } from './config.js';
+import { EmailConfigSchema } from './email-config.js';
 import { firstIdentityClash, identityClashMessage } from './identity-clash.js';
 import { PlatformLimits, type PlatformLimitsConfig } from './limits.js';
 import { SignupConfigSchema } from './signup-config.js';
+import { PlatformTelemetryFileSchema } from './telemetry.js';
 import {
   InMemoryTenantRegistry,
   notForSharedHosting,
@@ -89,6 +92,12 @@ export const PlatformAdminConfigSchema = z
      * most once an hour, and when the server starts). 0 keeps them for ever. Default 365.
      */
     auditRetentionDays: z.number().int().min(0).max(36_500).default(365),
+    /**
+     * The platform's own sender of system email (docs/email.md): sign-up received, approved,
+     * rejected and expired. One sender for the platform; a tenant has none of its own yet.
+     * Left out (or kind "none"): nothing is sent.
+     */
+    email: EmailConfigSchema.optional(),
   })
   .superRefine((admin, ctx) => {
     if (admin.identity.kind === 'oidc' && admin.identity.redirectUri === undefined) {
@@ -121,6 +130,33 @@ export const PlatformLimitsFileSchema = z.strictObject({
   outboundPerHour: z.number().int().min(1).max(100_000_000).optional(),
   /** Model calls by one tenant, a day. */
   modelCallsPerDay: z.number().int().min(1).max(100_000_000).optional(),
+  /**
+   * The longest any tenant's sign-in may last, in hours, whatever the tenant sets (docs/sign-in.md).
+   * Left out: a tenant's own value stands (up to 720).
+   */
+  maxSessionHours: z.number().int().min(1).max(720).optional(),
+  /**
+   * The longest any tenant's sign-in may sit unused, in minutes. A tenant that turns the idle limit
+   * off is held to this one. Left out: a tenant's own value stands.
+   */
+  maxSessionIdleMinutes: z.number().int().min(1).max(43_200).optional(),
+  /**
+   * How many days a tenant's audit log is kept when the tenant says nothing (docs/audit-log.md).
+   * Default 365. A tenant's own setting is held to `maxAuditRetentionDays`.
+   */
+  auditRetentionDays: z.number().int().min(7).max(3650).optional(),
+  /** The most days any tenant may keep its audit log, whatever it sets. Default 3650. Not less than `auditRetentionDays`. */
+  maxAuditRetentionDays: z.number().int().min(7).max(3650).optional(),
+  /**
+   * Whether a tenant's admins may send their audit log to a destination of their own (a signed
+   * webhook, or the telemetry exporters). Off by default: until it is on, no tenant sends it anywhere.
+   */
+  tenantAuditStreamAllowed: z.boolean().optional(),
+  /** Lower case host names a tenant's audit webhook may be at. Empty or left out: any public host. */
+  tenantAuditStreamHosts: z
+    .array(z.string().regex(TENANT_HOST, 'must be a lower case host name with no port'))
+    .max(50)
+    .optional(),
   /** Connect to the address the deny list checked (default true). False only to go through a proxy. */
   pinConnections: z.boolean().optional(),
   /** Lower case host names a tenant may reach although they resolve inside a network. */
@@ -138,8 +174,12 @@ export type PlatformLimitsFile = z.infer<typeof PlatformLimitsFileSchema>;
 export const PlatformConfigSchema = z
   .strictObject({
     server: RangefinderConfigSchema.shape.server,
-    /** The platform store (see docs/multi-tenancy.md): where tenants are kept. `keyEnv` names the PLATFORM key. */
-    store: StoreConfigSchema.optional(),
+    /**
+     * The platform store (see docs/multi-tenancy.md): where tenants are kept. `keyEnv` names the PLATFORM key.
+     * A file for now: the platform store in Postgres is built (docs/design/clustering.md) but not yet
+     * wired into the server, so `kind: postgres` is refused here.
+     */
+    store: FileStoreConfigSchema.optional(),
     /** How many tenants' runtimes are held at once. Past it, the one idle longest is let go. */
     maxHeld: z.number().int().min(1).max(500).default(50),
     /**
@@ -147,6 +187,13 @@ export const PlatformConfigSchema = z
      * out: the generous defaults apply. `off`: none. A section: those fields, the rest default.
      */
     limits: z.union([z.literal('off'), PlatformLimitsFileSchema]).optional(),
+    /**
+     * Let tenants' connections, and the addresses a tenant admin types, reach private, loopback and
+     * link-local addresses (cloud metadata included). Off by default, and `limits: off` does not
+     * switch the deny list off: only this does. For a deployment whose tenants are all trusted and
+     * whose Jira or code host is on a private network. Do not set it where a tenant admin is not the operator.
+     */
+    unsafeAllowPrivateTenantUrls: z.boolean().optional(),
     /** Tenants listed here are served as they are written; they cannot be changed from the command line. */
     tenants: z.array(PlatformTenantEntrySchema).max(500).default([]),
     /** The platform admin page and API. Left out, tenants are managed from the command line alone. Needs `store`. */
@@ -157,6 +204,12 @@ export const PlatformConfigSchema = z
      * (its sign-in is the one people use here) and `store`.
      */
     signup: SignupConfigSchema.optional(),
+    /**
+     * Where the platform's own metrics, traces and logs go, every tenant's included (with the tenant
+     * id as an attribute): docs/telemetry.md. Off unless `enabled: true`. `tenantExportersAllowed`
+     * lets a tenant's admins point their own tenant's telemetry elsewhere; off by default.
+     */
+    telemetry: PlatformTelemetryFileSchema.optional(),
   })
   .superRefine((platform, ctx) => {
     const signup = platform.signup;
@@ -242,10 +295,17 @@ export function platformOwnEnv(file: {
   store?: unknown;
   platform?: unknown;
   signup?: unknown;
+  telemetry?: unknown;
 }): string[] {
-  const { server, store, platform, signup } = file;
+  const { server, store, platform, signup, telemetry } = file;
   const names = new Set(
-    envNamesOf({ server, store, platform: withoutAllowList(platform), signup: withoutTemplate(signup) }),
+    envNamesOf({
+      server,
+      store,
+      platform: withoutAllowList(platform),
+      signup: withoutTemplate(signup),
+      telemetry,
+    }),
   );
   return [...names].sort();
 }
@@ -398,14 +458,22 @@ export function loadPlatform(path: string, env: Env = process.env): LoadedPlatfo
 
 /**
  * The limits a platform file asks for. No section: the generous defaults, because a deployment
- * serving several tenants should not run unlimited unless it says so. `limits: off`: undefined
- * (nothing applied). Fields left out keep their defaults.
+ * serving several tenants should not run unlimited unless it says so. Fields left out keep their
+ * defaults.
+ *
+ * `limits: off` switches off the request limits and the budgets, and nothing else: addresses a
+ * tenant admin controls still go through the deny list (private, loopback and link-local
+ * addresses are refused, connections pinned to the address judged). Only
+ * `unsafeAllowPrivateTenantUrls: true` removes that, and then nothing is applied at all (undefined,
+ * as before) or, with a `limits` section, the section's limits without the deny list.
  */
 export function platformLimitsFromFile(
   limits: PlatformConfig['limits'],
   now?: () => number,
+  options: { unsafeAllowPrivateTenantUrls?: boolean | undefined } = {},
 ): PlatformLimits | undefined {
-  if (limits === 'off') return undefined;
+  const unsafe = options.unsafeAllowPrivateTenantUrls === true;
+  if (limits === 'off') return unsafe ? undefined : new PlatformLimits({ denyPrivate: {} }, now);
   const given = limits ?? {};
   const config: PlatformLimitsConfig = {};
   if (given.perTenantRequestsPerMinute !== undefined) {
@@ -431,5 +499,27 @@ export function platformLimitsFromFile(
   }
   if (given.allowHosts !== undefined) config.denyPrivate = { allowHosts: given.allowHosts };
   if (given.pinConnections !== undefined) config.pinConnections = given.pinConnections;
+  if (given.maxSessionHours !== undefined || given.maxSessionIdleMinutes !== undefined) {
+    config.sessions = { hours: given.maxSessionHours ?? 720, idleMinutes: given.maxSessionIdleMinutes ?? 0 };
+  }
+  if (
+    given.auditRetentionDays !== undefined ||
+    given.maxAuditRetentionDays !== undefined ||
+    given.tenantAuditStreamAllowed !== undefined ||
+    given.tenantAuditStreamHosts !== undefined
+  ) {
+    const maxRetentionDays = given.maxAuditRetentionDays ?? AUDIT_RETENTION_MAX_DAYS;
+    config.audit = {
+      // A default above the longest allowed would never apply: the longest wins.
+      defaultRetentionDays: Math.min(
+        given.auditRetentionDays ?? AUDIT_RETENTION_DEFAULT_DAYS,
+        maxRetentionDays,
+      ),
+      maxRetentionDays,
+      streamAllowed: given.tenantAuditStreamAllowed ?? false,
+      allowedHosts: given.tenantAuditStreamHosts ?? [],
+    };
+  }
+  if (unsafe) config.denyPrivate = false;
   return PlatformLimits.withDefaults(config, now);
 }

@@ -1,8 +1,16 @@
 import { ApiAgent, ApiAgentConfigError } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgent } from '@rangefinder-dev/adapter-agent-command';
+import { AzureBoardsTracker, AzureBoardsTrackerWriter } from '@rangefinder-dev/adapter-azure-boards';
+import { AzureReposSourceControl } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketSourceControl } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceDocuments } from '@rangefinder-dev/adapter-confluence';
+import {
+  DeploymentsConfigError,
+  GitHubDeployments,
+  GitLabDeployments,
+} from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigError, CloudAgentsDispatch } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
+import { LaunchDarklyFlags } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { RecordedFlags, releaseFlagsOver } from '@rangefinder-dev/adapter-flags-recorded';
 import {
   GitHubConfigError,
@@ -31,6 +39,7 @@ import {
   jiraAuthoringOf,
   StoryLocks,
 } from '@rangefinder-dev/adapter-jira';
+import { JiraServerTracker, JiraServerTrackerWriter } from '@rangefinder-dev/adapter-jira-server';
 import {
   InMemoryReleaseRecords,
   InMemoryReleases,
@@ -46,6 +55,11 @@ import {
 } from '@rangefinder-dev/adapter-memory';
 import { TeamsConfigError, TeamsNotifier } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookConfigError, WebhookNotifier } from '@rangefinder-dev/adapter-notifier-webhook';
+import {
+  GrafanaObservability,
+  ObservabilityConfigError,
+  PrometheusObservability,
+} from '@rangefinder-dev/adapter-observability';
 import {
   compareRank,
   DECISION_FACTS_MARKER,
@@ -80,12 +94,15 @@ import type {
   Clock,
   Deployments,
   Documents,
+  FlagService,
   Flags,
   Identity,
   Notifier,
+  Observability,
   PersonCredential,
   ReleaseRecords,
   Releases,
+  SessionHooks,
   SignIn,
   SourceControl,
   Tracker,
@@ -94,10 +111,16 @@ import type {
   TrackerWriter,
 } from '@rangefinder-dev/ports';
 import {
+  type AdapterKind,
   type GithubUserAuth,
+  NoteKeyError,
+  NoteSigner,
+  type NoteSigningConfig,
+  noopTelemetry,
   noteAttribution,
   plainText,
   structuredNoteText,
+  type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
 import { SPEC_MARKER, specNotes, withSpecifiedExamples } from '@rangefinder-dev/specify';
@@ -111,6 +134,7 @@ import { NoTracker } from './no-tracker.js';
 import type { PlatformAdminConfig } from './platform-config.js';
 import { releaseSettings } from './release.js';
 import type { EnabledSignup } from './signup-config.js';
+import { adapterKindOf, DEFAULT_PROPAGATE_TO, measuredOutbound } from './telemetry.js';
 import type { Tenant } from './tenant.js';
 import { UnconfiguredAgent } from './unconfigured-agent.js';
 import { UnconfiguredDispatch } from './unconfigured-dispatch.js';
@@ -188,10 +212,23 @@ export interface Deps {
   /** Null (or absent) unless `documents` is set in the config file: no link to a page is then read. */
   documents?: Documents | null;
   /**
-   * Where deployments to production are recorded, for the DORA measures. There is no adapter yet,
-   * so nothing composes one: absent, every DORA measure says n/a and what it would need.
+   * Where flags are switched, read beside what people recorded. Null (or absent) unless
+   * `flagService` is set: only the record is then shown. Read-only, whatever the adapter.
+   */
+  flagService?: FlagService | null;
+  /**
+   * Where deployments to production come from, for the DORA measures, what changed and the
+   * deployment board. Deployments read from GitHub or GitLab where the config has a `deployments`
+   * section (they say what they were read from: `source`); else the tracker's released fix versions
+   * where `release.deploymentMeaning` is deployment (a person's record); else absent, and every
+   * DORA measure says n/a and what it would need.
    */
   deployments?: Deployments | null;
+  /**
+   * Where alerts and measures are read from, for the first diagnosis. Null (or absent) unless
+   * `observability` is set in the config. Read only.
+   */
+  observability?: Observability | null;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -207,7 +244,12 @@ export function compose(
 ): Deps {
   // The sample is dated from the clock given, where one is: never from another clock beside it.
   const today = options.today ?? options.clock;
-  const outbound = options.outbound;
+  // Calls to each connected system are counted and timed where telemetry is on (see telemetry.ts).
+  const telemetry = options.telemetry ?? noopTelemetry;
+  const propagateTo = options.propagateTo ?? DEFAULT_PROPAGATE_TO;
+  const kindOf = adapterKindOf;
+  const through = (kind: AdapterKind) => measuredOutbound(kind, options.outbound, telemetry, propagateTo);
+  const outbound = through(kindOf(config.tracker.kind));
   const {
     tracker,
     trackerWriter,
@@ -228,13 +270,18 @@ export function compose(
     trackerAuthoring,
     configuredAccount,
     // Only where the module is on: with it off these are not there at all, as before.
-    ...(config.modules.release === true
-      ? { releases, releaseRecords, flags, releaseFlags, ...(deployments ? { deployments } : {}) }
-      : {}),
-    agent: makeAgent(config, env, 'agent', outbound),
+    ...(config.modules.release === true ? { releases, releaseRecords, flags, releaseFlags } : {}),
+    // Read from a service where the config says so, and then in place of the fix versions' dates:
+    // the reports say which (`source`). Otherwise as before.
+    ...(() => {
+      const read = makeDeployments(config, env, through('deployments'));
+      const chosen = read ?? (config.modules.release === true ? deployments : null);
+      return chosen ? { deployments: chosen } : {};
+    })(),
+    agent: makeAgent(config, env, 'agent', through('agent')),
     // Only where the config switches it on: with it off this is not there at all, as before.
     ...(config.handoff?.cloud?.enabled === true
-      ? { cloudDispatch: makeCloudDispatch(config, env, outbound) }
+      ? { cloudDispatch: makeCloudDispatch(config, env, through('dispatch')) }
       : {}),
     // Only where the config names one: a different model for the second check of a high-tier change.
     ...(config.review.disprove.highTierAgent
@@ -243,15 +290,28 @@ export function compose(
             { ...config, agent: config.review.disprove.highTierAgent },
             env,
             'review.disprove.highTierAgent',
-            outbound,
+            through('agent'),
           ),
         }
       : {}),
-    sourceControl: makeSourceControl(config, env, outbound),
-    githubUserAuth: makeGithubUserAuth(config, env, outbound),
-    notifier: makeNotifier(config, env, outbound),
-    documents: makeDocuments(config, env, outbound),
-    ...makeIdentity(config, env, options.tenant, options.carryOverUntil, outbound, options.platformSignIn),
+    sourceControl: makeSourceControl(config, env, through(kindOf(config.sourceControl.kind))),
+    githubUserAuth: makeGithubUserAuth(config, env, through('github')),
+    notifier: makeNotifier(config, env, through('notifier')),
+    documents: makeDocuments(config, env, through('confluence')),
+    // Only where the config names one: with none this is not there at all, as before.
+    ...(config.observability
+      ? { observability: makeObservability(config, env, through('observability')) }
+      : {}),
+    flagService: makeFlagService(config, env, through('flags')),
+    ...makeIdentity(
+      config,
+      env,
+      options.tenant,
+      options.carryOverUntil,
+      through('identity'),
+      options.platformSignIn,
+      options.sessions,
+    ),
     clock: options.clock ?? { now: () => new Date() },
   };
 }
@@ -268,6 +328,12 @@ export interface ComposeOptions {
   carryOverUntil?: number;
   /** Budgets and network controls for this tenant's outbound calls (see limits.ts). Left out: none. */
   outbound?: OutboundControls;
+  /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nowhere, and nothing is measured. */
+  telemetry?: Telemetry;
+  /** The adapter kinds a `traceparent` is sent to. Default: dispatch. */
+  propagateTo?: readonly AdapterKind[];
+  /** Where people's sessions are kept on the server (the store's). Left out: the cookie alone is the session. */
+  sessions?: SessionHooks;
   /** The sign-in of a tenant whose `identity.kind` is platform: made by the deployment, which holds its secret. */
   platformSignIn?: { identity: Identity; signIn: SignIn | null };
 }
@@ -775,13 +841,52 @@ function makeBareTracker(
         configuredAccount: moves && own ? { authorization: async () => 'Basic c2FtcGxlOmRhdGE=' } : null,
       };
     }
+    case 'azure-boards': {
+      const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
+      // Every call goes through the tenant's guarded fetch where there is one.
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
+      return {
+        tracker: new AzureBoardsTracker(tracker, credentials, through),
+        // Azure Boards has no release object here: a release is the state a work item reaches (docs/azure-boards.md).
+        releases: null,
+        releaseRecords: null,
+        trackerWriter: tracker.writes.enabled
+          ? new AzureBoardsTrackerWriter(tracker, credentials, through)
+          : null,
+        // Moving and authoring work are Jira only.
+        trackerMoves: null,
+        trackerAuthoring: null,
+        configuredAccount: null,
+      };
+    }
+    case 'jira-server': {
+      const credentials = { token: secret(env, tracker.tokenEnv, 'tracker.tokenEnv') };
+      // Every call goes through the tenant's guarded fetch where there is one.
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
+      return {
+        tracker: new JiraServerTracker(tracker, credentials, through),
+        // Releases here are Jira Cloud's versions API; a release is the status an issue reaches (docs/jira-server.md).
+        releases: null,
+        releaseRecords: null,
+        trackerWriter: tracker.writes.enabled
+          ? new JiraServerTrackerWriter(tracker, credentials, through)
+          : null,
+        // Moving and authoring work are Jira Cloud only.
+        trackerMoves: null,
+        trackerAuthoring: null,
+        configuredAccount: null,
+      };
+    }
     case 'jira': {
       const credentials = {
         email: secret(env, tracker.auth.emailEnv, 'tracker.auth.emailEnv'),
         token: secret(env, tracker.auth.tokenEnv, 'tracker.auth.tokenEnv'),
       };
       // With controls, every call to the site goes through the tenant's guarded fetch; without, the global one, as before.
-      const through = outbound ? { fetch: outbound.fetch } : {};
+      const signer = makeNoteSigner(tracker.noteSigning, env);
+      const through = { ...(outbound ? { fetch: outbound.fetch } : {}), ...(signer ? { signer } : {}) };
       const reader = new JiraTracker(tracker, credentials, through);
       // One act on a slice at a time: a move and the writing of a note hold the same stories.
       const locks = new StoryLocks();
@@ -902,6 +1007,13 @@ export function makeSourceControl(
         },
         outbound ? { fetch: outbound.fetch } : {},
       );
+    case 'azure-repos':
+      // The personal access token is sent as the password of basic authentication, through the tenant's guarded fetch.
+      return new AzureReposSourceControl(
+        sourceControl,
+        { token: secret(env, sourceControl.tokenEnv, 'sourceControl.tokenEnv') },
+        outbound ? { fetch: outbound.fetch } : {},
+      );
   }
 }
 
@@ -918,6 +1030,21 @@ export function makeDocuments(
       email: secret(env, documents.emailEnv, 'documents.emailEnv'),
       token: secret(env, documents.tokenEnv, 'documents.tokenEnv'),
     },
+    outbound ? { fetch: outbound.fetch } : {},
+  );
+}
+
+export function makeFlagService(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): FlagService | null {
+  const flagService = config.flagService;
+  if (!flagService) return null;
+  // The token is sent in a header, through the tenant's guarded fetch, to the one address given.
+  return new LaunchDarklyFlags(
+    flagService,
+    secret(env, flagService.tokenEnv, 'flagService.tokenEnv'),
     outbound ? { fetch: outbound.fetch } : {},
   );
 }
@@ -996,6 +1123,32 @@ function makeGithubUserAuth(
   });
 }
 
+/**
+ * The signer for a tracker's notes: null unless the file names keys and signing is on (the app may
+ * turn it on and off). A key that is named and not there, or too short to be one, stops the build with
+ * words that name the variable and never what it holds.
+ */
+export function makeNoteSigner(
+  signing: NoteSigningConfig | undefined,
+  env: Env,
+  setting = 'tracker.noteSigning',
+): NoteSigner | null {
+  if (!signing?.enabled) return null;
+  const read = (name: string, path: string): string => secret(env, name, `${setting}.${path}`);
+  try {
+    return new NoteSigner(
+      { id: signing.keyId, secret: read(signing.keyEnv, 'keyEnv') },
+      signing.previous.map((one, row) => ({
+        id: one.id,
+        secret: read(one.keyEnv, `previous.${row}.keyEnv`),
+      })),
+    );
+  } catch (error) {
+    if (error instanceof NoteKeyError) throw new ConfigError(`${error.message} (${setting})`);
+    throw error;
+  }
+}
+
 function secret(env: Env, name: string, setting: string): string {
   const value = env[name];
   if (!value) throw new ConfigError(`The environment variable ${name} (named by ${setting}) is not set.`);
@@ -1023,6 +1176,57 @@ export function makeNotifier(
   }
 }
 
+/**
+ * Where alerts and measures are read from, or null where none is configured. Every request goes
+ * through the tenant's guarded fetch where there is one. The queries are the config's, which the
+ * app's `observability.queries` setting has already replaced where an admin set it.
+ */
+export function makeObservability(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Observability | null {
+  const observability = config.observability;
+  if (!observability) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return observability.kind === 'grafana'
+      ? GrafanaObservability.fromEnv(observability, env, options)
+      : PrometheusObservability.fromEnv(observability, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof ObservabilityConfigError) {
+      throw new ConfigError(`${error.message} (observability.${error.setting})`);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Deployments read from the service the `deployments` section names, or null where it has none.
+ * Read-only, and every request goes through the tenant's guarded fetch where there is one.
+ */
+export function makeDeployments(
+  config: RangefinderConfig,
+  env: Env,
+  outbound?: OutboundControls,
+): Deployments | null {
+  const section = config.deployments;
+  if (!section) return null;
+  const options = outbound ? { fetch: outbound.fetch } : {};
+  try {
+    return section.kind === 'gitlab'
+      ? GitLabDeployments.fromEnv(section, env, options)
+      : GitHubDeployments.fromEnv(section, env, options);
+  } catch (error) {
+    // The adapter's message names the variable and never the token.
+    if (error instanceof DeploymentsConfigError) {
+      throw new ConfigError(`${error.message} (deployments.${error.setting})`);
+    }
+    throw error;
+  }
+}
+
 function makeIdentity(
   config: RangefinderConfig,
   env: Env,
@@ -1030,6 +1234,7 @@ function makeIdentity(
   carryOverUntil?: number,
   outbound?: OutboundControls,
   platformSignIn?: { identity: Identity; signIn: SignIn | null },
+  sessions?: SessionHooks,
 ): { identity: Identity; signIn: SignIn | null } {
   const identity = config.identity;
   // The sign-in key fetches (and the provider's token and user-info calls) use the tenant's guarded fetch.
@@ -1079,6 +1284,7 @@ function makeIdentity(
             keepGroups,
             ...(tenant ? { tenant } : {}),
             ...(carryOverUntil !== undefined ? { carryOverUntil } : {}),
+            ...(sessions ? { sessions } : {}),
           },
         );
         return { identity: flow, signIn: flow };
@@ -1187,6 +1393,7 @@ export function makeSignupHandoff(
   tenantSignIn(
     tenant: Tenant,
     members: () => { emails: readonly string[]; domains: readonly string[] },
+    sessions?: () => SessionHooks | undefined,
   ): { identity: Identity; signIn: SignIn };
 } {
   const key = secret(env, signup.secretEnv, 'signup.secretEnv');
@@ -1195,7 +1402,7 @@ export function makeSignupHandoff(
     return {
       secret: key,
       handoff,
-      tenantSignIn: (tenant, members) => {
+      tenantSignIn: (tenant, members, sessions) => {
         const sessionHours =
           tenant.config.identity.kind === 'platform' ? tenant.config.identity.sessionHours : 8;
         const flow = new TenantPlatformSignIn({
@@ -1206,6 +1413,7 @@ export function makeSignupHandoff(
           sessionHours,
           admins: () => tenant.config.admins,
           members,
+          ...(sessions ? { sessions } : {}),
           logger: { warn: (message) => tenantConsole.warn(message) },
         });
         return { identity: flow, signIn: flow };

@@ -23,7 +23,12 @@ const kindWords: Record<string, string> = {
   errors: 'Errors pasted',
   linked: 'Linked',
   build: 'Build',
+  alert: 'Alert',
+  measure: 'Measure',
+  dashboard: 'Dashboard',
 };
+
+const readWhen = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -48,13 +53,37 @@ function ModelAnswer({ answer }: { answer: DiagnosisAnswer }) {
           {answer.hypotheses.map((one) => (
             <li key={one.title}>
               <strong>{one.title}</strong>
+              {one.confidence && <div>How sure the model says it is: {one.confidence}</div>}
               <div>Evidence: {one.evidence.join(', ')}</div>
               <div>Would confirm it: {one.confirms}</div>
               <div>Would disprove it: {one.disproves}</div>
-              <div>First check: {one.firstCheck}</div>
+              <div>
+                First check: {one.firstCheck}
+                {one.changesProduction === true && ' (this would change production: look twice)'}
+              </div>
             </li>
           ))}
         </ol>
+      )}
+      {answer.setAside.length > 0 && (
+        <>
+          <p>Other causes it considered, and why it set them aside:</p>
+          <ul>
+            {answer.setAside.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      {answer.needToSee.length > 0 && (
+        <>
+          <p>What else it says it would need to see:</p>
+          <ul>
+            {answer.needToSee.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </>
       )}
       {dropped.map((line) => (
         <p key={line}>{line}</p>
@@ -117,8 +146,9 @@ export function FirstDiagnosis({ incident, build }: { incident?: string; build?:
     <section className="first-diagnosis" aria-label="First diagnosis">
       <h2>First diagnosis</h2>
       <p>
-        Logs and measures are not read here. The errors are what you paste. What changed and when it started
-        come from the tracker and the code host.
+        Logs are not read here. The errors are what you paste. What changed and when it started come from the
+        tracker and the code host. Alerts and measures appear only if your admin connected a source of them,
+        and each says where it was read from and when.
       </p>
       <label htmlFor={pasteId}>Paste the errors</label>
       <textarea
@@ -149,6 +179,21 @@ export function FirstDiagnosis({ incident, build }: { incident?: string; build?:
             {pack.evidence.map((one) => (
               <li key={one.id}>
                 <span>{one.id}</span> <span>{kindWords[one.kind] ?? one.kind}</span>: <span>{one.text}</span>
+                {one.source !== undefined && (
+                  <span className="muted">
+                    {' '}
+                    (source: {one.source}
+                    {one.readAt ? `, read ${readWhen(one.readAt)}` : ''})
+                  </span>
+                )}
+                {one.kind === 'dashboard' && one.url?.startsWith('https://') && (
+                  <>
+                    {' '}
+                    <a href={one.url} target="_blank" rel="noreferrer noopener">
+                      Open it (a link only: Rangefinder does not open it)
+                    </a>
+                  </>
+                )}
               </li>
             ))}
           </ul>

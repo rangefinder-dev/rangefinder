@@ -1,6 +1,6 @@
 # Reviewing a pull request
 
-The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It never approves, requests changes or blocks, and the people named as reviewers still decide.
+The review shows people what matters in a change so they can spend their attention there, instead of reading every line of a diff. It advises. It publishes comments only: it never approves a pull request, requests changes or merges one by itself, and the people named as reviewers still decide. Two things are opt-in and off by default ([pr-actions.md](pr-actions.md)): a signed-in person can merge a pull request from this page as themselves, and the review's result can be left as a commit status that a team may choose to require.
 
 ## Run it
 
@@ -35,13 +35,13 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 The model that reviews is set up as a checker, and the prompts are pinned by tests to say so:
 
 - **It starts fresh.** Each pass is one call with nothing carried over. It is told it did not build the change and has not seen how the change was built or the reasoning behind it.
-- **It does not see the builder's reasoning.** The pull request's title and description are given under "What the author says", as the claims of whoever built the change: claims to test against the diff, never facts. A change that does something the author does not mention, or does not do what the author says, is a finding. Commit messages are not given at all.
+- **It is not given the author's explanation.** The book's prompt for reviewing a change says "You have not been given the author's explanation, and you should not ask for it", and the prompt here does the same. The pull request's title and description are **not given to the model at all**: not as claims, not quoted, and not through anything the rules made from them (the files the description does not mention, what it says is out of scope, clauses read from it, and the focus prompts built on those). Those rule results are still in the report people read; they are left out of the pre-scan the model is given, and the lens pick says "picked by a rule" where the description matched. What the model has is the diff, the slice with its examples and out-of-scope lines, the plan, the guidance and the rules as they stood before the change. Commit messages are not given either. A test puts canary text in the title and the description (and in a section the rules read) and checks that none of it, and none of what the rules made from it, is in the prompt, fenced or not.
 - **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
 
 - **A change that addresses the reviewer is reported, not obeyed.** Where the change's code, comments or description speak to the reviewer or ask it to set a rule aside, the method says not to comply and to report that as a finding, with the file and line.
 - **The flag is checked as part of intent.** Where the slice or the plan names a flag: is every new behaviour behind it, is it read at a single point, and does the off path behave as before with its tests kept?
 
-The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
+The second check of each finding (below) has the same stance toward the finding, and has never been given anything the author says.
 
 ## Tests changed
 
@@ -133,7 +133,7 @@ The review uses the risk tier of the task the change belongs to ([plan-check.md]
   - **The reviewer was recorded with an account** (picked from the suggestions, or typed as "Tom Okafor (tom-okafor)" or "@tom-okafor"). If that account is among the reviewers, nothing more is said. If it is not, the review points that out: "... is not among this pull request's reviewers (asked, or having reviewed: ...)".
   - **The reviewer was typed as a bare name.** The review never says they are missing. It says both and that it cannot tell: "Named reviewer: Tom Okafor. This pull request's reviewers in source control: tokafor. Rangefinder cannot tell whether that is the same person: the name was typed without an account." A bare name is never matched to an account, not even one spelled the same.
   - The summary comment left on the pull request carries the same wording.
-- **It never blocks, and it never asks anybody for a review.** There is no code that requests a review on GitHub. If the named person should review, ask them there.
+- **It blocks nothing by itself, and it never asks anybody for a review.** Only if an admin turns on the commit status, and a team then requires it in its own branch protection, does a failing review stop a merge, and that rule is the team's own ([pr-actions.md](pr-actions.md)). There is no code that requests a review on GitHub. If the named person should review, ask them there.
 - **Where the pull request cannot be tied to a task with a tier,** the review says so ("could not be tied to a task of an approved plan, so its risk tier is not known") and is exactly what it was before tiers. Where the code host cannot say who reviews, that is said and nothing is pointed out. If the tracker is down the review still runs and a note says the tier is not known.
 - The review screen reads this afresh each time it is opened, so a reviewer asked since the review was run is seen. The summary comment says what was so when the review was run.
 
@@ -151,7 +151,7 @@ Above the findings, the review screen lists five merge conditions, each saying p
 - **Tiers are set by people.** The tiers a model gives in a plan are suggestions, and the plan page and the context pack say so. A change to a guidance file (the repo's agent instructions, review rules and similar) is always high, whatever tier the plan gave: the plan check says so, and the review routes it as high. A task with no tier read is reviewed as medium, and the route says "not known".
 - **One named person, with a reason.** At approval the approving person names one reviewer for a task, never a group: a team name, a list or an `@org/team` handle is refused with a way out (name one person, or say why nobody is named). A name that reads as a group only by its words (a surname such as Board) is sent as the reviewer when the person says it is one person (the tick on the page, `--one-person T1` on the command line); otherwise the form says it is not sent and why. A reason for the choice can be given. It is asked for and kept, not required, because a gate asks for a comment and never prevents. In the approval note, the "Reviewers:" block holds only the names, as it always did, and the reasons and second reviewers follow it under "Why these reviewers:" and "Second reviewers:", so a version from before them reads the same reviewers. The review screen shows the reason, or says none was recorded.
 - **A second reviewer at high.** A high-risk task may also have a second reviewer, who must be a different person. It may stay empty, and the screen then says no second reviewer was named. It is kept only at high.
-- **No map of who knows what.** Suggestions of who might review are as they were, from who changed the files. Rangefinder keeps no list of people and what they know.
+- **No map of who knows what.** Suggestions of who might review are as they were, from who changed the files. Rangefinder keeps no list of people and what they know. A map is a follow-up ([design/book-alignment-next.md](design/book-alignment-next.md)).
 - **A different model at the highest tier.** With `review.disprove.highTierAgent` set, the second check of a high-risk task's findings is made by that agent, so it is not the model that raised them. The screen says so only for a run in which that agent did make the check, and not from the setting alone. A person reviews a high-risk change in any case: no model's check stands in for a person. The number of model calls per review is the same either way.
 
 ## Guidance
@@ -192,6 +192,17 @@ There is no way to decide everything at once. A decision names who made it and c
 
 If no review has been left on the pull request yet, or the pull request has moved on since, the screen offers to run it. A run from the screen is the same as `rangefinder review ... --publish`: it leaves the summary and inline comments on the pull request.
 
+### Before you open the diff
+
+At the top of the screen, after "Tests changed", a part called **Before you open the diff** is the pre-scan: what the change touches, by rule, with no model, so the same diff always gives the same answer.
+
+- **Counts:** public contract or schema files changed, production flow files, test files in the behavioural matrix, source files with no changed test of the same name, guards removed, high-risk changes the description does not mention, shortcuts left in with no limit or trigger, and files changed against the description's out-of-scope list. The same counts as the table in the summary comment.
+- **Size:** files and changed lines, and a line saying so when it is a large change for one review.
+- **Where to look first:** the rules' own prompts, at most 10, with a count of any more.
+- **The files behind the counts:** public contracts, production flows and source files with no changed test, at most 10 of each, with a count of any more.
+
+It points and decides nothing: no mark of pass or fail. The text of a prompt may quote the diff, so it is shown as text. It is kept in the review's record (`preScan`), so a review made before this existed shows no such part, and run the review again to get one. A record written with it is not read by a version from before it.
+
 ### Where it is kept
 
 Rangefinder holds nothing itself. The findings and the decisions live in the one summary comment Rangefinder owns on the pull request: the decisions are listed there for anyone reading the pull request, and a hidden line in the same comment carries the record the screen reads back. So everyone sees the same state, and restarting or replacing Rangefinder loses nothing.
@@ -217,7 +228,3 @@ Each of these links to the review screen. A line above the table adds the slice 
 Nothing is coloured or marked as pass or fail. The roll-up reports; people decide.
 
 The counts are read from the same place as the review screen reads them: the summary comment written by Rangefinder's own account on each pull request. Reading costs at least one call to source control per pull request (one per hundred comments on it), at most four at a time, each time the page is opened, and only for the 50 most recently updated pull requests; a note says how many older ones were not counted. If one review cannot be read, the row shows a plain **Review** link, a note above the table names the pull request, it is left out of the totals, and the rest of that repo's are not tried. Other repos still are. If none could be read there is no totals line.
-
-## Not built yet
-
-- The rule-based pre-scan on the review screen. The screen shows the model's findings and the decisions; the pre-scan is in the summary comment on the pull request.

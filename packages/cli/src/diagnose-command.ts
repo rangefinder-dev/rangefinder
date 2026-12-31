@@ -52,7 +52,10 @@ export function diagnosisText(got: DiagnosisResponse): string[] {
     'Evidence:',
     ...pack.evidence.map((one) => {
       const text = one.kind === 'errors' ? '(the pasted errors, below)' : brief(one.text, 400);
-      return `  ${one.id} [${one.kind}]${one.at ? ` ${one.at.slice(0, 16).replace('T', ' ')} UTC` : ''} ${text}`;
+      const from = one.source
+        ? ` (source: ${one.source}${one.readAt ? `, read ${one.readAt.slice(0, 16).replace('T', ' ')} UTC` : ''})`
+        : '';
+      return `  ${one.id} [${one.kind}]${one.at ? ` ${one.at.slice(0, 16).replace('T', ' ')} UTC` : ''} ${text}${from}${one.url ? ` ${one.url}` : ''}`;
     }),
     ...(pack.changesShown === 0 ? ['  No change was found in that time.'] : []),
     ...(pack.pasted
@@ -73,13 +76,21 @@ export function diagnosisText(got: DiagnosisResponse): string[] {
   else if (answer.notRead) lines.push('  The answer was not in the shape asked for, so none of it is shown.');
   answer.hypotheses.forEach((one, index) => {
     lines.push(
-      `${index + 1}. ${brief(one.title, 300)}`,
+      `${index + 1}. ${brief(one.title, 300)}${one.confidence ? ` (the model says its confidence is ${one.confidence})` : ''}`,
       `   Evidence: ${one.evidence.join(', ')}`,
       `   Would confirm it: ${brief(one.confirms, 300)}`,
       `   Would disprove it: ${brief(one.disproves, 300)}`,
-      `   First check: ${brief(one.firstCheck, 300)}`,
+      `   First check: ${brief(one.firstCheck, 300)}${one.changesProduction === true ? ' (this would change production: look twice)' : ''}`,
     );
   });
+  if (answer.setAside.length > 0) {
+    lines.push('Other causes it considered, and why it set them aside:');
+    for (const line of answer.setAside) lines.push(`  ${brief(line, 400)}`);
+  }
+  if (answer.needToSee.length > 0) {
+    lines.push('What else it says it would need to see:');
+    for (const line of answer.needToSee) lines.push(`  ${brief(line, 400)}`);
+  }
   if (answer.droppedUnknownEvidence > 0) {
     lines.push(
       `${answer.droppedUnknownEvidence} ${many(answer.droppedUnknownEvidence, 'hypothesis was', 'hypotheses were')} dropped because ${many(answer.droppedUnknownEvidence, 'it cites', 'they cite')} evidence that is not in the pack.`,

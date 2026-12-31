@@ -1,5 +1,6 @@
 import { isReleased, StageWrittenSchema } from '@rangefinder-dev/core';
 import {
+  NoteSigningConfigSchema,
   platformReposOf,
   RepoPatternSchema,
   RepoSchema,
@@ -384,6 +385,21 @@ const WorkKindsSchema = z.strictObject({
 });
 export type JiraWorkKinds = z.infer<typeof WorkKindsSchema>;
 
+/**
+ * The two ways of laying features, slices and tasks on Jira's issue types. `feature-epic` is the
+ * obvious one (Epic = feature, Story = slice, Sub-task = task) and what a config that names nothing
+ * has always read. `slice-epic` is the book's (Initiative = feature, Epic = slice, Task = task): a
+ * task cannot belong to a story in Jira, and a slice's tasks can belong to an epic.
+ */
+export const ISSUE_MAPPINGS = ['feature-epic', 'slice-epic'] as const;
+export type IssueMapping = (typeof ISSUE_MAPPINGS)[number];
+
+/** The issue types each mapping starts from, before `tracker.issueTypes` changes any. */
+export const MAPPING_ISSUE_TYPES: Record<IssueMapping, { feature: string; slice: string; task: string }> = {
+  'feature-epic': { feature: 'Epic', slice: 'Story', task: 'Sub-task' },
+  'slice-epic': { feature: 'Initiative', slice: 'Epic', task: 'Task' },
+};
+
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z
   .strictObject({
@@ -392,13 +408,25 @@ export const JiraTrackerConfigSchema = z
     projectKey: z.string().regex(/^[A-Z][A-Z0-9_]*$/, 'must be a Jira project key such as CLAIM'),
     /** The NAMES of the environment variables that hold the credentials. Secrets never go in this file. */
     auth: z.strictObject({ emailEnv: EnvNameSchema, tokenEnv: EnvNameSchema }),
+    /**
+     * Which of Jira's issue types is a feature, a slice and a task. A name left out is taken from
+     * `mapping` (see `issueTypesOf`); `feature: null` says the project has no type above a slice, so
+     * no feature is read. See docs/jira-setup.md, "Issue types".
+     */
     issueTypes: z
       .strictObject({
-        feature: z.string().min(1).default('Epic'),
-        slice: z.string().min(1).default('Story'),
-        task: z.string().min(1).default('Sub-task'),
+        feature: z.string().min(1).nullable().optional(),
+        slice: z.string().min(1).optional(),
+        task: z.string().min(1).optional(),
       })
-      .default({ feature: 'Epic', slice: 'Story', task: 'Sub-task' }),
+      .optional(),
+    /**
+     * Which of the two ways of laying features, slices and tasks on Jira's issue types the names
+     * above come from when they are not written: `feature-epic` (Epic, Story, Sub-task) or `slice-epic`
+     * (the book's: Initiative, Epic, Task). Absent, the project reads as `feature-epic`, exactly as
+     * before the setting existed. See docs/design/jira-mapping.md.
+     */
+    mapping: z.enum(ISSUE_MAPPINGS).optional(),
     /** Jira status name (letter case ignored) to the book's stage. A status not listed here is reported, never guessed. */
     statusMap: StatusMapSchema,
     /**
@@ -492,6 +520,11 @@ export const JiraTrackerConfigSchema = z
      */
     writes: z.strictObject({ enabled: z.boolean().default(false) }).default({ enabled: false }),
     /**
+     * Where the keys are that sign Rangefinder's notes, and the switch for signing (off unless turned on; the
+     * app may turn it on and off). See docs/signed-notes.md. Left out, notes are never signed.
+     */
+    noteSigning: NoteSigningConfigSchema.optional(),
+    /**
      * Whether signed-in people may move work from the boards, each as themselves with their own
      * Jira account. Absent, nothing can be moved. See docs/moves.md.
      */
@@ -524,9 +557,25 @@ export const JiraTrackerConfigSchema = z
     }
     // A type that is two things would have every ticket of it read twice: as a slice or a task,
     // and again as a defect.
+    const types = issueTypesOf(config);
+    if (types.slice.toLowerCase() === types.task.toLowerCase()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['issueTypes', 'task'],
+        message: `is "${types.task}", which is also tracker.issueTypes.slice: every ticket of it would be read as a slice and as a task (names ignore letter case)`,
+      });
+    }
+    if (config.mapping === 'slice-epic' && config.scope?.sprints) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['scope', 'sprints'],
+        message:
+          'cannot be used with tracker.mapping slice-epic: an epic is in no sprint, so a scope by sprints would find no slice. Use scope.label, scope.features or scope.jql',
+      });
+    }
     if (config.defects) {
       for (const kind of ['slice', 'task'] as const) {
-        if (config.defects.issueType.toLowerCase() === config.issueTypes[kind].toLowerCase()) {
+        if (config.defects.issueType.toLowerCase() === types[kind].toLowerCase()) {
           ctx.addIssue({
             code: 'custom',
             path: ['defects', 'issueType'],
@@ -540,9 +589,9 @@ export const JiraTrackerConfigSchema = z
     const releaseType = config.releases?.issueType?.toLowerCase();
     if (releaseType !== undefined) {
       const others: Array<[string, string | undefined]> = [
-        ['tracker.issueTypes.feature', config.issueTypes.feature],
-        ['tracker.issueTypes.slice', config.issueTypes.slice],
-        ['tracker.issueTypes.task', config.issueTypes.task],
+        ['tracker.issueTypes.feature', types.feature ?? undefined],
+        ['tracker.issueTypes.slice', types.slice],
+        ['tracker.issueTypes.task', types.task],
         ['tracker.defects.issueType', config.defects?.issueType],
         ['tracker.incidents.issueType', config.incidents?.issueType],
         ['tracker.toil.issueType', config.toil?.issueType],
@@ -564,7 +613,7 @@ export const JiraTrackerConfigSchema = z
       const type = config[kind]?.issueType?.toLowerCase();
       if (type === undefined) continue;
       for (const other of ['slice', 'task', 'feature'] as const) {
-        if (type === config.issueTypes[other].toLowerCase()) {
+        if (type === types[other]?.toLowerCase()) {
           ctx.addIssue({
             code: 'custom',
             path: [kind, 'issueType'],
@@ -606,7 +655,7 @@ export const JiraTrackerConfigSchema = z
         const type = kinds[kind]?.issueType?.toLowerCase();
         if (type === undefined) continue;
         for (const other of ['slice', 'task', 'feature'] as const) {
-          if (type === config.issueTypes[other].toLowerCase()) {
+          if (type === types[other]?.toLowerCase()) {
             ctx.addIssue({
               code: 'custom',
               path: ['workKinds', kind, 'issueType'],
@@ -636,8 +685,41 @@ export const JiraTrackerConfigSchema = z
   });
 export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
 
-type KindsConfig = Pick<JiraTrackerConfig, 'issueTypes' | 'workKinds'>;
+type KindsConfig = Pick<JiraTrackerConfig, 'issueTypes' | 'mapping' | 'workKinds'>;
 const lower = (value: string): string => value.toLowerCase();
+
+/** The mapping a config reads by, and whether it says so. A config that names none reads as feature-epic. */
+export function mappingOf(config: Pick<JiraTrackerConfig, 'mapping'>): {
+  mapping: IssueMapping;
+  named: boolean;
+} {
+  return { mapping: config.mapping ?? 'feature-epic', named: config.mapping !== undefined };
+}
+
+/**
+ * The issue types a config reads features, slices and tasks as: each name `tracker.issueTypes`
+ * writes, and for each it does not, the one the mapping gives. `feature` is null when the config
+ * says the project has no feature type (`feature: null`): no feature is read then.
+ */
+export function issueTypesOf(config: Pick<JiraTrackerConfig, 'issueTypes' | 'mapping'>): {
+  feature: string | null;
+  slice: string;
+  task: string;
+} {
+  const base = MAPPING_ISSUE_TYPES[mappingOf(config).mapping];
+  const named = config.issueTypes;
+  return {
+    feature: named?.feature === undefined ? base.feature : named.feature,
+    slice: named?.slice ?? base.slice,
+    task: named?.task ?? base.task,
+  };
+}
+
+/** Whether a name is the feature issue type. Names ignore letter case. False where there is none. */
+export function isFeatureIssueType(config: KindsConfig, name: string): boolean {
+  const feature = issueTypesOf(config).feature;
+  return feature !== null && lower(feature) === lower(name);
+}
 
 /**
  * The issue types that are read as slices: the slice type, and the types `tracker.workKinds`
@@ -651,8 +733,9 @@ export function sliceIssueTypes(config: KindsConfig): string[] {
     config.workKinds?.improvement?.issueType,
   ].filter((type): type is string => type !== undefined);
   // A type named for two kinds is searched once.
-  return [...new Set([config.issueTypes.slice, ...extra].map(lower))].map(
-    (name) => [config.issueTypes.slice, ...extra].find((type) => lower(type) === name) ?? name,
+  const slice = issueTypesOf(config).slice;
+  return [...new Set([slice, ...extra].map(lower))].map(
+    (name) => [slice, ...extra].find((type) => lower(type) === name) ?? name,
   );
 }
 

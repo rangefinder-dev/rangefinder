@@ -1,6 +1,8 @@
 import {
   type BoardColumnsResponse,
   BoardColumnsResponseSchema,
+  type CapitalisationResponse,
+  CapitalisationResponseSchema,
   type ChangesResponse,
   ChangesResponseSchema,
   type ChangeWindow,
@@ -14,6 +16,8 @@ import {
   GateLogResponseSchema,
   type MeResponse,
   MeResponseSchema,
+  type NoteSigningResponse,
+  NoteSigningResponseSchema,
   type PositionWhysResponse,
   PositionWhysResponseSchema,
   type ReleaseResponse,
@@ -134,6 +138,8 @@ export const api = {
     get(`/api/slices/${encodeURIComponent(key)}`, SliceDetailResponseSchema),
   getSlicePullRequests: (key: string): Promise<SlicePullRequestsResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/pull-requests`, SlicePullRequestsResponseSchema),
+  getNoteSigning: (key: string): Promise<NoteSigningResponse> =>
+    get(`/api/slices/${encodeURIComponent(key)}/note-signing`, NoteSigningResponseSchema),
   getSliceGateLog: (key: string): Promise<GateLogResponse> =>
     get(`/api/slices/${encodeURIComponent(key)}/gate-log`, GateLogResponseSchema),
   /** The board to look across, for the team board. */
@@ -181,6 +187,9 @@ export const api = {
   /** The flow measures: the reporting module's. */
   getFlow: (teamQuery = ''): Promise<FlowResponse> =>
     get(`/api/reporting/flow${teamQuery}`, FlowResponseSchema),
+  /** Where the days in progress went: the reporting module's. Advice only, never by person. */
+  getCapitalisation: (teamQuery = ''): Promise<CapitalisationResponse> =>
+    get(`/api/reporting/capitalisation${teamQuery}`, CapitalisationResponseSchema),
   /** The fortnight and the slices passed over: the reporting module's. Never by person. */
   getRituals: (teamQuery = ''): Promise<RitualsResponse> =>
     get(`/api/reporting/rituals${teamQuery}`, RitualsResponseSchema),

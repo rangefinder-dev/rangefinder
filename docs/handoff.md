@@ -55,7 +55,7 @@ and a data line holds `{version: 1, sliceKey, lines: [{at, key, event, mode, pre
 
 **The gate `handoff-unready`** ("Hand-off before ready"), for a slice and for a task (held to its slice's conditions). With `modules.specify` on and the slice not ready, it asks for a comment and never prevents: with the comment the hand-off goes ahead. The comment is kept whole in the `started` line, and a line goes in the gate log. A spike or enabling work is not held to it. It guards no stage, because a hand-off is not a move. See [moves.md](moves.md).
 
-**Rules the prompt states.** The prompt tells the agent that the slice's acceptance tests are fixed (it does not change, skip or loosen them, and stops if one cannot pass), and in a flag removal it asks for each repository's removal as a separate task in a pull request of its own, with nothing else in it, and the removal of the flag from configuration last, as a task of its own, after every repository has deployed without the check. The plan prompt also asks for an agreed interface and a contract test on each side where tasks in different repos meet, and for the test of a task that builds behaviour to be written first, in a commit of its own, with tidy-ups in commits of their own.
+**Rules the prompt states.** The prompt tells the agent that the slice's acceptance tests are fixed (it does not change, skip or loosen them, and stops if one cannot pass), and in a flag removal it asks for separate tasks, each one change that can be reviewed and deployed by itself, with nothing else in it, and the removal of the flag from configuration last, as a task of its own, after every repository has deployed without the check. The plan prompt also asks for an agreed interface and a contract test on each side where tasks in different repos meet, and for the test of a task that builds behaviour to be written first, in a commit of its own, with tidy-ups in commits of their own.
 
 ## Reading the work safely, and committing it
 
@@ -118,7 +118,26 @@ cloud-agents says what the run's agent did (the ledger, and whether the capture 
 | 409               | A run is already going on that session.                                                               |
 | Unreachable, late | Said as such. A send that gets no answer in time is "not confirmed": the run is read, not assumed.    |
 
-cloud-agents sends no machine-readable reason with these (its reasons for a 401, a 403 and a 429 are in its audit trail, not its answers), so Rangefinder tells them apart by the sentence and, where it does not recognise it, says only the plain status. It never shows cloud-agents' sentence as it came, except for a plain refusal of what was sent (a branch it will not take).
+Where cloud-agents sends a short `code` with a refusal (the hand-off door does: expired, revoked, frozen, route not allowed, session cap), Rangefinder goes by the code first. Where it sends only a sentence (the space routes do today), Rangefinder tells them apart by the sentence and, where it does not recognise it, says only the plain status. It never shows cloud-agents' sentence as it came, except for a plain refusal of what was sent (a branch it will not take).
+
+### Cloud spaces (optional, off by default)
+
+With `handoff.cloud.spaces.enabled: true`, a slice handed to the cloud gets **one space** in cloud-agents, and each task becomes one session in it. The full design is [design/cloud-spaces.md](design/cloud-spaces.md); what cloud-agents must change first is [design/cloud-agents-requirements.md](design/cloud-agents-requirements.md).
+
+| Setting                          | Meaning                                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `handoff.cloud.spaces.enabled`   | Default `false`. Needs `handoff.cloud.enabled`.                                                     |
+| `handoff.cloud.spaces.planDraft` | Default `false`. Needs `spaces.enabled`. Also lets a slice's plan draft run as a read-only planner. |
+
+Both are in the config file only (tier 1), like the rest of `handoff.cloud`; they are not in the admin-editable store and a tenant cannot set them.
+
+- The space is named by the ticket key only, never by text from the tracker. The slice's **approved** plan is saved in it as a **draft** with its hash. Only the cloud-agents owner approves it there. Rangefinder never does.
+- While the space is planning, cloud-agents takes no task session. The page says "Waiting for plan approval in cloud-agents" with a link. It is not an error and nothing is made. Press the button again after the owner approves.
+- The slice-to-space link is kept in the slice's handoff note (note version 2). A second press reuses the space. **Upgrade every Rangefinder server before turning this on**: an older one cannot read a version 2 note and leaves it alone.
+- Nothing is read in the background: the space is read when the page opens and on "Check on the run".
+- The plan-draft use runs the slice's plan draft as a `planner` session. Its text comes back as data, is fenced and validated like a local draft, and is never trusted.
+
+These cloud-agents shapes were **read from its source and never run against a live server.**
 
 ### The loopback lock, and cloud
 
@@ -126,7 +145,7 @@ The local hand-off starts your agent on this machine as you, so it is refused un
 
 ### What is not done, in the cloud
 
-- No push, pull request, ticket move, approval or merge from Rangefinder. cloud-agents pushes and opens the draft.
+- No push, pull request, ticket move, approval or merge from Rangefinder, and no approval of a plan in cloud-agents. cloud-agents pushes and opens the draft.
 - No deleting of a session: an empty one left by a failed start is cloud-agents' to keep.
 - No live exercise yet: a cloud run needs organisation-level model credentials in cloud-agents, which are still being designed.
 

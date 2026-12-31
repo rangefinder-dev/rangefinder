@@ -40,13 +40,23 @@ const SECTION_WORDS: Record<string, string> = {
   tracker: 'Jira',
   sourceControl: 'Source control',
   documents: 'Confluence',
+  deployments: 'Deployments',
   notifier: 'Chat posts',
+  observability: 'Alerts and measures',
+  flagService: 'Flag service',
   admins: 'Admins',
   identity: 'Sign-in',
   modules: 'Parts that are on',
 };
-const sectionWords = (names: readonly string[]): string =>
-  names.map((name) => SECTION_WORDS[name] ?? name).join(', ') || 'nothing';
+/** A part is named as its panel is: the tracker by the display name of the backend now saved for it. */
+const sectionWords = (names: readonly string[], settings: TenantSettings): string =>
+  names
+    .map((name) =>
+      name === 'tracker'
+        ? trackerName(settings, asText(asObject(settings.sections.tracker).kind) || 'none')
+        : (SECTION_WORDS[name] ?? name),
+    )
+    .join(', ') || 'nothing';
 
 /** Times are shown to the minute in UTC, as the changes list is, so they read alike for everyone. */
 const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
@@ -149,7 +159,7 @@ function Text({
   problems: readonly Problem[];
   value: string;
   onChange: (value: string) => void;
-  type?: 'text' | 'url';
+  type?: 'text' | 'url' | 'number';
 }) {
   return (
     <Field label={label} {...(hint ? { hint } : {})} path={path} problems={problems}>
@@ -234,10 +244,13 @@ function Panel({
   onSaved,
   mustCheck = false,
   known,
+  inUse,
   children,
 }: {
   id: string;
   title: string;
+  /** What the "is now in use" line calls this part, where that is not the title (a tracker is named by its kind). */
+  inUse?: string;
   intro: ReactNode;
   section: string;
   settings: TenantSettings;
@@ -274,7 +287,7 @@ function Panel({
           version: settings.version,
         });
         setChecked(null);
-        setResult({ ...NO_RESULT, say: `Saved. ${title} is now in use.` });
+        setResult({ ...NO_RESULT, say: `Saved. ${inUse ?? title} is now in use.` });
         onSaved(saved);
       } else {
         const got: TenantCheck = await call('POST', '/api/tenant-settings/check', TenantCheckSchema, {
@@ -677,6 +690,12 @@ function StatusMapFields({
   );
 }
 
+/** The tracker panel's name for a kind: Jira where it is Jira (or nothing yet), else the backend's own display name. */
+const trackerName = (settings: TenantSettings, kind: string): string =>
+  kind === 'jira' || kind === 'none' || kind === 'memory'
+    ? 'Jira'
+    : (kindsOf(settings, 'tracker').find((one) => one.id === kind)?.name ?? 'Jira');
+
 function JiraPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.tracker);
   const auth = asObject(current.auth);
@@ -741,7 +760,8 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
   return (
     <Panel
       id="section-tracker"
-      title="Jira"
+      title={trackerName(settings, asText(current.kind) || 'none')}
+      inUse={trackerName(settings, kind)}
       section="tracker"
       settings={settings}
       build={build}
@@ -756,9 +776,18 @@ function JiraPanel({ settings, onSaved }: PanelProps) {
       ]}
       intro={
         <p>
-          Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched to
-          a stage below. Other Jira settings, such as fields and scope, are on the{' '}
-          <Link to="/settings#setting-tracker-statusMap">Settings</Link> page, once Jira is connected.
+          {kind === 'jira' || kind === 'none' || kind === 'memory' ? (
+            <>
+              Where your work is. Rangefinder reads Jira and never keeps the work. Each Jira status is matched
+              to a stage below. Other Jira settings, such as fields and scope, are on the{' '}
+              <Link to="/settings#setting-tracker-statusMap">Settings</Link> page, once Jira is connected.
+            </>
+          ) : (
+            <>
+              Where your work is. Rangefinder reads {trackerName(settings, kind)} and never keeps the work.
+              The settings it needs are below.
+            </>
+          )}
         </p>
       }
     >
@@ -935,7 +964,12 @@ function DescribedPanel({
   id,
   title,
   intro,
-}: PanelProps & { category: 'documents' | 'notifier'; id: string; title: string; intro: ReactNode }) {
+}: PanelProps & {
+  category: 'documents' | 'deployments' | 'notifier' | 'observability' | 'flagService';
+  id: string;
+  title: string;
+  intro: ReactNode;
+}) {
   const current = asObject(settings.sections[category]);
   const absentWhenNone = settings.backends[category]?.absentWhenNone === true;
   const [kind, setKind] = useState<string>(asText(current.kind) || 'none');
@@ -992,6 +1026,44 @@ function ConfluencePanel(props: PanelProps) {
   );
 }
 
+function FlagServicePanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="flagService"
+      id="section-flagService"
+      title="Flag service"
+      intro={
+        <p>
+          Where your flags are switched, so that what the service says can be shown beside what people record
+          on a slice. You can leave it out. Rangefinder only reads: it never switches a flag, and what it
+          reads never replaces a record. The access token is a secret: it is kept under Secrets, and named
+          here.
+        </p>
+      }
+    />
+  );
+}
+
+function DeploymentsPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="deployments"
+      id="section-deployments"
+      title="Deployments"
+      intro={
+        <p>
+          Where deployments to production are read from (GitHub or GitLab), for the delivery measures, "what
+          changed" beside an incident and the deployment board. You can leave it out. It only reads: nothing
+          is deployed, approved or moved, and what a person has recorded is never replaced without saying so.
+          The token is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
+  );
+}
+
 function NotifierPanel(props: PanelProps) {
   return (
     <DescribedPanel
@@ -1003,6 +1075,25 @@ function NotifierPanel(props: PanelProps) {
         <p>
           Where the morning summary is posted, if you want it posted. Left as nothing, it is only shown in the
           app. The address of the chat channel is a secret: it is kept under Secrets, and named here.
+        </p>
+      }
+    />
+  );
+}
+
+function ObservabilityPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="observability"
+      id="section-observability"
+      title="Alerts and measures"
+      intro={
+        <p>
+          Where a first diagnosis reads the alerts that are firing and a few measures, to put beside what
+          changed. You can leave it out. It only reads. The measures themselves (their names and queries) are
+          set on the <Link to="/settings">Settings</Link> page, by an admin: no ticket or model ever writes
+          one. The token is a secret: it is kept under Secrets, and named here.
         </p>
       }
     />
@@ -1058,9 +1149,25 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
   const [sessionSecretEnv, setSessionSecretEnv] = useState(isOidc ? asText(current.sessionSecretEnv) : '');
   const [redirectUri, setRedirectUri] = useState(isOidc ? asText(current.redirectUri) : '');
   const [domains, setDomains] = useState(isOidc ? asLines(current.allowedEmailDomains) : '');
+  const [hours, setHours] = useState(
+    typeof current.sessionHours === 'number' ? String(current.sessionHours) : '',
+  );
+  const [idle, setIdle] = useState(
+    typeof current.idleMinutes === 'number' ? String(current.idleMinutes) : '',
+  );
+  const [needMfa, setNeedMfa] = useState(current.requireMfa === true);
+  const [amr, setAmr] = useState(asLines(current.mfaAmrValues));
+  const [acr, setAcr] = useState(asLines(current.mfaAcrValues));
+  const needMfaId = useId();
+  /** What the person typed for the two session limits, left out when blank so the default stands. */
+  const sessionFields = () => ({
+    ...(hours.trim() !== '' ? { sessionHours: Number(hours) } : {}),
+    ...(idle.trim() !== '' ? { idleMinutes: Number(idle) } : {}),
+  });
   const callback = settings.hosts[0] ? `https://${settings.hosts[0]}/auth/callback` : '';
   const build = () => {
-    if (choice === 'platform') return { ...(isPlatform ? current : {}), kind: 'platform' };
+    if (choice === 'platform')
+      return { ...(isPlatform ? current : {}), kind: 'platform', ...sessionFields() };
     const domainList = lines(domains);
     const base = isOidc ? { ...current } : {};
     if (domainList.length === 0) delete (base as Section).allowedEmailDomains;
@@ -1074,6 +1181,10 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
       sessionSecretEnv: sessionSecretEnv.trim(),
       ...(redirectUri.trim() !== '' ? { redirectUri: redirectUri.trim() } : {}),
       ...(domainList.length > 0 ? { allowedEmailDomains: domainList } : {}),
+      ...sessionFields(),
+      requireMfa: needMfa,
+      ...(lines(amr).length > 0 ? { mfaAmrValues: lines(amr) } : {}),
+      ...(lines(acr).length > 0 ? { mfaAcrValues: lines(acr) } : {}),
     };
   };
   return (
@@ -1118,12 +1229,31 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
               </select>
             </div>
           )}
-          {choice === 'platform' ? (
+          {choice === 'platform' && (
             <p>
               People sign in through the platform, with an address it has verified. Only the admins and the
               people listed under Members may come in.
             </p>
-          ) : (
+          )}
+          <Text
+            label="Longest a sign-in lasts (hours)"
+            hint="Whatever else happens, a session ends this long after signing in. An admin of the platform may set a lower limit than you can choose."
+            path="identity.sessionHours"
+            problems={problems}
+            value={hours}
+            onChange={setHours}
+            type="number"
+          />
+          <Text
+            label="Sign out after this many idle minutes (0 for never)"
+            hint="A session that is not used for this long ends. People can see and end their own sessions, and an admin can end anyone's."
+            path="identity.idleMinutes"
+            problems={problems}
+            value={idle}
+            onChange={setIdle}
+            type="number"
+          />
+          {choice === 'platform' ? null : (
             <>
               <Text
                 label="Provider address (issuer)"
@@ -1176,6 +1306,45 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
                 onChange={setDomains}
                 rows={3}
               />
+              <div className="setting-field">
+                <p>
+                  <label htmlFor={needMfaId}>
+                    <input
+                      id={needMfaId}
+                      type="checkbox"
+                      checked={needMfa}
+                      onChange={(event) => setNeedMfa(event.target.checked)}
+                    />{' '}
+                    Refuse a sign-in unless the provider says a second factor was used
+                  </label>
+                </p>
+                <p className="muted">
+                  This relies on what the provider says in its <code>amr</code> or <code>acr</code> claim. It
+                  is not checked against any provider by Rangefinder, so try it with one person first.
+                </p>
+              </div>
+              {needMfa && (
+                <>
+                  <Lines
+                    label="Values of amr that count as a second factor, one on each line (optional)"
+                    hint="Left empty, only mfa counts. Others people use: otp, hwk, swk."
+                    path="identity.mfaAmrValues"
+                    problems={problems}
+                    value={amr}
+                    onChange={setAmr}
+                    rows={2}
+                  />
+                  <Lines
+                    label="Values of acr that count as a second factor, one on each line (optional)"
+                    hint="The provider's own words for a sign-in that used one. Left empty, only amr is looked at."
+                    path="identity.mfaAcrValues"
+                    problems={problems}
+                    value={acr}
+                    onChange={setAcr}
+                    rows={2}
+                  />
+                </>
+              )}
             </>
           )}
         </>
@@ -1391,7 +1560,7 @@ function Versions({
                     <time dateTime={entry.at}>{when(entry.at)}</time>
                   </td>
                   <td>{entry.by.name}</td>
-                  <td>{sectionWords(entry.sections)}</td>
+                  <td>{sectionWords(entry.sections, settings)}</td>
                   <td>
                     <button
                       type="button"
@@ -1493,7 +1662,10 @@ export function TenantSettingsPage() {
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
+      <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
+      <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
       <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
+      <ObservabilityPanel key={`observability-${key}`} settings={shown} onSaved={saved} />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
       <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (

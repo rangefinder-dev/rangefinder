@@ -52,3 +52,9 @@ handoff:
     # Only these repositories may be handed to the cloud: the name tasks use, then its https address.
     repos:
       your-org/claims-service: https://github.com/your-org/claims-service
+    # Optional. One space in cloud-agents per slice, one session per task. Off by default.
+    # Needs a token minted for spaces, and the owner approves the plan in cloud-agents,
+    # never Rangefinder. See docs/design/cloud-spaces.md.
+    # spaces:
+    #   enabled: true
+    #   planDraft: false

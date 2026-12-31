@@ -5,11 +5,23 @@ import {
   checkBackendChange,
   kindsOfSchema,
   registeredBackends,
+  registryWithPlannedKind,
 } from './backends.js';
-import { makeDocuments, makeNotifier, makeSourceControl, makeTracker } from './compose.js';
 import {
+  makeDeployments,
+  makeDocuments,
+  makeFlagService,
+  makeNotifier,
+  makeObservability,
+  makeSourceControl,
+  makeTracker,
+} from './compose.js';
+import {
+  DeploymentsBackendSchema,
   DocumentsBackendSchema,
+  FlagServiceBackendSchema,
   NotifierBackendSchema,
+  ObservabilityBackendSchema,
   RangefinderConfigSchema,
   SourceControlBackendSchema,
   TrackerBackendSchema,
@@ -19,7 +31,10 @@ const SCHEMAS = {
   tracker: TrackerBackendSchema,
   sourceControl: SourceControlBackendSchema,
   documents: DocumentsBackendSchema,
+  deployments: DeploymentsBackendSchema,
   notifier: NotifierBackendSchema,
+  observability: ObservabilityBackendSchema,
+  flagService: FlagServiceBackendSchema,
 } as const;
 
 // Every secret name in an example holds something that every adapter accepts.
@@ -64,7 +79,7 @@ test('the kinds the config schema accepts are exactly the available kinds the re
   }
 });
 
-test('an available kind has a schema (or is documents "none", which is no section) and is wired in', () => {
+test('an available kind has a schema (or is "none" of a part that may be left out, which is no section) and is wired in', () => {
   for (const category of BACKEND_CATEGORIES) {
     for (const kind of registeredBackends()[category]) {
       if (kind.status === 'planned') {
@@ -73,7 +88,14 @@ test('an available kind has a schema (or is documents "none", which is no sectio
         expect(kind.example, `${category}/${kind.id}`).toBeUndefined();
         continue;
       }
-      if (category === 'documents' && kind.id === 'none') continue;
+      if (
+        (category === 'documents' ||
+          category === 'deployments' ||
+          category === 'observability' ||
+          category === 'flagService') &&
+        kind.id === 'none'
+      )
+        continue;
       expect(kind.schema, `${category}/${kind.id} has no schema`).toBeDefined();
       if (kind.id === 'none') continue;
       expect(kind.example, `${category}/${kind.id} has no example`).toBeDefined();
@@ -87,7 +109,13 @@ test('an available kind has a schema (or is documents "none", which is no sectio
             ? makeSourceControl(config, ENV)
             : category === 'documents'
               ? makeDocuments(config, ENV)
-              : makeNotifier(config, ENV);
+              : category === 'flagService'
+                ? makeFlagService(config, ENV)
+                : category === 'deployments'
+                  ? makeDeployments(config, ENV)
+                  : category === 'observability'
+                    ? makeObservability(config, ENV)
+                    : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }
@@ -109,14 +137,15 @@ test('every field description names a setting of its kind, and says what it is i
   }
 });
 
-test('the planned kinds are the ones the owner named, and none can be chosen', () => {
+test('no kind is only planned, and a kind that is not registered cannot be chosen', () => {
   const catalog = backendCatalog();
   const planned = (category: keyof typeof catalog) =>
     catalog[category].kinds.filter((one) => one.status === 'planned').map((one) => one.id);
-  expect(planned('sourceControl')).toEqual(['azure-repos']);
-  expect(planned('tracker')).toEqual(['azure-boards', 'jira-server']);
-  for (const id of ['azure-repos']) {
-    expect(RangefinderConfigSchema.safeParse({ sourceControl: { kind: id } }).success).toBe(false);
+  // Every kind has an adapter now: nothing is only planned, and a kind that is not registered cannot be chosen.
+  expect(planned('sourceControl')).toEqual([]);
+  expect(planned('tracker')).toEqual([]);
+  for (const id of ['future-tracker']) {
+    expect(RangefinderConfigSchema.safeParse({ tracker: { kind: id } }).success).toBe(false);
   }
 });
 
@@ -130,11 +159,17 @@ test('the catalog holds no schema, example or value: only descriptions', () => {
 test('checkBackendChange: unknown and planned kinds are refused in plain words', () => {
   const unknown = checkBackendChange({ sourceControl: { kind: 'svn' } }, {});
   expect(unknown.problems).toEqual([expect.objectContaining({ path: 'sourceControl.kind' })]);
-  const azure = checkBackendChange({ sourceControl: { kind: 'azure-repos', tokenEnv: 'X' } }, {});
-  expect(azure.problems[0]?.message).toBe(
-    'Azure Repos is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
+  // A synthetic planned kind, so that the test does not depend on which backends are still planned.
+  const registry = registryWithPlannedKind('tracker', 'future-tracker', 'Future Tracker');
+  const future = checkBackendChange({ tracker: { kind: 'future-tracker', tokenEnv: 'X' } }, {}, registry);
+  expect(future.problems[0]?.message).toBe(
+    'Future Tracker is not available yet, so it cannot be chosen or saved. Nothing has been built for it.',
   );
-  // GitLab and Bitbucket have adapters now, so they are not refused.
+  // GitLab, Bitbucket, Azure Repos and Azure Boards have adapters now, so they are not refused.
+  expect(checkBackendChange({ tracker: { kind: 'azure-boards', tokenEnv: 'X' } }, {}).problems).toEqual([]);
+  expect(checkBackendChange({ sourceControl: { kind: 'azure-repos', tokenEnv: 'X' } }, {}).problems).toEqual(
+    [],
+  );
   expect(checkBackendChange({ sourceControl: { kind: 'gitlab', tokenEnv: 'X' } }, {}).problems).toEqual([]);
   expect(checkBackendChange({ sourceControl: { kind: 'bitbucket', tokenEnv: 'X' } }, {}).problems).toEqual(
     [],
@@ -162,4 +197,24 @@ test('checkBackendChange: a change of kind drops the old settings, and names the
   );
   expect(same.warnings).toEqual([]);
   expect(same.sent.notifier).toEqual({ kind: 'teams', stray: 1 });
+});
+
+test('alerts and measures are an optional part: "none" leaves the section out, and a switch drops the old kind', () => {
+  expect(backendCatalog().observability.absentWhenNone).toBe(true);
+  const turnedOff = checkBackendChange(
+    { observability: null },
+    { observability: { kind: 'prometheus', baseUrl: 'https://m.example.com', tokenEnv: 'SECRET_NAME_ONE' } },
+  );
+  expect(turnedOff.problems).toEqual([]);
+  expect(turnedOff.warnings[0]).toContain('drops what was set for Prometheus');
+  const switched = checkBackendChange(
+    { observability: { kind: 'grafana', baseUrl: 'https://g.example.com', tokenEnv: 'X', queries: [] } },
+    { observability: { kind: 'prometheus', baseUrl: 'https://m.example.com', queries: [{ name: 'a' }] } },
+  );
+  expect(switched.sent.observability).toEqual({
+    kind: 'grafana',
+    baseUrl: 'https://g.example.com',
+    tokenEnv: 'X',
+  });
+  expect(JSON.stringify(switched.warnings)).not.toContain('SECRET_NAME_ONE');
 });

@@ -1,8 +1,32 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  AUDIT_LOG_COLUMNS_SQL,
+  AUDIT_SYSTEM_ACTOR,
+  AuditEventError,
+  type AuditEventInput,
+  type AuditLogRow,
+  type AuditRowInput,
+  appendAudit,
+  auditLogOn,
+  checkEvent,
+  legacyActionOf,
+} from './audit-log.js';
+import type { Db } from './db.js';
+import {
+  MAX_SCIM_GROUPS,
+  MAX_SCIM_PEOPLE_KEPT,
+  newScimId,
+  SCIM_MIGRATION_SQL,
+  type ScimStore,
+  ScimStoreError,
+  scimActorOf,
+  scimOn,
+} from './scim.js';
 import { open, seal } from './seal.js';
+import { accessOn, MAX_DEACTIVATED, SESSIONS_MIGRATION_SQL, sessionIdOf, sessionsOn } from './sessions.js';
 import {
   type Actor,
   type AuditAction,
@@ -11,15 +35,25 @@ import {
   isPersonPurpose,
   isSecretName,
   isSecretPurpose,
+  JOB_STATES,
+  type JobRecord,
+  type JobState,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
-  MAX_AUDIT_KEPT,
   MAX_AUDIT_LISTED,
+  MAX_JOB_NAME_CHARS,
+  MAX_JOB_REASON_CHARS,
+  MAX_JOB_RESULT_CHARS,
+  MAX_JOB_SUBJECT_CHARS,
+  MAX_JOBS_KEPT,
   MAX_PEOPLE,
   MAX_PERSON_ID_CHARS,
   MAX_SECRET_VALUE_BYTES,
   MAX_SECRETS,
   MAX_SETTING_JSON_CHARS,
+  MAX_TOKEN_CIDRS,
+  MAX_TOKEN_LABEL_CHARS,
+  MAX_TOKENS,
   PERSON_PURPOSES,
   type PersonPurpose,
   SECRET_PURPOSES,
@@ -32,11 +66,14 @@ import {
   type StoredOverride,
   StoreError,
   type StoreProblem,
+  TOKEN_KINDS,
+  type TokenKind,
+  type TokenRecord,
   VaultError,
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 4;
+export const STORE_SCHEMA_VERSION = 10;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -47,21 +84,39 @@ const APPLICATION_ID = 0x52464e44;
  */
 const READ_BUSY_TIMEOUT_MS = 250;
 const WRITE_BUSY_TIMEOUT_MS = 3000;
+/** Walking a long log takes longer than a settings read; it is still bounded. */
+const VERIFY_BUSY_TIMEOUT_MS = 2000;
 const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
 /** Tables added by a later version: looked for only once that version's migration has run. */
 const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 3, table: 'usage' },
   { version: 4, table: 'people' },
+  { version: 5, table: 'error_journal' },
+  { version: 6, table: 'agent_jobs' },
+  { version: 7, table: 'sessions' },
+  { version: 7, table: 'deactivated' },
+  { version: 8, table: 'audit_meta' },
+  { version: 9, table: 'api_tokens' },
+  { version: 10, table: 'scim_users' },
+  { version: 10, table: 'scim_groups' },
+  { version: 10, table: 'scim_group_members' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
 const MAX_ISSUES = 10;
+/** The journal is small by design; these keep a damaged file from being read without end. */
+const MAX_JOURNAL_BACKEND_CHARS = 100;
+const MAX_JOURNAL_MESSAGE_CHARS = 600;
+const MAX_JOURNAL_ROWS = 1000;
 const MAX_ISSUE_CHARS = 300;
 
+/** The history was kept to its newest rows by count at first (version 2). Version 8 replaced that with retention by age. */
+const FIRST_AUDIT_CAP = 5000;
+
 /**
- * The history cannot be rewritten: a change to a row is refused by the database itself, and so is
- * the deletion of any of the newest MAX_AUDIT_KEPT rows. Only rows older than those can go, which
- * is what keeps the file from growing without end (version 2).
+ * The history cannot be rewritten: a change to a row is refused by the database itself. A row can be
+ * deleted only while a prune has named the number it may go up to, in the log's own bookkeeping
+ * (version 8: by age, from the oldest, never by count).
  */
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -93,7 +148,7 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     sql: `
       DROP TRIGGER audit_no_delete;
       CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
-        WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${MAX_AUDIT_KEPT}
+        WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${FIRST_AUDIT_CAP}
         BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
     `,
   },
@@ -123,6 +178,74 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         PRIMARY KEY (who, purpose)
       );
     `,
+  },
+  {
+    // The diagnostics download's last errors of each backend, kept so that a restart does not lose
+    // them. Only the adapters' own short causes, already cleaned of secrets and addresses before
+    // they are written; bounded in count and age by whoever writes (see Store.journal).
+    version: 5,
+    sql: `
+      CREATE TABLE error_journal (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        backend TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // Runs of a model or an agent that are started, left, and collected later. What was asked (a
+    // kind and a subject, never a prompt), who asked (a hash, and the name as it was), where it
+    // stands, and the result as text. The process that runs a job is recorded, so that a job whose
+    // process is gone is told from one that is running (see Store.jobs).
+    version: 6,
+    sql: `
+      CREATE TABLE agent_jobs (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, subject TEXT NOT NULL, state TEXT NOT NULL,
+        who TEXT, who_name TEXT NOT NULL, created_at TEXT NOT NULL,
+        started_at TEXT, finished_at TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        owner TEXT, reason TEXT, result TEXT
+      );
+      CREATE INDEX agent_jobs_state ON agent_jobs (state);
+      CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
+    `,
+  },
+  {
+    // Sessions kept on the server, so that they can be listed and ended early, and the list of
+    // people who have been deactivated (see sessions.ts). Only a hash of a session's cookie value is kept.
+    version: 7,
+    sql: SESSIONS_MIGRATION_SQL,
+  },
+  {
+    // The audit log (see audit-log.ts): the catalog's action name and facts on each row, a hash
+    // chain over the rows, and the log's own bookkeeping. Rows from before are left as they were,
+    // with no hash. The count cap on deleting is replaced by "only what a prune has named".
+    version: 8,
+    sql: `
+      ${AUDIT_LOG_COLUMNS_SQL}
+      DROP TRIGGER audit_no_delete;
+      CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
+        WHEN OLD.id > COALESCE((SELECT CAST(value AS INTEGER) FROM audit_meta WHERE name = 'prune_through'), 0)
+        BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
+    `,
+  },
+  {
+    // Access tokens for the public API and for provisioning. Only the SHA-256 of a token's secret is
+    // kept, never the secret. The id is the public first part of the token.
+    version: 9,
+    sql: `
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, scopes TEXT NOT NULL,
+        hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+        created_by_name TEXT NOT NULL, created_by_email TEXT NOT NULL, expires_at TEXT NOT NULL,
+        first_used_at TEXT, last_used_at TEXT, revoked_at TEXT,
+        revoked_by_name TEXT, revoked_by_email TEXT,
+        rate_per_minute INTEGER NOT NULL, cidrs TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // People and groups provisioned by an identity provider over SCIM (docs/scim.md). No password, ever.
+    version: 10,
+    sql: SCIM_MIGRATION_SQL,
   },
 ];
 
@@ -189,6 +312,39 @@ const actorOf = (name: unknown, email: unknown): Actor => ({
   email: text(email, MAX_ACTOR_EMAIL_CHARS),
 });
 
+function tokenOf(row: Record<string, unknown>): TokenRecord {
+  const list = (value: unknown, max: number): string[] => {
+    try {
+      const parsed: unknown = JSON.parse(text(value, 4000));
+      return Array.isArray(parsed)
+        ? parsed
+            .filter((one): one is string => typeof one === 'string')
+            .slice(0, max)
+            .map((one) => text(one, 100))
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const orNull = (value: unknown): string | null => (typeof value === 'string' ? text(value, 40) : null);
+  const kind: TokenKind = row.kind === 'scim' ? 'scim' : 'api';
+  return {
+    id: text(row.id, 24),
+    kind,
+    label: text(row.label, MAX_TOKEN_LABEL_CHARS),
+    scopes: list(row.scopes, 20),
+    createdAt: text(row.created_at, 40),
+    createdBy: actorOf(row.created_by_name, row.created_by_email),
+    expiresAt: text(row.expires_at, 40),
+    firstUsedAt: orNull(row.first_used_at),
+    lastUsedAt: orNull(row.last_used_at),
+    revokedAt: orNull(row.revoked_at),
+    revokedBy: typeof row.revoked_at === 'string' ? actorOf(row.revoked_by_name, row.revoked_by_email) : null,
+    ratePerMinute: Number.isSafeInteger(Number(row.rate_per_minute)) ? Number(row.rate_per_minute) : 60,
+    cidrs: list(row.cidrs, MAX_TOKEN_CIDRS),
+  };
+}
+
 function issuesOf(error: {
   issues: readonly { path: PropertyKey[]; message: string; code?: string }[];
 }): SettingIssue[] {
@@ -203,14 +359,14 @@ function issuesOf(error: {
   });
 }
 
-class SqliteStore implements Store {
+export class SqliteStore implements Store {
   readonly #schemas: SettingSchemas;
   readonly #key: Buffer | null;
   readonly #readOnly: boolean;
   readonly #now: () => Date;
-  #db: DatabaseSync | null;
+  #db: Db | null;
 
-  constructor(db: DatabaseSync, options: OpenStoreOptions) {
+  constructor(db: Db, options: OpenStoreOptions) {
     this.#db = db;
     this.#schemas = options.schemas;
     this.#key = options.key;
@@ -222,18 +378,25 @@ class SqliteStore implements Store {
     return this.#key !== null;
   }
 
-  #open(): DatabaseSync {
+  #open(): Db {
     if (!this.#db) throw new StoreError('unreadable', 'The store has been closed.');
     return this.#db;
   }
 
-  #read<T>(doing: string, work: (db: DatabaseSync) => T, wait = READ_BUSY_TIMEOUT_MS): T {
+  #read<T>(doing: string, work: (db: Db) => T, wait = READ_BUSY_TIMEOUT_MS): T {
     const db = this.#open();
     try {
       db.exec(`PRAGMA busy_timeout = ${wait}`);
       return work(db);
     } catch (error) {
-      if (error instanceof VaultError || error instanceof SettingRejectedError) throw error;
+      if (
+        error instanceof VaultError ||
+        error instanceof SettingRejectedError ||
+        error instanceof AuditEventError ||
+        error instanceof ScimStoreError
+      ) {
+        throw error;
+      }
       throw storeError(error, doing);
     }
   }
@@ -243,7 +406,7 @@ class SqliteStore implements Store {
    * so of two writers the second waits and then sees what the first left: neither change is lost
    * from the history, and each records the value it really replaced.
    */
-  #write<T>(doing: string, work: (db: DatabaseSync) => T): T {
+  #write<T>(doing: string, work: (db: Db) => T): T {
     if (this.#readOnly) throw new StoreError('read-only', 'The store was opened for reading only.');
     return this.#read(
       doing,
@@ -266,8 +429,9 @@ class SqliteStore implements Store {
     );
   }
 
+  /** One row of the settings history, which is also a row of the audit log (same writer, same chain). */
   #record(
-    db: DatabaseSync,
+    db: Db,
     entry: {
       at: string;
       by: Actor;
@@ -278,12 +442,36 @@ class SqliteStore implements Store {
     before: string | null,
     after: string | null,
   ): void {
-    db.prepare(
-      'INSERT INTO audit (at, who_name, who_email, kind, target, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(entry.at, entry.by.name, entry.by.email, entry.kind, entry.target, entry.action, before, after);
-    // In the same transaction as the row just added: the oldest go as the newest arrive. The
-    // trigger lets exactly these rows be deleted and no others.
-    db.prepare('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?').run(MAX_AUDIT_KEPT);
+    const event = legacyActionOf(entry.kind, entry.action);
+    appendAudit(db, {
+      at: entry.at,
+      by: entry.by,
+      kind: entry.kind,
+      target: entry.target,
+      action: entry.action,
+      before,
+      after,
+      event,
+      // A secret's row says what it was for, and a setting's or a connection's says nothing more.
+      detail: entry.kind === 'secret' && after !== null ? { purpose: after } : {},
+    });
+  }
+
+  /** One row that is no settings history: sessions, people, work, the log itself. */
+  #event(db: Db, input: AuditEventInput, at: string): AuditLogRow {
+    const checked = checkEvent(input);
+    const row: AuditRowInput = {
+      at,
+      by: actorOf(input.by.name, input.by.email),
+      kind: 'event',
+      target: checked.target ?? '',
+      action: 'event',
+      before: null,
+      after: null,
+      event: checked.action,
+      detail: checked.detail,
+    };
+    return appendAudit(db, row);
   }
 
   readonly settings: Store['settings'] = {
@@ -377,6 +565,308 @@ class SqliteStore implements Store {
     },
   };
 
+  readonly sessions: Store['sessions'] = {
+    start: (session) =>
+      this.#write('starting a session', (db) => {
+        const id = sessionsOn.start(db, session);
+        this.#event(
+          db,
+          {
+            action: 'session.signed-in',
+            by: { name: session.name, email: session.email },
+            ...(session.mfa === undefined || session.mfa === null ? {} : { detail: { mfa: session.mfa } }),
+          },
+          session.at,
+        );
+        return id;
+      }),
+    check: (sid, limits, now) => {
+      const seen = this.#read('checking a session', (db) => sessionsOn.verdict(db, sid, limits, now));
+      if (seen.verdict === 'ok' && seen.touch && !this.#readOnly) {
+        try {
+          this.#write('noting that a session was used', (db) => sessionsOn.touch(db, seen.id, now));
+        } catch {
+          // Busy: it is noted by the next request. The session itself stands.
+        }
+      }
+      return seen.verdict;
+    },
+    list: (filter, now, limits) =>
+      this.#read('listing sessions', (db) => sessionsOn.list(db, filter, now, limits)),
+    revoke: (id, by, reason, now) =>
+      this.#write('ending a session', (db) => {
+        const held = db.prepare('SELECT email FROM sessions WHERE id = ?').get(id);
+        const done = sessionsOn.revoke(db, id, by.email, reason, now);
+        if (done) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              target: text(held?.email, MAX_ACTOR_EMAIL_CHARS),
+              detail: { reason, count: 1 },
+            },
+            now.toISOString(),
+          );
+        }
+        return done;
+      }),
+    revokeFor: (email, by, reason, now, exceptId) =>
+      this.#write('ending sessions', (db) => {
+        const ended = sessionsOn.revokeFor(db, email, by.email, reason, now, exceptId);
+        if (ended > 0) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              target: text(email, MAX_ACTOR_EMAIL_CHARS),
+              detail: { reason, count: ended },
+            },
+            now.toISOString(),
+          );
+        }
+        return ended;
+      }),
+    revokeAll: (by, reason, now, exceptId) =>
+      this.#write('ending sessions', (db) => {
+        const ended = sessionsOn.revokeAll(db, by.email, reason, now, exceptId);
+        if (ended > 0) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              detail: { reason, count: ended },
+            },
+            now.toISOString(),
+          );
+        }
+        return ended;
+      }),
+    end: (sid, now) =>
+      this.#write('signing out', (db) => {
+        const id = sessionIdOf(sid);
+        const held = db.prepare('SELECT email, name FROM sessions WHERE id = ?').get(id);
+        const done = sessionsOn.revoke(db, id, 'system', 'signed-out', now);
+        if (done && held) {
+          this.#event(
+            db,
+            {
+              action: 'session.signed-out',
+              by: { name: text(held.name, 200), email: text(held.email, 254) },
+            },
+            now.toISOString(),
+          );
+        }
+        return done;
+      }),
+  };
+
+  /** Refuses a person from now on and ends their sessions, in the caller's transaction. */
+  #deactivateIn(db: Db, email: string, by: Actor, now: Date): { sessionsEnded: number; already: boolean } {
+    const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const already = accessOn.isDeactivated(db, lower);
+    if (!already) {
+      const held = Number(db.prepare('SELECT COUNT(*) AS n FROM deactivated').get()?.n ?? 0);
+      if (held >= MAX_DEACTIVATED) {
+        throw new StoreError('unreadable', 'Too many people are deactivated: reactivate some first.');
+      }
+      const who = actorOf(by.name, by.email);
+      db.prepare('INSERT INTO deactivated (email, at, by_name, by_email) VALUES (?, ?, ?, ?)').run(
+        lower,
+        now.toISOString(),
+        who.name,
+        who.email,
+      );
+    }
+    const sessionsEnded = sessionsOn.revokeFor(db, lower, by.email, 'deactivated', now);
+    if (!already) {
+      this.#event(
+        db,
+        { action: 'person.deactivated', by, target: lower, detail: { sessionsEnded } },
+        now.toISOString(),
+      );
+    }
+    return { sessionsEnded, already };
+  }
+
+  #reactivateIn(db: Db, email: string, by: Actor, at: string): boolean {
+    const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const done = Number(db.prepare('DELETE FROM deactivated WHERE email = ?').run(lower).changes) === 1;
+    if (done) this.#event(db, { action: 'person.reactivated', by, target: lower }, at);
+    return done;
+  }
+
+  readonly access: Store['access'] = {
+    deactivate: (email, by, now) =>
+      this.#write('deactivating a person', (db) => this.#deactivateIn(db, email, by, now)),
+    reactivate: (email, by) =>
+      this.#write('reactivating a person', (db) =>
+        this.#reactivateIn(db, email, by, this.#now().toISOString()),
+      ),
+    isDeactivated: (email) =>
+      this.#read('checking who is deactivated', (db) =>
+        accessOn.isDeactivated(db, text(email, MAX_ACTOR_EMAIL_CHARS)),
+      ),
+    list: () => this.#read('listing who is deactivated', (db) => accessOn.list(db)),
+  };
+
+  readonly scim: ScimStore = {
+    listUsers: (query) => this.#read('listing provisioned people', (db) => scimOn.listUsers(db, query)),
+    getUser: (id) => this.#read('reading a provisioned person', (db) => scimOn.getUser(db, id)),
+    createUser: (given, by, maxPeople) =>
+      this.#write('provisioning a person', (db) => {
+        const state = { ...given, userName: given.userName.replace(/[A-Z]/g, (c) => c.toLowerCase()) };
+        const at = this.#now().toISOString();
+        const actor = scimActorOf(by);
+        if (scimOn.getUserByName(db, state.userName)) throw new ScimStoreError('uniqueness');
+        const kept = Number(db.prepare('SELECT COUNT(*) AS n FROM scim_users').get()?.n ?? 0);
+        if (kept >= MAX_SCIM_PEOPLE_KEPT) throw new ScimStoreError('too-many');
+        if (state.active && scimOn.activeCount(db) >= maxPeople) throw new ScimStoreError('limit');
+        const id = newScimId();
+        scimOn.insertUser(db, id, state, at);
+        this.#event(
+          db,
+          {
+            action: 'scim.user-provisioned',
+            by: actor,
+            target: state.userName,
+            detail: { token: by.tokenId, active: state.active },
+          },
+          at,
+        );
+        // The existing path: an inactive person is refused at once, and an active one is let back in.
+        if (state.active) this.#reactivateIn(db, state.userName, actor, at);
+        else this.#deactivateIn(db, state.userName, actor, new Date(at));
+        const made = scimOn.getUser(db, id);
+        if (!made) throw new ScimStoreError('not-found');
+        return made;
+      }),
+    updateUser: (id, state, by, maxPeople) =>
+      this.#write('changing a provisioned person', (db) => {
+        const at = this.#now().toISOString();
+        const actor = scimActorOf(by);
+        const before = scimOn.getUser(db, id);
+        if (!before) throw new ScimStoreError('not-found');
+        if (before.userName !== state.userName.replace(/[A-Z]/g, (c) => c.toLowerCase())) {
+          throw new ScimStoreError('immutable');
+        }
+        if (state.active && !before.active && scimOn.activeCount(db) >= maxPeople) {
+          throw new ScimStoreError('limit');
+        }
+        scimOn.saveUser(db, id, state, at);
+        if (before.active && !state.active) {
+          const done = this.#deactivateIn(db, before.userName, actor, new Date(at));
+          this.#event(
+            db,
+            {
+              action: 'scim.user-deactivated',
+              by: actor,
+              target: before.userName,
+              detail: { token: by.tokenId, sessionsEnded: done.sessionsEnded },
+            },
+            at,
+          );
+        } else if (!before.active && state.active) {
+          this.#reactivateIn(db, before.userName, actor, at);
+          this.#event(
+            db,
+            {
+              action: 'scim.user-reactivated',
+              by: actor,
+              target: before.userName,
+              detail: { token: by.tokenId },
+            },
+            at,
+          );
+        }
+        const after = scimOn.getUser(db, id);
+        if (!after) throw new ScimStoreError('not-found');
+        return after;
+      }),
+    listGroups: (query) => this.#read('listing provisioned groups', (db) => scimOn.listGroups(db, query)),
+    getGroup: (id) => this.#read('reading a provisioned group', (db) => scimOn.getGroup(db, id)),
+    createGroup: (state, by, role) =>
+      this.#write('provisioning a group', (db) => {
+        const at = this.#now().toISOString();
+        if (db.prepare('SELECT 1 AS one FROM scim_groups WHERE display_name = ?').get(state.displayName)) {
+          throw new ScimStoreError('uniqueness');
+        }
+        const held = Number(db.prepare('SELECT COUNT(*) AS n FROM scim_groups').get()?.n ?? 0);
+        if (held >= MAX_SCIM_GROUPS) throw new ScimStoreError('too-many');
+        const id = newScimId();
+        db.prepare(
+          'INSERT INTO scim_groups (id, display_name, external_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        ).run(id, state.displayName, state.externalId, at, at);
+        scimOn.setMembers(db, id, state.memberIds);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: state.displayName,
+            detail: { token: by.tokenId, role, members: new Set(state.memberIds).size },
+          },
+          at,
+        );
+        const made = scimOn.getGroup(db, id);
+        if (!made) throw new ScimStoreError('not-found');
+        return made;
+      }),
+    updateGroup: (id, state, by, role) =>
+      this.#write('changing a provisioned group', (db) => {
+        const at = this.#now().toISOString();
+        const before = scimOn.getGroup(db, id);
+        if (!before) throw new ScimStoreError('not-found');
+        if (
+          state.displayName !== before.displayName &&
+          db.prepare('SELECT 1 AS one FROM scim_groups WHERE display_name = ?').get(state.displayName)
+        ) {
+          throw new ScimStoreError('uniqueness');
+        }
+        db.prepare(
+          'UPDATE scim_groups SET display_name = ?, external_id = ?, updated_at = ? WHERE id = ?',
+        ).run(state.displayName, state.externalId, at, id);
+        scimOn.setMembers(db, id, state.memberIds);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: state.displayName,
+            detail: { token: by.tokenId, role, members: new Set(state.memberIds).size },
+          },
+          at,
+        );
+        const after = scimOn.getGroup(db, id);
+        if (!after) throw new ScimStoreError('not-found');
+        return after;
+      }),
+    deleteGroup: (id, by, role) =>
+      this.#write('removing a provisioned group', (db) => {
+        const at = this.#now().toISOString();
+        const before = scimOn.getGroup(db, id);
+        if (!before) return false;
+        db.prepare('DELETE FROM scim_group_members WHERE group_id = ?').run(id);
+        db.prepare('DELETE FROM scim_groups WHERE id = ?').run(id);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: before.displayName,
+            detail: { token: by.tokenId, role, members: 0 },
+          },
+          at,
+        );
+        return true;
+      }),
+    groupNamesOf: (email) =>
+      this.#read('reading the groups of a person', (db) => scimOn.groupNamesOf(db, email)),
+    summary: () => this.#read('counting provisioned people', (db) => scimOn.summary(db)),
+  };
+
   readonly audit: Store['audit'] = {
     list: (limit = DEFAULT_AUDIT_LISTED) => {
       const asked = Number.isFinite(limit) ? Math.trunc(limit) : DEFAULT_AUDIT_LISTED;
@@ -384,7 +874,7 @@ class SqliteStore implements Store {
       return this.#read('reading the history', (db) =>
         db
           .prepare(
-            'SELECT id, at, who_name, who_email, kind, target, action, before, after FROM audit ORDER BY id DESC LIMIT ?',
+            "SELECT id, at, who_name, who_email, kind, target, action, before, after FROM audit WHERE kind IN ('setting', 'secret', 'connection') ORDER BY id DESC LIMIT ?",
           )
           .all(bounded)
           .map(
@@ -410,6 +900,39 @@ class SqliteStore implements Store {
           ),
       );
     },
+    record: (event) => {
+      const at = this.#now().toISOString();
+      return this.#write('writing the audit log', (db) => this.#event(db, event, at));
+    },
+    page: (query = {}) => this.#read('reading the audit log', (db) => auditLogOn.page(db, query)),
+    since: (query = {}) => this.#read('reading the audit log', (db) => auditLogOn.since(db, query)),
+    stats: () => this.#read('measuring the audit log', (db) => auditLogOn.stats(db)),
+    verify: () => this.#read('checking the audit log', (db) => auditLogOn.verify(db), VERIFY_BUSY_TIMEOUT_MS),
+    prune: (days, now) => {
+      if (!Number.isFinite(days) || days < 1) return { removed: 0 };
+      const cutoff = new Date(now.getTime() - Math.trunc(days) * 86_400_000).toISOString();
+      return this.#write('removing old rows of the audit log', (db) => {
+        const done = auditLogOn.prune(db, cutoff);
+        if (done.removed > 0) {
+          this.#event(
+            db,
+            {
+              action: 'audit-log.pruned',
+              by: AUDIT_SYSTEM_ACTOR,
+              detail: { removed: done.removed, days: Math.trunc(days) },
+            },
+            now.toISOString(),
+          );
+        }
+        return { removed: done.removed };
+      });
+    },
+    streamThrough: () => this.#read('reading the audit stream', (db) => auditLogOn.streamThrough(db)),
+    setStreamThrough: (id) =>
+      this.#write('noting the audit stream', (db) => {
+        if (id === null) auditLogOn.clearStreamThrough(db);
+        else auditLogOn.setStreamThrough(db, id);
+      }),
   };
 
   #vaultKey(): Buffer {
@@ -674,7 +1197,7 @@ class SqliteStore implements Store {
         if (all >= use.perDay) return { ok: false as const, limit: 'all' as const };
         db.prepare(
           `INSERT INTO usage (what, day, who, count) VALUES (?, ?, ?, 1)
-           ON CONFLICT (what, day, who) DO UPDATE SET count = count + 1`,
+           ON CONFLICT (what, day, who) DO UPDATE SET count = usage.count + 1`,
         ).run(use.what, use.day, who);
         return { ok: true as const };
       }),
@@ -685,6 +1208,324 @@ class SqliteStore implements Store {
         ).run(use.what, use.day, whoOf(use.who));
       }),
     count: (use) => this.#read('reading the counts', (db) => usageOf(db, use.what, use.day, whoOf(use.who))),
+  };
+
+  readonly journal: Store['journal'] = {
+    add: (entry, keep) =>
+      this.#write('keeping an error', (db) => {
+        const backend = entry.backend.slice(0, MAX_JOURNAL_BACKEND_CHARS);
+        const message = entry.message.slice(0, MAX_JOURNAL_MESSAGE_CHARS);
+        db.prepare('INSERT INTO error_journal (backend, at, message) VALUES (?, ?, ?)').run(
+          backend,
+          entry.at.slice(0, 40),
+          message,
+        );
+        // Too old, then too many of one backend, then too many backends (the one longest quiet goes first).
+        db.prepare('DELETE FROM error_journal WHERE at < ?').run(keep.notBefore);
+        db.prepare(
+          `DELETE FROM error_journal WHERE backend = ? AND id NOT IN (
+             SELECT id FROM error_journal WHERE backend = ? ORDER BY id DESC LIMIT ?)`,
+        ).run(backend, backend, Math.max(1, keep.perBackend));
+        db.prepare(
+          `DELETE FROM error_journal WHERE backend NOT IN (
+             SELECT backend FROM error_journal GROUP BY backend ORDER BY MAX(id) DESC LIMIT ?)`,
+        ).run(Math.max(1, keep.backends));
+      }),
+    list: (notBefore) =>
+      this.#read('reading the errors', (db) =>
+        db
+          .prepare('SELECT backend, at, message FROM error_journal WHERE at >= ? ORDER BY id LIMIT ?')
+          .all(notBefore, MAX_JOURNAL_ROWS)
+          .map((row) => ({
+            backend: text(row.backend, MAX_JOURNAL_BACKEND_CHARS),
+            at: text(row.at, 40),
+            message: text(row.message, MAX_JOURNAL_MESSAGE_CHARS),
+          })),
+      ),
+  };
+
+  readonly tokens: Store['tokens'] = {
+    create: (token, by) => {
+      const label = typeof token.label === 'string' ? token.label.trim() : '';
+      if (label === '' || label.length > MAX_TOKEN_LABEL_CHARS || !TOKEN_KINDS.includes(token.kind)) {
+        throw new StoreError('damaged', 'A token needs a label and a kind.');
+      }
+      if (!/^[0-9a-f]{64}$/.test(token.hash) || !/^[A-Za-z0-9]{6,24}$/.test(token.id)) {
+        throw new StoreError('damaged', 'A token needs a public id and the SHA-256 of its secret.');
+      }
+      if (token.cidrs.length > MAX_TOKEN_CIDRS) {
+        throw new StoreError('too-many', `A token may name at most ${MAX_TOKEN_CIDRS} source ranges.`);
+      }
+      const actor = actorOf(by.name, by.email);
+      return this.#write('making a token', (db) => {
+        const count = Number(db.prepare('SELECT COUNT(*) AS n FROM api_tokens').get()?.n ?? 0);
+        if (count >= MAX_TOKENS) {
+          throw new StoreError(
+            'too-many',
+            `The store keeps at most ${MAX_TOKENS} tokens: delete none, revoke and wait for the old to expire.`,
+          );
+        }
+        const at = this.#now().toISOString();
+        db.prepare(
+          `INSERT INTO api_tokens (id, kind, label, scopes, hash, created_at, created_by_name, created_by_email,
+             expires_at, rate_per_minute, cidrs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          token.id,
+          token.kind,
+          label,
+          JSON.stringify(token.scopes),
+          token.hash,
+          at,
+          actor.name,
+          actor.email,
+          token.expiresAt,
+          token.ratePerMinute,
+          JSON.stringify(token.cidrs),
+        );
+        // Who, which token and what it may do. The row never held the secret, and neither does this.
+        this.#event(
+          db,
+          {
+            action: token.kind === 'scim' ? 'scim.token-created' : 'token.created',
+            by: actor,
+            target: token.id,
+            detail: {
+              label,
+              kind: token.kind,
+              scopes: token.scopes.join(','),
+              expiresAt: token.expiresAt,
+            },
+          },
+          at,
+        );
+        const row = db.prepare('SELECT * FROM api_tokens WHERE id = ?').get(token.id);
+        return tokenOf(row as Record<string, unknown>);
+      });
+    },
+
+    list: () =>
+      this.#read('listing the tokens', (db) =>
+        db
+          .prepare(`SELECT * FROM api_tokens ORDER BY created_at DESC, id LIMIT ${MAX_TOKENS}`)
+          .all()
+          .map(tokenOf),
+      ),
+
+    find: (hash) => {
+      if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) return null;
+      return this.#read('finding a token', (db) => {
+        const row = db.prepare('SELECT * FROM api_tokens WHERE hash = ?').get(hash);
+        return row ? tokenOf(row) : null;
+      });
+    },
+
+    markUsed: (id, at) => {
+      // A store opened to read cannot note a use: the use is still allowed, and nothing is written.
+      if (this.#readOnly) return { first: false };
+      return this.#write("noting a token's use", (db) => {
+        const row = db
+          .prepare('SELECT first_used_at, label, kind, scopes FROM api_tokens WHERE id = ?')
+          .get(id);
+        if (!row) return { first: false };
+        const first = row.first_used_at === null;
+        db.prepare(
+          'UPDATE api_tokens SET last_used_at = ?, first_used_at = COALESCE(first_used_at, ?) WHERE id = ?',
+        ).run(at, at, id);
+        if (first) {
+          this.#event(
+            db,
+            {
+              action: 'token.first-used',
+              by: { name: `Token ${id}`, email: '' },
+              target: id,
+              detail: { label: text(row.label, MAX_TOKEN_LABEL_CHARS), kind: text(row.kind, 10) },
+            },
+            at,
+          );
+        }
+        return { first };
+      });
+    },
+
+    revoke: (id, by, at) =>
+      this.#write('revoking a token', (db) => {
+        const when = at ?? this.#now().toISOString();
+        const actor = actorOf(by.name, by.email);
+        const row = db
+          .prepare('SELECT label, kind FROM api_tokens WHERE id = ? AND revoked_at IS NULL')
+          .get(id);
+        if (!row) return false;
+        db.prepare(
+          'UPDATE api_tokens SET revoked_at = ?, revoked_by_name = ?, revoked_by_email = ? WHERE id = ?',
+        ).run(when, actor.name, actor.email, id);
+        this.#event(
+          db,
+          {
+            action: row.kind === 'scim' ? 'scim.token-revoked' : 'token.revoked',
+            by: actor,
+            target: id,
+            detail: { label: text(row.label, MAX_TOKEN_LABEL_CHARS), kind: text(row.kind, 10) },
+          },
+          when,
+        );
+        return true;
+      }),
+
+    countActive: (kind, now) =>
+      this.#read('counting tokens', (db) =>
+        Number(
+          db
+            .prepare(
+              'SELECT COUNT(*) AS n FROM api_tokens WHERE kind = ? AND revoked_at IS NULL AND expires_at > ?',
+            )
+            .get(kind, now)?.n ?? 0,
+        ),
+      ),
+  };
+
+  readonly jobs: Store['jobs'] = {
+    create: (job, maxActive, at) =>
+      this.#write('queueing a job', (db) => {
+        const active = Number(
+          db.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE state IN ('queued', 'running')").get()?.n ??
+            0,
+        );
+        if (active >= maxActive) return null;
+        // Finished jobs beyond the newest MAX_JOBS_KEPT go, whatever the retention says.
+        db.prepare(
+          `DELETE FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled') AND id NOT IN (
+             SELECT id FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled')
+             ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+        ).run(MAX_JOBS_KEPT);
+        const id = randomUUID();
+        db.prepare(
+          `INSERT INTO agent_jobs (id, kind, subject, state, who, who_name, created_at)
+           VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+        ).run(
+          id,
+          job.kind.slice(0, 60),
+          job.subject.slice(0, MAX_JOB_SUBJECT_CHARS),
+          job.who === null ? null : whoOf(job.who),
+          job.who === null ? '' : job.name.slice(0, MAX_JOB_NAME_CHARS),
+          at.slice(0, 40),
+        );
+        return jobOf(db.prepare('SELECT * FROM agent_jobs WHERE id = ?').get(id));
+      }),
+    get: (id) =>
+      this.#read('reading a job', (db) => jobOf(db.prepare('SELECT * FROM agent_jobs WHERE id = ?').get(id))),
+    list: (filter = {}) =>
+      this.#read('reading the jobs', (db) => {
+        const where: string[] = [];
+        const values: (string | number)[] = [];
+        if (filter.kind !== undefined) {
+          where.push('kind = ?');
+          values.push(filter.kind);
+        }
+        if (filter.subject !== undefined) {
+          where.push('subject = ?');
+          values.push(filter.subject);
+        }
+        if (filter.who !== undefined) {
+          where.push('who = ?');
+          values.push(whoOf(filter.who));
+        }
+        if (filter.state !== undefined) {
+          where.push('state = ?');
+          values.push(filter.state);
+        }
+        const limit = Math.min(200, Math.max(1, Math.trunc(filter.limit ?? 50)));
+        return db
+          .prepare(
+            `SELECT * FROM agent_jobs ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
+             ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+          )
+          .all(...values, limit)
+          .flatMap((row) => {
+            const job = jobOf(row);
+            return job ? [job] : [];
+          });
+      }),
+    start: (id, owner, at) =>
+      this.#write('starting a job', (db) => {
+        const done = db
+          .prepare(
+            "UPDATE agent_jobs SET state = 'running', owner = ?, started_at = ? WHERE id = ? AND state = 'queued'",
+          )
+          .run(owner.slice(0, 80), at.slice(0, 40), id);
+        return Number(done.changes) === 1;
+      }),
+    finish: (id, outcome, at) =>
+      this.#write('finishing a job', (db) => {
+        const done = db
+          .prepare(
+            `UPDATE agent_jobs SET state = ?, finished_at = ?, reason = ?, result = ?
+             WHERE id = ? AND state IN ('queued', 'running')`,
+          )
+          .run(
+            outcome.state,
+            at.slice(0, 40),
+            outcome.state === 'done' ? null : outcome.reason.slice(0, MAX_JOB_REASON_CHARS),
+            outcome.state === 'done' ? outcome.result : null,
+            id,
+          );
+        return Number(done.changes) === 1;
+      }),
+    cancel: (id, reason, at) =>
+      this.#write('cancelling a job', (db) => {
+        const row = db.prepare('SELECT state FROM agent_jobs WHERE id = ?').get(id);
+        if (row === undefined) return 'missing' as const;
+        if (row.state === 'queued') {
+          db.prepare(
+            "UPDATE agent_jobs SET state = 'cancelled', finished_at = ?, reason = ? WHERE id = ? AND state = 'queued'",
+          ).run(at.slice(0, 40), reason.slice(0, MAX_JOB_REASON_CHARS), id);
+          return 'cancelled' as const;
+        }
+        if (row.state === 'running') {
+          db.prepare('UPDATE agent_jobs SET cancel_requested = 1 WHERE id = ?').run(id);
+          return 'requested' as const;
+        }
+        return 'finished' as const;
+      }),
+    cancelRequested: (id) =>
+      this.#read(
+        'reading a job',
+        (db) =>
+          Number(db.prepare('SELECT cancel_requested AS c FROM agent_jobs WHERE id = ?').get(id)?.c ?? 0) ===
+          1,
+      ),
+    owns: (id, who) =>
+      this.#read(
+        'reading a job',
+        (db) =>
+          db.prepare('SELECT 1 AS one FROM agent_jobs WHERE id = ? AND who = ?').get(id, whoOf(who)) !==
+          undefined,
+      ),
+    failOrphans: (owner, reason, at) =>
+      this.#write('failing jobs left by a stopped process', (db) => {
+        const done = db
+          .prepare(
+            `UPDATE agent_jobs SET state = 'failed', finished_at = ?, reason = ?
+             WHERE state IN ('queued', 'running') AND (owner IS NULL OR owner <> ?)`,
+          )
+          .run(at.slice(0, 40), reason.slice(0, MAX_JOB_REASON_CHARS), owner.slice(0, 80));
+        return Number(done.changes);
+      }),
+    purge: (notBefore) =>
+      this.#write('removing old jobs', (db) =>
+        Number(
+          db
+            .prepare(
+              "DELETE FROM agent_jobs WHERE state IN ('done', 'failed', 'cancelled') AND finished_at < ?",
+            )
+            .run(notBefore).changes,
+        ),
+      ),
+    counts: () =>
+      this.#read('counting the jobs', (db) => {
+        const n = (state: string) =>
+          Number(db.prepare('SELECT COUNT(*) AS n FROM agent_jobs WHERE state = ?').get(state)?.n ?? 0);
+        return { queued: n('queued'), running: n('running') };
+      }),
   };
 
   close(): void {
@@ -720,7 +1561,7 @@ const legacyPersonSealedAs = (who: string, purpose: PersonPurpose): string => `p
 /** A person as the counts keep them: a hash of exactly what the identity provider gave, so nothing of them is kept. */
 const whoOf = (who: string): string => createHash('sha256').update(`who:${who}`).digest('hex');
 
-function usageOf(db: DatabaseSync, what: string, day: string, who: string): { person: number; all: number } {
+function usageOf(db: Db, what: string, day: string, who: string): { person: number; all: number } {
   const person = db
     .prepare('SELECT count AS n FROM usage WHERE what = ? AND day = ? AND who = ?')
     .get(what, day, who);
@@ -728,6 +1569,29 @@ function usageOf(db: DatabaseSync, what: string, day: string, who: string): { pe
     .prepare('SELECT COALESCE(SUM(count), 0) AS n FROM usage WHERE what = ? AND day = ?')
     .get(what, day);
   return { person: Number(person?.n ?? 0), all: Number(all?.n ?? 0) };
+}
+
+/** A row of agent_jobs as the store hands it out; null for a row that is not one. */
+function jobOf(row: Record<string, unknown> | undefined): JobRecord | null {
+  if (row === undefined) return null;
+  const state = String(row.state);
+  if (!(JOB_STATES as readonly string[]).includes(state)) return null;
+  const maybe = (value: unknown, max: number): string | null =>
+    value === null || value === undefined ? null : text(value, max);
+  return {
+    id: text(row.id, 80),
+    kind: text(row.kind, 60),
+    subject: text(row.subject, MAX_JOB_SUBJECT_CHARS),
+    state: state as JobState,
+    name: text(row.who_name, MAX_JOB_NAME_CHARS),
+    scheduled: row.who === null,
+    createdAt: text(row.created_at, 40),
+    startedAt: maybe(row.started_at, 40),
+    finishedAt: maybe(row.finished_at, 40),
+    cancelRequested: Number(row.cancel_requested) === 1,
+    reason: maybe(row.reason, MAX_JOB_REASON_CHARS),
+    result: maybe(row.result, MAX_JOB_RESULT_CHARS),
+  };
 }
 
 const KEY_CHECK = 'rangefinder';
@@ -1285,3 +2149,11 @@ export function rotateStoreKey(options: RotateStoreKeyOptions): StoreKeyRotation
     }
   }
 }
+
+/** What the Postgres store (pg-store.ts) shares with this one: the same tables, and the same proof of the key. */
+export const SHARED_WITH_POSTGRES = {
+  tables: TABLES,
+  tablesSince: TABLES_SINCE,
+  keyCheck: KEY_CHECK,
+  migrations: MIGRATIONS,
+} as const;

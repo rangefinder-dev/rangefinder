@@ -328,7 +328,7 @@ async function sliceOrFail(deps: Deps, key: string): Promise<Slice> {
 export const whysOf = (deps: Pick<Deps, 'config' | 'tracker'>, slice: Pick<Slice, 'key'>) =>
   deps.config.modules.specify === true ? packWhys(deps.tracker, slice.key) : Promise.resolve(null);
 
-const featureOf = (deps: Deps, slice: Slice) =>
+export const sliceFeatureOf = (deps: Deps, slice: Slice) =>
   slice.featureKey ? deps.tracker.getFeature(slice.featureKey).catch(() => null) : null;
 
 /**
@@ -363,7 +363,10 @@ export async function standingGuidance(
  */
 export async function readContextPack(deps: Deps, sliceKey: string): Promise<PlanContextResponse> {
   const slice = await sliceOrFail(deps, sliceKey);
-  const [feature, { tasks }] = await Promise.all([featureOf(deps, slice), deps.tracker.listTasks(slice.key)]);
+  const [feature, { tasks }] = await Promise.all([
+    sliceFeatureOf(deps, slice),
+    deps.tracker.listTasks(slice.key),
+  ]);
   const draft = deps.config.plan.draft;
   const notices: string[] = [];
   let checkouts: Checkout[] = [];
@@ -506,7 +509,10 @@ export async function draftPlan(
   const started = now();
   let answer: string;
   try {
-    const [feature, guidance] = await Promise.all([featureOf(deps, slice), readGuidance(state.checkouts)]);
+    const [feature, guidance] = await Promise.all([
+      sliceFeatureOf(deps, slice),
+      readGuidance(state.checkouts),
+    ]);
     // Every untrusted part (the ticket, the tasks, the guidance files) is fenced with a marker made
     // for this one run.
     const prompt = buildContextPack({

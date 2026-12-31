@@ -1,10 +1,12 @@
 import {
+  badBodyCause,
   type ChangedFile,
   type ChangedFileList,
   type CheckList,
   type CheckResult,
   type Comment,
   type CommitComparison,
+  type CommitStatus,
   commentableLines,
   countAuthors,
   type Diff,
@@ -27,6 +29,10 @@ import {
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
   type MainLineBuild,
+  MERGE_METHODS,
+  type MergeRequest,
+  type MergeResult,
+  type ProbeFinding,
   type PullRequest,
   type PullRequestMatch,
   type PullRequestMatchList,
@@ -45,6 +51,7 @@ import {
   type SummaryCommentInput,
   SummaryCommentInputSchema,
   type SummaryCommentResult,
+  statusNote,
   summaryCommentBody,
   type TextFile,
 } from '@rangefinder-dev/ports';
@@ -236,9 +243,35 @@ export interface GitHubInstallation {
   installationId: string;
 }
 
+/** What a merge request may be: a full head commit and one of the three methods. */
+const MergeRequestSchema = z.strictObject({
+  expectedHeadSha: z.string().regex(/^[0-9a-f]{40,64}$/),
+  method: z.enum(MERGE_METHODS),
+});
+/** A commit status as written: one fixed context, one line of words, a web address or none. */
+const CommitStatusSchema = z.strictObject({
+  state: z.enum(['success', 'failure']),
+  context: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._/:-]{0,99}$/),
+  description: z
+    .string()
+    .min(1)
+    .max(140)
+    .refine((text) => !/[\u0000-\u001f\u007f]/.test(text), 'must be one line of plain text'),
+  targetUrl: z
+    .string()
+    .max(500)
+    .refine((url) => url.startsWith('https://'), 'must be a web address')
+    .optional(),
+});
+/** What GitHub says of a pull request's merge state. Only these let a merge go ahead. */
+const MERGEABLE_STATES = new Set(['clean', 'has_hooks', 'unstable']);
+const GhPullMergeable = GhPull.extend({ mergeable_state: z.string().nullish() });
+const GhMerged = z.object({ merged: z.boolean(), sha: z.string().nullish() });
+
 /**
  * Reads pull requests and files from the allow-listed repositories of one GitHub, and leaves comments.
- * It has no code path that approves, requests changes, merges, closes or pushes.
+ * It has no code path that approves, requests changes, closes or pushes. It can merge one pull request,
+ * only when asked to by a person's request and only through the copy made by `actingAs` (docs/pr-actions.md).
  */
 export class GitHubSourceControl implements SourceControl {
   readonly #config: GitHubConfig;
@@ -288,6 +321,77 @@ export class GitHubSourceControl implements SourceControl {
     return new GitHubSourceControl({ ...rest, login: person.login }, { token: person.token }, this.#options);
   }
 
+  /**
+   * Merges one pull request with the token this copy holds. The head commit the person saw is sent as
+   * `sha`, so GitHub itself refuses if there was a push since. Before asking, the pull request's own
+   * `mergeable_state` is read, and anything but clean (or "unstable": a check that is not required has
+   * failed) is refused here, so that a token that GitHub would let past a rule (an administrator's)
+   * is not used to go past it. The request shapes are from memory of GitHub's REST API and untested
+   * against a live site.
+   */
+  async mergePullRequest(repo: string, number: number, request: MergeRequest): Promise<MergeResult | null> {
+    const asked = MergeRequestSchema.parse(request);
+    const base = this.#pullPath(repo, number);
+    if (!base) return null;
+    const reply = await this.#json('GET', base.path);
+    if (!reply) return null;
+    const pull = parse(GhPullMergeable, reply.value);
+    if (pull.merged === true || pull.merged_at || pull.state !== 'open') {
+      return { merged: false, reason: 'not_open' };
+    }
+    if (pull.draft === true || pull.mergeable_state === 'draft') return { merged: false, reason: 'draft' };
+    if (pull.head.sha !== asked.expectedHeadSha) return { merged: false, reason: 'head_changed' };
+    const state = pull.mergeable_state ?? 'unknown';
+    if (state === 'unknown') return { merged: false, reason: 'not_ready' };
+    if (!MERGEABLE_STATES.has(state)) return { merged: false, reason: 'blocked' };
+    const { response } = await this.#request('PUT', `${base.path}/merge`, JSON_TYPE, {
+      sha: asked.expectedHeadSha,
+      merge_method: asked.method,
+    });
+    if (response.ok) {
+      const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
+      if (cut) throw unavailable('GitHub answered with more than could be real');
+      let value: unknown;
+      try {
+        value = JSON.parse(bytes.toString('utf8'));
+      } catch {
+        throw unavailable(badBodyCause('GitHub', bytes, response.headers.get('content-type')));
+      }
+      const done = parse(GhMerged, value);
+      if (!done.merged) return { merged: false, reason: 'host_refused' };
+      return { merged: true, sha: /^[0-9a-f]{40,64}$/.test(done.sha ?? '') ? (done.sha ?? null) : null };
+    }
+    await response.body?.cancel().catch(() => undefined);
+    // The pull request was readable above, so a 404 here is a token that may not write to it.
+    if ([401, 403, 404].includes(response.status)) return { merged: false, reason: 'no_rights' };
+    if (response.status === 405) return { merged: false, reason: 'blocked' };
+    if (response.status === 409) return { merged: false, reason: 'head_changed' };
+    if (response.status === 422) return { merged: false, reason: 'host_refused' };
+    throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
+  }
+
+  /**
+   * Leaves one commit status on a commit, written with this copy's own credential. A refusal (the
+   * credential may not write statuses) is `false`; a commit that is not there is null. Shapes from
+   * memory of GitHub's REST API and untested against a live site.
+   */
+  async publishCommitStatus(repo: string, sha: string, status: CommitStatus): Promise<boolean | null> {
+    const asked = CommitStatusSchema.parse(status);
+    const allowed = this.#repo(repo);
+    if (!allowed || !/^[0-9a-f]{40,64}$/.test(sha)) return null;
+    const { response } = await this.#request('POST', `/repos/${allowed}/statuses/${sha}`, JSON_TYPE, {
+      state: asked.state,
+      context: asked.context,
+      description: asked.description,
+      ...(asked.targetUrl === undefined ? {} : { target_url: asked.targetUrl }),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    if (response.ok) return true;
+    if (response.status === 404) return null;
+    if ([401, 403, 422].includes(response.status)) return false;
+    throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
+  }
+
   async getPullRequest(repo: string, number: number): Promise<PullRequest | null> {
     const base = this.#pullPath(repo, number);
     if (!base) return null;
@@ -303,7 +407,7 @@ export class GitHubSourceControl implements SourceControl {
     if (response.status === 404) return null;
     // GitHub refuses, with 406, to render a diff it considers too large. That is "cut to nothing", not an outage.
     if (response.status === 406) return { text: '', truncated: true };
-    if (!response.ok) throw unavailable(`GitHub answered ${response.status}`);
+    if (!response.ok) throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
     const { bytes, cut } = await readBounded(response, this.#config.maxDiffBytes);
     const text = bytes.toString('utf8');
     // Cut at a line end, so a half line (or half a character) is never passed off as part of the diff.
@@ -399,6 +503,96 @@ export class GitHubSourceControl implements SourceControl {
     if (!reply) return null;
     const pulls = parse(z.array(z.unknown()).max(PAGE_SIZE), reply.value);
     return { repo: allowed, openPullRequests: pulls.length, more: reply.more };
+  }
+
+  /**
+   * What the token may do, per feature, from one read of the first listed repository. A classic token
+   * says its scopes in a header; a fine-grained token or an app does not, so for those the writing
+   * is "unknown" rather than guessed. The headers are written from memory and unverified.
+   */
+  async probe(): Promise<ProbeFinding[]> {
+    const repo = this.#config.repos[0];
+    if (!repo) return [];
+    const { response } = await this.#request('GET', `/repos/${repo}`, JSON_TYPE);
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
+      return [
+        {
+          feature: 'Read pull requests',
+          verdict: 'denied',
+          needed: true,
+          words:
+            'GitHub says the first repository in sourceControl.repos is not there, or this credential cannot see it.',
+          fix: 'Check the spelling in sourceControl.repos, and that the token (or the app installation) has been given this repository.',
+        },
+      ];
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw unavailable(`GitHub answered ${response.status}${statusNote(response)}`);
+    }
+    const { bytes } = await readBounded(response, MAX_JSON_BYTES);
+    let body: unknown = null;
+    try {
+      body = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      throw unavailable(badBodyCause('GitHub', bytes, response.headers.get('content-type')));
+    }
+    const repoShape = parse(
+      z.object({
+        private: z.boolean().optional(),
+        permissions: z.object({ pull: z.boolean().optional() }).partial().optional(),
+      }),
+      body,
+    );
+    const scopeHeader = response.headers.get('x-oauth-scopes');
+    const tokenEnv = this.#config.tokenEnv ?? 'the token';
+    const read: ProbeFinding =
+      repoShape.permissions?.pull === false
+        ? {
+            feature: 'Read pull requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'GitHub says this credential has no read access to the first repository.',
+            fix: 'Give the token read access to "Pull requests" and "Contents" for it.',
+          }
+        : {
+            feature: 'Read pull requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the repository can be read.',
+          };
+    let comment: ProbeFinding;
+    if (scopeHeader === null) {
+      comment = {
+        feature: 'Comment on pull requests',
+        verdict: 'unknown',
+        needed: true,
+        words:
+          'GitHub does not say what a fine-grained token or an app may write, so this is only found out when a review is first published.',
+        fix: this.#app
+          ? 'The app needs read and write access to "Pull requests".'
+          : `If publishing a review fails, give the token in ${tokenEnv} read and write access to "Pull requests".`,
+      };
+    } else {
+      const scopes = scopeHeader.split(',').map((one) => one.trim());
+      const may = scopes.includes('repo') || (scopes.includes('public_repo') && repoShape.private === false);
+      comment = may
+        ? {
+            feature: 'Comment on pull requests',
+            verdict: 'allowed',
+            needed: true,
+            words: 'the token has a scope that allows it.',
+          }
+        : {
+            feature: 'Comment on pull requests',
+            verdict: 'denied',
+            needed: true,
+            words: 'the token can read but its scopes do not allow commenting on this repository.',
+            fix: `Give the token in ${tokenEnv} the "repo" scope (or, for a public repository, "public_repo"), or use a fine-grained token with "Pull requests" read and write.`,
+          };
+    }
+    return [read, comment];
   }
 
   async whoAmI(): Promise<string | null> {
@@ -920,7 +1114,7 @@ export class GitHubSourceControl implements SourceControl {
     if (!response.ok) {
       // Only a refused write explains itself: that text is about what we sent, and is needed to put it right.
       const why = response.status === 422 ? await explain(response, token) : '';
-      throw unavailable(`GitHub answered ${response.status}${why}`);
+      throw unavailable(`GitHub answered ${response.status}${statusNote(response)}${why}`);
     }
     const { bytes, cut } = await readBounded(response, MAX_JSON_BYTES);
     if (cut) throw unavailable('GitHub answered with more than could be real');
@@ -928,7 +1122,7 @@ export class GitHubSourceControl implements SourceControl {
     try {
       value = JSON.parse(bytes.toString('utf8'));
     } catch {
-      throw unavailable('GitHub answered with something that is not JSON');
+      throw unavailable(badBodyCause('GitHub', bytes, response.headers.get('content-type')));
     }
     return { value, more: /\brel="next"/.test(response.headers.get('link') ?? '') };
   }

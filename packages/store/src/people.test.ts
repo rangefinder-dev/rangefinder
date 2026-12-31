@@ -5,6 +5,7 @@ import { expect, test } from 'vitest';
 import { newKey, readKey } from './seal.js';
 import { openMemoryStore, openStore } from './sqlite-store.js';
 import { type Actor, type Store, VaultError } from './store.js';
+import { UNDO_AUDIT_LOG_SQL } from './test-support/undo-audit-log.js';
 
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
 
@@ -191,7 +192,12 @@ test('a store from before people could connect is brought up to date and loses n
   // As version 3 left it: no people table, and no record of version 4.
   const db = new DatabaseSync(path);
   db.exec('DROP TABLE people');
-  db.exec('DELETE FROM migrations WHERE version = 4');
+  db.exec(UNDO_AUDIT_LOG_SQL);
+  db.exec('DROP TABLE error_journal');
+  db.exec('DROP TABLE sessions');
+  db.exec('DROP TABLE deactivated');
+  db.exec('DROP TABLE agent_jobs');
+  db.exec('DELETE FROM migrations WHERE version >= 4');
   db.close();
   const again = openStore({ path, key: k, schemas: new Map() });
   expect(again.vault.reveal('MODEL_KEY', 'model-key')).toBe('kept');

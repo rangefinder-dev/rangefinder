@@ -6,20 +6,41 @@ import {
   type Live,
   notForSharedHosting,
   type PlatformLimits,
+  SHARED_AUDIT_TERMS,
+  SINGLE_TENANT_AUDIT_TERMS,
+  type TelemetryHub,
   type Tenant,
+  type TenantExporterPolicy,
   type TenantRegistry,
   type TenantResolver,
   TokenBucketLimiter,
   tenantEnv,
 } from '@rangefinder-dev/compose';
-import { type Identity, runInTenant, type SignIn, tenantConsole, tenantLogger } from '@rangefinder-dev/ports';
+import {
+  type AdapterKind,
+  type Identity,
+  runInTenant,
+  type SessionHooks,
+  type SignIn,
+  type Telemetry,
+  tenantConsole,
+  tenantLogger,
+} from '@rangefinder-dev/ports';
 import { type Context, Hono } from 'hono';
+import { AgentJobs } from './agent-jobs.js';
 import { type AppOptions, createApp, DEV_VERSION } from './app.js';
+import { AuditLogService } from './audit-log-service.js';
+import { redactor } from './diagnostics.js';
+import { TenantExporterSync } from './tenant-exporter-sync.js';
 
 /** What one tenant's requests are answered with. Built from the tenant alone: nothing here is shared. */
 export interface TenantRuntime {
   readonly app: { fetch(request: Request, env?: unknown): Response | Promise<Response> };
   readonly live: Live;
+  /** Where this tenant's own metrics, traces and logs go. Absent where telemetry is off. */
+  readonly telemetry?: Telemetry;
+  /** The tenant's runner of jobs, which its schedule starts the document check through. */
+  readonly jobs?: AgentJobs;
 }
 
 /**
@@ -572,8 +593,10 @@ export function buildTenantRuntime(
     tenantSignIn(
       tenant: Tenant,
       members: () => { emails: readonly string[]; domains: readonly string[] },
+      sessions?: () => SessionHooks | undefined,
     ): { identity: Identity; signIn: SignIn };
   },
+  telemetry?: { hub: TelemetryHub; propagateTo?: readonly AdapterKind[]; exporters?: TenantExporterPolicy },
 ): TenantRuntime {
   // A record stored before a rule existed is still held to it: nothing that reaches the machine runs for a tenant.
   if (tenant.id !== DEFAULT_TENANT_ID) {
@@ -583,34 +606,81 @@ export function buildTenantRuntime(
   // Every line this tenant's composition writes says whose it is (the default tenant's is unchanged).
   const line = tenantLogger(tenant.id, log ?? ((text: string) => console.error(text)));
   const outbound = limits?.outboundFor(tenant.id);
+  const sessionMaximums = limits?.sessionMaximums();
+  // What this tenant does is told to the platform's exporter, with its id, and to its own, without one;
+  // a log line is cleaned of this tenant's secrets and addresses first (the same words the diagnostics use).
+  const measured = telemetry?.hub.active
+    ? telemetry.hub.forTenant(tenant.id, redactor(tenant.config, tenant.env))
+    : undefined;
   // A tenant signed in through the platform reads who it lets in from its own settings, at each request.
   let live: Live | undefined;
   const platformSignIn =
     tenant.config.identity.kind === 'platform' && signup
-      ? signup.tenantSignIn(tenant, () => {
-          const members = live?.deps().config.members;
-          return { emails: members?.emails ?? [], domains: members?.domains ?? [] };
-        })
+      ? signup.tenantSignIn(
+          tenant,
+          () => {
+            const members = live?.deps().config.members;
+            return { emails: members?.emails ?? [], domains: members?.domains ?? [] };
+          },
+          () => live?.sessions ?? undefined,
+        )
       : undefined;
   live = composeLive(tenant.config, tenant.env, {
     tenant: tenant.id,
     ...(platformSignIn ? { platformSignIn } : {}),
     ...(outbound ? { outbound } : {}),
+    ...(sessionMaximums ? { sessionMaximums } : {}),
+    // One config file has no platform: its operator may set what the audit log keeps and where it goes.
+    auditTerms:
+      limits?.auditTerms() ??
+      (tenant.id === DEFAULT_TENANT_ID ? SINGLE_TENANT_AUDIT_TERMS : SHARED_AUDIT_TERMS),
+    ...(measured ? { telemetry: measured } : {}),
+    ...(measured && telemetry?.propagateTo ? { propagateTo: telemetry.propagateTo } : {}),
     logError: line,
     ...(tenant.carryOverUntil !== undefined ? { carryOverUntil: tenant.carryOverUntil } : {}),
   });
+  // Made here, not by the app, so that the schedule and the app share one: a job asked for by the
+  // timer is counted, limited and listed with the ones people ask for. Whatever an earlier process
+  // left waiting or running is failed as it is made.
+  const jobs = new AgentJobs(live, {
+    ...(measured ? { telemetry: measured } : {}),
+    logError: (error) => line(`A job failed (${error instanceof Error ? error.name : 'error'}).`),
+  });
+  // A tenant of a shared server may send its own telemetry where the platform allows it: followed from its settings.
+  const exporterSync =
+    telemetry?.exporters && tenant.id !== DEFAULT_TENANT_ID
+      ? new TenantExporterSync({ tenantId: tenant.id, live, policy: telemetry.exporters })
+      : undefined;
+  void exporterSync?.sync();
+  // Prunes the log by age and sends it on where the tenant set a destination: looked at as the tenant is used.
+  const auditLog = new AuditLogService({ live, tenantId: tenant.id });
+  auditLog.start();
   const app = createApp(live.deps(), {
+    auditLog,
+    ...(exporterSync ? { tenantTelemetry: exporterSync } : {}),
     // A shared server's tenant may not use the checks to make it reach out without limit.
     ...(tenant.id !== DEFAULT_TENANT_ID
       ? { checkLimiter: new TokenBucketLimiter({ perMinute: 12, burst: 6 }) }
       : {}),
+    // Access tokens are the platform admin's to switch on, tenant by tenant: off until a number is set
+    // (and off for good where the platform runs with limits off, which keeps no such numbers).
+    ...(tenant.id !== DEFAULT_TENANT_ID ? { access: () => limits?.accessFor(tenant.id) ?? {} } : {}),
     ...appOptions,
+    ...(measured ? { telemetry: measured } : {}),
     live,
+    jobs,
     // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.
     check: {
       env: tenant.id === DEFAULT_TENANT_ID ? tenant.env : tenantEnv(live.store, tenant.env),
+      // The file's own exporter (one config file): the running server's last send.
+      ...(telemetry && tenant.id === DEFAULT_TENANT_ID && tenant.config.telemetry
+        ? {
+            telemetryStatus: () =>
+              telemetry.hub.exporters().find((one) => one.kind === 'platform')?.stats ?? null,
+          }
+        : {}),
       ...appOptions.check,
     },
   });
-  return { app, live };
+  return { app, live, jobs, ...(measured ? { telemetry: measured } : {}) };
 }

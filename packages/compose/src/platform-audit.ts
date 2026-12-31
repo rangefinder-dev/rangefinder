@@ -53,6 +53,7 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'tenant.admins-changed',
   'tenant.imported',
   'tenant.key-rotated',
+  'tenant.limits-changed',
   'signup.requested',
   'signup.created',
   'signup.approved',
@@ -62,6 +63,11 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'tenant.settings-reverted',
   'platform.signed-in',
   'platform.key-rotated',
+  'telemetry.exporter-set',
+  'telemetry.exporter-changed',
+  'telemetry.exporter-removed',
+  'telemetry.exporter-suspended',
+  'telemetry.exporter-resumed',
 ] as const;
 export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number];
 

@@ -9,6 +9,7 @@ import {
   type NoteInput,
   NoteInputSchema,
   type NoteResult,
+  type NoteSigner,
   noteAttribution,
   type PlacedRefKey,
   type PlacedTask,
@@ -33,13 +34,15 @@ import {
 import { z } from 'zod';
 import { textToAdf } from './adf.js';
 import {
+  isFeatureIssueType,
   isSliceIssueType,
+  issueTypesOf,
   JiraConfigError,
   type JiraCredentials,
   type JiraTrackerConfig,
   recognisedAs,
 } from './config.js';
-import { describeFailure, parseAnswer as parse, readJson } from './http.js';
+import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
 import { type StoryGrouping, type StoryGroupingAnswer, titleKeyOf } from './platform-stories.js';
 import { StoryLocks } from './story-locks.js';
@@ -79,6 +82,11 @@ type Method = 'GET' | 'POST' | 'PUT';
 
 export interface JiraTrackerWriterOptions {
   fetch?: typeof fetch;
+  /**
+   * With it, each note written carries a signature over its ticket, its kind and its words (see
+   * `NoteSigner`). Left out, notes are written as they always were.
+   */
+  signer?: NoteSigner;
   /**
    * With `tracker.platformStories`, and required then: how the writer learns which stories a
    * slice is shown from. Nothing a caller says names them.
@@ -130,6 +138,7 @@ export interface JiraTrackerWriterOptions {
 export class JiraTrackerWriter implements TrackerWriter {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
+  readonly #signer: NoteSigner | null;
   readonly #authorization: string;
   /** Every form the credential can take, so none of them reaches an error: the token, email:token, and the base64 of that. */
   readonly #credentialTexts: string[];
@@ -163,6 +172,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     }
     this.#config = config;
     this.#fetch = options.fetch ?? fetch;
+    this.#signer = options.signer ?? null;
     this.#platforms = config.platformStories
       ? Object.entries(config.platformStories.platforms).map(([platform, { prefixes }]) => ({
           platform,
@@ -266,7 +276,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     );
     if (body === null) return null;
     const type = (parse(IssueSchema, body).fields.issuetype as { name?: unknown } | undefined)?.name;
-    if (typeof type !== 'string' || !same(type, this.#config.issueTypes.feature)) return null;
+    if (typeof type !== 'string' || !isFeatureIssueType(this.#config, type)) return null;
     return this.#writeNote(key, note, null);
   }
 
@@ -332,11 +342,10 @@ export class JiraTrackerWriter implements TrackerWriter {
     }
     // A blank line, then (for a slice of stories) the line of its stories, then who it was
     // recorded for, and the marker last of all: the note reads as written.
-    const body = {
-      body: textToAdf(
-        `${plainText(text)}\n\n${as === null ? '' : `${as.line}\n`}${noteAttribution(by == null ? actor : { ...actor, name: by })}\n${noteMarkerLine(marker)}`,
-      ),
-    };
+    const words = `${plainText(text)}\n\n${as === null ? '' : `${as.line}\n`}${noteAttribution(by == null ? actor : { ...actor, name: by })}`;
+    // The signature, where signing is on, goes between the words and the marker line.
+    const signature = this.#signer ? `${this.#signer.signatureLine(key, marker, words.split('\n'))}\n` : '';
+    const body = { body: textToAdf(`${words}\n${signature}${noteMarkerLine(marker)}`) };
     const written = parse(
       WrittenCommentSchema,
       found === null
@@ -572,7 +581,8 @@ export class JiraTrackerWriter implements TrackerWriter {
 
   /** Creates one task under one story, and answers with its key. */
   async #createTask(parent: string, task: NewTask, actor: User): Promise<string> {
-    const { projectKey, issueTypes, repoLabelPrefix } = this.#config;
+    const { projectKey, repoLabelPrefix } = this.#config;
+    const issueTypes = issueTypesOf(this.#config);
     const described = plainText(task.description).trim();
     const description = `${described === '' ? '' : `${described}\n\n`}${taskAttribution(actor)}`;
     // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
@@ -780,7 +790,7 @@ export class JiraTrackerWriter implements TrackerWriter {
       const why = response.status === 400 ? await explain(response) : '';
       throw new PortUnavailableError(
         'tracker',
-        new Error(this.#withoutCredential(`Jira answered ${response.status}${why}`)),
+        new Error(this.#withoutCredential(`${failureWords(response)}${why}`)),
       );
     }
     return await readJson(response);

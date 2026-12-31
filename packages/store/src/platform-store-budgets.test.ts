@@ -36,6 +36,29 @@ const tenant = (id: string) => ({
   legacySessionsUntil: null,
 });
 
+describe('the limits set for one tenant', () => {
+  test('are kept across a reopened file, replaced, taken away, and gone with a purged tenant', () => {
+    const path = join(dir, 'platform.db');
+    const first = open(path);
+    first.insert(tenant('acme'), null);
+    first.insert(tenant('beta'), null);
+    expect(first.setTenantLimits('acme', '{"modelCallsPerDay":3}')).toBe(true);
+    expect(first.setTenantLimits('acme', '{"modelCallsPerDay":4}')).toBe(true);
+    expect(first.setTenantLimits('beta', '{"outboundPerHour":9}')).toBe(true);
+    expect(first.setTenantLimits('nobody', '{}')).toBe(false);
+    first.close();
+    const again = open(path);
+    expect(again.allTenantLimits()).toEqual([
+      { tenantId: 'acme', limits: '{"modelCallsPerDay":4}' },
+      { tenantId: 'beta', limits: '{"outboundPerHour":9}' },
+    ]);
+    expect(again.setTenantLimits('beta', null)).toBe(true);
+    again.setDeleted('acme', true);
+    expect(again.purge('acme')).toBe(true);
+    expect(again.allTenantLimits()).toEqual([]);
+  });
+});
+
 describe('saved budget counts', () => {
   test('are kept across a reopened file, per budget', () => {
     const store = open();
@@ -109,7 +132,9 @@ describe('saved budget counts', () => {
     if (!sqlite) throw new Error('no node:sqlite');
     const db = new sqlite.DatabaseSync(path);
     db.exec('DROP TABLE budget_counters');
-    db.exec('DELETE FROM migrations WHERE version = 6');
+    db.exec('DROP TABLE tenant_limits');
+    db.exec('DROP TABLE telemetry_exporters');
+    db.exec('DELETE FROM migrations WHERE version >= 6');
     db.close();
 
     const upgraded = open(path);
@@ -117,7 +142,7 @@ describe('saved budget counts', () => {
     expect(upgraded.dataKeyOf('acme')?.equals(Buffer.alloc(32, 3))).toBe(true);
     upgraded.saveBudgetCounters('outbound', [{ key: 'acme', windowStart: 5, used: 5 }]);
     expect(upgraded.loadBudgetCounters('outbound')).toHaveLength(1);
-    expect(PLATFORM_SCHEMA_VERSION).toBe(6);
+    expect(PLATFORM_SCHEMA_VERSION).toBe(8);
     // Opening it again changes nothing: the step is not run twice.
     upgraded.close();
     expect(open(path).loadBudgetCounters('outbound')).toHaveLength(1);

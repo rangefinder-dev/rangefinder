@@ -25,12 +25,15 @@ export async function dueForReview(
   team: string | null,
   /** A reading made already for the same answer: nothing is then read again. */
   reading?: ReleasedReading,
+  /** Only the reviews whose expectation was written under this name: a person's own reminders. */
+  options: { writtenBy?: string } = {},
 ): Promise<LearnDue> {
   const { read, notRead } = reading ?? (await readReleasedLearn(deps, team));
   const day = today(deps);
   const due = read
     .flatMap((one) => {
       if (one.unreadable || one.decided || one.reviewOn === null || one.lines.length === 0) return [];
+      if (options.writtenBy !== undefined && one.writtenBy !== options.writtenBy) return [];
       const review = reviewDateSaid(one.reviewOn, day);
       if (review.state === 'to-come') return [];
       return [
@@ -103,7 +106,9 @@ export async function reviewEvents(
  * is another slice. Never an address with a credential in it: the site and the project only.
  */
 export function trackerIdentity(tracker: { kind: string; baseUrl?: string; projectKey?: string }): string {
-  return tracker.kind === 'jira' ? `jira:${tracker.baseUrl ?? ''}:${tracker.projectKey ?? ''}` : tracker.kind;
+  return tracker.kind === 'jira' || tracker.kind === 'jira-server'
+    ? `${tracker.kind}:${tracker.baseUrl ?? ''}:${tracker.projectKey ?? ''}`
+    : tracker.kind;
 }
 
 /** One plain line: nothing from a ticket can end a line, and so nothing can start a property of its own. */

@@ -5,6 +5,7 @@ import {
   commentCounts,
   type DocumentsBySubject,
   type Feature,
+  type FlagServiceView,
   flagState,
   type GateAnswer,
   GateIdSchema,
@@ -79,6 +80,7 @@ import { readSpecification, SPEC_MARKER } from '@rangefinder-dev/specify';
 import { z } from 'zod';
 import { defectsUnreadable, openReleaseDefects, readBoardDefects } from './defects.js';
 import { readFlagName } from './flag-name.js';
+import { flagServiceView } from './flag-service-view.js';
 import { gateAnswersGone, gateAnswersLetGo, recordGate, sayBeside } from './gate-log.js';
 import {
   type HealthSaid,
@@ -149,6 +151,8 @@ interface ReadSlice {
   standInOnly?: string[];
   /** The flag's one name, where it could be read. */
   flagName?: SliceFlagName;
+  /** What the flag service says of the flag, beside the record. Only with a flag service. */
+  flagService?: FlagServiceView;
   decisions: ReleaseDecision[];
   /** The gate answers kept beside them: the comment given with a decision that broke a gate. */
   answers: GateAnswer[];
@@ -518,6 +522,8 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
     if (slice && !slicesToRead.has(slice.key)) slicesToRead.set(slice.key, slice);
   });
   const read = new Map<string, ReadSlice>();
+  // Whether the flag service could not be asked for some slice: said once, below.
+  let serviceDown = false;
   // Stand-in or real, by the environment map: advice beside each slice, and no part of the pack.
   const map = deps.config.systems?.environmentMap;
   // The notes of a slice are read once, however many of its stories carry the release.
@@ -573,6 +579,9 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
       );
     }
     const state = reading ? flagState(reading.steps) : null;
+    // What the flag service says, beside the record and never in place of it. Detail: never the pack's cost.
+    const service = await flagServiceView(deps, named?.said.name ?? null, state);
+    if (service?.status === 'unavailable') serviceDown = true;
     read.set(key, {
       slice,
       evidence: evidence.evidence,
@@ -597,10 +606,16 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
           }
         : {}),
       ...(named ? { flagName: named.said } : {}),
+      ...(service ? { flagService: service } : {}),
       decisions: decisions.decisions,
       answers: answers?.answers ?? [],
     });
   });
+  if (serviceDown) {
+    notes.push(
+      `${deps.flagService?.name ?? 'The flag service'} could not be asked for some slices, so what it says of their flags is not shown. The records on the slices are unchanged.`,
+    );
+  }
   const taskList = await tracker.listTasksFor([...read.keys()]);
   // A slice held by a release is checked against that release's flag, not its own.
   const flagView = await readFlagView(deps, [...read.keys()]);
@@ -742,6 +757,7 @@ async function buildPack(deps: Deps, versionId: string): Promise<Pack> {
           : null,
       merged,
       ...(isSlice && held?.flagName ? { flagName: held.flagName } : {}),
+      ...(isSlice && held?.flagService ? { flagService: held.flagService } : {}),
       ...(isSlice &&
       held &&
       stage &&

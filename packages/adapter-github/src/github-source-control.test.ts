@@ -534,8 +534,8 @@ describe('sizes and bounds', () => {
         deletions: 0,
       })),
     });
-    expect(await causeOf(sourceControl.listChangedFiles(REPO, 42))).toBe(
-      'GitHub answered in a shape this adapter does not understand',
+    expect(await causeOf(sourceControl.listChangedFiles(REPO, 42))).toMatch(
+      /^GitHub answered in a shape this adapter does not understand/,
     );
   });
 
@@ -562,8 +562,8 @@ describe('when GitHub fails', () => {
       if (i === 1) continue;
       const { github, sourceControl } = make();
       github.failNext('not-json');
-      expect(await causeOf(everyCall(sourceControl)[i]?.() ?? Promise.resolve())).toBe(
-        'GitHub answered with something that is not JSON',
+      expect(await causeOf(everyCall(sourceControl)[i]?.() ?? Promise.resolve())).toMatch(
+        /^GitHub answered with (something that is not JSON|a web page instead of data|an empty body|JSON that was cut off)/,
       );
     }
   });
@@ -618,7 +618,9 @@ describe('when GitHub fails', () => {
     for (const status of [400, 401, 403, 500, 502]) {
       const { github, sourceControl } = make();
       github.failNext(status);
-      expect(await causeOf(sourceControl.getPullRequest(REPO, 42))).toBe(`GitHub answered ${status}`);
+      expect(await causeOf(sourceControl.getPullRequest(REPO, 42))).toMatch(
+        new RegExp(`^GitHub answered ${status}(,|$)`),
+      );
     }
   });
 
@@ -635,14 +637,14 @@ describe('when GitHub fails', () => {
     for (const body of shapes) {
       const { github, sourceControl } = make();
       github.failNext({ status: 200, body });
-      expect(await causeOf(sourceControl.getPullRequest(REPO, 42))).toBe(
-        'GitHub answered in a shape this adapter does not understand',
+      expect(await causeOf(sourceControl.getPullRequest(REPO, 42))).toMatch(
+        /^GitHub answered in a shape this adapter does not understand/,
       );
     }
     const { github, sourceControl } = make();
     github.failNext({ status: 200, body: { not: 'a list' } });
-    expect(await causeOf(sourceControl.listIssueComments(REPO, 42))).toBe(
-      'GitHub answered in a shape this adapter does not understand',
+    expect(await causeOf(sourceControl.listIssueComments(REPO, 42))).toMatch(
+      /^GitHub answered in a shape this adapter does not understand: /,
     );
   });
 

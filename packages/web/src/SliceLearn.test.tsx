@@ -365,6 +365,50 @@ describe('the Learn section of a slice: the flag-removal prompt', () => {
     expect(posts()).toEqual([]);
   });
 
+  it('says what the flag service knows of the flag: that it was removed there, or that the prompt rests on its reading where nothing is recorded', async () => {
+    const service = {
+      service: 'LaunchDarkly',
+      flagKey: 'claims.photo',
+      status: 'read',
+      existence: 'removed',
+      environment: 'production',
+      rung: null,
+      audience: null,
+      environments: [],
+      changedAt: '2026-12-12T01:00:00.000Z',
+      advice: [
+        'LaunchDarkly says the flag was removed, but the ladder still records it as on for everyone. If it is gone, the ladder is out of date.',
+      ],
+    };
+    start(() => jsonResponse(200, withPrompt({ service })));
+    await heading();
+    expect(screen.getByText('Read from LaunchDarkly: the flag was removed on 2026-12-12.')).toBeVisible();
+    expect(screen.getByText(/If it is gone, the ladder is out of date/)).toBeVisible();
+    expect(screen.getByText(/the flag is still recorded as on for everyone/)).toBeVisible();
+  });
+
+  it('where no step is recorded and the service shows the flag, the prompt says whose reading it rests on', async () => {
+    const service = {
+      service: 'LaunchDarkly',
+      flagKey: 'claims.photo',
+      status: 'read',
+      existence: 'there',
+      environment: 'production',
+      rung: 'everyone',
+      audience: null,
+      environments: [{ name: 'production', on: true }],
+      changedAt: null,
+      advice: [],
+    };
+    start(() => jsonResponse(200, withPrompt({ service, rungFrom: 'service' })));
+    await heading();
+    expect(
+      screen.getByText(
+        /no step of the flag is recorded here, and LaunchDarkly shows the flag as on for everyone/,
+      ),
+    ).toBeVisible();
+  });
+
   it('is not there until a decision is recorded with the flag still on the ladder', async () => {
     start(() => jsonResponse(200, pageOf()));
     await heading();

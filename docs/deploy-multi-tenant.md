@@ -41,6 +41,12 @@ For a deployment that serves several organisations ("tenants") from one containe
 
 The tenants made on the Platform page keep their stores under the directory of `store.path`, so keep `store.path` on `/data` and every store file is on the one volume. A bind mount instead of a named volume must be writable by uid 1000 (`chown 1000:1000 <dir>`), and mode 700 is right. Keep the platform key apart from the volume: a backup of the volume without it cannot be opened.
 
+### One process, and the Postgres store that is being built
+
+The platform runs as **one process**, with its stores as files on one volume, and a deploy must stop the old container before the new one starts (under Coolify, turn rolling updates off for this application: the lock file cannot see a replacement container, as [operations-multi-tenant.md](operations-multi-tenant.md) says). That has not changed.
+
+What has been added is the foundation for more than one process: a store kept in Postgres (`store.kind: postgres`, [settings.md](settings.md)), for a **single-tenant** server for now, and the leases that will replace the lock file. The platform server does not use either yet, so a platform deployment is the same as before, needs no Postgres, and has no new variable or volume. [design/clustering.md](design/clustering.md) says what comes next and what was not tested. The "rolling updates off" requirement is removed in the change that makes it untrue, and is not removed by this one.
+
 ## Environment variables
 
 | Variable                                        | Needed           | Meaning                                                                                                                                                 |
@@ -62,7 +68,7 @@ A tenant whose named variable is not set answers `503 {"error":"tenant_unavailab
 
 ## Steps
 
-1. Copy `docs/examples/multi-tenant/` and edit `platform.yaml` and the tenant files. Use your own host names where they say `rf.example`, and your own tracker, repos and sign-in. Check each tenant file with `rangefinder check --config tenants/acme.yaml` on your own machine, with its variables set.
+1. Copy `docs/examples/multi-tenant/` and edit `platform.yaml` and the tenant files. Use your own host names where they say `rf.example`, and your own tracker, repos and sign-in. Check each tenant file with `rangefinder check --config tenants/acme.yaml` on your own machine, with its variables set. Once the platform is running, `rangefinder check --platform platform.yaml --tenant acme` checks a tenant as the server serves it, through its own guarded fetch (see [first-contact.md](first-contact.md#checking-one-tenant-of-a-shared-server)).
 2. Make the keys on a machine you control: `docker run --rm <image> store new-key` once for the platform and once for each listed tenant's store. Put them in your host's secret store, and copy the platform key somewhere safe and apart.
 3. Put the values in `.env` (from `env.example`), which is never committed.
 4. Point a wildcard DNS name (`*.rf.example`) at the proxy, and get a wildcard certificate ([operations-multi-tenant.md](operations-multi-tenant.md), "Host names, a wildcard certificate and the proxy", and the notes in the `Caddyfile`).

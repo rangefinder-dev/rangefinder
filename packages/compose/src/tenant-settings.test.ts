@@ -652,33 +652,51 @@ test('GitHub and Confluence: what is required and left empty is refused at the s
 describe('choosing a backend', () => {
   const GITHUB = { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/service'] };
 
-  test('the view carries the registry: planned kinds are listed, and say they are planned', () => {
+  test('the view carries the registry: every kind is listed with its status, and none is only planned', () => {
     const view = admin.settingsFor('acme').read(SECRETS);
     const kinds = view.backends.sourceControl.kinds;
     expect(kinds.find((one) => one.id === 'github')).toMatchObject({ status: 'available' });
-    expect(kinds.filter((one) => one.status === 'planned').map((one) => one.id)).toEqual(['azure-repos']);
+    expect(kinds.filter((one) => one.status === 'planned')).toEqual([]);
+    expect(kinds.find((one) => one.id === 'azure-repos')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'gitlab')).toMatchObject({ status: 'available' });
     expect(kinds.find((one) => one.id === 'bitbucket')).toMatchObject({ status: 'available' });
-    expect(Object.keys(view.backends).sort()).toEqual(['documents', 'notifier', 'sourceControl', 'tracker']);
+    const trackers = view.backends.tracker.kinds;
+    expect(trackers.filter((one) => one.status === 'planned')).toEqual([]);
+    expect(trackers.find((one) => one.id === 'jira-server')).toMatchObject({ status: 'available' });
+    expect(trackers.find((one) => one.id === 'azure-boards')).toMatchObject({ status: 'available' });
+    expect(Object.keys(view.backends).sort()).toEqual([
+      'deployments',
+      'documents',
+      'flagService',
+      'notifier',
+      'observability',
+      'sourceControl',
+      'tracker',
+    ]);
   });
 
   test.each([
-    ['azure-repos', 'sourceControl'],
-    ['azure-boards', 'tracker'],
-    ['jira-server', 'tracker'],
-  ])('%s is refused to check and to save, and nothing is kept', async (kind, section) => {
-    const editor = admin.settingsFor('acme');
-    const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
-    expect(check.ok).toBe(false);
-    expect(check.problems).toEqual([
-      { path: `${section}.kind`, message: expect.stringContaining('is not available yet') },
-    ]);
-    const error = await refused(
-      editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
-    );
-    expect(error.code).toBe('invalid_config');
-    expect(store.get('acme')?.version).toBe(1);
-  });
+    ['svn', 'sourceControl'],
+    ['trac', 'tracker'],
+  ])(
+    '%s is a kind this server does not know: it is refused to check and to save, and nothing is kept',
+    async (kind, section) => {
+      const editor = admin.settingsFor('acme');
+      const check = await editor.validate(BOSS, { [section]: { kind, tokenEnv: 'GH_TOKEN' } }, ['GH_TOKEN']);
+      expect(check.ok).toBe(false);
+      expect(check.problems).toEqual([
+        {
+          path: `${section}.kind`,
+          message: expect.stringContaining('not a kind of backend this server knows'),
+        },
+      ]);
+      const error = await refused(
+        editor.save(BOSS, { sections: { [section]: { kind } }, version: 1 }, ['GH_TOKEN']),
+      );
+      expect(error.code).toBe('invalid_config');
+      expect(store.get('acme')?.version).toBe(1);
+    },
+  );
 
   test('a kind the registry does not know is refused', async () => {
     const check = await admin.settingsFor('acme').validate(BOSS, { sourceControl: { kind: 'svn' } }, []);
@@ -811,6 +829,168 @@ describe('choosing a backend', () => {
     expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
   });
 
+  test('Azure Repos is a kind that can be chosen: its address goes through the deny list, the token must be set, there is no user name, and repositories are project/repository', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'GH_TOKEN', 'AZ_TOKEN'];
+    await editor.save(BOSS, { sections: { sourceControl: GITHUB }, version: 1 }, names);
+    const azure = {
+      kind: 'azure-repos',
+      baseUrl: 'https://dev.azure.com/example-organisation',
+      tokenEnv: 'AZ_TOKEN',
+      repos: ['acme/service'],
+    };
+    const check = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for GitHub');
+    const bad = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, baseUrl: 'https://internal.example/org' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { sourceControl: { ...azure, tokenEnv: 'AZ_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('AZ_OTHER');
+    // GitLab's deeper paths are not Azure Repos'.
+    const deep = await editor.validate(
+      BOSS,
+      { sourceControl: { ...azure, repos: ['acme/group/service'] } },
+      names,
+    );
+    expect(deep.ok).toBe(false);
+    const saved = await editor.save(BOSS, { sections: { sourceControl: azure }, version: 2 }, names);
+    expect(saved.sections.sourceControl).toMatchObject(azure);
+    expect(JSON.stringify(saved.sections.sourceControl)).not.toContain('apiUrl');
+    // A personal access token is sent with no user name, so none is a setting.
+    const user = await editor.validate(BOSS, { sourceControl: { ...azure, usernameEnv: 'AZ_TOKEN' } }, names);
+    expect(user.ok).toBe(false);
+    expect(user.problems[0]?.message).toContain('unknown setting: usernameEnv');
+  });
+
+  test('Azure Boards is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from Jira drops what Jira had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'AZ_TOKEN'];
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, names);
+    const azure = {
+      kind: 'azure-boards',
+      baseUrl: 'https://dev.azure.com/acme-org',
+      project: 'Claims',
+      tokenEnv: 'AZ_TOKEN',
+    };
+    const check = await editor.validate(BOSS, { tracker: { ...azure, projectKey: 'ABC' } }, names);
+    expect(check.ok).toBe(true);
+    expect(check.warnings.join(' ')).toContain('drops what was set for Jira');
+    const bad = await editor.validate(
+      BOSS,
+      { tracker: { ...azure, baseUrl: 'https://internal.example/acme-org' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { tracker: { ...azure, tokenEnv: 'AZ_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('AZ_OTHER');
+    const saved = await editor.save(BOSS, { sections: { tracker: azure }, version: 2 }, names);
+    expect(saved.sections.tracker).toMatchObject(azure);
+    expect(JSON.stringify(saved.sections.tracker)).not.toContain('projectKey');
+  });
+
+  test('Jira Server is a kind that can be chosen: its address goes through the deny list, its secret must be set, and a switch from Jira drops what Jira had', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'JS_TOKEN'];
+    await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, names);
+    const server = {
+      kind: 'jira-server',
+      baseUrl: 'https://jira.acme.example/jira',
+      projectKey: 'CLAIM',
+      tokenEnv: 'JS_TOKEN',
+    };
+    const fine = await editor.validate(BOSS, { tracker: server }, names);
+    expect(fine.ok).toBe(true);
+    expect(fine.warnings.join(' ')).toContain('drops what was set for Jira');
+    const bad = await editor.validate(
+      BOSS,
+      { tracker: { ...server, baseUrl: 'https://internal.example/jira' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { tracker: { ...server, tokenEnv: 'JS_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('JS_OTHER');
+    const saved = await editor.save(BOSS, { sections: { tracker: server }, version: 2 }, names);
+    expect(saved.sections.tracker).toMatchObject(server);
+    expect(JSON.stringify(saved.sections.tracker)).not.toContain('emailEnv');
+  });
+
+  test('deployments are a part of their own: GitHub or GitLab can be chosen, the address goes through the deny list, the token must be set, and turning it off drops it with a warning', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'DEP_TOKEN'];
+    const github = {
+      kind: 'github',
+      apiUrl: 'https://api.github.com',
+      tokenEnv: 'DEP_TOKEN',
+      repos: ['acme/service'],
+      productionEnvironments: ['production', 'live'],
+    };
+    expect((await editor.validate(BOSS, { deployments: github }, names)).ok).toBe(true);
+    const bad = await editor.validate(
+      BOSS,
+      { deployments: { ...github, apiUrl: 'https://internal.example' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    const unset = await editor.validate(BOSS, { deployments: { ...github, tokenEnv: 'DEP_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('DEP_OTHER');
+    const saved = await editor.save(BOSS, { sections: { deployments: github }, version: 1 }, names);
+    expect(saved.sections.deployments).toMatchObject(github);
+    // GitLab in its place: what was set for GitHub is dropped, and said, without a value.
+    const gitlab = {
+      kind: 'gitlab',
+      baseUrl: 'https://gitlab.com/api/v4',
+      tokenEnv: 'DEP_TOKEN',
+      repos: ['acme/group/service'],
+    };
+    const change = await editor.validate(
+      BOSS,
+      { deployments: { ...gitlab, apiUrl: 'https://api.github.com' } },
+      names,
+    );
+    expect(change.ok).toBe(true);
+    expect(change.warnings.join(' ')).toContain('from GitHub deployments');
+    const off = await editor.validate(BOSS, { deployments: null }, names);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('drops what was set for GitHub deployments');
+    expect(JSON.stringify(off.warnings)).not.toContain('DEP_TOKEN');
+  });
+
   test('switching the tracker to nothing leaves no secret name behind', async () => {
     const editor = admin.settingsFor('acme');
     await editor.save(BOSS, { sections: { tracker: JIRA }, version: 1 }, SECRETS);
@@ -831,6 +1011,36 @@ describe('choosing a backend', () => {
     expect(saved.secrets.filter((one) => one.path.startsWith('tracker.'))).toEqual([]);
   });
 
+  test('LaunchDarkly is a flag service that can be chosen: its secret must be set, its address goes through the deny list, and turning it off warns what is dropped', async () => {
+    build({
+      checkHost: async (host) => {
+        if (host === 'internal.example') throw new Error('refused');
+      },
+    });
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'LD_TOKEN'];
+    const ld = { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'acme-project' };
+    expect((await editor.validate(BOSS, { flagService: ld }, names)).ok).toBe(true);
+    const unset = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'LD_OTHER' } }, names);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems[0]?.message).toContain('LD_OTHER');
+    const bad = await editor.validate(
+      BOSS,
+      { flagService: { ...ld, baseUrl: 'https://internal.example' } },
+      names,
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.problems[0]?.message).toContain('internal.example');
+    // A token pasted where its name belongs is refused, and no write method is a setting.
+    const pasted = await editor.validate(BOSS, { flagService: { ...ld, tokenEnv: 'api-1234-abcd' } }, names);
+    expect(pasted.ok).toBe(false);
+    const saved = await editor.save(BOSS, { sections: { flagService: ld }, version: 1 }, names);
+    expect(saved.sections.flagService).toMatchObject(ld);
+    const off = await editor.validate(BOSS, { flagService: null }, names);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
+  });
+
   test('turning documents off warns what is dropped', async () => {
     const editor = admin.settingsFor('acme');
     const docs = {
@@ -844,5 +1054,39 @@ describe('choosing a backend', () => {
     const check = await editor.validate(BOSS, { documents: null }, SECRETS);
     expect(check.ok).toBe(true);
     expect(check.warnings.join(' ')).toContain('Turning off');
+  });
+  test('a tenant chooses where alerts and measures are read, and names the secret, never the token', async () => {
+    const editor = admin.settingsFor('acme');
+    const prometheus = {
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.acme.example',
+      tokenEnv: 'JIRA_TOKEN',
+    };
+    const saved = await editor.save(BOSS, { sections: { observability: prometheus }, version: 1 }, SECRETS);
+    expect(saved.sections.observability).toMatchObject({ kind: 'prometheus', tokenEnv: 'JIRA_TOKEN' });
+    expect(saved.secrets.find((one) => one.path === 'observability.tokenEnv')).toMatchObject({
+      name: 'JIRA_TOKEN',
+    });
+    // A token pasted where its name goes is refused, and never repeated.
+    const pasted = await editor.validate(
+      BOSS,
+      { observability: { ...prometheus, tokenEnv: 'a real token value 123' } },
+      SECRETS,
+    );
+    expect(pasted.ok).toBe(false);
+    expect(JSON.stringify(pasted)).not.toContain('a real token value 123');
+    // An address that is not https is refused.
+    expect(
+      (
+        await editor.validate(
+          BOSS,
+          { observability: { ...prometheus, baseUrl: 'http://m.acme.example' } },
+          SECRETS,
+        )
+      ).ok,
+    ).toBe(false);
+    const off = await editor.validate(BOSS, { observability: null }, SECRETS);
+    expect(off.ok).toBe(true);
+    expect(off.warnings.join(' ')).toContain('Turning off');
   });
 });

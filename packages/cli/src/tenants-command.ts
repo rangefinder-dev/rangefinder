@@ -5,6 +5,7 @@ import {
   type DataKeyRotation,
   enabledSignup,
   FilePlatformAuditLog,
+  fileStoreOf,
   InMemoryTenantRegistry,
   type LoadedPlatform,
   loadConfig,
@@ -16,7 +17,12 @@ import {
   PlatformAdminError,
   type PlatformLimits,
   PlatformTenantRegistry,
+  platformLimitsFromFile,
+  platformMail,
   platformOwnEnv,
+  type SystemMail,
+  type TelemetryHub,
+  type TenantExporterPolicy,
   type TenantRegistry,
   TenantSignup,
   type TenantSummary,
@@ -151,12 +157,32 @@ async function recordRotation(storePath: string, env: Env, tenantKeys: number): 
   }
 }
 
+const FAILING = new Set(['unreachable', 'timeout', 'rejected', 'server-error', 'refused']);
+
+/** One line for each exporter whose last send failed: a fixed word, never what the collector said. */
+function telemetryNotes(store: PlatformStore | null): string[] {
+  if (!store) return [];
+  try {
+    return store
+      .telemetryExporters()
+      .filter((row) => row.enabled && !row.suspended && FAILING.has(row.lastStatus))
+      .map(
+        (row) =>
+          `The telemetry exporter for ${row.kind === 'platform' ? 'the platform' : `tenant ${row.id}`} is failing (${row.lastStatus}). See Telemetry.`,
+      );
+  } catch {
+    return [];
+  }
+}
+
 /** The platform admin's acts over an opened platform, with the one audit log beside its store. */
 function adminOf(
   opened: OpenedPlatform,
   env: Env,
   limits?: PlatformLimits,
-): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog } {
+  log?: (line: string) => void,
+  telemetry?: { exporters?: TenantExporterPolicy; hub?: TelemetryHub },
+): { platformAdmin: PlatformAdmin; audit: FilePlatformAuditLog; mail: SystemMail } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) {
@@ -168,7 +194,20 @@ function adminOf(
   const audit = new FilePlatformAuditLog(platformAuditPath(storeConfig.path), {
     retentionDays: admin.auditRetentionDays,
   });
+  // System email goes out through the same deny list as everything the platform sends. A one-shot
+  // command has no running limits, so it builds the file's own for this one purpose.
+  const guard =
+    limits ??
+    platformLimitsFromFile(opened.platform.file.limits, undefined, {
+      unsafeAllowPrivateTenantUrls: opened.platform.file.unsafeAllowPrivateTenantUrls,
+    });
+  const mail = platformMail(opened.platform.file, env, {
+    fetch: guard?.platformFetch(),
+    ...(log ? { log } : {}),
+    ...(telemetry?.hub ? { telemetry: telemetry.hub.platform } : {}),
+  });
   const platformAdmin = new PlatformAdmin({
+    notices: mail,
     store: opened.store,
     registry: opened.stored,
     audit,
@@ -178,6 +217,12 @@ function adminOf(
     env,
     platformKeyEnv: storeConfig.keyEnv,
     ownEnv: platformOwnEnv(opened.platform.file),
+    telemetry: {
+      platformConfigured: opened.platform.file.telemetry?.enabled === true,
+      tenantExportersAllowed: opened.platform.file.telemetry?.tenantExportersAllowed === true,
+      ...(telemetry?.exporters ? { policy: telemetry.exporters } : {}),
+    },
+    ...(limits ? { limits } : {}),
     passableEnv: admin.passableEnv,
     // What a tenant's own admins type (addresses, a sign-in provider) is checked as the platform
     // checks every outbound call: the same deny list, and the tenant's own guarded fetch.
@@ -186,7 +231,7 @@ function adminOf(
       fetchFor: (tenantId) => limits?.outboundFor(tenantId)?.fetch,
     },
   });
-  return { platformAdmin, audit };
+  return { platformAdmin, audit, mail };
 }
 
 /**
@@ -216,13 +261,14 @@ export function platformDeployment(
   version: string | undefined,
   log: (line: string) => void,
   limits?: PlatformLimits,
+  telemetry?: { exporters?: TenantExporterPolicy; hub?: TelemetryHub },
 ): { platform?: PlatformServing; signup?: SignupServing } {
   const admin = opened.platform.file.platform;
   const storeConfig = opened.platform.file.store;
   if (!admin || !storeConfig || !opened.store || !opened.stored) return {};
   const signupConfig = enabledSignup(opened.platform.file.signup);
   const { identity, signIn } = makePlatformIdentity(admin, env);
-  const { platformAdmin, audit } = adminOf(opened, env, limits);
+  const { platformAdmin, audit, mail } = adminOf(opened, env, limits, log, telemetry);
   // Entries past the retention go at start as well as on writes, so that a quiet platform is kept to it too.
   audit
     .prune()
@@ -245,7 +291,10 @@ export function platformDeployment(
         signIn,
         access: admin,
         adminHost: admin.adminHost,
-        health: proxyWatch ? { ...health, notes: () => proxyWatch.notes() } : health,
+        health: {
+          ...health,
+          notes: () => [...(proxyWatch?.notes() ?? []), ...mail.notes(), ...telemetryNotes(opened.store)],
+        },
         ...(staticDir ? { staticDir } : {}),
         ...(version ? { version } : {}),
         logError: () => log('The platform admin could not do that.'),
@@ -260,6 +309,7 @@ export function platformDeployment(
     registry: opened.stored,
     admin: platformAdmin,
     audit,
+    notices: mail,
     env,
     platformHosts: [admin.adminHost, signupConfig.host],
     logError: log,
@@ -523,6 +573,31 @@ async function rotateTenantKey(
   };
 }
 
+const count = (n: number): string => new Intl.NumberFormat('en').format(n);
+
+/** One line for each tenant: its budgets as used of the limit, and the limits set for it. */
+export function formatUsage(view: Awaited<ReturnType<PlatformAdmin['usage']>>): string[] {
+  const budget = (use: { used: number; limit: number } | null): string =>
+    use ? `${count(use.used)} of ${count(use.limit)}` : 'no limit';
+  const lines = view.tenants.map((row) => {
+    const own = Object.entries(row.limits)
+      .map(([name, value]) => `${name}=${count(value)}`)
+      .join(' ');
+    return [
+      row.id.padEnd(24),
+      row.status.padEnd(10),
+      `outbound ${budget(row.outbound)}`,
+      `models ${budget(row.models)}`,
+      own ? `set for this tenant: ${own}` : 'platform limits',
+    ].join('  ');
+  });
+  return [
+    ...(lines.length === 0 ? ['No tenants.'] : lines),
+    'Outbound calls are counted in an hour, model calls in a day: what the running server last saved (within 30 seconds).',
+    'Requests are counted only in the running server: see the Usage page on the platform admin host.',
+  ];
+}
+
 /** `rangefinder tenants import|list|suspend|resume|rotate-key|rotate-data-key`. Returns lines for stdout and stderr; throws ConfigError. */
 export async function tenantsCommand(input: TenantsInput): Promise<{ out: string[]; err: string[] }> {
   const { sub, rest } = input;
@@ -534,13 +609,14 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     sub !== 'approve' &&
     sub !== 'reject' &&
     sub !== 'expire' &&
+    sub !== 'usage' &&
     sub !== 'rotate-key' &&
     sub !== 'rotate-data-key'
   ) {
     throw new UsageError(
       sub
         ? `Unknown tenants command: ${sub}`
-        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, expire, rotate-key or rotate-data-key.',
+        : 'tenants needs a sub-command: import, list, suspend, resume, approve, reject, expire, usage, rotate-key or rotate-data-key.',
     );
   }
   if (!input.platformPath) {
@@ -569,16 +645,33 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
       opened.close();
     }
   }
+  if (sub === 'usage') {
+    if (rest.length > 0) throw new UsageError('tenants usage takes no argument.');
+    const opened = openPlatform(input.platformPath, input.env, 'needed');
+    try {
+      // The limits as the file sets them, with what a platform admin set for single tenants and what
+      // the running server last saved of its budgets. Requests are counted in the server and are not saved.
+      const limits = platformLimitsFromFile(opened.platform.file.limits, undefined, {
+        unsafeAllowPrivateTenantUrls: opened.platform.file.unsafeAllowPrivateTenantUrls,
+      });
+      if (limits && opened.store) limits.restoreFrom(opened.store);
+      const { platformAdmin } = adminOf(opened, input.env, limits);
+      return { out: formatUsage(await platformAdmin.usage()), err: [] };
+    } finally {
+      opened.close();
+    }
+  }
   if (sub === 'expire') {
     if (rest.length > 0) throw new UsageError('tenants expire takes no argument.');
     const opened = openPlatform(input.platformPath, input.env, 'needed');
     try {
-      const { platformAdmin } = adminOf(opened, input.env);
+      const { platformAdmin, mail } = adminOf(opened, input.env);
       try {
         const { expired } = await platformAdmin.expirePending({
           name: 'Command line',
           email: 'command-line',
         });
+        await mail.idle();
         return {
           out: [
             expired.length === 0
@@ -600,11 +693,12 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
     if (!id || extra.length > 0) throw new UsageError(`tenants ${sub} needs exactly one tenant id.`);
     const opened = openPlatform(input.platformPath, input.env, 'needed');
     try {
-      const { platformAdmin } = adminOf(opened, input.env);
+      const { platformAdmin, mail } = adminOf(opened, input.env);
       const actor = { name: 'Command line', email: 'command-line' };
       try {
         if (sub === 'approve') {
           await platformAdmin.approve(actor, id);
+          await mail.idle();
           return {
             out: [
               `The tenant "${id}" is approved: it answers from now on. A running server sees this on the next request.`,
@@ -613,6 +707,7 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
           };
         }
         await platformAdmin.reject(actor, id);
+        await mail.idle();
         return { out: [`The tenant "${id}" is rejected and removed. Its address is free again.`], err: [] };
       } catch (error) {
         if (error instanceof PlatformAdminError) throw new ConfigError(error.message);
@@ -662,12 +757,13 @@ export async function tenantsCommand(input: TenantsInput): Promise<{ out: string
       config,
       env: input.env,
     });
+    const fileStore = fileStoreOf(config.store);
     const out = [
       `Imported the tenant "${result.tenant.id}" for ${result.tenant.hosts.join(', ')}.`,
-      config.store
+      fileStore
         ? result.keyFrom === 'environment'
-          ? `Its store ${config.store.path} is kept; its key was read from ${config.store.keyEnv}, checked against the file and sealed under the platform key. ${config.store.keyEnv} is no longer needed for it.`
-          : `Its store ${config.store.path} will be made when it first answers, under a new key sealed under the platform key.`
+          ? `Its store ${fileStore.path} is kept; its key was read from ${fileStore.keyEnv}, checked against the file and sealed under the platform key. ${fileStore.keyEnv} is no longer needed for it.`
+          : `Its store ${fileStore.path} will be made when it first answers, under a new key sealed under the platform key.`
         : 'Its config sets no store, so it keeps no settings or vault.',
     ];
     if (result.passEnv.length > 0) {
@@ -696,7 +792,7 @@ function summariesOf(platform: LoadedPlatform): TenantSummary[] {
     status: one.status,
     hosts: one.hosts,
     source: 'config file',
-    storePath: one.config.store?.path ?? null,
+    storePath: fileStoreOf(one.config.store)?.path ?? null,
     carryOverUntil: null,
     requestedBy: null,
     pendingSince: null,

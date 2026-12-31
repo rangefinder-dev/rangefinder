@@ -9,6 +9,8 @@
 
 Each image is built once, smoke-tested, and only then pushed. Deploy by `sha-<short>` or a version tag; `main` moves.
 
+To check an image's signature, provenance and SBOM before you run it, see [supply-chain.md](supply-chain.md).
+
 ## Run it
 
 ```bash
@@ -61,7 +63,11 @@ docker run -d -p 127.0.0.1:4400:4400 \
 
 `compose.yaml` and `compose.coolify.yaml` set all of these. The demo `compose.yaml` is built and smoke-tested with them in CI. The Coolify file has not been run on Coolify (see [deploy-coolify.md](deploy-coolify.md)). If a feature you turn on writes somewhere else, the server says so in its log with the path: add a volume or a `tmpfs` for that path rather than dropping `--read-only`.
 
-Also worth doing: run a version tag or a `sha-` tag, not `main`, and let your own scanner look at the image (it is `node:26-slim` plus `git`, so the base image's own advisories are the likely findings). The base image is a tag, not a digest: pin the digest in a fork if your policy asks for one.
+Also worth doing: run a version tag or a `sha-` tag, not `main`, and let your own scanner look at the image (it is `node:26-slim` plus `git`, so the base image's own advisories are the likely findings). The Dockerfile names its base image by tag and digest once the owner has run `scripts/pin-base-images` (until then the Dockerfile says `base-image-pins: pending`); see [supply-chain.md](supply-chain.md). A fork that wants its own digest runs the same script.
+
+## Machines that call it: tokens, SCIM and the audit webhook
+
+Three kinds of caller are not a person with a browser, and each has a credential of its own: a script or dashboard with an access token (`Authorization: Bearer rft_...`, only the `GET` routes under `/api/v1/`, off unless `api.tokens` is set: [api.md](api.md)), an identity provider with a SCIM token (`rfs_...`, only `/scim/v2`, off unless `scim.enabled` is set: [scim.md](scim.md)), and, going the other way, Rangefinder posting the audit log to a webhook you run (optional: [audit-log.md](audit-log.md)). An identity-aware proxy or load balancer in front of the container will turn a caller with no browser sign-in away, so a path that machines use has to be let through by the proxy for those callers (a service credential of the proxy's own, or a rule for that path); the token is then the whole of the authentication there. Nothing here has been run behind a real proxy. The audit webhook and telemetry ([telemetry.md](telemetry.md)) go out from the container, so an egress rule you run has to allow their hosts.
 
 ## Health
 

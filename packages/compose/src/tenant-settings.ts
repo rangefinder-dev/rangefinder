@@ -31,7 +31,10 @@ export const EDITABLE_SECTIONS = [
   'tracker',
   'sourceControl',
   'documents',
+  'deployments',
   'notifier',
+  'observability',
+  'flagService',
   'admins',
   'identity',
   'members',
@@ -150,6 +153,8 @@ export interface TenantSettingsServiceOptions {
   envSet?: (name: string) => boolean;
   /** Whether this server offers the platform's own sign-in (`identity.kind: platform`, from sign-up). */
   platformSignIn?: boolean;
+  /** The longest sessions and idle time the platform allows (`limits.maxSessionHours`, `limits.maxSessionIdleMinutes`). Left out: none. */
+  sessionMaximums?: () => { hours: number; idleMinutes: number } | undefined;
   /** Every address a host resolves to, for the sign-in provider check. For tests; default is the system resolver. */
   resolve?: (host: string) => Promise<string[]>;
   now?: () => number;
@@ -491,6 +496,25 @@ export class TenantSettingsService {
         .update(`${id}\n${canonical(after.identity)}`)
         .digest('hex');
       const identity = next.identity;
+      // The platform's own bounds on how long a sign-in lasts: a value past them would only be cut at the next request.
+      const maximums = this.#options.sessionMaximums?.();
+      if (maximums && (identity.kind === 'oidc' || identity.kind === 'platform')) {
+        if (identity.sessionHours > maximums.hours) {
+          problems.push({
+            path: 'identity.sessionHours',
+            message: `This platform does not allow a sign-in to last more than ${maximums.hours} hours.`,
+          });
+        }
+        if (
+          maximums.idleMinutes > 0 &&
+          (identity.idleMinutes === 0 || identity.idleMinutes > maximums.idleMinutes)
+        ) {
+          problems.push({
+            path: 'identity.idleMinutes',
+            message: `This platform requires a sign-in to end after at most ${maximums.idleMinutes} idle minutes (0, no limit, is not allowed).`,
+          });
+        }
+      }
       if (identity.kind === 'oidc') {
         if (identity.redirectUri !== undefined) {
           let host = '';

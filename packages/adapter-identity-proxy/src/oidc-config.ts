@@ -38,8 +38,19 @@ export const OidcIdentityConfigSchema = z.strictObject({
   /** Exactly the callback registered with the provider. Left out: `server.publicUrl` plus `/auth/callback`. */
   redirectUri: HttpsOrLocalUrl.optional(),
   scopes: z.array(z.string().min(1).max(100)).min(1).max(20).default(['openid', 'email', 'profile']),
-  /** How long a person stays signed in. Nothing can end a session sooner than this, short of changing the secret. */
+  /** How long a person stays signed in, whatever else happens. An admin can end a session sooner (docs/sign-in.md). */
   sessionHours: z.number().int().min(1).max(720).default(8),
+  /** A session left unused this long ends. 0 turns the idle limit off. */
+  idleMinutes: z.number().int().min(0).max(43_200).default(120),
+  /**
+   * Refuse a sign-in unless the provider says a second factor was used (its `amr` or `acr` claim).
+   * Relies on what the provider asserts; Rangefinder cannot check it.
+   */
+  requireMfa: z.boolean().default(false),
+  /** Values of `amr` (RFC 8176) that count as a second factor. */
+  mfaAmrValues: z.array(z.string().min(1).max(100)).max(20).default(['mfa']),
+  /** Values of `acr` that count as a second factor: the provider's own, so none by default. */
+  mfaAcrValues: z.array(z.string().min(1).max(200)).max(20).default([]),
   claims: z
     .strictObject({
       id: ClaimNameSchema.default(CLAIM_DEFAULTS.id),

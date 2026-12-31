@@ -1,3 +1,4 @@
+import { AzureReposReposSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketReposSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ReposSchema as GitHubReposSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabReposSchema } from '@rangefinder-dev/adapter-gitlab';
@@ -7,6 +8,7 @@ import {
   StageLabelsSchema,
   StatusMapSchema,
 } from '@rangefinder-dev/adapter-jira';
+import { MAX_QUERIES, MAX_QUERY_CHARS, MeasureQueriesSchema } from '@rangefinder-dev/adapter-observability';
 import { BoardSummaryFileSchema } from '@rangefinder-dev/board-summary';
 import { STAGES, StageSchema, stageWritten } from '@rangefinder-dev/core';
 import { isRef } from '@rangefinder-dev/ports';
@@ -18,10 +20,14 @@ import type {
   StoreProblem,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { ApiConfigSchema, apiOf } from './api-config.js';
+import { AUDIT_STREAM_SECRET, AuditStreamSchema, RetentionDaysSchema } from './audit-log.js';
 import {
+  AgentJobsConfigSchema,
   MemberDomainsSchema,
   MemberEmailsSchema,
   operateSettings,
+  prActionsSettings,
   type RangefinderConfig,
   RangefinderConfigSchema,
   ServerDraftModelSchema,
@@ -31,6 +37,8 @@ import {
   serverDraftReposProblems,
 } from './config.js';
 import { movesOf } from './moves.js';
+import { ScimConfigSchema, scimOf } from './scim-config.js';
+import { TENANT_HEADERS_SECRET, TenantTelemetrySchema } from './tenant-exporter.js';
 
 /**
  * The settings that may be changed from the app, and nothing else may be. Each is one entry here:
@@ -112,6 +120,7 @@ function define<S extends z.ZodType>(entry: {
 // the file can never disagree about what a value may be.
 const board = BoardSummaryFileSchema.shape;
 const jira = RangefinderConfigSchema.shape.tracker.options[2].shape;
+const jobs = AgentJobsConfigSchema.shape;
 
 /**
  * Every column, each a number or null. The file may leave columns out and take the book's
@@ -137,10 +146,18 @@ function fileOnlyLabels(labels: Record<string, string | undefined>): string {
 }
 
 const NOT_GITHUB =
-  'It is a setting of the GitHub, GitLab or Bitbucket connection, and source control here is not GitHub, GitLab or Bitbucket.';
+  'It is a setting of the GitHub, GitLab, Bitbucket or Azure Repos connection, and source control here is none of them.';
+const NOT_GITHUB_ONLY =
+  'Rangefinder can do this only on GitHub, and source control here is not GitHub (it is refused for GitLab, Bitbucket Cloud and Azure Repos: docs/pr-actions.md).';
 const NOT_PLATFORM_SIGN_IN =
   'It lists who may sign in through the platform, and this deployment signs people in another way.';
 
+const NOT_SHARED_TELEMETRY =
+  'This server sends its telemetry from the config file (telemetry), so there is no tenant exporter to set.';
+const NOT_PROMETHEUS =
+  'It is a setting of the Prometheus connection, and nothing here reads measures from Prometheus: set observability (kind prometheus) first.';
+const NOT_SIGNING_TRACKER =
+  'Notes are signed only on Jira, Jira Server and Azure Boards, and the tracker here is none of them.';
 const NOT_JIRA = 'It is a setting of the Jira tracker, and the tracker here is not Jira.';
 const NO_SERVER_DRAFT =
   'Drafting plans on the server is not set up here: plan.serverDraft is not in the config file.';
@@ -202,6 +219,15 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, shapedLimit) => ({ ...config, board: { ...config.board, shapedLimit } }),
   }),
   define({
+    key: 'board.reviewLimit',
+    label: 'Review limit: changes waiting for review',
+    description:
+      'The most changes (tasks In review) one team may have waiting for a review at once before it is said on the team board; the book suggests three or four. Empty means it is not said. It advises and never stops work.',
+    schema: board.reviewLimit.unwrap(),
+    read: (config) => ({ value: config.board.reviewLimit }),
+    write: (config, reviewLimit) => ({ ...config, board: { ...config.board, reviewLimit } }),
+  }),
+  define({
     key: 'tracker.defects.urgentPriorities',
     label: 'Priorities that make a defect urgent',
     description:
@@ -256,10 +282,19 @@ export const SETTINGS: readonly SettingDefinition[] = [
     // A value sent by the app may write a stage as the file does ("selected"), as the file may.
     stored: StatusMapSchema,
     hint: { kind: 'status-map', stages: STAGES.map(stageWritten) },
+    // Azure Boards has one too, of its states: the same setting, read and written the same way.
     read: (config) =>
-      config.tracker.kind === 'jira' ? { value: config.tracker.statusMap } : { whyNot: NOT_JIRA },
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
+        ? { value: config.tracker.statusMap }
+        : { whyNot: NOT_JIRA },
     write: (config, statusMap) =>
-      config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, statusMap } } : config,
+      config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards'
+        ? { ...config, tracker: { ...config.tracker, statusMap } }
+        : config,
   }),
   define({
     key: 'tracker.owningTeamField',
@@ -314,11 +349,45 @@ export const SETTINGS: readonly SettingDefinition[] = [
       config.tracker.kind === 'jira' ? { ...config, tracker: { ...config.tracker, teamIds } } : config,
   }),
   define({
+    key: 'tracker.noteSigning.enabled',
+    label: 'Sign the notes Rangefinder writes',
+    description:
+      'When on, each note Rangefinder writes to a ticket carries a signature, so it can say whether the note has been edited since. Notes written before it was on read as "written before signing was on". It needs the signing key the config file names (tracker.noteSigning); a failed check is advice and never hides a note.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) => {
+      if (
+        config.tracker.kind !== 'jira' &&
+        config.tracker.kind !== 'jira-server' &&
+        config.tracker.kind !== 'azure-boards'
+      ) {
+        return { whyNot: NOT_SIGNING_TRACKER };
+      }
+      if (!config.tracker.noteSigning) {
+        return {
+          whyNot:
+            'No signing key is named: tracker.noteSigning is not in the config file. The file says where the key is kept; this switch only turns signing on and off.',
+        };
+      }
+      return { value: config.tracker.noteSigning.enabled };
+    },
+    write: (config, enabled) => {
+      const tracker = config.tracker;
+      if (
+        (tracker.kind === 'jira' || tracker.kind === 'jira-server' || tracker.kind === 'azure-boards') &&
+        tracker.noteSigning
+      ) {
+        return { ...config, tracker: { ...tracker, noteSigning: { ...tracker.noteSigning, enabled } } };
+      }
+      return config;
+    },
+  }),
+  define({
     key: 'sourceControl.repos',
     label: 'GitHub repos',
     description:
       'The repos Rangefinder may read and comment on, as owner/name. Only owners the config file already lists can be used; any other repo is never requested.',
-    schema: z.union([GitHubReposSchema, GitLabReposSchema, BitbucketReposSchema]),
+    schema: z.union([GitHubReposSchema, GitLabReposSchema, BitbucketReposSchema, AzureReposReposSchema]),
     hint: { kind: 'repo-list', maxItems: 500, maxLength: 200 },
     words: (config) =>
       config.sourceControl.kind === 'gitlab'
@@ -333,24 +402,33 @@ export const SETTINGS: readonly SettingDefinition[] = [
               description:
                 'The repositories Rangefinder may read and comment on, as workspace/repository. Only workspaces the config file already lists can be used; any other repository is never requested.',
             }
-          : null,
+          : config.sourceControl.kind === 'azure-repos'
+            ? {
+                label: 'Azure Repos repositories',
+                description:
+                  'The repositories Rangefinder may read and comment on, as project/repository. Only projects the config file already lists can be used; any other repository is never requested.',
+              }
+            : null,
     read: (config) =>
       config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? { value: config.sourceControl.repos }
         : { whyNot: NOT_GITHUB },
     write: (config, repos) =>
       config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? { ...config, sourceControl: { ...config.sourceControl, repos: repos as string[] } }
         : config,
     check: (file, repos) => {
       if (
         (file.sourceControl.kind !== 'github' &&
           file.sourceControl.kind !== 'gitlab' &&
-          file.sourceControl.kind !== 'bitbucket') ||
+          file.sourceControl.kind !== 'bitbucket' &&
+          file.sourceControl.kind !== 'azure-repos') ||
         !Array.isArray(repos)
       )
         return [];
@@ -360,7 +438,9 @@ export const SETTINGS: readonly SettingDefinition[] = [
           ? GitHubReposSchema
           : file.sourceControl.kind === 'gitlab'
             ? GitLabReposSchema
-            : BitbucketReposSchema;
+            : file.sourceControl.kind === 'bitbucket'
+              ? BitbucketReposSchema
+              : AzureReposReposSchema;
       const spelled = kindSchema.safeParse(repos);
       const wrong = spelled.success
         ? []
@@ -406,6 +486,22 @@ export const SETTINGS: readonly SettingDefinition[] = [
           ? []
           : [{ path: String(row), message: 'is not a plain branch name (letters, digits and . _ / @ + -)' }],
       ),
+  }),
+  define({
+    key: 'observability.queries',
+    label: 'Measures read around an incident',
+    description:
+      'The measures a first diagnosis reads from Prometheus, each a name, words for it, a query and a unit. At most 12; a query is at most 500 characters. They are written here by an admin and read as written: nothing from a ticket, a page or a model is ever put in one. Empty means none.',
+    schema: MeasureQueriesSchema,
+    hint: { kind: 'measures', maxItems: MAX_QUERIES, maxQueryLength: MAX_QUERY_CHARS },
+    read: (config) =>
+      config.observability?.kind === 'prometheus'
+        ? { value: config.observability.queries }
+        : { whyNot: NOT_PROMETHEUS },
+    write: (config, queries) =>
+      config.observability?.kind === 'prometheus'
+        ? { ...config, observability: { ...config.observability, queries } }
+        : config,
   }),
   // Drafting on the server. What these may point at is bounded by the file (plan.serverDraft's
   // allowed hosts and allowed repos), and each value is checked against those bounds when it is
@@ -460,6 +556,82 @@ export const SETTINGS: readonly SettingDefinition[] = [
         : config,
   }),
   define({
+    key: 'prActions.merges',
+    label: 'Let people merge a pull request from the review page, as themselves',
+    description:
+      'Off by default. When on, a signed-in person who has connected their own GitHub account sees a Merge button on the review page, confirms what will merge, and it is merged with their own account. Rangefinder never merges by itself, never approves, and never skips a branch protection rule.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.sourceControl.kind === 'github'
+        ? { value: prActionsSettings(config).merges }
+        : { whyNot: NOT_GITHUB_ONLY },
+    write: (config, merges) => ({ ...config, prActions: { ...prActionsSettings(config), merges } }),
+  }),
+  define({
+    key: 'prActions.statusCheck',
+    label: 'Publish the review result as a commit status',
+    description:
+      'Off by default. When on, the review result is left on the pull request head as a commit status (success or failure) with the deployment\u2019s own GitHub credential. Rangefinder does not require it: a team may make it required in its own branch protection, and then a failure does block a merge. This is the one place a gate can stop a merge, and only if you choose it.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.sourceControl.kind === 'github'
+        ? { value: prActionsSettings(config).statusCheck }
+        : { whyNot: NOT_GITHUB_ONLY },
+    write: (config, statusCheck) => ({ ...config, prActions: { ...prActionsSettings(config), statusCheck } }),
+  }),
+  define({
+    key: 'agentJobs.maxConcurrent',
+    label: 'Jobs that run at once',
+    description:
+      'How many runs of a model or an agent (the plan check, a long draft, the scheduled document check) go at once. The rest wait their turn. The daily limits and the time one may take are the config file\u2019s.',
+    schema: jobs.maxConcurrent,
+    read: (config) => ({ value: config.agentJobs.maxConcurrent }),
+    write: (config, maxConcurrent) => ({ ...config, agentJobs: { ...config.agentJobs, maxConcurrent } }),
+  }),
+  define({
+    key: 'agentJobs.retentionDays',
+    label: 'Days a finished job is kept',
+    description:
+      'How long a finished job, with what it found, stays in the jobs list. A draft kept here is only a draft: it is gone after this many days.',
+    schema: jobs.retentionDays,
+    read: (config) => ({ value: config.agentJobs.retentionDays }),
+    write: (config, retentionDays) => ({ ...config, agentJobs: { ...config.agentJobs, retentionDays } }),
+  }),
+  define({
+    key: 'agentJobs.paused',
+    label: 'Pause new jobs',
+    description:
+      'True stops any new job from being started, by a person or by the schedule. What is running is let finish. For a day the model must not be called.',
+    schema: jobs.paused,
+    hint: { kind: 'flag' },
+    read: (config) => ({ value: config.agentJobs.paused }),
+    write: (config, paused) => ({ ...config, agentJobs: { ...config.agentJobs, paused } }),
+  }),
+  define({
+    key: 'agentJobs.documentCheck.postProposals',
+    label: 'Scheduled document check posts its proposal',
+    description:
+      'True lets the scheduled check of a document against the code leave what it found as a note on the document\u2019s ticket, as a suggestion with the changes shown, where the tracker may be written to. Off, the proposal stays in the jobs list. It never changes the document.',
+    schema: z.boolean(),
+    hint: { kind: 'flag' },
+    read: (config) =>
+      config.agentJobs.documentCheck
+        ? { value: config.agentJobs.documentCheck.postProposals }
+        : { whyNot: 'No document check is set up here: agentJobs.documentCheck is not in the config file.' },
+    write: (config, postProposals) =>
+      config.agentJobs.documentCheck
+        ? {
+            ...config,
+            agentJobs: {
+              ...config.agentJobs,
+              documentCheck: { ...config.agentJobs.documentCheck, postProposals },
+            },
+          }
+        : config,
+  }),
+  define({
     key: 'onboarding.dismissed',
     label: 'First-run checklist put away',
     description:
@@ -492,6 +664,107 @@ export const SETTINGS: readonly SettingDefinition[] = [
         ? { value: config.members?.domains ?? [] }
         : { whyNot: NOT_PLATFORM_SIGN_IN },
     write: (config, domains) => ({ ...config, members: { emails: config.members?.emails ?? [], domains } }),
+  }),
+  define({
+    key: 'api.tokenMaxDays',
+    label: 'Longest life of an access token, in days',
+    description:
+      'No access token may be made to last longer than this (365 at most). Tokens already made keep the expiry they were given. Whether tokens are allowed at all is not set here: the file, or on a shared server the platform admin, decides.',
+    schema: ApiConfigSchema.shape.tokenMaxDays,
+    read: (config) => ({ value: apiOf(config).tokenMaxDays }),
+    write: (config, tokenMaxDays) => ({ ...config, api: { ...apiOf(config), tokenMaxDays } }),
+  }),
+  define({
+    key: 'api.defaultRatePerMinute',
+    label: 'Requests a minute a new access token gets',
+    description:
+      'The rate a token is made with when its maker names none. A token may be made with its own rate, up to 6000 a minute.',
+    schema: ApiConfigSchema.shape.defaultRatePerMinute,
+    read: (config) => ({ value: apiOf(config).defaultRatePerMinute }),
+    write: (config, defaultRatePerMinute) => ({ ...config, api: { ...apiOf(config), defaultRatePerMinute } }),
+  }),
+  define({
+    key: 'scim.memberGroups',
+    label: 'SCIM groups whose people are members',
+    description:
+      'Names of the groups your identity provider provisions over SCIM whose people may do everything the config switches on. A person in this and in a viewer group is a member: the higher role wins. The groups in roles.memberGroups in the file count too. Names are kept exactly as the provider spells them. SCIM never makes anyone an admin.',
+    schema: ScimConfigSchema.shape.memberGroups,
+    hint: { kind: 'text-list', maxItems: 100, maxLength: 200 },
+    read: (config) => ({ value: scimOf(config).memberGroups }),
+    write: (config, memberGroups) => ({ ...config, scim: { ...scimOf(config), memberGroups } }),
+  }),
+  define({
+    key: 'scim.viewerGroups',
+    label: 'SCIM groups whose people can only look',
+    description:
+      'Names of the groups your identity provider provisions over SCIM whose people may look at everything and change nothing. The groups in roles.viewerGroups in the file count too. A group named nowhere grants nothing.',
+    schema: ScimConfigSchema.shape.viewerGroups,
+    hint: { kind: 'text-list', maxItems: 100, maxLength: 200 },
+    read: (config) => ({ value: scimOf(config).viewerGroups }),
+    write: (config, viewerGroups) => ({ ...config, scim: { ...scimOf(config), viewerGroups } }),
+  }),
+  define({
+    key: 'scim.maxPeople',
+    label: 'Most people SCIM may keep active',
+    description:
+      'No more than this many provisioned people may be active at once. Empty means 5000 on one server, and the platform\u2019s number on a shared one. It can lower what the platform allows and never raise it. Whether SCIM is on at all is not set here: the file, or the platform admin, decides.',
+    schema: ScimConfigSchema.shape.maxPeople.unwrap().nullable(),
+    hint: { kind: 'number', min: 1, max: 100_000, nullable: true },
+    read: (config) => ({ value: scimOf(config).maxPeople ?? null }),
+    write: (config, maxPeople) => {
+      const { maxPeople: _removed, ...rest } = scimOf(config);
+      return { ...config, scim: maxPeople === null ? rest : { ...rest, maxPeople } };
+    },
+  }),
+  define({
+    key: 'tenantTelemetry',
+    label: 'Send this organisation\u2019s own telemetry to a backend of its own',
+    description:
+      'Where this tenant\u2019s own metrics, traces and logs go (OpenTelemetry, OTLP over https), besides the platform\u2019s. Only on a shared server whose platform admin allows it. Headers, if the collector needs them, are the vault secret TELEMETRY_HEADERS, set for "Headers for sending telemetry" before this is saved.',
+    schema: TenantTelemetrySchema.nullable(),
+    hint: { kind: 'telemetry' },
+    read: (config) =>
+      config.telemetry ? { whyNot: NOT_SHARED_TELEMETRY } : { value: config.tenantTelemetry ?? null },
+    write: (config, value) => {
+      const { tenantTelemetry: _removed, ...rest } = config;
+      return value === null ? rest : { ...rest, tenantTelemetry: value };
+    },
+    secrets: (value) =>
+      value?.headers
+        ? [{ path: 'headers', name: TENANT_HEADERS_SECRET, purpose: 'telemetry-headers' as const }]
+        : [],
+  }),
+  define({
+    key: 'auditLog.retentionDays',
+    label: 'How long the audit log is kept',
+    description:
+      'Days that rows of the audit log (sign-ins, people, settings, secrets, moves) are kept before they are removed, oldest first, by age alone. At least 7. Empty means the platform\u2019s default, or 365 days where there is none. A shared server\u2019s platform may allow fewer days than this asks for: the platform\u2019s number is then the one used.',
+    schema: RetentionDaysSchema.nullable(),
+    hint: { kind: 'number', min: 7, max: 3650, nullable: true },
+    read: (config) => ({ value: config.auditLog?.retentionDays ?? null }),
+    write: (config, retentionDays) => {
+      const { retentionDays: _removed, ...rest } = config.auditLog ?? {};
+      const kept = retentionDays === null ? rest : { ...rest, retentionDays };
+      const { auditLog: _gone, ...without } = config;
+      return Object.keys(kept).length === 0 ? without : { ...without, auditLog: kept };
+    },
+  }),
+  define({
+    key: 'auditLog.stream',
+    label: 'Send the audit log somewhere as well',
+    description:
+      'A signed webhook: an https address, at a host name, never an address. Rows are sent after they are kept, in order, and the log is the queue: nothing is lost while the destination is down, up to the retention. The webhook\u2019s signing key is the vault secret AUDIT_STREAM_SECRET, set for "The key that signs what the audit log sends" before this is saved. A shared server\u2019s platform may not allow a destination of a tenant\u2019s own.',
+    schema: AuditStreamSchema.nullable(),
+    hint: { kind: 'audit-stream' },
+    read: (config) => ({ value: config.auditLog?.stream ?? null }),
+    write: (config, stream) => {
+      const { stream: _removed, ...rest } = config.auditLog ?? {};
+      const kept = stream === null ? rest : { ...rest, stream };
+      const { auditLog: _gone, ...without } = config;
+      return Object.keys(kept).length === 0 ? without : { ...without, auditLog: kept };
+    },
+    secrets: (value) =>
+      value?.enabled ? [{ path: '', name: AUDIT_STREAM_SECRET, purpose: 'audit-stream' as const }] : [],
   }),
 ];
 
@@ -533,6 +806,12 @@ export type SettingHint =
   | { kind: 'secret-name'; purpose: SecretPurpose }
   /** A yes or no that has a page of its own: the first-run checklist's put-away flag. */
   | { kind: 'flag' }
+  /** Rows of a measure: its name, its words, its query, its unit and whether it is a range or one value. */
+  | { kind: 'measures'; maxItems: number; maxQueryLength: number }
+  /** A tenant's own telemetry destination: a form of its own, beside the list, not among the settings. */
+  | { kind: 'telemetry' }
+  /** Where the audit log is sent: a form on the Audit log page, beside the log. */
+  | { kind: 'audit-stream' }
   | { kind: 'json' };
 
 type Json = Record<string, unknown>;
@@ -691,6 +970,12 @@ export function settingsAsConfig(settings: readonly EffectiveSetting[]): Record<
     if (!setting.applies) continue;
     // A flag nobody set from the app says nothing worth writing into a file.
     if (setting.hint.kind === 'flag' && setting.source === 'file') continue;
+    // No destination of the tenant's own says nothing worth writing either.
+    if (setting.hint.kind === 'telemetry' && setting.value === null) continue;
+    // The same for the audit log: left empty, the file says nothing and the platform's terms apply.
+    if (setting.key.startsWith('auditLog.') && setting.value === null) continue;
+    // And for SCIM's own limit on people: empty means the platform's, or the default.
+    if (setting.key === 'scim.maxPeople' && setting.value === null) continue;
     const path = setting.key.split('.');
     let at = root;
     for (const part of path.slice(0, -1)) {

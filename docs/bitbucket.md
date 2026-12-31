@@ -2,6 +2,8 @@
 
 Rangefinder can read pull requests and files from the Bitbucket Cloud repositories you list, as an alternative to [GitHub](github.md) or [GitLab](gitlab.md). It reads, and where it writes it only ever leaves comments. There is no code in it that approves, declines, merges or pushes.
 
+Merging a pull request as yourself and the review's commit status ([pr-actions.md](pr-actions.md)) are **refused, in words, for Bitbucket Cloud**: they work only with GitHub, and there is no per-person sign-in for Bitbucket Cloud to merge with. This adapter has no code that merges.
+
 > **Not proved against a real Bitbucket.** Every Bitbucket API address and answer shape in this adapter was written from memory of Bitbucket Cloud's REST API 2.0. It was tested only against a stand-in written by the same hand, so the two can agree with each other and both be wrong. Run `rangefinder check` against your own Bitbucket first ([Setup check](#the-setup-check)), and expect to find a shape that differs. See [What is not verified](#what-is-not-verified).
 
 Bitbucket Server and Data Center are a different product with a different API and are **not** covered. Only Bitbucket Cloud is.
@@ -92,7 +94,7 @@ Nothing is made up. Where Bitbucket does not say, the answer says it does not kn
 - **Reviewers who only commented are not listed.** "Reviewed" means approved or asked for changes.
 - **The Settings page's help works for Bitbucket** (see [settings.md](settings.md)): **Suggest from Bitbucket** for the repositories and the main line, who could be an admin, and the drift check. Two things differ: the workspace's administrators are read from the workspace's permissions, which takes an administrator's credential (otherwise the list is empty and the page says so), and they are listed by nickname and name with no email address; and a repository that was renamed or moved is found only where Bitbucket answers with a redirect (never followed) or with another name, while Bitbucket says "not found" alike of a deleted repository and one the credential cannot see.
 - **The review page** works for a repository: the page's address is `/reviews/<workspace>/<repository>/<number>`.
-- **Not built:** Bitbucket Server and Data Center, and Azure Repos (listed as "Not available yet" on the Settings page).
+- **Not built:** Bitbucket Server and Data Center. Azure Repos is in [azure-repos.md](azure-repos.md).
 
 ## The Setup check
 

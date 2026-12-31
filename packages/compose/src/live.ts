@@ -1,8 +1,16 @@
 import type { JiraTrackerConfig } from '@rangefinder-dev/adapter-jira';
-import { DEFAULT_TENANT_ID, tenantConsole } from '@rangefinder-dev/ports';
+import {
+  DEFAULT_TENANT_ID,
+  noopTelemetry,
+  readsDeployments,
+  type SessionHooks,
+  type Telemetry,
+  tenantConsole,
+} from '@rangefinder-dev/ports';
 import {
   isSecretName,
   KeyError,
+  openPostgresStore,
   openStore,
   readKey,
   type Store,
@@ -10,15 +18,23 @@ import {
   VaultError,
 } from '@rangefinder-dev/store';
 import {
+  type AuditLogPolicy,
+  type AuditLogTerms,
+  auditPolicyOf,
+  SINGLE_TENANT_AUDIT_TERMS,
+} from './audit-log.js';
+import {
   type ComposeOptions,
   compose,
   type Deps,
   type Env,
+  makeObservability,
   makeSourceControl,
   makeTracker,
 } from './compose.js';
 import { ConfigError, type RangefinderConfig } from './config.js';
 import type { OutboundControls } from './limits.js';
+import { type SessionMaximums, sessionPolicyOf } from './sessions.js';
 import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   checkDriftFrom,
@@ -36,14 +52,19 @@ import {
   suggestStatusMapOfCandidate,
   suggestTeamIdsFrom,
 } from './status-map.js';
+import { measuredStore } from './store-telemetry.js';
+import { adapterKindOf, DEFAULT_PROPAGATE_TO, measuredOutbound } from './telemetry.js';
 
 export interface OpenStoreChoice {
   /**
    * "serve" (the default) is for the server: the key is required and the file is made when it is
    * not there. "read" is for a command that only reads settings: no key is asked for, nothing is
    * made or changed, and a store that has not been made yet is as if there were none.
+   * "read-with-key" is the same but the key is read as well (a missing or wrong one stops it, as it
+   * does the server), so the vault answers and the secrets a tenant keeps there can be used: for a
+   * command that only reads on behalf of one tenant of a shared server.
    */
-  mode?: 'serve' | 'read';
+  mode?: 'serve' | 'read' | 'read-with-key';
 }
 
 /**
@@ -60,9 +81,9 @@ export function openConfiguredStore(
 ): Store | null {
   const { store } = config;
   if (!store) return null;
-  const reading = choice.mode === 'read';
+  const reading = choice.mode === 'read' || choice.mode === 'read-with-key';
   let key: Buffer | null = null;
-  if (!reading) {
+  if (!reading || choice.mode === 'read-with-key') {
     try {
       key = readKey(env[store.keyEnv], store.keyEnv);
     } catch (error) {
@@ -71,13 +92,33 @@ export function openConfiguredStore(
       throw error;
     }
   }
+  let url = '';
+  if (store.kind === 'postgres') {
+    const given = env[store.urlEnv];
+    if (given === undefined || given.trim() === '') {
+      throw new ConfigError(`The Postgres connection string is not set: set ${store.urlEnv} (store.urlEnv).`);
+    }
+    url = given.trim();
+  }
   try {
-    return openStore({ path: store.path, key, schemas: settingSchemas(), readOnly: reading });
+    return store.kind === 'postgres'
+      ? openPostgresStore({
+          postgres: { url, schema: store.schema, poolMax: store.poolMax },
+          key,
+          schemas: settingSchemas(),
+          readOnly: reading,
+        })
+      : openStore({ path: store.path, key, schemas: settingSchemas(), readOnly: reading });
   } catch (error) {
     if (!(error instanceof StoreError)) throw error;
     if (reading && error.reason === 'absent') return null;
+    // Said by where it is kept, never by the connection string: that holds a password.
+    const where =
+      store.kind === 'postgres'
+        ? `The Postgres store in the schema ${store.schema} (store.schema)`
+        : `The store at ${store.path} (store.path)`;
     throw new ConfigError(
-      `The store at ${store.path} (store.path) cannot be used: ${error.message}${
+      `${where} cannot be used: ${error.message}${
         error.reason === 'wrong-key' ? ` The key is read from ${store.keyEnv} (store.keyEnv).` : ''
       }`,
     );
@@ -166,14 +207,33 @@ export interface LiveOptions extends OpenStoreChoice {
   outbound?: OutboundControls;
   /** The sign-in of a tenant whose `identity.kind` is platform (see ComposeOptions). */
   platformSignIn?: ComposeOptions['platformSignIn'];
+  /** Where this tenant's metrics, traces and logs go. Left out: nowhere, and nothing is measured. */
+  telemetry?: Telemetry;
+  /** The adapter kinds a `traceparent` is sent to. */
+  propagateTo?: ComposeOptions['propagateTo'];
+  /** The longest sessions and idle time the platform allows this tenant (limits.sessions). Left out: only the tenant's own settings. */
+  sessionMaximums?: SessionMaximums;
+  /** What the platform lets this tenant do with its audit log. Left out: a single config file's own terms. */
+  auditTerms?: AuditLogTerms;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
 export interface Live {
   /** The config exactly as the file gave it. Everything the app may not change is read from here. */
   readonly file: RangefinderConfig;
+  /**
+   * The controls this tenant's outbound calls are held to (the guarded, pinned fetch with the deny
+   * list and the budgets), or undefined where none apply (a single config file). Whatever reaches out
+   * on this tenant's behalf (the Setup check, the suggestions) must be built with these.
+   */
+  readonly outbound?: OutboundControls;
   /** Null when no store is configured (or, for a reading command, not made yet). */
   readonly store: Store | null;
+  /**
+   * Sessions kept in the store, with the policy in use and who is deactivated, for the sign-in
+   * that keeps them. Null where there is no store: the cookie alone is then the session.
+   */
+  readonly sessions: SessionHooks | null;
   /**
    * The adapters and the config in use. Called once per request: the store is asked each time, so a
    * change takes effect at once and without a restart, and the same Deps are handed back for as
@@ -184,6 +244,8 @@ export interface Live {
   settings(): Effective;
   /** Why the store could not be read just now, or null. While it cannot, the file's values are in use. */
   storeProblem(): string | null;
+  /** How long the audit log is kept and where it is sent, from the settings in use held to what the platform allows. */
+  auditLog(): AuditLogPolicy;
   /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
   /** What the source control in use can help with on the Settings page, by what the adapter declares. */
@@ -240,7 +302,13 @@ export function composeLive(
   options: LiveOptions = {},
 ): Live {
   // Opened first: a store that cannot be used stops start-up before anything else is built.
-  const store = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
+  const telemetry = options.telemetry ?? noopTelemetry;
+  const propagateTo = options.propagateTo ?? DEFAULT_PROPAGATE_TO;
+  const through = (kind: string | undefined) =>
+    measuredOutbound(adapterKindOf(kind), options.outbound, telemetry, propagateTo);
+  const opened = options.store !== undefined ? options.store : openConfiguredStore(config, env, options);
+  // Each store operation is timed and counted where telemetry is on (see store-telemetry.ts).
+  const store = opened && telemetry.enabled ? measuredStore(opened, telemetry, 'tenant') : opened;
   // The sample data is dated from the clock given here, where one is.
   const given = options.now;
   // A tenant of a shared server reads the secrets its config names from its own vault first. One
@@ -249,12 +317,23 @@ export function composeLive(
     options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID
       ? tenantEnv(store, env, config.store ? [config.store.keyEnv] : [])
       : env;
+  // Asked again on every request: a session's limits follow the settings in use, and a person
+  // deactivated a moment ago is refused at the next request. `current` is defined below.
+  const sessions: SessionHooks | null = store
+    ? {
+        registry: store.sessions,
+        policy: () => sessionPolicyOf(current().effective.config.identity, options.sessionMaximums),
+        admit: (email) => !store.access.isDeactivated(email),
+      }
+    : null;
   const base = compose(config, adapterEnv, {
+    ...(sessions ? { sessions } : {}),
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
     ...(options.carryOverUntil !== undefined ? { carryOverUntil: options.carryOverUntil } : {}),
     ...(options.outbound ? { outbound: options.outbound } : {}),
     ...(options.platformSignIn ? { platformSignIn: options.platformSignIn } : {}),
+    ...(telemetry.enabled ? { telemetry, propagateTo } : {}),
   });
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
@@ -269,6 +348,9 @@ export function composeLive(
   /** Likewise for source control: a changed repo list means a rebuild, and nothing else of it can change. */
   let sourceBuiltFrom = JSON.stringify(config.sourceControl);
   let sourceControl = base.sourceControl;
+  /** Likewise for alerts and measures: only a change to their settings (the queries, say) rebuilds them. */
+  let observabilityBuiltFrom = JSON.stringify(config.observability ?? null);
+  let observability = base.observability ?? null;
   let tracker: ReturnType<typeof makeTracker> = {
     tracker: base.tracker,
     trackerWriter: base.trackerWriter,
@@ -311,36 +393,72 @@ export function composeLive(
     const effective = effectiveConfig(config, stored);
     const trackerConfig = JSON.stringify(effective.config.tracker);
     if (trackerConfig !== trackerBuiltFrom) {
-      // Only Jira has settings here. The sample tracker holds what was written to it: never rebuilt.
-      if (effective.config.tracker.kind === 'jira')
-        tracker = makeTracker(effective.config, adapterEnv, undefined, options.outbound);
+      // Only Jira, Jira Server and Azure Boards have settings here. The sample tracker holds what was written to it: never rebuilt.
+      if (
+        effective.config.tracker.kind === 'jira' ||
+        effective.config.tracker.kind === 'jira-server' ||
+        effective.config.tracker.kind === 'azure-boards'
+      )
+        tracker = makeTracker(
+          effective.config,
+          adapterEnv,
+          undefined,
+          through(effective.config.tracker.kind),
+        );
       trackerBuiltFrom = trackerConfig;
     }
     const sourceConfig = JSON.stringify(effective.config.sourceControl);
     if (sourceConfig !== sourceBuiltFrom) {
-      // Only GitHub, GitLab and Bitbucket have settings here; the sample is never rebuilt.
+      // Only GitHub, GitLab, Bitbucket and Azure Repos have settings here; the sample is never rebuilt.
       if (
         effective.config.sourceControl.kind === 'github' ||
         effective.config.sourceControl.kind === 'gitlab' ||
-        effective.config.sourceControl.kind === 'bitbucket'
+        effective.config.sourceControl.kind === 'bitbucket' ||
+        effective.config.sourceControl.kind === 'azure-repos'
       ) {
-        sourceControl = makeSourceControl(effective.config, adapterEnv, options.outbound);
+        sourceControl = makeSourceControl(
+          effective.config,
+          adapterEnv,
+          through(effective.config.sourceControl.kind),
+        );
       }
       sourceBuiltFrom = sourceConfig;
     }
-    held = { signature, effective, deps: { ...base, config: effective.config, ...tracker, sourceControl } };
+    const observabilityConfig = JSON.stringify(effective.config.observability ?? null);
+    if (observabilityConfig !== observabilityBuiltFrom) {
+      observability = makeObservability(effective.config, adapterEnv, through('observability'));
+      observabilityBuiltFrom = observabilityConfig;
+    }
+    // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.
+    const read = readsDeployments(base.deployments) ? base.deployments : null;
+    held = {
+      signature,
+      effective,
+      deps: {
+        ...base,
+        config: effective.config,
+        ...tracker,
+        ...(observability ? { observability } : {}),
+        ...(read ? { deployments: read } : {}),
+        sourceControl,
+      },
+    };
     return held;
   };
 
   return {
     file: config,
+    ...(options.outbound ? { outbound: options.outbound } : {}),
     store,
+    sessions,
     deps: () => current().deps,
     settings: () => current().effective,
     storeProblem: () => {
       current();
       return problem;
     },
+    auditLog: () =>
+      auditPolicyOf(current().effective.config, options.auditTerms ?? SINGLE_TENANT_AUDIT_TERMS),
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
     sourceHelp: () => sourceHelpOf(current().deps.sourceControl),
     suggestStatusMapOf: (candidate) =>
@@ -370,9 +488,11 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
   return {
     file: deps.config,
     store: null,
+    sessions: null,
     deps: () => deps,
     settings: () => effective,
     storeProblem: () => null,
+    auditLog: () => auditPolicyOf(deps.config, SINGLE_TENANT_AUDIT_TERMS),
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     sourceHelp: () => sourceHelpOf(deps.sourceControl),
     suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),

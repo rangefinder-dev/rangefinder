@@ -41,6 +41,7 @@ import {
   TeamIdSuggestionSchema,
   UnlinkedSlicesSchema,
 } from './settings-contract';
+import { TelemetrySection } from './TelemetrySection';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { PageHeader } from './ui/PageHeader';
 
@@ -276,6 +277,21 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
       </dl>
     );
   }
+  if (hint.kind === 'measures' && Array.isArray(value)) {
+    if (value.length === 0) return <p className="setting-value">None</p>;
+    return (
+      <ul className="setting-value">
+        {value.map((one, row) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place
+          <li key={row}>
+            {isRecord(one)
+              ? `${String(one.label)} [${String(one.name)}]: ${String(one.query)}${one.unit ? ` (${String(one.unit)})` : ''}, ${one.mode === 'instant' ? 'one value at the moment' : 'a series around the moment'}`
+              : ''}
+          </li>
+        ))}
+      </ul>
+    );
+  }
   if (hint.kind === 'status-map' && isRecord(value)) {
     const rows = Object.entries(value);
     if (rows.length === 0) return <p className="setting-value">None</p>;
@@ -295,6 +311,7 @@ function ShownValue({ value, hint }: { value: unknown; hint: SettingHint }) {
 
 const MODEL_PARTS = ['provider', 'baseUrl', 'model', 'keySecret'] as const;
 const REPO_PARTS = ['name', 'url', 'ref'] as const;
+const MEASURE_PARTS = ['name', 'label', 'query', 'unit', 'mode'] as const;
 /** How many rows of repos the boxes hold: one past the highest row any box belongs to. */
 const repoRows = (each: Record<string, string>): number =>
   Object.keys(each).reduce((most, part) => Math.max(most, Number.parseInt(part, 10) + 1 || 0), 0);
@@ -352,7 +369,17 @@ function draftOf(setting: Setting): Draft {
     });
     return { one: '', each };
   }
+  if (hint.kind === 'measures') {
+    const each: Record<string, string> = {};
+    (Array.isArray(value) ? value : []).forEach((one, row) => {
+      const held = isRecord(one) ? one : {};
+      for (const part of MEASURE_PARTS) each[`${row}.${part}`] = text(held[part]);
+      if (each[`${row}.mode`] === '') each[`${row}.mode`] = 'range';
+    });
+    return { one: '', each };
+  }
   if (hint.kind === 'secret-name' || hint.kind === 'field-id') return { one: text(value), each: {} };
+  if (hint.kind === 'flag') return { one: value === true ? 'on' : 'off', each: {} };
   return { one: JSON.stringify(value, null, 2) ?? '', each: {} };
 }
 
@@ -464,6 +491,35 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
     }
     return Object.keys(errors).length > 0 ? { errors } : { value };
   }
+  if (hint.kind === 'measures') {
+    const errors: Record<string, string> = {};
+    const value: Array<Record<string, unknown>> = [];
+    for (let row = 0; row < statusRows(draft.each); row += 1) {
+      const part = (name: (typeof MEASURE_PARTS)[number]): string =>
+        (draft.each[`${row}.${name}`] ?? '').trim();
+      // A row with no name, words and query at all is a row taken out.
+      if (MEASURE_PARTS.every((name) => name === 'mode' || part(name) === '')) continue;
+      if (!/^[a-z][a-z0-9-]{0,39}$/.test(part('name'))) {
+        errors[`${row}.name`] = 'Lowercase letters, digits and hyphens, such as checkout-errors.';
+      } else if (value.some((one) => one.name === part('name'))) {
+        errors[`${row}.name`] = 'This name is on another row.';
+      }
+      if (part('label') === '') errors[`${row}.label`] = 'Say what it is, such as "Checkout error rate".';
+      if (part('query') === '') errors[`${row}.query`] = 'Write the query.';
+      else if (part('query').length > hint.maxQueryLength) {
+        errors[`${row}.query`] = `At most ${hint.maxQueryLength} characters.`;
+      }
+      value.push({
+        name: part('name'),
+        label: part('label'),
+        query: part('query'),
+        unit: part('unit') === '' ? null : part('unit'),
+        mode: part('mode') === 'instant' ? 'instant' : 'range',
+      });
+    }
+    if (value.length > hint.maxItems) errors[''] = `At most ${hint.maxItems} measures.`;
+    return Object.keys(errors).length > 0 ? { errors } : { value };
+  }
   if (hint.kind === 'field-id') {
     const text = draft.one.trim();
     if (text === '') return { value: null };
@@ -472,6 +528,7 @@ function readDraft(draft: Draft, hint: SettingHint): { value: unknown } | { erro
       : { errors: { '': 'Must be a Jira field id such as customfield_10001, or empty for none.' } };
   }
   if (hint.kind === 'secret-name') return { value: draft.one.trim() === '' ? null : draft.one.trim() };
+  if (hint.kind === 'flag') return { value: draft.one === 'on' };
   try {
     return { value: JSON.parse(draft.one) };
   } catch {
@@ -495,6 +552,11 @@ function errorsFrom(error: ChangeError, hint: SettingHint): Record<string, strin
     } else if (hint.kind === 'model') {
       const part = (MODEL_PARTS as readonly string[]).includes(issue.path) ? issue.path : '';
       errors[part] = `This ${issue.message}.`.replace(/\.\.$/, '.');
+    } else if (hint.kind === 'measures') {
+      const row = /^(\d+)\./.exec(issue.path);
+      errors[''] = [errors[''], `${row ? `Row ${Number(row[1]) + 1}: ` : ''}${issue.message}.`]
+        .filter(Boolean)
+        .join(' ');
     } else if (hint.kind === 'repos') {
       // The server says which repo by its name; the rows here are numbered, so it is said in one line.
       errors[''] = [errors[''], `${issue.path}: ${issue.message}.`].filter(Boolean).join(' ');
@@ -837,7 +899,9 @@ function SettingForm({
                 ? `One on each line as group/project or group/subgroup/project, ${hint.maxItems} at most, and at least one. Only top-level groups the config file lists can be used.`
                 : sourceHelp.label === 'Bitbucket'
                   ? `One on each line as workspace/repository, ${hint.maxItems} at most, and at least one. Only workspaces the config file lists can be used.`
-                  : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
+                  : sourceHelp.label === 'Azure Repos'
+                    ? `One on each line as project/repository, ${hint.maxItems} at most, and at least one. Only projects the config file lists can be used.`
+                    : `One on each line as owner/name, ${hint.maxItems} at most, and at least one. Only owners the config file lists can be used.`
               : hint.kind === 'branch-list'
                 ? `One branch name on each line, ${hint.maxItems} at most, and at least one.`
                 : `One on each line, ${hint.maxItems} at most. Leave it empty for none.`
@@ -1113,6 +1177,99 @@ function SettingForm({
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
       )}
+      {hint.kind === 'measures' && (
+        <fieldset>
+          <legend>{label}</legend>
+          <p className="muted">
+            One row for each measure. The query is sent to Prometheus exactly as you write it, and nothing
+            from a ticket or a model is ever put in one. Empty a row to take it out.
+          </p>
+          {Array.from({ length: statusRows(draft.each) }, (_, row) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place; rows are only ever added at the end
+            <fieldset key={row} className="setting-fields">
+              <legend>{`Measure ${row + 1}`}</legend>
+              <Field label="Name" error={errors[`${row}.name`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={draft.each[`${row}.name`] ?? ''}
+                    onChange={(event) => edit(`${row}.name`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Words for it" error={errors[`${row}.label`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    value={draft.each[`${row}.label`] ?? ''}
+                    onChange={(event) => edit(`${row}.label`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Query" error={errors[`${row}.query`]}>
+                {(wiring) => (
+                  <textarea
+                    {...wiring}
+                    rows={3}
+                    spellCheck={false}
+                    value={draft.each[`${row}.query`] ?? ''}
+                    onChange={(event) => edit(`${row}.query`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Unit (optional)" error={errors[`${row}.unit`]}>
+                {(wiring) => (
+                  <input
+                    {...wiring}
+                    type="text"
+                    autoComplete="off"
+                    value={draft.each[`${row}.unit`] ?? ''}
+                    onChange={(event) => edit(`${row}.unit`, event.target.value)}
+                  />
+                )}
+              </Field>
+              <Field label="Read as" error={errors[`${row}.mode`]}>
+                {(wiring) => (
+                  <select
+                    {...wiring}
+                    value={draft.each[`${row}.mode`] || 'range'}
+                    onChange={(event) => edit(`${row}.mode`, event.target.value)}
+                  >
+                    <option value="range">A series around the moment</option>
+                    <option value="instant">One value at the moment</option>
+                  </select>
+                )}
+              </Field>
+            </fieldset>
+          ))}
+          <p>
+            <button
+              type="button"
+              className="button"
+              disabled={statusRows(draft.each) >= hint.maxItems}
+              onClick={() => {
+                const row = statusRows(draft.each);
+                setDraft((now) => ({
+                  ...now,
+                  each: {
+                    ...now.each,
+                    ...Object.fromEntries(MEASURE_PARTS.map((name) => [`${row}.${name}`, ''])),
+                    [`${row}.mode`]: 'range',
+                  },
+                }));
+              }}
+            >
+              Add a measure
+            </button>
+          </p>
+          {errors[''] && <p className="field-error">{errors['']}</p>}
+        </fieldset>
+      )}
       {hint.kind === 'team-ids' && (
         <fieldset>
           <legend>{label}</legend>
@@ -1185,6 +1342,16 @@ function SettingForm({
           </p>
           {errors[''] && <p className="field-error">{errors['']}</p>}
         </fieldset>
+      )}
+      {hint.kind === 'flag' && (
+        <Field label={label} note={notes['']} error={errors['']}>
+          {(wiring) => (
+            <select {...wiring} value={draft.one} onChange={(event) => edit('', event.target.value)}>
+              <option value="off">Off</option>
+              <option value="on">On</option>
+            </select>
+          )}
+        </Field>
       )}
       {hint.kind === 'field-id' && (
         <Field
@@ -1451,7 +1618,9 @@ function DriftSection() {
           ? 'GitLab projects'
           : help.label === 'Bitbucket'
             ? 'Bitbucket repositories'
-            : 'GitHub repos'}{' '}
+            : help.label === 'Azure Repos'
+              ? 'Azure Repos repositories'
+              : 'GitHub repos'}{' '}
         and main-line branches you have configured against what Jira and {host} show now, so a renamed status
         or a lost repo is found before it breaks a page. Nothing is changed.
       </p>
@@ -2010,6 +2179,8 @@ const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
 const PURPOSES: Record<SecretPurpose, string> = {
   'model-key': "A model's key",
   'git-token': 'A token for cloning repos',
+  'telemetry-headers': 'Headers for sending telemetry',
+  'audit-stream': 'The key that signs what the audit log sends',
   other: 'Something else',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
@@ -2436,7 +2607,17 @@ export function SettingsPage() {
   }
   const shown = fresh && fresh.over === loaded ? fresh.now : loaded;
   // The first-run checklist's put-away flag is a setting, but it has a page of its own.
-  const data = { ...shown, settings: shown.settings.filter((one) => one.key !== PUT_AWAY_KEY) };
+  // The tenant's own telemetry has a section of its own, below the settings.
+  const data = {
+    ...shown,
+    settings: shown.settings.filter(
+      (one) =>
+        one.key !== PUT_AWAY_KEY &&
+        one.key !== 'tenantTelemetry' &&
+        // The audit log's retention and destination are set on its own page.
+        !one.key.startsWith('auditLog.'),
+    ),
+  };
   const canEdit = data.admin && data.store.configured;
   const sections = [
     ...data.settings.map((setting) => ({ id: settingSectionId(setting.key), label: setting.label })),
@@ -2576,6 +2757,7 @@ export function SettingsPage() {
       {canEdit && <IdentitySection />}
       {canEdit && <PlatformStoriesSection />}
       {canEdit && <UnlinkedSlicesSection />}
+      {canEdit && <TelemetrySection version={version} onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
       {canEdit && <ChangesSection version={version} />}
     </section>

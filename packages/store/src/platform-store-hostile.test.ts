@@ -165,6 +165,8 @@ describe('a store left by an earlier version, at each step', () => {
     const db = new (sqlite().DatabaseSync)(path);
     db.exec('ALTER TABLE tenants DROP COLUMN pending_key');
     db.exec('DROP TABLE budget_counters');
+    db.exec('DROP TABLE tenant_limits');
+    db.exec('DROP TABLE telemetry_exporters');
     if (version < 4) db.exec('DROP TABLE IF EXISTS config_versions');
     if (version < 3) {
       db.exec('ALTER TABLE tenants DROP COLUMN created_by');

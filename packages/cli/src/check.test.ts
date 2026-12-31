@@ -25,7 +25,7 @@ import {
   type SourceControl,
   type Tracker,
 } from '@rangefinder-dev/ports';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
   agentAllowanceMs,
   type CheckParts,
@@ -984,6 +984,72 @@ test('a Bitbucket repository that is not found, and a credential that will not s
   expect(problems.map((one) => one.message).join('\n')).toMatch(
     /not found\. Bitbucket says the same for a repository that does not exist/,
   );
+});
+
+const azureRepos = (extra: Record<string, unknown> = {}) => ({
+  kind: 'azure-repos',
+  baseUrl: 'https://devops.example/example-org',
+  tokenEnv: 'AZ_TOKEN',
+  repos: ['insurer/claims-service'],
+  ...extra,
+});
+
+test('Azure Repos is named in the Setup check, with the address and the variable that holds the secret, and the check only reads', async () => {
+  const report = await checkSetup(parts(config({ sourceControl: azureRepos() })));
+  const text = section(report, 'source-control').lines.join('\n');
+  expect(text).toContain('Source control is Azure Repos at https://devops.example/example-org.');
+  expect(text).toContain(
+    'It authenticates with a personal access token, read from the environment variable AZ_TOKEN.',
+  );
+  expect(text).toContain('insurer/claims-service: readable');
+  expect(text).toContain('This check only read: it left no comment anywhere.');
+  expect(text).not.toContain('GitHub');
+});
+
+test.each([
+  [
+    'Azure DevOps answered 401, a sign-in page, so the token is not accepted',
+    /did not accept the token/,
+    /AZ_TOKEN/,
+  ],
+  ['Azure DevOps answered 403', /permission/i, /Code \(Read\)/],
+  [
+    'Azure DevOps is limiting how often this credential may ask; retry in 60 seconds',
+    /rate limited/,
+    /later|wait/i,
+  ],
+  ['Azure DevOps could not be reached: the request timed out', /timed out/i, /timeoutMs/],
+  ['Azure DevOps could not be reached: ECONNREFUSED', /address/i, /baseUrl/],
+  ['Azure DevOps answered with a redirect, which is never followed', /somewhere else/i, /organisation/],
+])(
+  'an Azure Repos repository failing with "%s" is explained in words, and never as GitHub',
+  async (cause, what, fix) => {
+    const sourceControl = stubSourceControl({
+      checkRepo: async () => {
+        throw down('source-control', cause);
+      },
+    });
+    const report = await checkSetup(
+      parts(config({ sourceControl: azureRepos() }), { sourceControl: () => sourceControl }),
+    );
+    const problem = section(report, 'source-control').problems[0];
+    expect(problem?.message).toMatch(what);
+    expect(problem?.message).toContain(cause);
+    expect(problem?.fix).toMatch(fix);
+    expect(`${problem?.message} ${problem?.fix}`).not.toContain('GitHub');
+  },
+);
+
+test('a credential that will not say who it is, on Azure Repos, asks for the display name', async () => {
+  const sourceControl = stubSourceControl({ checkRepo: async () => null, whoAmI: async () => null });
+  const report = await checkSetup(
+    parts(config({ sourceControl: azureRepos() }), { sourceControl: () => sourceControl }),
+  );
+  const problems = section(report, 'source-control').problems;
+  expect(problems.map((one) => one.message).join('\n')).toMatch(
+    /Azure DevOps will not say which account this token belongs to/,
+  );
+  expect(problems.map((one) => one.fix).join('\n')).toMatch(/sourceControl\.login to the display name/);
 });
 
 test('a token that GitHub answers 401 to gets the hint about client secrets', async () => {
@@ -2866,4 +2932,189 @@ test('the adoption section gives the share of slices with no owning team from th
   expect(asks).toBe(1);
   expect(adoption.lines.join('\n')).toMatch(/Not yet: 3 of 23 slices read \(13%\) have no owning-team value/);
   expect(adoption.lines.join('\n')).toMatch(/To fix: Set the owning-team field/);
+});
+
+const azureBoards = (extra: Record<string, unknown> = {}) => ({
+  kind: 'azure-boards',
+  baseUrl: 'https://dev.azure.com/example-org',
+  project: 'Claims',
+  tokenEnv: 'AZ_TOKEN',
+  ...extra,
+});
+
+test('Azure Boards is named in the Setup check, with the project, the address and the variable that holds the token', async () => {
+  const report = await checkSetup(parts(config({ tracker: azureBoards() })));
+  const text = section(report, 'tracker').lines.join('\n');
+  expect(text).toContain(
+    'The tracker is Azure Boards, project Claims, at https://dev.azure.com/example-org.',
+  );
+  expect(text).toContain('The token is read from AZ_TOKEN.');
+  expect(text).toContain('Writes are off (tracker.writes.enabled)');
+  expect(text).not.toContain('projectKey');
+});
+
+test.each([
+  ['Azure DevOps answered 401', /refused the personal access token/, /AZ_TOKEN/],
+  ['Azure DevOps answered 403', /would not allow this/, /Work Items \(Read\)/],
+  ['Azure DevOps answered 404', /nothing answers/, /tracker\.project/],
+  ['Azure DevOps answered 400', /rejected the query/, /tracker\.types/],
+])(
+  'an Azure Boards outage (%s) is explained in Azure words, naming the variable and never the token',
+  async (cause, message, fix) => {
+    const failing = {
+      ...new InMemoryTracker(sampleData()),
+      listSlices: async () => {
+        throw down('tracker', cause);
+      },
+    } as unknown as InMemoryTracker;
+    const report = await checkSetup(
+      parts(config({ tracker: azureBoards() }), {
+        tracker: () => ({ tracker: failing, trackerWriter: null }),
+      }),
+    );
+    const problem = section(report, 'tracker').problems[0];
+    expect(problem?.message).toMatch(message);
+    expect(problem?.fix).toMatch(fix);
+    expect(JSON.stringify(problem)).not.toMatch(/Jira/);
+  },
+);
+
+const jiraServer = (extra: Record<string, unknown> = {}) => ({
+  kind: 'jira-server',
+  baseUrl: 'https://jira.example.com/jira',
+  projectKey: 'CLAIM',
+  tokenEnv: 'JS_TOKEN',
+  ...extra,
+});
+
+test('Jira Server is named in the Setup check, with the project, the address and the variable that holds the token', async () => {
+  const report = await checkSetup(parts(config({ tracker: jiraServer() })));
+  const text = section(report, 'tracker').lines.join('\n');
+  expect(text).toContain(
+    'The tracker is Jira Server or Data Center, project CLAIM, at https://jira.example.com/jira.',
+  );
+  expect(text).toContain('The token is read from JS_TOKEN.');
+  expect(text).toContain('tracker.epicLinkField is not set');
+  expect(text).toContain('Writes are off (tracker.writes.enabled)');
+});
+
+test.each([
+  ['Jira answered 401', /refused the personal access token/, /JS_TOKEN/],
+  ['Jira answered 403', /would not allow this/, /may browse the project/],
+  ['Jira answered 404', /nothing answers/, /context path/],
+  ['Jira answered 400', /rejected the query/, /tracker\.issueTypes/],
+])(
+  'a Jira Server outage (%s) is explained in its words, naming the variable and never the token',
+  async (cause, message, fix) => {
+    const failing = {
+      ...new InMemoryTracker(sampleData()),
+      listSlices: async () => {
+        throw down('tracker', cause);
+      },
+    } as unknown as InMemoryTracker;
+    const report = await checkSetup(
+      parts(config({ tracker: jiraServer() }), {
+        tracker: () => ({ tracker: failing, trackerWriter: null }),
+      }),
+    );
+    const problem = section(report, 'tracker').problems[0];
+    expect(problem?.message).toMatch(message);
+    expect(problem?.fix).toMatch(fix);
+    expect(JSON.stringify(problem)).not.toMatch(/email/i);
+  },
+);
+
+describe('the issue type mapping', () => {
+  const withTypes = (
+    read: () => Promise<Array<{ name: string; subtask: boolean | null; level: number | null }> | null>,
+  ) => ({
+    ...stubTracker(),
+    projectIssueTypes: read,
+  });
+  const partsWith = (given: RangefinderConfig, tracker: object) =>
+    parts(given, { tracker: () => ({ tracker: tracker as Tracker, trackerWriter: null }) });
+  const book = (extra: Record<string, unknown> = {}) =>
+    config({ tracker: { ...jira, mapping: 'slice-epic', ...extra } });
+
+  test('a config that names no mapping says it reads as feature-epic, and that a new setup follows the book', async () => {
+    const report = await checkSetup(parts(config()));
+    const lines = section(report, 'tracker').lines;
+    expect(lines).toContain(
+      'Issue type mapping: feature-epic, because tracker.mapping is not set (Epic = feature, Story = slice, Sub-task = task). A new setup follows the book (slice-epic): name tracker.mapping to say which this project uses.',
+    );
+    expect(lines).toContain('Read as: feature "Epic", slice "Story", task "Sub-task".');
+    expect(section(report, 'tracker').status).toBe('ok');
+  });
+
+  test('a config that names slice-epic says so, and what each type is read as', async () => {
+    const lines = section(await checkSetup(parts(book())), 'tracker').lines;
+    expect(lines.some((l) => l.startsWith('Issue type mapping: slice-epic (tracker.mapping)'))).toBe(true);
+    expect(lines).toContain('Read as: feature "Initiative", slice "Epic", task "Task".');
+  });
+
+  test('a project whose types fit the mapping says so', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Initiative', subtask: false, level: 2 },
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(partsWith(book(), tracker));
+    expect(section(report, 'tracker').lines).toContain(
+      'The issue types the mapping reads exist in the project and fit it.',
+    );
+    expect(section(report, 'tracker').status).toBe('ok');
+  });
+
+  test('a mismatch is a problem that names the setting to change', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(partsWith(book(), tracker));
+    const found = section(report, 'tracker');
+    expect(found.status).toBe('problem');
+    expect(found.problems[0]?.message).toMatch(/no issue type "Initiative".*tracker\.mapping is slice-epic/);
+    expect(found.problems[0]?.fix).toMatch(/tracker\.issueTypes\.feature/);
+  });
+
+  test('a config that names nothing is checked against what it reads as, and the problem says it is not named', async () => {
+    const tracker = withTypes(async () => [
+      { name: 'Epic', subtask: false, level: 1 },
+      { name: 'Story', subtask: false, level: 0 },
+      { name: 'Task', subtask: false, level: 0 },
+    ]);
+    const report = await checkSetup(
+      partsWith(config({ tracker: { ...jira, issueTypes: { task: 'Task' } } }), tracker),
+    );
+    const found = section(report, 'tracker');
+    expect(found.problems[0]?.message).toMatch(/tracker\.mapping is not set, so it reads as feature-epic/);
+    expect(found.problems[0]?.fix).toMatch(/slice-epic/);
+  });
+
+  test('when Jira does not say, or cannot be asked, that is a line and not a problem', async () => {
+    const silent = await checkSetup(
+      partsWith(
+        book(),
+        withTypes(async () => null),
+      ),
+    );
+    expect(section(silent, 'tracker').lines).toContain(
+      'Jira did not say which issue types the project has, so the mapping was not checked against them.',
+    );
+    expect(section(silent, 'tracker').status).toBe('ok');
+    const failing = await checkSetup(
+      partsWith(
+        book(),
+        withTypes(async () => {
+          throw down('tracker', 'the request timed out');
+        }),
+      ),
+    );
+    expect(
+      section(failing, 'tracker').lines.some((l) =>
+        l.startsWith("The project's issue types could not be read"),
+      ),
+    ).toBe(true);
+    expect(section(failing, 'tracker').status).toBe('ok');
+  });
 });

@@ -172,6 +172,10 @@ Not built: the native APIs of Amazon Bedrock and Google Vertex AI, which need ea
 - **First diagnosis** asks the agent for hypotheses on top of a pack built with no model. It is given only the pack, shown as advice from a model, and stores nothing. What each preset does there is in [diagnosis.md](diagnosis.md), and `rangefinder check` prints it.
 - **Hand to agent** starts the agent in a git worktree of your own checkout to edit files, on your own machine, in `run` mode. Only a preset with an edit command can: `claude-code` is given Read, Grep, Glob, Edit and Write and no shell; `antigravity` is refused; a written-out command needs its own `editCommand`. What each restricts, and what it does not, is in [handoff.md](handoff.md).
 
+## Jobs: runs you can leave
+
+A run of a model or an agent that may be long (the plan check's model pass, a draft, the scheduled document check) can be started as a **job**: it goes on in the server, you may close the page, and you collect what it found later from the slice's page, the Jobs page or `rangefinder jobs`. A job can be cancelled; the agent is stopped through the request's `signal`. See [agent-jobs.md](design/agent-jobs.md). Nothing about a real agent preset is proved by it: the tests use stand-ins.
+
 ## Where a different model is used
 
 At the highest tier, the second check of a review ("try to prove it wrong") can be made by a different agent than the one that raised the findings: set `review.disprove.highTierAgent` ([configuration.md](configuration.md)). It takes the same `command` or `api` block as `agent`. It adds no calls: the same checks go to the other agent. A person reviews a high-risk change in any case.

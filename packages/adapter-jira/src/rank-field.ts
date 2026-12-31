@@ -1,7 +1,7 @@
 import { compareRank, rankOf, type TrackerProblem } from '@rangefinder-dev/core';
 import { PortUnavailableError, type RankSource } from '@rangefinder-dev/ports';
 import { z } from 'zod';
-import { describeFailure, readJson } from './http.js';
+import { describeFailure, failureWords, readJson } from './http.js';
 
 /**
  * Finding the field Jira Software keeps its board ranking in, and reading it. Its id differs on
@@ -65,7 +65,7 @@ export async function listFields(site: {
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
-    throw unavailable(`Jira answered ${response.status}`);
+    throw unavailable(failureWords(response));
   }
   return await readJson(response);
 }

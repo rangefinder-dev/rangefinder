@@ -1,4 +1,4 @@
-import { PortUnavailableError } from '@rangefinder-dev/ports';
+import { PortUnavailableError, retryAfterWords, shapeCause } from '@rangefinder-dev/ports';
 import type { z } from 'zod';
 
 /** What every request to Bitbucket shares. Written from memory of Bitbucket Cloud's REST API 2.0: unverified against a real Bitbucket. */
@@ -18,15 +18,15 @@ export class RedirectRefusedError extends PortUnavailableError {
 
 export function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const result = schema.safeParse(body);
-  if (!result.success) throw unavailable('Bitbucket answered in a shape this adapter does not understand');
+  if (!result.success) throw unavailable(shapeCause('Bitbucket', result.error.issues));
   return result.data;
 }
 
 /** When Bitbucket says to come back, or null when this is not rate limiting. Bitbucket limits with 429. */
 export function rateLimit(response: Response): string | null {
   if (response.status !== 429) return null;
-  const retryAfter = response.headers.get('retry-after') ?? '';
-  if (/^\d{1,6}$/.test(retryAfter)) return `retry in ${Number(retryAfter)} seconds`;
+  const waited = retryAfterWords(response.headers.get('retry-after'));
+  if (waited) return waited;
   return 'retry later';
 }
 

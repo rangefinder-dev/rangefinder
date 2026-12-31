@@ -1,3 +1,4 @@
+import { PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import type { StoredOverride } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
 import { z } from 'zod';
@@ -55,21 +56,38 @@ const find = (settings: ReturnType<typeof effectiveConfig>['settings'], key: str
 
 test('the registry is exactly the settings that may be changed in the app', () => {
   expect([...SETTING_KEYS].sort()).toEqual([
+    'agentJobs.documentCheck.postProposals',
+    'agentJobs.maxConcurrent',
+    'agentJobs.paused',
+    'agentJobs.retentionDays',
+    'api.defaultRatePerMinute',
+    'api.tokenMaxDays',
+    'auditLog.retentionDays',
+    'auditLog.stream',
     'board.limits',
     'board.releasedWithinDays',
+    'board.reviewLimit',
     'board.selectedLimit',
     'board.shapedLimit',
     'board.upstreamLimit',
     'members.domains',
     'members.emails',
+    'observability.queries',
     'onboarding.dismissed',
     'operate.mainLine',
     'plan.serverDraft.gitSecret',
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
+    'prActions.merges',
+    'prActions.statusCheck',
+    'scim.maxPeople',
+    'scim.memberGroups',
+    'scim.viewerGroups',
     'sourceControl.repos',
+    'tenantTelemetry',
     'tracker.defects.urgentPriorities',
     'tracker.flaggedField',
+    'tracker.noteSigning.enabled',
     'tracker.owningTeamField',
     'tracker.sliceOwnerField',
     'tracker.stageLabels',
@@ -95,6 +113,7 @@ test('every entry reads from a config what it writes to it', () => {
     'board.upstreamLimit': 7,
     'board.selectedLimit': 3,
     'board.shapedLimit': 3,
+    'board.reviewLimit': 4,
     'tracker.defects.urgentPriorities': ['Blocker'],
     'tracker.stageLabels': { committed: 'rf-committed' },
     'tracker.statusMap': { Parked: 'backlog', 'In Build': 'in-build' },
@@ -102,8 +121,12 @@ test('every entry reads from a config what it writes to it', () => {
     'tracker.flaggedField': 'customfield_10021',
     'tracker.sliceOwnerField': 'customfield_10030',
     'tracker.teamIds': { Payments: '4f2c' },
+    'tracker.noteSigning.enabled': true,
     'sourceControl.repos': ['acme/web', 'acme/api'],
     'operate.mainLine': ['trunk'],
+    'observability.queries': [
+      { name: 'checkout-errors', label: 'Checkout error rate', query: 'up', unit: 'req/s', mode: 'range' },
+    ],
     'plan.serverDraft.model': {
       provider: 'anthropic',
       baseUrl: 'https://api.model.example',
@@ -113,12 +136,36 @@ test('every entry reads from a config what it writes to it', () => {
     'plan.serverDraft.repos': { legacy: { url: 'https://git.example.com/acme/legacy' } },
     'plan.serverDraft.gitSecret': 'GIT_TOKEN',
     'onboarding.dismissed': true,
+    'prActions.merges': true,
+    'prActions.statusCheck': true,
     'members.emails': ['ada@acme.example', 'bob@acme.example'],
     'members.domains': ['acme.example'],
+    'api.tokenMaxDays': 90,
+    'api.defaultRatePerMinute': 120,
+    'scim.memberGroups': ['builders'],
+    'scim.viewerGroups': ['readers'],
+    'scim.maxPeople': 2000,
+    tenantTelemetry: {
+      enabled: true,
+      endpoint: 'https://collector.example.test:4318',
+      headers: true,
+      signals: { metrics: true, traces: false, logs: true },
+      sampling: 0.25,
+    },
+    'agentJobs.maxConcurrent': 3,
+    'agentJobs.retentionDays': 30,
+    'agentJobs.paused': true,
+    'agentJobs.documentCheck.postProposals': true,
+    'auditLog.retentionDays': 90,
+    'auditLog.stream': { enabled: true, kind: 'webhook', url: 'https://siem.example.test/audit' },
   };
   const config0 = {
-    ...jira({ defects: {} }),
+    ...jira({ defects: {}, noteSigning: { keyEnv: 'NOTE_KEY' } }),
     sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/old'] },
+    observability: PrometheusConfigSchema.parse({
+      kind: 'prometheus',
+      baseUrl: 'https://metrics.example.com',
+    }),
     store: { path: '/data/store.db', keyEnv: 'STORE_KEY' },
     plan: {
       serverDraft: PlanServerDraftConfigSchema.parse({
@@ -133,7 +180,24 @@ test('every entry reads from a config what it writes to it', () => {
     // The members lists are only there for a tenant that signs in through the platform.
     const config = setting.key.startsWith('members.')
       ? { ...config0, identity: { kind: 'platform' } }
-      : config0;
+      : setting.key === 'agentJobs.documentCheck.postProposals'
+        ? {
+            ...config0,
+            documents: {
+              kind: 'confluence',
+              baseUrl: 'https://wiki.example.com',
+              allowedSpaces: ['ENG'],
+              emailEnv: 'E',
+              tokenEnv: 'T',
+            },
+            plan: { draft: { checkouts: { web: '/work/web' } } },
+            agentJobs: {
+              documentCheck: {
+                documents: [{ name: 'design', link: 'https://wiki.example.com/x', repos: ['web'] }],
+              },
+            },
+          }
+        : config0;
     expect(Object.keys(samples)).toContain(setting.key);
     const value = setting.schema.parse(samples[setting.key]);
     const written = setting.write(config, value);
@@ -288,6 +352,52 @@ test('the Jira settings apply to a Jira tracker and are built into its config', 
   });
 });
 
+test('the status map applies to an Azure Boards tracker too, and the Jira-only settings say they do not', () => {
+  const file = base({
+    tracker: {
+      kind: 'azure-boards',
+      baseUrl: 'https://dev.azure.com/example-org',
+      project: 'Claims',
+      tokenEnv: 'AZ_TOKEN',
+      statusMap: { New: 'proposed' },
+    },
+  });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('tracker.statusMap', { New: 'proposed', Active: 'in-build' })],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'azure-boards') throw new Error('not azure boards');
+  expect(config.tracker.statusMap).toEqual({ New: 'proposed', Active: 'in-build' });
+  expect(find(settings, 'tracker.statusMap')).toMatchObject({
+    fileValue: { New: 'proposed' },
+    value: { New: 'proposed', Active: 'in-build' },
+  });
+  expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+});
+
+test('the status map applies to a Jira Server tracker too, and the Jira Cloud only settings say they do not', () => {
+  const file = base({
+    tracker: {
+      kind: 'jira-server',
+      baseUrl: 'https://jira.example.com',
+      projectKey: 'CLAIM',
+      tokenEnv: 'JS_TOKEN',
+      statusMap: { Open: 'proposed' },
+    },
+  });
+  const { config, settings } = effectiveConfig(file, {
+    overrides: [override('tracker.statusMap', { Open: 'proposed', 'In Progress': 'in-build' })],
+    problems: [],
+  });
+  if (config.tracker.kind !== 'jira-server') throw new Error('not jira server');
+  expect(config.tracker.statusMap).toEqual({ Open: 'proposed', 'In Progress': 'in-build' });
+  expect(find(settings, 'tracker.statusMap')).toMatchObject({
+    fileValue: { Open: 'proposed' },
+    value: { Open: 'proposed', 'In Progress': 'in-build' },
+  });
+  expect(find(settings, 'tracker.stageLabels').whyNot).toMatch(/Jira/);
+});
+
 test('a kept tracker.stageLabels that names the stage being-shaped is read as the one setting; the form still has one box for it', () => {
   for (const spelling of ['being-shaped', 'being-sliced']) {
     const { config, settings, problems } = effectiveConfig(jira(), {
@@ -341,6 +451,8 @@ test('the effective values can be written out in the shape of the config file', 
     problems: [],
   });
   expect(settingsAsConfig(settings)).toEqual({
+    api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
+    scim: { memberGroups: [], viewerGroups: [] },
     board: {
       // The book's suggestions are not written as limits: pasted into a file they stay suggestions.
       limits: { 'in-build': null, 'in-review': null, handover: null },
@@ -348,6 +460,7 @@ test('the effective values can be written out in the shape of the config file', 
       upstreamLimit: 4,
       selectedLimit: null,
       shapedLimit: 1,
+      reviewLimit: 3,
     },
     tracker: {
       defects: { urgentPriorities: ['Highest', 'High'] },
@@ -359,11 +472,15 @@ test('the effective values can be written out in the shape of the config file', 
       sliceOwnerField: null,
     },
     operate: { mainLine: ['main', 'master'] },
+    agentJobs: { maxConcurrent: 2, retentionDays: 14 },
   });
   // What does not apply is left out: pasting it into the file would be refused.
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
+    api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
+    scim: { memberGroups: [], viewerGroups: [] },
     board: expect.any(Object),
     operate: { mainLine: ['main', 'master'] },
+    agentJobs: { maxConcurrent: 2, retentionDays: 14 },
   });
 });
 
@@ -562,7 +679,7 @@ test('sourceControl.repos may use only owners the file already lists, and applie
   expect(setting?.check?.(github, ['acme/api', 'elsewhere/x'])).toEqual([
     { path: '1', message: 'is not of an owner the config file lists in sourceControl.repos' },
   ]);
-  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('not GitHub') });
+  expect(setting?.read(base())).toEqual({ whyNot: expect.stringContaining('none of them') });
 });
 
 test('the members lists apply only to a tenant that signs in through the platform, and say so otherwise', () => {
@@ -581,4 +698,65 @@ test('the members lists apply only to a tenant that signs in through the platfor
   expect(domains.read(both)).toEqual({ value: ['acme.example'] });
   expect(emails.schema.safeParse(['no at sign']).success).toBe(false);
   expect(domains.schema.safeParse(['@acme.example']).success).toBe(false);
+});
+
+// --- merging as a person and the commit status (docs/pr-actions.md) ---
+
+test('both pull request actions are off unless somebody turns them on, and only mean something on GitHub', () => {
+  const github = base({ sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN', repos: ['acme/web'] } });
+  for (const key of ['prActions.merges', 'prActions.statusCheck']) {
+    expect(find(effectiveConfig(github, none).settings, key)).toMatchObject({ value: false, applies: true });
+  }
+  expect(github.prActions).toBeUndefined();
+  for (const kind of ['none', 'memory']) {
+    const other = base({ sourceControl: { kind } });
+    for (const key of ['prActions.merges', 'prActions.statusCheck']) {
+      expect(find(effectiveConfig(other, none).settings, key)).toMatchObject({ applies: false });
+    }
+  }
+});
+
+test('the merge method is the file’s alone, and is never a setting', () => {
+  expect(SETTING_KEYS).not.toContain('prActions.mergeMethod');
+  const raw = {
+    modules: { plan: false, review: false, boardSummary: true },
+    tracker: { kind: 'memory' },
+    identity: { kind: 'local', user: { id: 'u', name: 'U', email: 'u@example.com' } },
+  };
+  expect(() =>
+    RangefinderConfigSchema.parse({ ...raw, prActions: { mergeMethod: 'fast-forward' } }),
+  ).toThrow();
+  expect(
+    RangefinderConfigSchema.parse({ ...raw, prActions: { merges: true, mergeMethod: 'squash' } }).prActions,
+  ).toEqual({ merges: true, statusCheck: false, mergeMethod: 'squash' });
+  expect(RangefinderConfigSchema.parse(raw).prActions).toBeUndefined();
+});
+
+test('a tenant destination for telemetry is exported once set, never holds a header, and can be pasted into the file', () => {
+  const value = {
+    enabled: true,
+    endpoint: 'https://collector.example.test:4318',
+    headers: true,
+    signals: { metrics: true, traces: true, logs: false },
+    sampling: 0.2,
+  };
+  const { settings, config } = effectiveConfig(jira({ defects: {} }), {
+    overrides: [override('tenantTelemetry', value)],
+    problems: [],
+  });
+  const exported = settingsAsConfig(settings);
+  expect(exported.tenantTelemetry).toEqual(value);
+  expect(JSON.stringify(exported)).not.toMatch(/authorization|bearer|TELEMETRY_HEADERS/i);
+  expect(config.tenantTelemetry).toEqual(value);
+  // The setting names the secret it needs, with the one purpose it is kept for.
+  const entry = SETTINGS.find((one) => one.key === 'tenantTelemetry');
+  expect(entry?.secrets?.(value)).toEqual([
+    { path: 'headers', name: 'TELEMETRY_HEADERS', purpose: 'telemetry-headers' },
+  ]);
+  expect(entry?.secrets?.({ ...value, headers: false })).toEqual([]);
+  expect(entry?.secrets?.(null)).toEqual([]);
+  // A file with the same section is taken, and a stored value that no longer fits is left out.
+  expect(entry?.schema.safeParse({ ...value, endpoint: 'http://collector.example.test' }).success).toBe(
+    false,
+  );
 });

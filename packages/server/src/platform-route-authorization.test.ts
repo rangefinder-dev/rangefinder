@@ -35,6 +35,10 @@ const PLATFORM_ADMIN_ONLY = [
   'POST /platform-api/tenants/:id/reject',
   'POST /platform-api/tenants/:id/restore',
   'POST /platform-api/tenants/:id/rotate-key',
+  'PUT /platform-api/tenants/:id/limits',
+  'GET /platform-api/usage',
+  'GET /platform-api/telemetry',
+  'PUT /platform-api/telemetry/exporters/:id/suspended',
   'POST /platform-api/tenants/:id/resume',
   'POST /platform-api/tenants/:id/suspend',
 ];

@@ -10,9 +10,14 @@ import {
   CLAUDE_CODE_FLAGS_READ_FROM,
   ConfigError,
   DEFAULT_SPECIFY_LIMITS,
+  type ExporterStats,
+  mappingFindings,
+  mappingLines,
+  type ProjectIssueType,
   type RangefinderConfig,
   releaseSettings,
   resolveCommand,
+  resolveExporter,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
@@ -47,10 +52,15 @@ import {
   agentFailureOf,
   BOOK_AUTOMATIONS,
   type BookAutomation,
+  type Deployments,
   type Documents,
+  type FlagService,
   freshReadingsPerMinute,
+  type Mailer,
   type Notifier,
+  type Observability,
   PortUnavailableError,
+  type Probeable,
   platformRepoProblems,
   platformReposOf,
   type RankSource,
@@ -61,6 +71,7 @@ import {
   type TrackerWriter,
 } from '@rangefinder-dev/ports';
 import { adoptionItems, adoptionLines } from './adoption.js';
+import { canProbe, commonFailure, probeReport } from './check-failures.js';
 import { describeSettings, type SettingsCheck } from './check-settings.js';
 import { diagnosisRestrictions } from './diagnosis.js';
 import { handoffRestrictions } from './handoff.js';
@@ -80,8 +91,14 @@ export type CheckSectionName =
   | 'config'
   | 'tracker'
   | 'source-control'
+  | 'documents'
+  | 'flag-service'
+  | 'deployments'
   | 'agent'
   | 'notifier'
+  | 'observability'
+  | 'email'
+  | 'telemetry'
   | 'identity'
   | 'settings'
   | 'release'
@@ -156,8 +173,23 @@ export interface CheckParts {
   sourceControl(): SourceControl | null;
   agent(): AgentRuntime | null;
   notifier(): Notifier | null;
+  /** What can read the OpenID Connect provider, with nothing sent to it. Left out, the provider is not asked. */
+  identity?(): Probeable | null;
   /** The documents adapter, built on its own. Left out, it is taken that none is configured. */
   documents?(): Documents | null;
+  /** The flag service adapter, built on its own. Left out, it is taken that none is configured. */
+  flagService?(): FlagService | null;
+  /** The deployments adapter (GitHub's or GitLab's), built on its own. Left out, it is taken that none is configured. */
+  deployments?(): Deployments | null;
+  /** The alerts and measures adapter, built on its own. Left out, it is taken that none is configured. */
+  observability?(): Observability | null;
+  /** The email sender, built on its own so that nothing is sent: only whether it can be made. Left out, it is taken that none is configured. */
+  email?(): Mailer | null;
+  /**
+   * How the running server's exporter has done: its counters and the last send, as the exporter
+   * keeps them. Left out (the command line has no running server): the last send is not known.
+   */
+  telemetryStatus?(): ExporterStats | null;
   /**
    * What the store holds, read without changing it. `config` above is the config in use (the
    * file's with what was changed in the app); this is told the file's own. Left out, the store
@@ -199,8 +231,14 @@ export const CHECK_TITLES: Record<CheckSectionName, string> = {
   config: 'Config',
   tracker: 'Tracker',
   'source-control': 'Source control',
+  documents: 'Documents (Confluence)',
+  'flag-service': 'Flag service',
+  deployments: 'Deployments',
   agent: 'Agent',
   notifier: 'Notifier',
+  observability: 'Alerts and measures',
+  email: 'Email',
+  telemetry: 'Telemetry',
   identity: 'Identity',
   settings: 'Settings and store',
   release: 'Proof and release',
@@ -249,6 +287,14 @@ function causeOf(error: unknown): string {
   return '';
 }
 
+/** The line for a probe that could not be asked: not a problem, since what it probes is only extra to what was read. */
+function probeUnavailable(error: unknown): string {
+  const cause = causeOf(error);
+  return error instanceof GaveUp
+    ? 'Permissions: not checked: the service gave no answer in time.'
+    : `Permissions: not checked${cause ? ` (${cause})` : ''}; reading is not affected.`;
+}
+
 /** A problem with building or calling an integration that is not an outage with a cause. */
 function otherFailure(error: unknown, what: string, seconds: number): CheckProblem | null {
   if (error instanceof ConfigError) {
@@ -294,7 +340,12 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
   );
   if (config.tracker.kind === 'none') {
     lines.push('Specify: there is no tracker, so there are no slices to specify.');
-  } else if (config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+  } else if (
+    (config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards') &&
+    !config.tracker.writes.enabled
+  ) {
     lines.push(
       'Specify: tracker.writes.enabled is off, so a specification can be drafted and checked on the page but not kept.',
     );
@@ -313,7 +364,7 @@ function specifyLines(parts: CheckParts): { lines: string[]; problems: CheckProb
     try {
       parts.documents?.();
       lines.push(
-        `Specify: pages are read from Confluence at ${documents.baseUrl}, ${documents.allowedSpaces.length === 1 ? 'space' : 'spaces'} ${documents.allowedSpaces.join(', ')}, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. Not contacted by this check.`,
+        `Specify: pages are read from Confluence at ${documents.baseUrl}, ${documents.allowedSpaces.length === 1 ? 'space' : 'spaces'} ${documents.allowedSpaces.join(', ')}, with the one account named by documents.emailEnv and documents.tokenEnv. Anyone who can use Specify can have text pulled from those spaces: list only spaces every user may read. The Documents section of this check asks which of them the account can see.`,
       );
     } catch (error) {
       const problem = otherFailure(error, 'Documents', 0);
@@ -376,6 +427,13 @@ function checkConfig(parts: CheckParts): CheckSection {
         ? 'Note: board.shapedLimit is null, so slices in Shaping and Specifying are not counted and nothing is said of them.'
         : `Shaping limit: a team with more than ${shaped} ${shaped === 1 ? 'slice' : 'slices'} in Shaping and Specifying together is pointed out on the Upstream board and in Walk the board (board.shapedLimit${shaped === 1 ? '; 1 is the book\u2019s number' : ''}). It advises: it is not a gate, and nothing is refused.`,
     );
+    // The review limit: said, with that it only advises.
+    const review = config.board.reviewLimit;
+    lines.push(
+      review === null
+        ? 'Note: board.reviewLimit is null, so changes waiting for review are not counted against a limit.'
+        : `Review limit: a team with more than ${review} ${review === 1 ? 'change' : 'changes'} (tasks In review) waiting for a review is pointed out on the Team board (board.reviewLimit; the book suggests three or four). It advises: it is not a gate, and nothing is refused.`,
+    );
     // The slice limit and the name form: each said, with what it does and that nothing is refused.
     const { sliceLimit, activeSlicesLimit } = config.board;
     const resolved = resolveSliceLimit(null, config.board);
@@ -429,7 +487,13 @@ function checkConfig(parts: CheckParts): CheckSection {
   if (config.modules.plan && config.tracker.kind === 'none') {
     lines.push('Note: modules.plan is on but there is no tracker, so there are no slices to plan.');
   }
-  if (config.modules.plan && config.tracker.kind === 'jira' && !config.tracker.writes.enabled) {
+  if (
+    config.modules.plan &&
+    (config.tracker.kind === 'jira' ||
+      config.tracker.kind === 'jira-server' ||
+      config.tracker.kind === 'azure-boards') &&
+    !config.tracker.writes.enabled
+  ) {
     lines.push(
       'Note: modules.plan is on but tracker.writes.enabled is off, so plans can be read but not submitted or approved.',
     );
@@ -443,12 +507,32 @@ function checkConfig(parts: CheckParts): CheckSection {
 /** What a tracker outage looks like, as far as its cause says and no further. */
 function trackerFailure(config: RangefinderConfig, cause: string, doing: string): CheckProblem {
   const tracker = config.tracker;
+  if (tracker.kind === 'azure-boards') return azureBoardsFailure(tracker.tokenEnv, cause, doing);
+  if (tracker.kind === 'jira-server') return jiraServerFailure(tracker.tokenEnv, cause, doing);
   const names =
     tracker.kind === 'jira'
       ? `the email in ${tracker.auth.emailEnv} and the API token in ${tracker.auth.tokenEnv}`
       : 'the credentials';
   const tokenEnv = tracker.kind === 'jira' ? tracker.auth.tokenEnv : 'the token';
   const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Jira',
+      urlSetting: 'tracker.baseUrl',
+      credential: tracker.kind === 'jira' ? tracker.auth.tokenEnv : 'the credentials',
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  // The sprint board has words of its own below, which say what to set.
+  if (common && !/tracker\.scope\.sprints\.board/.test(cause)) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: the tracker's address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Jira itself uses, with no redirect to another one (a renamed site, a http address, or a sign-in page in front of it). Open the address in a browser: where it ends up is what to put there.',
+    };
+  }
   if (/answered 401\b/.test(cause)) {
     return {
       message: `${doing} failed: the tracker refused the credentials${said}.`,
@@ -534,6 +618,110 @@ function trackerFailure(config: RangefinderConfig, cause: string, doing: string)
       ? `${doing} failed: ${cause}.`
       : `${doing} failed, and the tracker adapter did not say why.`,
     fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira.md lists what to check.',
+  };
+}
+
+/** What an Azure Boards outage looks like, as far as its cause says and no further. */
+function azureBoardsFailure(tokenEnv: string, cause: string, doing: string): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Azure DevOps',
+      urlSetting: 'tracker.baseUrl',
+      credential: tokenEnv,
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Azure DevOps itself uses (the organisation, such as https://dev.azure.com/your-organisation), with no redirect to another one.',
+    };
+  }
+  if (/answered (401|203)\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps refused the personal access token${said}.`,
+      fix: `Check ${tokenEnv}: it must be set, a personal access token of this organisation, and not expired or revoked. Give no user name: Azure DevOps wants none.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps knows the token but would not allow this${said}.`,
+      fix: `Check that the token in ${tokenEnv} has the "Work Items (Read)" scope, and that its account may see the project.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing answers to that at the organisation's address${said}.`,
+      fix: 'Check tracker.baseUrl (the organisation) and tracker.project (as it is named in its address). Azure DevOps says the same of a project that does not exist and one the token cannot see.',
+    };
+  }
+  if (/answered 400\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Azure DevOps rejected the query${said}.`,
+      fix: 'Check tracker.types, tracker.areaPath and tracker.iterationPath against what the project really has, spelled as Azure Boards spells them.',
+    };
+  }
+  return {
+    message: cause
+      ? `${doing} failed: ${cause}.`
+      : `${doing} failed, and the tracker adapter did not say why.`,
+    fix: 'Run "rangefinder slices" to see the same failure on its own; docs/azure-boards.md lists what to check.',
+  };
+}
+
+/** What a Jira Server or Data Center outage looks like, as far as its cause says and no further. */
+function jiraServerFailure(tokenEnv: string, cause: string, doing: string): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  const common = commonFailure(
+    {
+      system: 'Jira Server',
+      urlSetting: 'tracker.baseUrl',
+      credential: tokenEnv,
+      timeoutSetting: 'tracker.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server answered with a redirect, which is never followed${said}.`,
+      fix: 'Set tracker.baseUrl to the address Jira itself uses, including its context path if it has one (such as /jira), with no redirect to another one.',
+    };
+  }
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server refused the personal access token${said}.`,
+      fix: `Check ${tokenEnv}: it must be set, a personal access token of this Jira (Jira 8.14 or later), and not expired or revoked. It is sent as a bearer token, so no user name or password goes with it.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server knows the token but would not allow this${said}.`,
+      fix: `Check that the account of the token in ${tokenEnv} may browse the project, and that Jira has not asked it for a CAPTCHA after failed sign-ins.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing} failed: nothing answers to that at the address${said}.`,
+      fix: 'Check tracker.baseUrl, including its context path, and tracker.projectKey. Jira says the same of a project that does not exist and one the token cannot see.',
+    };
+  }
+  if (/answered 400\b/.test(cause)) {
+    return {
+      message: `${doing} failed: Jira Server rejected the query${said}.`,
+      fix: 'Check tracker.issueTypes against what the project really has, spelled as Jira spells them, and that tracker.epicLinkField, tracker.owningTeamField and tracker.rankField are fields of this site.',
+    };
+  }
+  return {
+    message: cause
+      ? `${doing} failed: ${cause}.`
+      : `${doing} failed, and the tracker adapter did not say why.`,
+    fix: 'Run "rangefinder slices" to see the same failure on its own; docs/jira-server.md lists what to check.',
   };
 }
 
@@ -774,8 +962,22 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
   const seconds = Math.ceil(timeoutMs / 1000);
   const deadline = Date.now() + timeoutMs;
   if (config.tracker.kind === 'memory') lines.push('The tracker is the sample data held in memory.');
-  else {
-    lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`);
+  else if (config.tracker.kind === 'azure-boards') {
+    lines.push(
+      `The tracker is Azure Boards, project ${config.tracker.project}, at ${config.tracker.baseUrl}. The token is read from ${config.tracker.tokenEnv}.`,
+      `${Object.keys(config.tracker.statusMap).length} Azure Boards state${Object.keys(config.tracker.statusMap).length === 1 ? ' is' : 's are'} placed in a stage (tracker.statusMap); a state that is not listed is reported, never guessed.`,
+    );
+  } else if (config.tracker.kind === 'jira-server') {
+    const mapped = Object.keys(config.tracker.statusMap).length;
+    lines.push(
+      `The tracker is Jira Server or Data Center, project ${config.tracker.projectKey}, at ${config.tracker.baseUrl}. The token is read from ${config.tracker.tokenEnv}.`,
+      `${mapped} Jira status${mapped === 1 ? ' is' : 'es are'} placed in a stage (tracker.statusMap); a status that is not listed is reported, never guessed.`,
+      config.tracker.epicLinkField
+        ? `A slice's feature is read from its Epic Link field, ${config.tracker.epicLinkField}.`
+        : "tracker.epicLinkField is not set, so no slice is shown under a feature. Name the site's Epic Link field to show them.",
+    );
+  } else {
+    lines.push(`The tracker is Jira, project ${config.tracker.projectKey}.`, ...mappingLines(config.tracker));
     // From the config alone: a stage nothing is mapped to can never show anything, which is worth
     // knowing before wondering why a column is empty. Blocked tickets are shown at blockedStage.
     const { statusMap, blockedStatuses, blockedStage, stageLabels } = config.tracker;
@@ -930,6 +1132,68 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
 
   lines.push(...(await automationLines(tracker, deadline)));
 
+  // What the account may do, feature by feature: reading can work where commenting will not.
+  if (canProbe(tracker) && problems.length === 0) {
+    try {
+      const found = probeReport('Permissions', await before(deadline, tracker.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(probeUnavailable(error));
+    }
+  }
+
+  // The issue types against the mapping: a type the project lacks, or a pairing Jira does not allow.
+  if (config.tracker.kind === 'jira' && problems.length === 0) {
+    const reader = tracker as { projectIssueTypes?: () => Promise<ProjectIssueType[] | null> };
+    if (typeof reader.projectIssueTypes === 'function') {
+      try {
+        const types = await before(deadline, reader.projectIssueTypes());
+        if (types === null) {
+          lines.push(
+            'Jira did not say which issue types the project has, so the mapping was not checked against them.',
+          );
+        } else {
+          const found = mappingFindings(config.tracker, types);
+          problems.push(...found);
+          if (found.length === 0) {
+            lines.push('The issue types the mapping reads exist in the project and fit it.');
+          }
+        }
+      } catch (error) {
+        lines.push(
+          `The project's issue types could not be read, so the mapping was not checked against them (${causeOf(error)}).`,
+        );
+      }
+    }
+  }
+
+  if (
+    config.tracker.kind === 'azure-boards' ||
+    config.tracker.kind === 'jira-server' ||
+    config.tracker.kind === 'jira'
+  ) {
+    lines.push(
+      ...(await noteSigningLines(config.tracker.noteSigning, tracker, firstSlice, (work) =>
+        before(deadline, work),
+      )),
+    );
+  }
+
+  if (config.tracker.kind === 'azure-boards') {
+    lines.push(
+      config.tracker.writes.enabled
+        ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works. The token needs "Work Items (Read & write)" for it.'
+        : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
+    );
+  }
+  if (config.tracker.kind === 'jira-server') {
+    lines.push(
+      config.tracker.writes.enabled
+        ? 'Writes are switched on (tracker.writes.enabled). This check did not try to write, so it does not show whether writing works. The account needs permission to comment on and to create sub-tasks in the project.'
+        : 'Writes are off (tracker.writes.enabled): Rangefinder only reads this tracker.',
+    );
+  }
   if (config.tracker.kind === 'jira') {
     lines.push(
       config.tracker.writes.enabled
@@ -949,6 +1213,47 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
     ...(unmapped.length > 0 ? { unmappedStatuses: unmapped } : {}),
     ...(defectCounts ? { defects: defectCounts } : {}),
   };
+}
+
+/**
+ * Where signed notes stand, for the tracker section (docs/signed-notes.md). Only reads, and only
+ * says: a failed or missing signature is advice and is never a problem of the setup. Nothing is said where
+ * the file names no signing key.
+ */
+async function noteSigningLines(
+  signing: { enabled: boolean; keyId: string; previous: ReadonlyArray<{ id: string }> } | undefined,
+  tracker: Tracker,
+  firstSlice: string | undefined,
+  within: <T>(work: Promise<T>) => Promise<T>,
+): Promise<string[]> {
+  if (!signing) return [];
+  if (!signing.enabled) {
+    return [
+      'Notes are not signed: tracker.noteSigning names the keys, and signing is off. An admin turns it on under Settings; notes written until then read as "written before signing was on".',
+    ];
+  }
+  const held = [signing.keyId, ...signing.previous.map((one) => one.id)];
+  const lines = [
+    `Notes are signed with key ${signing.keyId}; keys held for checking: ${held.join(', ')}. A signature that fails is shown beside the note and never hides it.`,
+  ];
+  if (!tracker.verifyNotes) return lines;
+  if (firstSlice === undefined) {
+    lines.push('There was no slice to read signatures from, so none were checked.');
+    return lines;
+  }
+  try {
+    const report = await within(tracker.verifyNotes(firstSlice));
+    if (report === null) return lines;
+    const tally = (state: string) => report.notes.filter((note) => note.state === state).length;
+    lines.push(
+      `Signatures read on ${firstSlice}: ${plural(report.notes.length, 'note')} (${tally('signed')} written by Rangefinder, ${tally('edited')} edited since, ${tally('before-signing')} written before signing was on, ${tally('key-unheld')} signed with a key no longer held).`,
+    );
+  } catch {
+    lines.push(
+      `The signatures on ${firstSlice} could not be read just now; the notes themselves are unaffected.`,
+    );
+  }
+  return lines;
 }
 
 /**
@@ -980,7 +1285,8 @@ function configuredRepos(config: RangefinderConfig): string[] {
     ...new Set([
       ...(config.sourceControl.kind === 'github' ||
       config.sourceControl.kind === 'gitlab' ||
-      config.sourceControl.kind === 'bitbucket'
+      config.sourceControl.kind === 'bitbucket' ||
+      config.sourceControl.kind === 'azure-repos'
         ? config.sourceControl.repos
         : []),
       ...Object.keys(config.plan?.draft?.checkouts ?? {}),
@@ -1064,8 +1370,34 @@ function sourceControlFailure(
   /** Whether the request was one the app makes as itself (minting a token, saying who it is), not one about a repository. */
   appsOwn = false,
 ): CheckProblem {
+  const kindNow = config.sourceControl.kind;
+  const common = commonFailure(
+    {
+      system:
+        kindNow === 'gitlab'
+          ? 'GitLab'
+          : kindNow === 'bitbucket'
+            ? 'Bitbucket'
+            : kindNow === 'azure-repos'
+              ? 'Azure DevOps'
+              : 'GitHub',
+      urlSetting: kindNow === 'github' ? 'sourceControl.apiUrl' : 'sourceControl.baseUrl',
+      credential:
+        kindNow === 'gitlab' || kindNow === 'bitbucket' || kindNow === 'azure-repos'
+          ? (config.sourceControl as { tokenEnv: string }).tokenEnv
+          : (appOf(config)?.keyEnv ??
+            (config.sourceControl as { tokenEnv?: string }).tokenEnv ??
+            'the token'),
+      timeoutSetting: 'sourceControl.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
   if (config.sourceControl.kind === 'gitlab') return gitlabFailure(config.sourceControl, cause, doing);
   if (config.sourceControl.kind === 'bitbucket') return bitbucketFailure(config.sourceControl, cause, doing);
+  if (config.sourceControl.kind === 'azure-repos')
+    return azureReposFailure(config.sourceControl, cause, doing);
   const tokenEnv =
     config.sourceControl.kind === 'github' ? (config.sourceControl.tokenEnv ?? 'the token') : 'the token';
   const app = appOf(config);
@@ -1261,6 +1593,55 @@ function bitbucketFailure(
   };
 }
 
+/** What an Azure DevOps outage looks like, as far as its cause says and no further. */
+function azureReposFailure(
+  source: Extract<RangefinderConfig['sourceControl'], { kind: 'azure-repos' }>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 401\b/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps did not accept the token${said}.`,
+      fix: `Check the personal access token in ${source.tokenEnv}: it may be mistyped, expired or revoked, or made for another organisation. Azure DevOps often answers a token it does not accept with its sign-in page rather than a refusal.`,
+    };
+  }
+  if (/answered 403\b/.test(cause)) {
+    return {
+      message: `${doing}: the token does not have permission for this${said}.`,
+      fix: `Give the token in ${source.tokenEnv} the "Code (Read)" scope (and "Code (Read & write)" where Rangefinder is to leave comments), and check that the account behind it can see the project.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise sourceControl.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps pointed somewhere else${said}.`,
+      fix: 'This usually means the organisation in sourceControl.baseUrl is not the one the token is for (Azure DevOps sends a stranger to its sign-in page), or the address has moved. Check sourceControl.baseUrl (https://dev.azure.com/your-organisation).',
+    };
+  }
+  if (/set sourceControl\.login/.test(cause)) {
+    return {
+      message: `${doing}: Azure DevOps would not say which account the token belongs to${said}.`,
+      fix: 'Set sourceControl.login to the display name the token writes as (as comments show it).',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check sourceControl.baseUrl (the organisation address) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/azure-repos.md for what the token needs.',
+  };
+}
+
 async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
   const { config } = parts;
   const kind = config.sourceControl.kind;
@@ -1285,7 +1666,9 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `Source control is GitLab at ${config.sourceControl.baseUrl}.`
         : config.sourceControl.kind === 'bitbucket'
           ? `Source control is Bitbucket Cloud at ${config.sourceControl.baseUrl}.`
-          : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
+          : config.sourceControl.kind === 'azure-repos'
+            ? `Source control is Azure Repos at ${config.sourceControl.baseUrl}.`
+            : `Source control is GitHub at ${config.sourceControl.apiUrl}.`,
   );
   const app = appOf(config);
   if (app) {
@@ -1307,6 +1690,10 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
         ? `It authenticates with an access token, read from the environment variable ${config.sourceControl.tokenEnv}.`
         : `It authenticates with an app password, read from the environment variable ${config.sourceControl.tokenEnv}, and the username in ${config.sourceControl.usernameEnv}.`,
     );
+  } else if (config.sourceControl.kind === 'azure-repos') {
+    lines.push(
+      `It authenticates with a personal access token, read from the environment variable ${config.sourceControl.tokenEnv}.`,
+    );
   }
 
   let sourceControl: SourceControl | null;
@@ -1325,10 +1712,18 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   const all =
     config.sourceControl.kind === 'github' ||
     config.sourceControl.kind === 'gitlab' ||
-    config.sourceControl.kind === 'bitbucket'
+    config.sourceControl.kind === 'bitbucket' ||
+    config.sourceControl.kind === 'azure-repos'
       ? config.sourceControl.repos
       : [];
-  const host = kind === 'gitlab' ? 'GitLab' : kind === 'bitbucket' ? 'Bitbucket' : 'GitHub';
+  const host =
+    kind === 'gitlab'
+      ? 'GitLab'
+      : kind === 'bitbucket'
+        ? 'Bitbucket'
+        : kind === 'azure-repos'
+          ? 'Azure DevOps'
+          : 'GitHub';
   const repos = all.slice(0, MAX_REPOS_CHECKED);
   const reader = sourceControl;
   // For an app, one question per owner: an installation covers an owner, however many of its repos are listed.
@@ -1411,7 +1806,7 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
   } else if (who && 'login' in who) {
     problems.push({
       message: `${host} will not say which account this token belongs to, so Rangefinder cannot tell its own comments from other people’s.`,
-      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
+      fix: `Set sourceControl.login to the ${kind === 'gitlab' ? 'username' : kind === 'bitbucket' ? 'nickname' : kind === 'azure-repos' ? 'display name' : 'login'} the token acts as${kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos' ? '' : ', such as my-app[bot]'}. Until then reviews cannot be published.`,
     });
   } else if (who) {
     fail(
@@ -1436,16 +1831,459 @@ async function checkSourceControl(parts: CheckParts, timeoutMs: number): Promise
       lines.push(`${one.found.repo}: readable, ${count}.`);
     }
   }
+  // What the credential may do, feature by feature: reading can work where commenting will not.
+  // Only where everything above worked: a refused credential would only be told again.
+  if (canProbe(reader) && problems.length === 0) {
+    try {
+      const found = probeReport('Permissions', await before(deadline, reader.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(probeUnavailable(error));
+    }
+  }
   if (all.length > repos.length) {
     lines.push(
       `${plural(all.length - repos.length, 'more repository', 'more repositories')} in sourceControl.repos ` +
         `not checked: only the first ${MAX_REPOS_CHECKED} are tried.`,
     );
   }
-  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket')
+  if (kind === 'github' || kind === 'gitlab' || kind === 'bitbucket' || kind === 'azure-repos')
     lines.push('This check only read: it left no comment anywhere.');
   nameTheRest();
   return section('source-control', lines, problems);
+}
+
+/** What a Confluence outage looks like, as far as its cause says and no further. */
+function documentsFailure(
+  documents: NonNullable<RangefinderConfig['documents']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const common = commonFailure(
+    {
+      system: 'Confluence',
+      urlSetting: 'documents.baseUrl',
+      credential: documents.tokenEnv,
+      timeoutSetting: 'documents.timeoutSeconds',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing}: Confluence has nothing at that address${said}.`,
+      fix: 'Check documents.baseUrl: it must be the site address only, such as https://your-site.atlassian.net, with no /wiki.',
+    };
+  }
+  if (/refused the credentials|status 40[13]\b/.test(cause)) {
+    return {
+      message: `${doing}: Confluence refused the credentials, or they may not read this${said}.`,
+      fix: `Check the email in ${documents.emailEnv} and the API token in ${documents.tokenEnv}: the token must belong to that email, and not be expired or revoked. The account must be allowed to view the spaces in documents.allowedSpaces.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: Confluence took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise documents.timeoutSeconds.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set documents.baseUrl to the address Confluence itself uses, with no path and no redirect to another one. Open it in a browser: where it ends up is what to put there.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check documents.baseUrl (the site address only, such as https://your-site.atlassian.net) and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/specify.md for what the Confluence account needs.',
+  };
+}
+
+/** The Confluence site, tried with one read-only question: which of the allowed spaces the account can see. Never writes. */
+async function checkDocuments(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const documents = config.documents;
+  if (!documents) {
+    return section(
+      'documents',
+      ['No documents are configured (documents), so links to pages are not read.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    `Pages are read from Confluence at ${documents.baseUrl}, with the account named by ${documents.emailEnv} and ${documents.tokenEnv}.`,
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Documents | null;
+  try {
+    adapter = parts.documents?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up documents', seconds) ??
+        documentsFailure(documents, causeOf(error), 'Setting up documents'),
+    );
+    return section('documents', lines, problems);
+  }
+  if (!adapter) return section('documents', lines, problems);
+  if (!canProbe(adapter)) {
+    lines.push('This reading has no read-only probe, so nothing was contacted.');
+    return section('documents', lines, problems);
+  }
+  try {
+    const found = probeReport('Spaces', await before(deadline, adapter.probe()));
+    lines.push(...found.lines);
+    problems.push(...found.problems);
+  } catch (error) {
+    const doing = 'Asking which spaces the account can see';
+    problems.push(otherFailure(error, doing, seconds) ?? documentsFailure(documents, causeOf(error), doing));
+  }
+  lines.push('This check only read: it changed nothing in Confluence.');
+  return section('documents', lines, problems);
+}
+
+/** What a LaunchDarkly outage looks like, as far as its cause says and no further. */
+function flagServiceFailure(
+  flagService: NonNullable<RangefinderConfig['flagService']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const common = commonFailure(
+    {
+      system: 'LaunchDarkly',
+      urlSetting: 'flagService.baseUrl',
+      credential: flagService.tokenEnv,
+      timeoutSetting: 'flagService.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/refused the token/.test(cause)) {
+    return {
+      message: `${doing}: LaunchDarkly did not accept the token, or it may not read this${said}.`,
+      fix: `Check the access token in ${flagService.tokenEnv}: it may be mistyped, expired or revoked, or made for another account. A reader role is enough; Rangefinder never switches a flag.`,
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: the request timed out${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise flagService.timeoutMs.',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set flagService.baseUrl to the address LaunchDarkly itself uses for your account (https://app.launchdarkly.com, or the one for your region), with no path.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check flagService.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/launchdarkly.md for what the token needs.',
+  };
+}
+
+/** What an outage of the alerts and measures source looks like, as far as its cause says and no further. */
+function observabilityFailure(
+  observability: NonNullable<RangefinderConfig['observability']>,
+  cause: string,
+  doing: string,
+): CheckProblem {
+  const system = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const credential = observability.tokenEnv ?? 'a token variable';
+  const common = commonFailure(
+    {
+      system,
+      urlSetting: 'observability.baseUrl',
+      credential,
+      timeoutSetting: 'observability.timeoutMs',
+    },
+    cause,
+    doing,
+  );
+  if (common) return common;
+  const said = cause ? ` (${cause})` : '';
+  if (/answered 40[13]\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} refused the credentials, or they may not read this${said}.`,
+      fix:
+        observability.tokenEnv === undefined
+          ? `${system} wants a token and none is named: set observability.tokenEnv to the name of a secret that holds one.`
+          : `Check the token in ${observability.tokenEnv}: it must be current and allowed to read ${observability.kind === 'grafana' ? 'alert rules and dashboards (a service account with the Viewer role)' : 'the query and alerts API'}.`,
+    };
+  }
+  if (/answered 404\b/.test(cause)) {
+    return {
+      message: `${doing}: ${system} has nothing at that address${said}.`,
+      fix: 'Check observability.baseUrl: it is the server and its path if it has one (for example a prefix a reverse proxy adds), with no /api on the end.',
+    };
+  }
+  if (/timed out|took too long/.test(cause)) {
+    return {
+      message: `${doing}: ${system} took too long to answer${said}.`,
+      fix: 'Try again; if it keeps happening, check the network or raise observability.timeoutMs (at most 30000).',
+    };
+  }
+  if (/redirect/.test(cause)) {
+    return {
+      message: `${doing}: the address answered with a redirect, which is never followed${said}.`,
+      fix: 'Set observability.baseUrl to the address the service itself uses. Open it in a browser: where it ends up is what to put there.',
+    };
+  }
+  if (/could not be reached/.test(cause)) {
+    return {
+      message: `${doing}: nothing could be reached at the address given${said}.`,
+      fix: 'Check observability.baseUrl and that this machine can reach it.',
+    };
+  }
+  return {
+    message: cause ? `${doing}: ${cause}.` : `${doing}: failed, and the adapter did not say why.`,
+    fix: 'See docs/observability.md for what the account needs.',
+  };
+}
+
+/**
+ * The flag service, tried with read-only questions only: whether the token can read the project,
+ * whether the environment is there, and whether it can read the change history. It never asks for
+ * a flag to be switched, and has no way to.
+ */
+async function checkFlagService(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const flagService = config.flagService;
+  if (!flagService) {
+    return section(
+      'flag-service',
+      ['No flag service is configured (flagService): only the steps people record are shown.'],
+      [],
+      false,
+    );
+  }
+  const lines = [
+    `Flags are read from LaunchDarkly at ${flagService.baseUrl}, project ${flagService.projectKey}, environment ${flagService.environment}.`,
+    `It authenticates with an access token, read from the environment variable ${flagService.tokenEnv}.`,
+    'What it says is shown beside what people recorded on a slice, marked as read from LaunchDarkly. It never replaces a record, and no flag is ever switched from here.',
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: FlagService | null;
+  try {
+    adapter = parts.flagService?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up the flag service', seconds) ??
+        flagServiceFailure(flagService, causeOf(error), 'Setting up the flag service'),
+    );
+    return section('flag-service', lines, problems);
+  }
+  if (!adapter) return section('flag-service', lines, problems);
+  if (!canProbe(adapter)) {
+    lines.push('This reading has no read-only probe, so nothing was contacted.');
+    return section('flag-service', lines, problems);
+  }
+  try {
+    const found = probeReport('LaunchDarkly', await before(deadline, adapter.probe()));
+    lines.push(...found.lines);
+    problems.push(...found.problems);
+  } catch (error) {
+    const doing = 'Asking what the token can read';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? flagServiceFailure(flagService, causeOf(error), doing),
+    );
+  }
+  lines.push('This check only read: it changed nothing in LaunchDarkly.');
+  return section('flag-service', lines, problems);
+}
+
+/**
+ * The alerts and measures source, tried with its own read-only requests: the alerts that are
+ * firing, each configured measure once (over the last half hour) and the dashboards it would
+ * link. Never writes, and never interprets what it reads.
+ */
+async function checkObservability(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const observability = config.observability;
+  if (!observability) {
+    return section(
+      'observability',
+      ['No source of alerts and measures is configured (observability), so a first diagnosis shows none.'],
+      [],
+      false,
+    );
+  }
+  const name = observability.kind === 'grafana' ? 'Grafana' : 'Prometheus';
+  const queries = observability.kind === 'prometheus' ? observability.queries : [];
+  const lines = [
+    `Alerts${observability.kind === 'prometheus' ? ' and measures' : ' and dashboard links'} are read from ${name} at ${observability.baseUrl}${observability.tokenEnv ? `, with the token named by ${observability.tokenEnv}` : ', with no token'}.`,
+  ];
+  if (observability.kind === 'prometheus') {
+    lines.push(
+      queries.length === 0
+        ? 'No measures are configured (observability.queries, also on the Settings page), so only alerts are read.'
+        : `${plural(queries.length, 'measure')} configured: ${queries.map((one) => one.name).join(', ')}. Each is the admin's own query, asked as written.`,
+    );
+  }
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Observability | null;
+  try {
+    adapter = parts.observability?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up alerts and measures', seconds) ??
+        observabilityFailure(observability, causeOf(error), 'Setting up alerts and measures'),
+    );
+    return section('observability', lines, problems);
+  }
+  if (!adapter) return section('observability', lines, problems);
+  try {
+    const read = await before(deadline, adapter.alerts());
+    const firing = read.alerts.filter((one) => one.state === 'firing').length + read.notShown;
+    lines.push(
+      `Alerts: read. ${plural(read.alerts.length + read.notShown, 'alert')} firing or pending${read.alerts.length + read.notShown > firing ? ` (${firing} firing)` : ''}${read.rules === null ? '' : `, of ${plural(read.rules, 'alert rule')}`}.`,
+    );
+  } catch (error) {
+    const doing = 'Reading the alerts';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+    );
+    return section('observability', lines, problems);
+  }
+  if (adapter.reads.measures && queries.length > 0) {
+    try {
+      const now = new Date();
+      const read = await before(deadline, adapter.measures(now, now));
+      for (const one of read.measures) {
+        lines.push(
+          `Measure ${one.name}: read, ${plural(one.series.length, 'series', 'series')}${one.seriesNotShown > 0 ? ` (${one.seriesNotShown} more not listed)` : ''}.`,
+        );
+      }
+      for (const note of read.notes) {
+        problems.push({
+          message: `Reading the measures: ${note}`,
+          fix: 'Check the query in observability.queries (the Settings page): try it in Prometheus itself first. A query that is slow may need a shorter range.',
+        });
+      }
+    } catch (error) {
+      const doing = 'Reading the measures';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  if (adapter.reads.dashboards) {
+    try {
+      const read = await before(deadline, adapter.dashboards());
+      lines.push(
+        `Dashboards: ${plural(read.links.length, 'link')} would be offered${read.notShown > 0 ? ' (there are more)' : ''}.`,
+      );
+    } catch (error) {
+      const doing = 'Listing the dashboards';
+      problems.push(
+        otherFailure(error, doing, seconds) ?? observabilityFailure(observability, causeOf(error), doing),
+      );
+    }
+  }
+  lines.push(`This check only read: it changed nothing in ${name}.`);
+  return section('observability', lines, problems);
+}
+
+async function checkDeployments(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
+  const deployments = config.deployments;
+  if (!deployments) {
+    return section(
+      'deployments',
+      ['No service is set to read deployments from (deployments), so none are read from one.'],
+      [],
+      false,
+    );
+  }
+  const where = deployments.kind === 'gitlab' ? 'GitLab' : 'GitHub';
+  const lines = [
+    `Deployments are read from ${where} deployments, for ${plural(deployments.repos.length, deployments.kind === 'gitlab' ? 'project' : 'repository', deployments.kind === 'gitlab' ? 'projects' : 'repositories')}, with the token named by ${deployments.tokenEnv}. Environments counted as production: ${deployments.productionEnvironments.join(', ')}.`,
+  ];
+  const problems: CheckProblem[] = [];
+  const seconds = Math.ceil(timeoutMs / 1000);
+  const deadline = Date.now() + timeoutMs;
+  let adapter: Deployments | null;
+  try {
+    adapter = parts.deployments?.() ?? null;
+  } catch (error) {
+    problems.push(
+      otherFailure(error, 'Setting up deployments', seconds) ?? {
+        message: `Deployments could not be set up: ${causeOf(error) || 'see the settings'}.`,
+        fix: 'Check the deployments settings and run the check again.',
+      },
+    );
+    return section('deployments', lines, problems);
+  }
+  if (!adapter?.inspect) return section('deployments', lines, problems);
+  try {
+    const found = await before(deadline, adapter.inspect());
+    for (const repo of found.repos) {
+      if (repo.reading === 'allowed') {
+        lines.push(
+          `${repo.repo}: the token can read its deployments${repo.hasDeployments === false ? ' (it has none yet)' : ''}. ${
+            repo.environments === null
+              ? 'Its environments could not be listed with this token, so only the environments seen in deployments are known.'
+              : repo.environments.length === 0
+                ? 'It has no environments.'
+                : `Environments: ${repo.environments.slice(0, 20).join(', ')}.`
+          }`,
+        );
+      } else {
+        const why =
+          repo.reading === 'missing'
+            ? `${where} says there is no such ${deployments.kind === 'gitlab' ? 'project' : 'repository'} for this token.`
+            : 'the token may not read its deployments.';
+        problems.push({
+          message: `${repo.repo}: ${why}`,
+          fix:
+            deployments.kind === 'gitlab'
+              ? `Check the name, and that the token (${deployments.tokenEnv}) has the read_api scope and an account that can read the project's environments.`
+              : `Check the name, and that the token (${deployments.tokenEnv}) can read deployments on it: "Deployments: read" for a fine-grained token, or the repo scope for a classic one.`,
+        });
+      }
+    }
+    if (found.productionNotSeen.length > 0) {
+      lines.push(
+        `No listed ${deployments.kind === 'gitlab' ? 'project' : 'repository'} has an environment named ${found.productionNotSeen.join(', ')}, which the settings count as production: if it is spelled differently, set deployments.productionEnvironments.`,
+      );
+    }
+    if (found.repos.length < deployments.repos.length) {
+      lines.push(`Only the first ${found.repos.length} of ${deployments.repos.length} were asked.`);
+    }
+  } catch (error) {
+    const doing = 'Asking which deployments the token can read';
+    problems.push(
+      otherFailure(error, doing, seconds) ?? {
+        message: `${doing}: ${causeOf(error) || `${where} did not answer`}.`,
+        fix: 'Check the address and the token in the deployments settings, and that this machine can reach it.',
+      },
+    );
+  }
+  lines.push(`This check only read: it created no deployment and no status in ${where}.`);
+  return section('deployments', lines, problems);
 }
 
 type AgentConfig = RangefinderConfig['agent'];
@@ -1742,6 +2580,16 @@ function describeCloudHandoff(parts: CheckParts): { lines: string[]; problems: C
   lines.push(
     `Hand-off to the cloud: on, to ${shown(cloud.baseUrl)}, ${Object.keys(cloud.repos).length} repository(ies). cloud-agents pushes the branch and opens the draft pull request; Rangefinder never does, and the run's proof is shown as captured by the runner, never as verified.`,
   );
+  if (cloud.spaces?.enabled === true) {
+    lines.push(
+      'Cloud spaces: on. A hand-off makes one space in cloud-agents per slice, named by its ticket key, saves the slice’s approved plan there as a draft, and makes one session per task inside it once the space’s owner has approved the plan in cloud-agents. Rangefinder never approves a plan there. cloud-agents must let a hand-off token use spaces (docs/design/cloud-agents-requirements.md); this check does not call it, so it cannot say whether it does.',
+    );
+    lines.push(
+      cloud.spaces.planDraft === true
+        ? 'Cloud spaces: a plan draft may be asked of a read-only planner session in the space. What comes back is read as text and checked as a local draft is.'
+        : 'Cloud spaces: a plan draft is not asked of a cloud planner (handoff.cloud.spaces.planDraft is off).',
+    );
+  }
   const value = (parts.env ?? process.env)[cloud.tokenEnv];
   if (value === undefined || value.trim() === '') {
     problems.push({
@@ -1968,7 +2816,87 @@ function checkNotifier(parts: CheckParts): CheckSection {
   return section('notifier', lines, []);
 }
 
-function checkIdentity({ config }: CheckParts): CheckSection {
+/**
+ * Whether the email sender can be made: the key's variable is set and looks like a key, and a
+ * sender address is set. Nothing is sent and nothing is asked of the provider: Resend is not
+ * known to offer a read-only call that works for every key (a key allowed only to send is refused
+ * by the calls that list things), so whether it accepts this key is NOT KNOWN here, and is said so.
+ * `rangefinder email test --to ADDRESS` sends one message, only when somebody runs it.
+ */
+function checkEmail(parts: CheckParts): CheckSection {
+  const email = parts.config.email;
+  if (!email || email.kind === 'none') {
+    return section('email', ['No email sender is set up (email): nothing is sent.'], [], false);
+  }
+  const lines = [
+    `Email is sent through Resend, from ${email.from}${email.replyTo ? `, with replies to ${email.replyTo}` : ''}. The key is read from the environment variable ${email.keyEnv}.`,
+  ];
+  try {
+    parts.email?.();
+  } catch (error) {
+    const problem = otherFailure(error, 'Setting up the email sender', 0);
+    return section('email', lines, problem ? [problem] : []);
+  }
+  lines.push(`${email.keyEnv} is set and holds something shaped like a key. The sender address is set.`);
+  lines.push(
+    'Whether Resend accepts the key and the sender address is not known: this page sends nothing, and Resend offers no read-only check that works for every key. "rangefinder email test --to ADDRESS" sends one test message, only when you run it.',
+  );
+  lines.push(
+    'No email is sent on a schedule. A single-tenant deployment sends no system email of its own yet (docs/email.md).',
+  );
+  return section('email', lines, []);
+}
+
+/**
+ * Where telemetry goes and how the last send went. Nothing is sent here, and the collector is not
+ * asked anything: OTLP has no read-only call, so whether it accepts the address and the headers is
+ * NOT KNOWN from this page. What is known is the config (is the header variable set, is the address
+ * allowed) and, on a running server, what the exporter's own last send came to, in one fixed word.
+ * `rangefinder telemetry test` sends one test metric, only when somebody runs it.
+ */
+function checkTelemetry(parts: CheckParts): CheckSection {
+  const file = parts.config.telemetry;
+  if (!file) return section('telemetry', ['No telemetry is set up (telemetry): nothing is sent.'], [], false);
+  const lines: string[] = [];
+  const problems: CheckProblem[] = [];
+  const resolved = resolveExporter(file, parts.env ?? process.env);
+  const signals = (['metrics', 'traces', 'logs'] as const).filter((name) => file.signals[name]);
+  lines.push(
+    `Telemetry (metrics, traces and logs about Rangefinder itself) goes to ${resolved.host} over OTLP with JSON, ${file.enabled ? 'and is on' : 'but is switched off (telemetry.enabled)'}. Signals: ${signals.join(', ') || 'none'}. Traces sampled: ${Math.round(file.sampling * 100)}%.`,
+  );
+  if (!file.enabled) return section('telemetry', lines, [], true);
+  if (!resolved.ok) {
+    problems.push({
+      message: resolved.reason,
+      fix: 'Set the environment variable named by telemetry.headersEnv (header lines such as "Name: value", or one bearer token), then restart.',
+    });
+  } else if (file.headersEnv) {
+    lines.push(`The headers are read from the environment variable ${file.headersEnv}, which is set.`);
+  }
+  lines.push(
+    'Whether the collector accepts the address and the headers is not known: OTLP has no read-only call, and this page sends nothing. "rangefinder telemetry test" sends one test metric, only when you run it.',
+  );
+  const stats = parts.telemetryStatus?.();
+  if (!stats) {
+    lines.push('The last send is not known here: only a running server keeps it.');
+  } else if (stats.lastAt === null) {
+    lines.push('Nothing has been sent yet since the server started.');
+  } else {
+    lines.push(
+      `Last send: ${stats.lastStatus} at ${stats.lastAt}. Since the server started: ${stats.sent} sent, ${stats.dropped} dropped, ${stats.failed} failed, ${stats.attributesDropped} values left out as not allowed.`,
+    );
+    if (['unreachable', 'timeout', 'rejected', 'server-error', 'refused'].includes(stats.lastStatus)) {
+      problems.push({
+        message: `The last send to the collector failed (${stats.lastStatus}).`,
+        fix: 'Check the address and the headers, and that the collector is up. "rangefinder telemetry test" tries one metric. Telemetry going missing never affects the rest of Rangefinder.',
+      });
+    }
+  }
+  return section('telemetry', lines, problems);
+}
+
+async function checkIdentity(parts: CheckParts, timeoutMs: number): Promise<CheckSection> {
+  const { config } = parts;
   const lines =
     config.identity.kind === 'local'
       ? [
@@ -1977,7 +2905,7 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       : config.identity.kind === 'oidc'
         ? [
             `Identity is oidc: Rangefinder signs people in itself, with ${config.identity.issuer}.`,
-            'Not tested: signing in needs a browser. Open /auth/login to try it; docs/sign-in.md says what to register with the provider.',
+            'Signing in itself needs a browser: open /auth/login to try it; docs/sign-in.md says what to register with the provider. The provider’s discovery document and keys are read below.',
           ]
         : config.identity.kind === 'aws-alb'
           ? [
@@ -2005,7 +2933,22 @@ function checkIdentity({ config }: CheckParts): CheckSection {
       );
     }
   }
-  return section('identity', lines, []);
+  const problems: CheckProblem[] = [];
+  const probe = config.identity.kind === 'oidc' ? parts.identity?.() : null;
+  if (probe) {
+    try {
+      const found = probeReport('Provider', await before(Date.now() + timeoutMs, probe.probe()));
+      lines.push(...found.lines);
+      problems.push(...found.problems);
+    } catch (error) {
+      lines.push(
+        error instanceof GaveUp
+          ? 'Provider: not checked: it gave no answer in time.'
+          : 'Provider: not checked, and the check could not say why.',
+      );
+    }
+  }
+  return section('identity', lines, problems);
 }
 
 function checkSettings(parts: CheckParts): CheckSection {
@@ -2027,7 +2970,9 @@ async function checkRelease(parts: CheckParts, timeoutMs: number): Promise<Check
       : `Flags are ${settings.flagLevel}: ${rungs.join(', ')}. A slice's evidence counts as complete in ${settings.proveIn}${settings.flagLevel === 'all-or-nothing' ? ', with every example passing with the flag on and the whole suite passing with it off' : ', with every example passing with the flag on'}.`,
     `Environments: ${settings.environments.join(', ')}.`,
     `A ticket carrying the label "${settings.darkLabel}" is merged and inactive. Rangefinder reads the label; it never adds or removes it.`,
-    'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
+    config.flagService
+      ? 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). The flag service (flagService) is read beside it and is marked as read from there. It never replaces a record, and no flag is switched.'
+      : 'The state of a flag is recorded by a person, a step at a time, on the slice (release.flags.kind: recorded). No flag service is asked, and no flag is switched.',
     config.identity.kind === 'local'
       ? 'Release decisions: identity is local, so the one local person may record them.'
       : settings.owners.length > 0
@@ -2155,7 +3100,9 @@ async function checkReporting(parts: CheckParts, timeoutMs: number): Promise<Che
     if (problem) problems.push(problem);
   }
   lines.push(
-    'Deployments cannot be reached: there is no source of them yet, so the five DORA measures say n/a and what each would need.',
+    config.deployments
+      ? `Deployments are read from ${config.deployments.kind === 'gitlab' ? 'GitLab' : 'GitHub'} deployments (see the Deployments section). Only what it reports is counted: when service was restored, whether a deployment was rework and when work began are not in it, so those measures say n/a and what each would need.`
+      : 'Deployments cannot be reached: there is no source of them yet, so the five DORA measures say n/a and what each would need.',
     config.modules.specify === true
       ? 'Open questions and decisions in specifications are read (modules.specify is on).'
       : 'modules.specify is off, so the report has no open questions and no decisions from specifications.',
@@ -2253,7 +3200,12 @@ async function checkAdoption(parts: CheckParts, timeoutMs: number): Promise<Chec
       ? () => (tracker as Tracker).statusCategories?.() as Promise<ReadonlyMap<string, string>>
       : undefined,
   );
-  const statusMap = config.tracker.kind === 'jira' ? config.tracker.statusMap : null;
+  const statusMap =
+    config.tracker.kind === 'jira' ||
+    config.tracker.kind === 'jira-server' ||
+    config.tracker.kind === 'azure-boards'
+      ? config.tracker.statusMap
+      : null;
   let buildSignal: 'configured' | 'not' | 'unknown' = 'not';
   if (config.sourceControl.kind !== 'none') {
     try {
@@ -2302,8 +3254,20 @@ export function checkSectionNames(config: RangefinderConfig): CheckSectionName[]
     'config',
     'tracker',
     'source-control',
+    // Only where the config names a Confluence site: without one the report is what it was.
+    ...(config.documents ? (['documents'] as const) : []),
+    // Likewise for a flag service: without one the report is what it was.
+    ...(config.flagService ? (['flag-service'] as const) : []),
+    // Only where the config reads deployments from a service.
+    ...(config.deployments ? (['deployments'] as const) : []),
     'agent',
     'notifier',
+    // Only where the config names a source of alerts and measures: without one the report is what it was.
+    ...(config.observability ? (['observability'] as const) : []),
+    // Only where the config sets a sender: without one the report is what it was.
+    ...(config.email ? (['email'] as const) : []),
+    // Only where the config has a telemetry section: without one the report is what it was.
+    ...(config.telemetry ? (['telemetry'] as const) : []),
     'identity',
     'settings',
     // Only with the module on: with it off the report is the seven sections it always was.
@@ -2329,12 +3293,24 @@ export async function checkSection(parts: CheckParts, name: CheckSectionName): P
       return guarded(name, () => checkTracker(parts, timeoutMs));
     case 'source-control':
       return guarded(name, () => checkSourceControl(parts, timeoutMs));
+    case 'documents':
+      return guarded(name, () => checkDocuments(parts, timeoutMs));
+    case 'flag-service':
+      return guarded(name, () => checkFlagService(parts, timeoutMs));
+    case 'deployments':
+      return guarded(name, () => checkDeployments(parts, timeoutMs));
     case 'agent':
       return guarded(name, () => checkAgent(parts));
     case 'notifier':
       return guarded(name, () => checkNotifier(parts));
+    case 'observability':
+      return guarded(name, () => checkObservability(parts, timeoutMs));
+    case 'email':
+      return guarded(name, () => checkEmail(parts));
+    case 'telemetry':
+      return guarded(name, () => checkTelemetry(parts));
     case 'identity':
-      return guarded(name, () => checkIdentity(parts));
+      return guarded(name, () => checkIdentity(parts, timeoutMs));
     case 'settings':
       return guarded(name, () => checkSettings(parts));
     case 'release':

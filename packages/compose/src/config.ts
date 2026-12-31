@@ -3,9 +3,16 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { ApiAgentConfigSchema, modelBaseUrl } from '@rangefinder-dev/adapter-agent-api';
 import { CommandAgentConfigSchema } from '@rangefinder-dev/adapter-agent-command';
+import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
+import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
 import { ConfluenceConfigSchema } from '@rangefinder-dev/adapter-confluence';
+import {
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
+} from '@rangefinder-dev/adapter-deployments';
 import { CloudAgentsConfigSchema, isRepoUrl } from '@rangefinder-dev/adapter-dispatch-cloud-agents';
+import { LaunchDarklyConfigSchema } from '@rangefinder-dev/adapter-flags-launchdarkly';
 import { GitHubConfigSchema } from '@rangefinder-dev/adapter-github';
 import { GitLabConfigSchema } from '@rangefinder-dev/adapter-gitlab';
 import {
@@ -14,8 +21,10 @@ import {
   TrustedProxyIdentityConfigSchema,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import { JiraTrackerConfigSchema } from '@rangefinder-dev/adapter-jira';
+import { JiraServerConfigSchema } from '@rangefinder-dev/adapter-jira-server';
 import { TeamsNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-teams';
 import { WebhookNotifierConfigSchema } from '@rangefinder-dev/adapter-notifier-webhook';
+import { GrafanaConfigSchema, PrometheusConfigSchema } from '@rangefinder-dev/adapter-observability';
 import { BoardSummaryConfigSchema } from '@rangefinder-dev/board-summary';
 import {
   isHostName,
@@ -37,12 +46,18 @@ import {
 } from '@rangefinder-dev/core';
 import { parseAllDocuments } from 'yaml';
 import { z } from 'zod';
+import { ApiConfigSchema } from './api-config.js';
+import { AuditLogConfigSchema } from './audit-log.js';
 import {
   MemorySourceControlConfigSchema,
   MemoryTrackerConfigSchema,
   NoBackendConfigSchema,
 } from './backends.js';
+import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
+import { ScimConfigSchema } from './scim-config.js';
+import { TelemetryFileSchema } from './telemetry.js';
+import { TenantTelemetrySchema } from './tenant-exporter.js';
 
 /**
  * The backend of each category, as the config reads it. Each union lists the schema of every kind
@@ -53,6 +68,8 @@ export const TrackerBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,
   MemoryTrackerConfigSchema,
   JiraTrackerConfigSchema,
+  AzureBoardsConfigSchema,
+  JiraServerConfigSchema,
 ]);
 export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,
@@ -60,6 +77,7 @@ export const SourceControlBackendSchema = z.discriminatedUnion('kind', [
   GitHubConfigSchema,
   GitLabConfigSchema,
   BitbucketConfigSchema,
+  AzureReposConfigSchema,
 ]);
 export const NotifierBackendSchema = z.discriminatedUnion('kind', [
   NoBackendConfigSchema,
@@ -68,6 +86,18 @@ export const NotifierBackendSchema = z.discriminatedUnion('kind', [
 ]);
 /** One kind today; the day there are two, this becomes a union like the others. */
 export const DocumentsBackendSchema = ConfluenceConfigSchema;
+/** Where alerts and measures are read from (docs/observability.md). Left out, none are. */
+export const ObservabilityBackendSchema = z.discriminatedUnion('kind', [
+  PrometheusConfigSchema,
+  GrafanaConfigSchema,
+]);
+/** One kind today (LaunchDarkly); the day there are two, this becomes a union like the others. */
+export const FlagServiceBackendSchema = LaunchDarklyConfigSchema;
+/** Where deployments to production are read from. Left out, none are read from a service. */
+export const DeploymentsBackendSchema = z.discriminatedUnion('kind', [
+  GitHubDeploymentsConfigSchema,
+  GitLabDeploymentsConfigSchema,
+]);
 
 /**
  * The review's settings. Only the model part has any: the rules need none.
@@ -174,6 +204,71 @@ export const PlanDraftConfigSchema = z.strictObject({
 });
 export type PlanDraftConfig = z.infer<typeof PlanDraftConfigSchema>;
 
+/**
+ * Runs of a model or an agent that are started and collected later (docs/design/agent-jobs.md):
+ * the plan check's model pass and a long draft from a slice's page, and the scheduled check of a
+ * document against the code. Needs a store, where the jobs are kept. The bounds on cost (the
+ * limits and the time) are the file's alone; an admin may change how many run at once, how long
+ * results are kept, whether new jobs are paused and whether the scheduled check posts its proposal.
+ */
+export const AgentJobsDocumentSchema = z.strictObject({
+  /** What the check is called in the jobs list and in a note. One line. */
+  name: z
+    .string()
+    .min(1)
+    .max(80)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be one line'),
+  /** The document, by the link the documents backend reads (`documents`). It is never fetched from anywhere else. */
+  link: z.string().min(1).max(2000),
+  /** The code it describes, by the names `plan.draft.checkouts` gives the repos. */
+  repos: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'must be a repo name on one line'),
+    )
+    .min(1)
+    .max(5),
+  /** The ticket a proposal is posted on, as a note, where the tracker may be written to and `postProposals` is on. */
+  ticket: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]*-\d+$/)
+    .max(100)
+    .optional(),
+});
+export type AgentJobsDocument = z.infer<typeof AgentJobsDocumentSchema>;
+
+export const AgentJobsConfigSchema = z.strictObject({
+  /** How many jobs run at once. The rest wait their turn. */
+  maxConcurrent: z.number().int().min(1).max(4).default(2),
+  /** How many may be waiting or running together. A job asked for past it is refused, not queued. */
+  maxActive: z.number().int().min(1).max(100).default(10),
+  /** How long a finished job, and what it found, is kept. */
+  retentionDays: z.number().int().min(1).max(90).default(14),
+  /** How long one job may run before it is stopped and marked failed. */
+  timeoutSeconds: z.number().int().min(30).max(3600).default(1800),
+  /** True stops new jobs from being started, whoever asks and whatever the schedule says. What runs is let finish. */
+  paused: z.boolean().default(false),
+  /** How many jobs one person, and everyone together, may start in a day (UTC). A job the schedule starts counts for everyone. */
+  limits: z
+    .strictObject({
+      perPersonPerDay: z.number().int().min(1).max(1000).default(20),
+      perDay: z.number().int().min(1).max(10_000).default(100),
+    })
+    .prefault({}),
+  /** The documents the scheduled check reads, and what it may do with what it finds. Needs `schedule.documentCheck` to run on its own. */
+  documentCheck: z
+    .strictObject({
+      documents: z.array(AgentJobsDocumentSchema).min(1).max(10),
+      /** True lets the schedule leave its proposal as a note on the document's ticket, where the tracker may be written to. */
+      postProposals: z.boolean().default(false),
+    })
+    .optional(),
+});
+export type AgentJobsConfig = z.infer<typeof AgentJobsConfigSchema>;
+
 /** The real path of a path that may not exist yet: its nearest existing parent, resolved, with what follows. */
 function realishSync(path: string): string {
   const absolute = resolve(path);
@@ -199,9 +294,28 @@ function realishSync(path: string): string {
  * Off unless `enabled` is true, and independent of the local hand-off above: either, both or
  * neither may be on.
  */
+export const HandoffCloudSpacesSchema = z.strictObject({
+  /**
+   * One space in cloud-agents per slice, named by its ticket key, with one session per task inside it.
+   * The slice's approved plan is saved there as a DRAFT, and the person who owns the space in
+   * cloud-agents approves it there (docs/design/cloud-spaces.md). Needs a cloud-agents that lets a
+   * hand-off token use spaces (docs/design/cloud-agents-requirements.md). Off unless set.
+   */
+  enabled: z.boolean().default(false),
+  /**
+   * Also let a slice's PLAN DRAFT be asked of a read-only `planner` session in the space, in place
+   * of a local agent. What comes back is read as text and checked exactly as a local draft is.
+   * Needs `enabled`. Off unless set.
+   */
+  planDraft: z.boolean().default(false),
+});
+export type HandoffCloudSpacesConfig = z.infer<typeof HandoffCloudSpacesSchema>;
+
 export const HandoffCloudConfigSchema = z.strictObject({
   enabled: z.boolean().default(false),
   ...CloudAgentsConfigSchema.shape,
+  /** Cloud spaces. Left out, a hand-off makes one plain session per task, as it always did. */
+  spaces: HandoffCloudSpacesSchema.optional(),
   /**
    * The repos that may be handed to the cloud, by the names a task's repo carries, each with the
    * https address cloud-agents clones it from. A repo not listed is refused with a plain reason.
@@ -479,12 +593,9 @@ export type RolesConfig = z.infer<typeof RolesConfigSchema>;
 export const asciiLower = (text: string): string =>
   text.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
 
-/**
- * Where Rangefinder keeps what is changed from the app: the settings admins override, the secrets
- * in the vault and the history of both. Only the shape is checked here; the file and the key are
- * checked when the store is opened.
- */
-export const StoreConfigSchema = z.strictObject({
+export const FileStoreConfigSchema = z.strictObject({
+  /** "sqlite" (a file) is the default: a config with no `kind` is read as it always was. */
+  kind: z.literal('sqlite').optional(),
   /** The store's file. It is made when it is not there; its directory must already exist. */
   path: z
     .string()
@@ -497,6 +608,38 @@ export const StoreConfigSchema = z.strictObject({
   /** The NAME of the variable holding the master key: 32 bytes in base64. Never the key itself. */
   keyEnv: EnvNameSchema,
 });
+
+/**
+ * The store in a Postgres server instead of a file (docs/design/clustering.md). The connection
+ * string is read from the variable `urlEnv` names, never written here: it holds a password.
+ */
+const PostgresStoreConfigSchema = z.strictObject({
+  kind: z.literal('postgres'),
+  /** The NAME of the variable holding the connection string (`postgres://user:password@host/db`). */
+  urlEnv: EnvNameSchema,
+  /** The NAME of the variable holding the master key, as for a file store. */
+  keyEnv: EnvNameSchema,
+  /** The schema this store lives in: lower case letters, digits and underscores. Made when it is not there. */
+  schema: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,62}$/, 'must be lower case letters, digits and underscores, up to 63 long')
+    .default('rf_store'),
+  /** The most connections this process holds open to the server. */
+  poolMax: z.number().int().min(1).max(100).default(10),
+});
+
+/**
+ * Where Rangefinder keeps what is changed from the app: the settings admins override, the secrets
+ * in the vault and the history of both. Only the shape is checked here; the file (or the server)
+ * and the key are checked when the store is opened.
+ */
+export const StoreConfigSchema = z.union([FileStoreConfigSchema, PostgresStoreConfigSchema]);
+export type FileStoreConfig = z.infer<typeof FileStoreConfigSchema>;
+export type PostgresStoreConfig = z.infer<typeof PostgresStoreConfigSchema>;
+/** The store as a file, or undefined for none or for one kept in Postgres. */
+export const fileStoreOf = (
+  store: z.infer<typeof StoreConfigSchema> | undefined,
+): FileStoreConfig | undefined => (store?.kind === 'postgres' ? undefined : store);
 export type StoreConfig = z.infer<typeof StoreConfigSchema>;
 
 /**
@@ -522,6 +665,40 @@ export const SpecifyConfigSchema = z.strictObject({
    */
   linksCheckedWithinDays: z.number().int().min(1).max(3650).nullable().default(DEFAULT_LINK_CHECK_DAYS),
   /**
+   * Reading what the linked documents point at, so that Walk the board can say which no longer
+   * answer, moved, or refuse access. Off unless `hosts` lists at least one: only those exact host
+   * names are ever called, over https, read-only, through the tenant's guarded fetch where there is
+   * one. Needs `linksCheckedWithinDays` to be a number. Only in the file.
+   */
+  linkReading: z
+    .strictObject({
+      hosts: z
+        .array(
+          z
+            .string()
+            .transform(asciiLower)
+            .pipe(
+              z
+                .string()
+                .regex(
+                  /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/,
+                  'must be a host name, lower case, with no port and no path',
+                ),
+            ),
+        )
+        .max(50)
+        .default([]),
+      /** How long one call may take. */
+      timeoutSeconds: z.number().int().min(1).max(30).default(5),
+      /** Most bytes of an answer that are read (for its title). */
+      maxBytes: z.number().int().min(1024).max(262_144).default(65_536),
+      /** Most distinct links one view of the walk reads; the rest are counted as not read. */
+      maxLinks: z.number().int().min(1).max(50).default(20),
+      /** How long an answer is kept before the link is asked again. */
+      cacheMinutes: z.number().int().min(1).max(1440).default(60),
+    })
+    .optional(),
+  /**
    * How many days an open question may wait before the page points it out (the book's chapter 18:
    * a proxy owner who must ask someone not in the room). Advice only. `null`, the default, is off:
    * the age of each question is still shown. Only in the file.
@@ -532,6 +709,39 @@ export const SpecifyConfigSchema = z.strictObject({
    * and who the real decider is) is pointed out. Advice only, and off unless this is true.
    */
   authorityAtCommitment: z.boolean().default(false),
+  /**
+   * The program's business terms (the book's chapter 8): each with one meaning, and the other words
+   * people use for it that the list says not to. The check of a slice's words reads this list, by
+   * rule and with no model. Empty, the default, is no list: nothing is then checked. Only in the
+   * file: the words belong to the people who own them, and are reviewed like any change.
+   */
+  terms: z
+    .array(
+      z.strictObject({
+        term: z
+          .string()
+          .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u, 'must be one short line of plain text')
+          .refine((v) => v.trim() !== '', 'must not be blank'),
+        meaning: z
+          .string()
+          .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,300}$/u, 'must be one line of plain text')
+          .refine((v) => v.trim() !== '', 'must not be blank'),
+        notThese: z
+          .array(
+            z.string().regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u, 'must be one short line of plain text'),
+          )
+          .max(10)
+          .default([]),
+      }),
+    )
+    .max(100)
+    .default([]),
+  /**
+   * Whether the check of a slice's words may also ask the configured agent (the book's example
+   * prompt 25, over the list and the slice's words; the code is not read). Off unless true. It
+   * counts against `specify.limits` like any other use of the agent.
+   */
+  termsModelPass: z.boolean().default(false),
 });
 export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
 /** The limits in use when the config says nothing of them. */
@@ -561,6 +771,31 @@ export const ReportingConfigSchema = z.strictObject({
 export type ReportingConfig = z.infer<typeof ReportingConfigSchema>;
 
 /**
+ * What Rangefinder may do to a pull request (docs/pr-actions.md). Both are off unless somebody turns
+ * them on, and both are tier 2 settings an admin can change on the Settings page. There is no setting
+ * that approves a pull request, and none that makes Rangefinder merge on its own.
+ */
+export const PrActionsConfigSchema = z.strictObject({
+  /**
+   * Lets a signed-in person who has connected their own GitHub account merge a pull request from
+   * the review page, as themselves. Rangefinder itself never merges: see docs/pr-actions.md.
+   */
+  merges: z.boolean().default(false),
+  /**
+   * Leaves the review's result on the pull request's head commit as a commit status, "success" or
+   * "failure", with the deployment's own credential. A team may require it in its own branch
+   * protection; Rangefinder never does. This CHANGES the earlier rule that gates only comment.
+   */
+  statusCheck: z.boolean().default(false),
+  /** How a merge is made. Only in the file: the host's own repository settings may allow fewer. */
+  mergeMethod: z.enum(['merge', 'squash', 'rebase']).default('merge'),
+});
+export type PrActionsConfig = z.infer<typeof PrActionsConfigSchema>;
+/** The pull request actions in use: the file's, or everything off where it says nothing. */
+export const prActionsSettings = (config: { prActions?: PrActionsConfig | undefined }): PrActionsConfig =>
+  config.prActions ?? PrActionsConfigSchema.parse({});
+
+/**
  * The Operate module's settings (docs/operate.md). Only in the config file. Every one has a
  * default, so `modules.operate: true` alone is enough to start.
  */
@@ -577,6 +812,21 @@ export const operateSettings = (config: { operate?: OperateConfig | undefined })
   config.operate ?? OperateConfigSchema.parse({});
 
 /**
+ * The diagnostics download's error journal (docs/first-contact.md). Only in the config file. With a
+ * store, the last errors of each backend are kept there and survive a restart; this says for how
+ * long. Without a store they are kept in memory and lost on a restart.
+ */
+export const DiagnosticsConfigSchema = z.strictObject({
+  /** Errors older than this many days are not shown and are dropped as new ones are kept. */
+  retentionDays: z.number().int().min(1).max(90).default(14),
+});
+export type DiagnosticsConfig = z.infer<typeof DiagnosticsConfigSchema>;
+/** The diagnostics settings in use: the file's, or the defaults where it says nothing. */
+export const diagnosticsSettings = (config: {
+  diagnostics?: DiagnosticsConfig | undefined;
+}): DiagnosticsConfig => config.diagnostics ?? DiagnosticsConfigSchema.parse({});
+
+/**
  * A tenant whose people are signed in through the platform's own identity (see docs/multi-tenancy.md,
  * "Self-service sign-up"): the sign-in is the platform's, with nothing more to set here. Only a
  * multi-tenant deployment that offers sign-up can serve it; the single-tenant server refuses it.
@@ -585,6 +835,8 @@ export const PlatformIdentityConfigSchema = z.strictObject({
   kind: z.literal('platform'),
   /** How long a person stays signed in. */
   sessionHours: z.number().int().min(1).max(720).default(8),
+  /** A session left unused this long ends. 0 turns the idle limit off. */
+  idleMinutes: z.number().int().min(0).max(43_200).default(120),
   /** As for the other kinds: an admin must have a verified address. Signing in always does. */
   adminsNeedVerifiedEmail: z.boolean().default(true),
 });
@@ -655,8 +907,32 @@ export const RangefinderConfigSchema = z
     board: BoardSummaryConfigSchema.prefault({}),
     /** When `rangefinder audit` points a ticket out. Defaults are in core's audit.ts. */
     audit: AuditConfigSchema.prefault({}),
+    /**
+     * How long the audit log of sign-ins, people, settings, secrets and moves is kept, and where it is
+     * sent besides (docs/audit-log.md). Not `audit`, which is `rangefinder audit` for tickets. Both
+     * parts are tier 2 settings, held to what the platform allows on a shared server.
+     */
+    auditLog: AuditLogConfigSchema.optional(),
     /** Where the morning summary is posted. "none" means it is only shown, never sent. */
     notifier: NotifierBackendSchema.default({ kind: 'none' }),
+    /**
+     * Email (docs/email.md): the sender for the product's own system messages. Resend is the first
+     * provider. Left out: nothing is sent. A single-tenant deployment has no system message to send
+     * yet, so this is for `rangefinder email test` and the Setup check; on a shared server a tenant
+     * may not set it (the platform's own sender is `platform.email`).
+     */
+    email: EmailConfigSchema.optional(),
+    /**
+     * Where Rangefinder's OWN metrics, traces and logs are sent: an OpenTelemetry collector over
+     * OTLP/HTTP with JSON (docs/telemetry.md). Off unless `enabled: true`. On a shared server a tenant
+     * file may not set it (the platform's is `platform.telemetry`; a tenant's own is a setting in the app).
+     */
+    telemetry: TelemetryFileSchema.optional(),
+    /**
+     * A tenant's own telemetry destination (a tier 2 setting, `tenantTelemetry`): used only on a shared
+     * server whose platform file sets `platform.telemetry.tenantExportersAllowed`. See docs/telemetry.md.
+     */
+    tenantTelemetry: TenantTelemetrySchema.nullable().optional(),
     /** Where code and pull requests live. "memory" is the sample data; "none" hides everything that needs it. */
     sourceControl: SourceControlBackendSchema.default({ kind: 'none' }),
     /** Things the server does on its own at set times. Nothing, unless configured. */
@@ -664,6 +940,8 @@ export const RangefinderConfigSchema = z
       .strictObject({
         /** Post the walk-the-board summary through the notifier. */
         boardSummary: ScheduleSpecSchema.optional(),
+        /** Compare each document in `agentJobs.documentCheck` with the code and propose a correction. Needs the store. */
+        documentCheck: ScheduleSpecSchema.optional(),
       })
       .default({}),
     /**
@@ -679,6 +957,8 @@ export const RangefinderConfigSchema = z
       .default({ kind: 'none' }),
     /** Hand to agent (docs/handoff.md). Left out, nothing is handed off and nothing else changes. */
     handoff: HandoffConfigSchema.optional(),
+    /** Runs left and collected later (docs/design/agent-jobs.md). The defaults are in use when it is left out. */
+    agentJobs: AgentJobsConfigSchema.prefault({}),
     /** Settings of the plan module beyond its switch. Nothing, unless configured. */
     plan: z
       .strictObject({
@@ -725,12 +1005,35 @@ export const RangefinderConfigSchema = z
      * Only in the file: it says where the deployment's credential may be sent and what it may read.
      */
     documents: DocumentsBackendSchema.optional(),
+    /**
+     * Where alerts and measures are read from, to sit beside what changed (docs/observability.md).
+     * Left out, none are. Read only. Its queries are also a setting of the app (`observability.queries`).
+     */
+    observability: ObservabilityBackendSchema.optional(),
+    /**
+     * Where flags are switched, read beside what people record on a slice (docs/launchdarkly.md).
+     * Read-only: nothing is ever switched. Left out, only what people record is shown.
+     */
+    flagService: FlagServiceBackendSchema.optional(),
+    /**
+     * Where deployments are read from (GitHub's or GitLab's deployments API), for the DORA measures,
+     * what changed beside an incident and the deployment board (docs/deployments.md). Left out,
+     * none are read from a service. Read-only.
+     */
+    deployments: DeploymentsBackendSchema.optional(),
     /** The Specify module's limits. Left out, the defaults are in use. */
     specify: SpecifyConfigSchema.optional(),
     /** Flow measures and the report (docs/reporting.md). Only read when modules.reporting is on. */
     reporting: ReportingConfigSchema.optional(),
+    /** The public read API and its access tokens (docs/api.md). Left out, tokens are off. */
+    api: ApiConfigSchema.optional(),
+    scim: ScimConfigSchema.optional(),
+    /** Merging as a person, and the review's commit status (docs/pr-actions.md). Left out, both are off. */
+    prActions: PrActionsConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */
     operate: OperateConfigSchema.optional(),
+    /** How long the diagnostics download keeps errors (docs/first-contact.md). Left out, 14 days. */
+    diagnostics: DiagnosticsConfigSchema.optional(),
     /** The review's own settings (docs/review.md). Left out, the defaults are in use. */
     review: ReviewConfigSchema.prefault({}),
     /**
@@ -825,6 +1128,21 @@ export const RangefinderConfigSchema = z
           'needs at least one repo: name each repo that may be handed to the cloud, with the https address cloud-agents clones it from',
       });
     }
+    if (cloud?.spaces?.planDraft === true && cloud.spaces.enabled !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['handoff', 'cloud', 'spaces', 'planDraft'],
+        message:
+          'needs handoff.cloud.spaces.enabled: a plan draft is asked of a planner session inside the slice’s space',
+      });
+    }
+    if (cloud?.spaces?.enabled === true && cloud.enabled !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['handoff', 'cloud', 'spaces', 'enabled'],
+        message: 'needs handoff.cloud.enabled: spaces are part of handing work to the cloud',
+      });
+    }
     const handoff = config.handoff;
     if (handoff?.enabled) {
       const issue = (path: (string | number)[], message: string) =>
@@ -886,8 +1204,9 @@ export const RangefinderConfigSchema = z
           'must not be the filesystem root or the home directory: it is a place for clones alone',
         );
       }
-      if (config.store) {
-        const storeDir = resolve(dirname(config.store.path));
+      const fileStore = fileStoreOf(config.store);
+      if (fileStore) {
+        const storeDir = resolve(dirname(fileStore.path));
         const under = (inner: string, outer: string) =>
           inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
         if (under(dir, storeDir) || under(storeDir, dir)) {
@@ -932,6 +1251,60 @@ export const RangefinderConfigSchema = z
         path: ['schedule', 'boardSummary'],
         message: 'a scheduled summary needs modules.boardSummary switched on',
       });
+    }
+    if (config.schedule.documentCheck && !config.agentJobs.documentCheck) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'documentCheck'],
+        message: 'a scheduled document check needs agentJobs.documentCheck: which documents, and which repos',
+      });
+    }
+    if (config.agentJobs.documentCheck) {
+      const check = config.agentJobs.documentCheck;
+      const at = ['agentJobs', 'documentCheck'];
+      if (!config.documents) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'documents'],
+          message: 'a document check reads the documents through the `documents` backend: set it up first',
+        });
+      }
+      if (!config.store) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['agentJobs'],
+          message: 'a document check keeps its result as a job, which needs a store: set "store"',
+        });
+      }
+      const checkouts = config.plan.draft?.checkouts;
+      check.documents.forEach((document, index) => {
+        if (checkouts === undefined) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [...at, 'documents', index, 'repos'],
+            message:
+              'needs plan.draft.checkouts: the code is read from the checkouts on this machine, as a draft does',
+          });
+          return;
+        }
+        document.repos.forEach((name, repo) => {
+          if (!Object.hasOwn(checkouts, name)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [...at, 'documents', index, 'repos', repo],
+              message: 'has no checkout in plan.draft.checkouts: add it there, or take it out',
+            });
+          }
+        });
+      });
+      const names = check.documents.map((document) => document.name);
+      if (new Set(names).size !== names.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...at, 'documents'],
+          message: 'each document needs a name of its own',
+        });
+      }
     }
     if (config.modules.review && config.sourceControl.kind === 'none') {
       ctx.addIssue({

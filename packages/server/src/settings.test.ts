@@ -150,6 +150,7 @@ test('anyone signed in can read the settings: each with its value, where it came
     'board.upstreamLimit',
     'board.selectedLimit',
     'board.shapedLimit',
+    'board.reviewLimit',
     'tracker.defects.urgentPriorities',
     'tracker.stageLabels',
     'tracker.statusMap',
@@ -157,15 +158,31 @@ test('anyone signed in can read the settings: each with its value, where it came
     'tracker.flaggedField',
     'tracker.sliceOwnerField',
     'tracker.teamIds',
+    'tracker.noteSigning.enabled',
     'sourceControl.repos',
     'operate.mainLine',
+    'observability.queries',
     // Listed everywhere, and applying only where the config file sets up drafting on the server.
     'plan.serverDraft.model',
     'plan.serverDraft.repos',
     'plan.serverDraft.gitSecret',
+    'prActions.merges',
+    'prActions.statusCheck',
+    'agentJobs.maxConcurrent',
+    'agentJobs.retentionDays',
+    'agentJobs.paused',
+    'agentJobs.documentCheck.postProposals',
     'onboarding.dismissed',
     'members.emails',
     'members.domains',
+    'api.tokenMaxDays',
+    'api.defaultRatePerMinute',
+    'scim.memberGroups',
+    'scim.viewerGroups',
+    'scim.maxPeople',
+    'tenantTelemetry',
+    'auditLog.retentionDays',
+    'auditLog.stream',
   ]);
   expect(settingIn(body, 'plan.serverDraft.model').applies).toBe(false);
   expect(body.serverDraft).toBeNull();
@@ -758,7 +775,7 @@ test("every answer is the shape the web page checks for: the page's own schemas 
   const strict = <T>(schema: { strict(): { parse(value: unknown): T } }, value: unknown): T =>
     schema.strict().parse(value);
   const read = strict(SettingsResponseSchema, (await h.as(ADA).get('/api/settings')).body);
-  expect(read.settings).toHaveLength(20);
+  expect(read.settings).toHaveLength(37);
   expect(read.problems).toHaveLength(1);
   strict(SettingsResponseSchema, (await h.as(ADA).send('DELETE', '/api/settings/board.limits')).body);
   expect(strict(SecretsResponseSchema, (await h.as(ADA).get('/api/secrets')).body).secrets).toHaveLength(1);

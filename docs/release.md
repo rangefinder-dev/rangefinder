@@ -37,7 +37,7 @@ Each note is a line of words for whoever reads the ticket, a line asking them to
 
 A note counts only if the tracker's adapter says Rangefinder's own account wrote it (for Jira, see "Writing to Jira" in [jira.md](jira.md)). A note that someone has typed over, or copied from another ticket, holds no data and is ignored.
 
-**This is a record of convenience.** Anyone who may edit comments in Jira can change or delete these notes, and the pages show whatever the notes say. The tracker's history shows that a comment was edited and by whom; it is not proof of what a build or a person recorded here. A signed data line, which would let Rangefinder tell its own writing from an edit, is a possible later step and is not built.
+**This is a record of convenience, unless notes are signed.** Anyone who may edit comments in Jira can change or delete these notes, and the pages show whatever the notes say. The tracker's history shows that a comment was edited and by whom; it is not proof of what a build or a person recorded here. **Signed notes** (off by default; [signed-notes.md](signed-notes.md)) add a signature line to each note Rangefinder writes, so that the slice's page can say whether a note is "written by Rangefinder", "edited since Rangefinder wrote it", "written before signing was on" or "signed with a key that is no longer held". That is advice: it tells you a note was edited, it does not stop the edit, and a note that fails it is still shown and still counts. It cannot see an older valid version put back, or a signature line taken off.
 
 ### Writes are checked, never assumed
 
@@ -160,6 +160,8 @@ A ticket carrying the label in `release.darkLabel` (default `dark`) is merged an
 
 **Where the state comes from.** The source of truth ought to be whatever switches the flag. Which that will be is not decided, so for now a person records each step: `release.flags.kind: recorded`, the only kind there is. The state sits behind a port (`Flags`) with that one adapter. A flag service is added by writing another adapter that reads it; it has no "record", so nobody is then asked to record anything, and nothing else changes. No adapter can switch a flag: the port has no method for it.
 
+**A flag service, read beside the record.** With `flagService` set ([launchdarkly.md](launchdarkly.md)), what LaunchDarkly says of the flag is shown beside what people recorded, marked "Read from LaunchDarkly", on the slice's Proof section, on each slice of a release's page, in Operate's "What changed recently" and in Learn's flag-removal prompt. It is a second, read-only source, not the one `release.flags` names: the record on the slice is untouched, nobody is asked to stop recording steps, no stage is set by what the service says, and a difference between the two is advice that names both. The service is looked up by the flag's one name, as the key.
+
 **On for users without an expectation.** Before a step onto a rung users see (a group, or everyone) is recorded, Rangefinder looks for the slice's expectation: what it should show once it is on, and when somebody will look ([learn.md](learn.md)). With none written, the step is held by a gate (`expectation-before-on`): nothing is recorded, the answer is 409 `comment_needed` naming the gate, and with the person's comment the step is recorded. It asks for a comment and never prevents. What the ladder itself points out, below, comes in the same answer, and one box answers both.
 
 A person records a step in the Proof section: which rung, for a group which group or what percentage, a note, and, for a rung customers see (a group, or everyone), **whether turning it off was rehearsed**, with a note. Turning the flag off is the rollback, so it is rehearsed before the flag is on for customers.
@@ -215,7 +217,7 @@ A **deployment** is a technical event: a bundle of code reaching production, usu
 
 ### Needed-by belongs to the release
 
-A slice held by one release takes its needed-by day from the release. A slice's own needed-by, where one is set, is shown beside it as an exception, never hidden. A slice in two releases takes none from either. The release page forecasts the release from its slices: how many are proved, how many are not, and how long slices have taken from committed to proved at this team, in a range, never one date. With fewer than 10 slices proved the forecast says the sample is small. It is advice and moves nothing.
+A slice held by one release takes its needed-by day from the release. A slice's own needed-by can no longer be set: the slice card has no such field, and a request that sends one is refused. A value written on a card before that stays, is shown beside the release's as an exception when it is earlier, and is used only while the slice is in no release. To change a slice's needed-by, put it in a release and set the date on the release. A slice in two releases takes none from either. The release page forecasts the release from its slices: how many are proved, how many are not, and how long slices have taken from committed to proved at this team, in a range, never one date. With fewer than 10 slices proved the forecast says the sample is small. It is advice and moves nothing.
 
 ### Two flag levels
 
@@ -236,6 +238,8 @@ When the release flag is recorded and every slice of the release has a Learn dec
 ### The deployment board
 
 `/deployment` is the board of one deployment: its tasks and defects, never slices, in columns by how far each has come (being fixed, ready to deploy, in pre-production, passed pre-production, deployed) and rows by what holds it up (blocking, not proved, dark, proved scope). "Can go" is advice. With `modules.plan` on it adds a line when a plan kept on a slice in the deployment says a task touches stored data or a contract: such a deployment is risky in itself, as a flag does not take it back.
+
+Where `deployments` is set ([deployments.md](deployments.md)), the page also lists, as read from GitHub or GitLab, the deployments whose ref is the fix version's name (with or without a leading "v"), with their environment and state. The columns stay the tracker's: nothing is moved, and where a deployment succeeded and no card is at Deployed (or every card is at Deployed and none succeeded) the page says so and leaves it to a person.
 
 ## Releases
 
@@ -364,7 +368,7 @@ rangefinder release pack <version> --out <dir>   # writes change-log.md, release
 - GitHub's comparison of two refs, its paging and its merge commit field likewise.
 - The second look after a write has been tried with two writers against the Jira stand-in, not against Jira Cloud, whose own delay between a write and its reading back is not known.
 - The JUnit reader has been tried on the shapes Vitest, Jest and Maven Surefire write as remembered, not on a collection of real reports.
-- No flag service has been connected: only the recorded adapter exists.
+- The LaunchDarkly adapter has only been run against a stand-in written from memory of its API, and how a flag's targeting becomes a rung is a heuristic. See [launchdarkly.md](launchdarkly.md), "What is not verified".
 
 ## Open defects raised against a release
 

@@ -10,7 +10,13 @@ const ActorSchema = z.object({ name: z.string(), email: z.string() });
 
 /** What kind of form suits a setting. "json" is the fallback: the value as text. */
 /** What a secret was set for. A setting that names a secret takes one kind and no other. */
-export const SecretPurposeSchema = z.enum(['model-key', 'git-token', 'other']);
+export const SecretPurposeSchema = z.enum([
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+]);
 export type SecretPurpose = z.infer<typeof SecretPurposeSchema>;
 
 export const SettingHintSchema = z.discriminatedUnion('kind', [
@@ -35,6 +41,12 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('secret-name'), purpose: SecretPurposeSchema.default('other') }),
   // The first-run checklist's put-away flag: shown on that page, not in the list of settings.
   z.object({ kind: z.literal('flag') }),
+  // The measures a first diagnosis reads: rows of a name, words, a query, a unit and a mode.
+  z.object({ kind: z.literal('measures'), maxItems: z.number(), maxQueryLength: z.number() }),
+  // A tenant's own telemetry destination: a section of its own, not a form in the list.
+  z.object({ kind: z.literal('telemetry') }),
+  // Where the audit log is sent: a form on the Audit log page, not in the list.
+  z.object({ kind: z.literal('audit-stream') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;
@@ -228,3 +240,41 @@ export const ReposTestResponseSchema = z.object({
   repos: z.array(z.object({ name: z.string(), ok: z.boolean(), message: z.string() })),
 });
 export type ReposTestResponse = z.infer<typeof ReposTestResponseSchema>;
+
+/** The words for how a tenant's own telemetry exporter stands (the server's fixed words). */
+export const TELEMETRY_STATES = [
+  'sending',
+  'off',
+  'not-allowed',
+  'host-not-allowed',
+  'suspended',
+  'no-secret',
+  'bad-headers',
+] as const;
+
+/** How this tenant's own telemetry exporter stands: a state word, a host and counters. Never a path, a header or a secret. */
+export const TelemetryStatusSchema = z.object({
+  allowedByPlatform: z.boolean(),
+  allowedHosts: z.array(z.string()),
+  state: z.enum(TELEMETRY_STATES),
+  headersSecret: z.object({ name: z.string(), set: z.boolean() }),
+  record: z
+    .object({
+      host: z.string(),
+      enabled: z.boolean(),
+      sampling: z.number(),
+      signals: z.object({ metrics: z.boolean(), traces: z.boolean(), logs: z.boolean() }),
+      setBy: z.string(),
+      setAt: z.string(),
+      suspended: z.boolean(),
+      suspendedBy: z.string().nullable(),
+      sent: z.number(),
+      dropped: z.number(),
+      failed: z.number(),
+      attributesDropped: z.number(),
+      lastStatus: z.string(),
+      lastAt: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type TelemetryStatus = z.infer<typeof TelemetryStatusSchema>;

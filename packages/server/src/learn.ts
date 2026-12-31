@@ -38,6 +38,7 @@ import {
   structuredNoteText,
 } from '@rangefinder-dev/ports';
 import { readFlagName } from './flag-name.js';
+import { flagServiceView } from './flag-service-view.js';
 import { GATE_LOG_MARKER, readGateLog, recordGate } from './gate-log.js';
 import { inBatches } from './slices.js';
 import { fundToReadAgain } from './slicing.js';
@@ -52,7 +53,8 @@ import { fundToReadAgain } from './slicing.js';
 
 export const EXPECTATION_MARKER = 'learn-expectation';
 
-type LearnDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'> & Pick<Partial<Deps>, 'flags'>;
+type LearnDeps = Pick<Deps, 'tracker' | 'trackerWriter' | 'clock' | 'config'> &
+  Pick<Partial<Deps>, 'flags' | 'flagService'>;
 
 const UNREADABLE = (what: string): string =>
   `There is a note on the ticket holding ${what} that Rangefinder could not read: it was written by a newer version, or it is damaged. It is left as it is, and nothing is written over it.`;
@@ -209,7 +211,7 @@ export function closedStageMapped(tracker: {
   stageLabels?: Record<string, unknown> | undefined;
 }): boolean {
   if (tracker.kind === 'memory') return true;
-  if (tracker.kind !== 'jira') return false;
+  if (tracker.kind !== 'jira' && tracker.kind !== 'jira-server') return false;
   return (
     Object.values(tracker.statusMap ?? {}).includes('closed') ||
     Object.keys(tracker.stageLabels ?? {}).includes('closed')
@@ -239,20 +241,27 @@ async function flagRemovalOf(
   try {
     const reading = await deps.flags.read(slice.key);
     const state = reading.unreadable === true ? null : flagState(reading.steps);
-    if (state === null) return null;
     // The flag's one name: the approved plan's, or what a person recorded.
     const [named, log] = await Promise.all([readFlagName(deps.tracker, slice), readGateLog(deps, slice.key)]);
     const flagName = named.said.name;
+    // What the flag service says, beside the record: whether it still has the flag, or when it was removed.
+    const service = await flagServiceView(deps, flagName, state);
+    // Nothing recorded: the prompt is still there while the service shows the flag, and says where its rung is from.
+    const fromService = state === null && service?.existence === 'there' && service.rung !== null;
+    if (state === null && !fromService) return null;
+    const rung = state?.rung ?? service?.rung ?? 'off';
     const raised = log.map((entry) => RAISED.exec(entry.what)?.[1]).find((key) => key !== undefined);
     const canCreate = deps.trackerWriter !== null && !severalStories(slice);
     return {
       flagName,
-      rung: state.rung,
+      rung,
+      rungFrom: state ? ('recorded' as const) : ('service' as const),
+      ...(service ? { service } : {}),
       ...flagRemovalTask({
         sliceKey: slice.key,
         sliceTitle: brief(slice.title, 200),
         flagName,
-        rung: state.rung,
+        rung,
         reviewOn,
         decision,
       }),
