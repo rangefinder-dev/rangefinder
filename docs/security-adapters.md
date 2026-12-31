@@ -2,6 +2,8 @@
 
 What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence, LaunchDarkly or chat service was contacted.
 
+What the build produces to prove what is in the image and where it came from (SBOM, signature, provenance, scans) is in [supply-chain.md](supply-chain.md).
+
 ## What was already in place
 
 Checked and found sound, so not changed:

@@ -83,6 +83,7 @@ export const DOC_GROUPS = [
     docs: [
       'architecture',
       'security-adapters',
+      'supply-chain',
       'design/design',
       'design/roadmap',
       'design/signed-notes',
