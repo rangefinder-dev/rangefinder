@@ -117,6 +117,27 @@ test('a tracker setting rebuilds the Jira tracker with it, and nothing else', ()
   expect(live.deps().tracker).toBe(third.tracker);
 });
 
+test('a saved setting that names a secret not yet in the vault does not stop the requests that would set it', () => {
+  const store = memoryStore();
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  store.vault.set('JIRA_TOKEN', 'token-value', ada);
+  const live = composeLive(jira(), {}, { store, tenant: 'acme' });
+  const first = live.deps();
+  expect(live.storeProblem()).toBeNull();
+  // The connection is saved while its email secret is not there.
+  store.vault.delete('JIRA_EMAIL', ada);
+  store.settings.set('tracker.stageLabels', { committed: 'rf-committed' }, ada);
+  expect(() => live.deps()).not.toThrow();
+  expect(live.deps().tracker).toBe(first.tracker);
+  expect(live.storeProblem()).toMatch(/names a secret that is not set/);
+  // Setting the secret is accepted, and the next request is built with it.
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  const rebuilt = live.deps();
+  expect(rebuilt.tracker).not.toBe(first.tracker);
+  expect(rebuilt.config.tracker).toMatchObject({ stageLabels: { committed: 'rf-committed' } });
+  expect(live.storeProblem()).toBeNull();
+});
+
 test("turning signing on in the app rebuilds the tracker with the key from the tenant's vault, and off again removes it", () => {
   const store = memoryStore();
   store.vault.set('NOTE_KEY', 'a-first-signing-key-of-more-than-32-chars', ada);
