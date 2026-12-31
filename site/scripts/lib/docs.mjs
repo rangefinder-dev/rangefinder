@@ -92,6 +92,7 @@ export const DOC_GROUPS = [
       'design/api-and-scim',
       'design/cloud-spaces',
       'design/cloud-agents-requirements',
+      'design/book-alignment-next',
     ],
   },
 ];

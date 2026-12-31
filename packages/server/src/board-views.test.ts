@@ -1647,3 +1647,25 @@ test('the slice board: a card says its changes in plain words, the team’s slic
   const own = await setup({ board: { countBy: 'slice', sliceLimit: { claims: 1 } } }).columns('?team=claims');
   expect(own.sliceLimit).toMatchObject({ limit: 1, suggested: false });
 });
+
+test('the slice board says how many changes of the team are waiting for review against board.reviewLimit: counted by change, advice only', async () => {
+  const data = seed();
+  data.tasks = [
+    ...(data.tasks ?? []),
+    task('T-20', 'CLAIM-1', 'in-review'),
+    task('T-21', 'CLAIM-1', 'in-review'),
+    task('T-22', 'CLAIM-6', 'in-review'),
+    // Another team's change is not this team's.
+    task('T-23', 'CLAIM-2', 'in-review'),
+  ];
+  const own = await setup({ seed: data, board: { countBy: 'slice', reviewLimit: 3 } }).columns(
+    '?team=claims',
+  );
+  expect(own.reviewLimit).toEqual({ limit: 3, waiting: 4 });
+  const off = await setup({ seed: data, board: { countBy: 'slice', reviewLimit: null } }).columns(
+    '?team=claims',
+  );
+  expect(off.reviewLimit).toEqual({ limit: null, waiting: 4 });
+  // The task board does not say it.
+  expect((await setup({ seed: data }).columns('?team=claims')).reviewLimit).toBeUndefined();
+});

@@ -91,6 +91,7 @@ test('settings export prints the values in use as YAML that fits the config file
       upstreamLimit: 4,
       selectedLimit: null,
       shapedLimit: 1,
+      reviewLimit: 3,
     },
     operate: { mainLine: ['main', 'master'] },
     agentJobs: { maxConcurrent: 2, retentionDays: 14 },

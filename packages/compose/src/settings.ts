@@ -217,6 +217,15 @@ export const SETTINGS: readonly SettingDefinition[] = [
     write: (config, shapedLimit) => ({ ...config, board: { ...config.board, shapedLimit } }),
   }),
   define({
+    key: 'board.reviewLimit',
+    label: 'Review limit: changes waiting for review',
+    description:
+      'The most changes (tasks In review) one team may have waiting for a review at once before it is said on the team board; the book suggests three or four. Empty means it is not said. It advises and never stops work.',
+    schema: board.reviewLimit.unwrap(),
+    read: (config) => ({ value: config.board.reviewLimit }),
+    write: (config, reviewLimit) => ({ ...config, board: { ...config.board, reviewLimit } }),
+  }),
+  define({
     key: 'tracker.defects.urgentPriorities',
     label: 'Priorities that make a defect urgent',
     description:
