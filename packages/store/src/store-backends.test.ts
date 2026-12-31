@@ -6,14 +6,7 @@ import { z } from 'zod';
 import { openPostgresStore } from './pg-store.js';
 import { newKey, readKey } from './seal.js';
 import { openStore } from './sqlite-store.js';
-import {
-  type Actor,
-  MAX_AUDIT_KEPT,
-  SettingRejectedError,
-  type Store,
-  StoreError,
-  VaultError,
-} from './store.js';
+import { type Actor, SettingRejectedError, type Store, StoreError, VaultError } from './store.js';
 import { dropTestSchemas, rawDb, TEST_POSTGRES_URL, testLocation, testSchema } from './test-support/pg.js';
 
 /**
@@ -349,8 +342,8 @@ for (const [name, home, run] of [
         store.close();
         const again = place.open();
         expect(again.access.isDeactivated('ada@example.com')).toBe(true);
-        expect(again.access.reactivate('ada@example.com')).toBe(true);
-        expect(again.access.reactivate('ada@example.com')).toBe(false);
+        expect(again.access.reactivate('ada@example.com', ada)).toBe(true);
+        expect(again.access.reactivate('ada@example.com', ada)).toBe(false);
         expect(again.access.isDeactivated('ada@example.com')).toBe(false);
         again.close();
       });
@@ -400,7 +393,6 @@ for (const [name, home, run] of [
       expect(() => place.raw('DELETE FROM audit')).toThrow();
       const again = place.open();
       expect(again.audit.list()).toHaveLength(1);
-      expect(MAX_AUDIT_KEPT).toBeGreaterThan(1);
       again.close();
     });
   });
