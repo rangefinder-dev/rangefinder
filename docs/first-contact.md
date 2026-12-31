@@ -1,10 +1,10 @@
 # First contact with real services
 
-Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, the GitHub and GitLab deployments APIs, Confluence, Prometheus, Grafana, LaunchDarkly and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
+Everything in Rangefinder was built and tested against stand-ins for Jira (Cloud, and Server or Data Center), GitHub, GitLab, Bitbucket, Azure DevOps, the GitHub and GitLab deployments APIs, Confluence, Prometheus, Grafana, LaunchDarkly, Resend, an OpenTelemetry collector, a SCIM client, a webhook receiver and an OpenID Connect provider, written by the same hand as the code. Real services differ from stand-ins in ways nobody can predict from here: a field is named differently, an answer is a sign-in page, a token can read but not comment. This page is the order to try each one in, what to expect, and what to send back when it does not match.
 
 > **Nothing here has been tried against a real service, or from the container image.** The words below about what each service answers are written from memory and are unverified. The first run of each step is the proof. Where a step says "expect", it means "what the stand-ins do"; a difference is what to send back.
 
-Every step only reads. Nothing in this walk writes to Jira, GitHub, GitLab, Bitbucket, Azure DevOps or Confluence, switches no flag in LaunchDarkly, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act.
+Steps 1 to 7 only read. Nothing in them writes to Jira, GitHub, GitLab, Bitbucket, Azure DevOps or Confluence, switches no flag in LaunchDarkly, comments anywhere, or moves a ticket. The one thing that is only found out by doing it, whether a token may comment on a pull request, is said as "not known" until the first review is published, and that is a person's own act. The later steps (6b onwards) send one fixed message or one test metric, make a token, or push a version tag, each only when you run it, and none of them writes to a tracker or a code host.
 
 ## Before you start
 
@@ -50,7 +50,7 @@ If it fails, the problem says which setting to look at:
 | A field was not as expected, so this feature is unavailable | A different Jira product or version from the one this was written against                    | send the diagnostics                          |
 | The tracker rejected the query (400)                        | Your own clause, or a status name the site does not have                                     | `tracker.scope.jql`, `tracker.ignoreStatuses` |
 
-Jira Data Center and Server are not what this was written for: they have a different address scheme and API versions. If you try one, expect the web-page and shape rows above.
+Jira Server and Data Center have their own adapter ([jira-server.md](jira-server.md), `tracker.kind: jira-server`, a personal access token). Use that kind for them, not `jira`: with `jira` against a Server or Data Center address, expect the web-page and shape rows above.
 
 ## Step 3. A source host: GitHub, GitLab, Bitbucket or Azure Repos
 
@@ -150,7 +150,7 @@ rangefinder email test --platform platform.yaml --to you@example.com
 
 Expect: "The test message was accepted by the email provider", then a short message in your inbox. If it says the provider did not accept the key, check the key's variable and that it is a key allowed to send; if it says the provider refused the message, check that the sender's domain is verified with Resend ([email.md](email.md)). The command prints neither the key nor your address, and nothing quotes what Resend said. Nothing else runs it: it is only ever a person at a terminal.
 
-## Step 6c. Telemetry (only if you set `telemetry`, or `platform.telemetry`)
+## Step 6c. Telemetry (only if you set `telemetry`, in a config file or in the platform file)
 
 The "Telemetry" section checks the endpoint and that the headers variable is set. It cannot know whether your collector accepts the data, so it says "not known". Find out by sending one metric:
 
@@ -161,6 +161,76 @@ rangefinder telemetry test --config rangefinder.yaml     # or --platform platfor
 Expect `ok`. Anything else is a fixed word (`refused`, `unreachable`, `timeout`, `rejected`, `server-error`, `partial`); check the address, the header variable and your collector's receiver ([telemetry.md](telemetry.md)). The OTLP request was never run against a real collector, so send back the word if it is `rejected` or `partial`.
 
 Where tenants may send their own (`tenantExportersAllowed`), a tenant admin sets a collector on the Settings page, and you can try it from the platform side with `rangefinder telemetry test --platform platform.yaml --tenant ID`: it uses that tenant's setting and its `TELEMETRY_HEADERS` secret, through the guarded connection, so a private address is refused (`refused`) as it would be when serving.
+
+## Step 6d. A provider's second-factor claims (only if `identity.requireMfa` is on)
+
+With `identity.kind: oidc` and `requireMfa: true`, a sign-in is refused unless the provider's ID token says a second factor was used, by `amr` (default values `["mfa"]`) or `acr` (default none), which you may change with `mfaAmrValues` and `mfaAcrValues` ([sign-in.md](sign-in.md)). Providers word these differently (some send `amr: ["pwd", "mfa"]`, some `["otp"]`, some only an `acr` that names a policy, some nothing), and Rangefinder has not seen a real one. Do it in this order:
+
+1. With `requireMfa` **off**, sign in once as an admin who uses a second factor, and once as a person who does not. Rangefinder never shows or stores the provider's own words, so look in the provider's own sign-in log, or a decoded ID token in its test tool, for the `amr` and `acr` it sent.
+2. Put the values the provider really sends into `mfaAmrValues` or `mfaAcrValues`, set `requireMfa: true` and restart.
+3. Sign in as the person without a second factor: expect the fixed refusal. Sign in as the one with it: expect to get in. Keep a second admin signed in while you try this, so that a wrong value does not lock everyone out. The file is the way back: set `requireMfa: false` and restart.
+
+Send back the claim names and values the provider sent (not the token), and which of the two cases went the wrong way.
+
+## Step 6e. Access tokens and the read API (only if you set `api.tokens`)
+
+Make a token as an admin, on the **Access tokens** page or at a terminal, then use it from the machine that will really call it:
+
+```bash
+rangefinder tokens create --config rangefinder.yaml --label "dashboard" --scope read:slices --scope read:board --days 90
+curl -H "Authorization: Bearer $RANGEFINDER_TOKEN" "https://rangefinder.example/api/v1/slices?limit=5"
+rangefinder tokens list --config rangefinder.yaml
+rangefinder tokens revoke ID --config rangefinder.yaml
+```
+
+Expect a list of slices with the paging and rate-limit headers; a `POST` or a route outside `/api/v1/` refused with `route_not_allowed`; a scope you did not give refused with `scope_missing`; a revoked token refused at once. If a proxy or gateway sits in front, check that it passes the `Authorization` header and lets this path through ([deploy.md](deploy.md)), and, if the token has source ranges, that `api.trustedProxyHops` is right.
+
+**An OpenAPI client.** `GET /api/openapi.json` (as an admin) or `docs/api/openapi.json` in the repository is the OpenAPI 3.1 description. Point your own client generator, gateway or API tool at it, and call one route. Nothing has read it but the project's own tests, so a generator that rejects it, or a generated client whose call does not match the real answer, is what to send back (the tool and its version, and the line it complained about) ([api.md](api.md)).
+
+## Step 6f. SCIM from Microsoft Entra ID or Okta (only if you set `scim.enabled`)
+
+In the identity provider, set up provisioning to `https://<your host>/scim/v2` with a SCIM token made on the **SCIM** page (shown once; `rfs_...`; an expiry is required) ([scim.md](scim.md), which has the steps for each provider from memory). Then, in this order:
+
+1. Use the provider's **test connection**. Expect it to succeed; a refusal is a fixed code, and the server's log has the reason.
+2. Provision one person. Expect them on the **SCIM** page and able to sign in the way you set up, with the role their group gives (only if you named the group in `scim.memberGroups` or `scim.viewerGroups`).
+3. Remove that person in the provider. Expect them deactivated with their sessions ended, and the row kept. Make them active again and expect them back.
+4. Read the **Audit log** for `scim.user-provisioned`, `scim.user-deactivated` and `scim.user-reactivated`.
+
+Entra and Okta each have habits that the code handles from what is known of them (the casing of operation names, `active` as text, a patch with no path, quoted filters). A real provider that sends something else is the likeliest finding: send back the request line and the status it got, not the token.
+
+## Step 6g. The audit log, and a receiver for its stream (only if you use them)
+
+The log itself needs nothing outside Rangefinder:
+
+```bash
+rangefinder audit-log verify --config rangefinder.yaml     # exit 6 and the first broken row, if the chain does not hold
+rangefinder audit-log export --config rangefinder.yaml --format csv > audit.csv
+```
+
+To send it on, run a receiver that you control (any small https service will do), set `auditLog.stream` on the **Audit log** page and the vault secret `AUDIT_STREAM_SECRET`. Check four things at the receiver: the body is JSON with `rows`, the `X-Rangefinder-Signature` is `v1=` and the hex HMAC-SHA256 of the timestamp, a full stop and the exact body under your key, the timestamp header is recent, and a 2xx answer makes the page say "sending". Then stop the receiver and expect the page to say "failing" and the number of waiting rows to rise, and start it again and expect the backlog to arrive in order. The signature scheme is this project's own, so a receiver that cannot check it from [audit-log.md](audit-log.md) is a finding.
+
+## Step 6h. The first tag: signing, provenance and the SBOMs
+
+Nothing signed has ever been made. The first `vX.Y.Z` tag pushed runs the `sign` job for the first time, so read its log, then check the image as a customer would, with the digest rather than the tag ([supply-chain.md](supply-chain.md)):
+
+```sh
+IMAGE=ghcr.io/OWNER/REPO
+DIGEST=$(docker buildx imagetools inspect "$IMAGE:1.2.3" --format '{{.Manifest.Digest}}')
+cosign verify "$IMAGE@$DIGEST" \
+  --certificate-identity "https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/tags/v1.2.3" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify "oci://$IMAGE@$DIGEST" --repo OWNER/REPO
+gh attestation verify "oci://$IMAGE@$DIGEST" --repo OWNER/REPO --predicate-type https://cyclonedx.org/bom
+```
+
+Expect each to name the release workflow of the repository at that tag. The certificate identity in the page is derived from the workflow's path and may need adjusting: `cosign verify` prints what the certificate really holds. Also open the GitHub release and expect both SBOM files attached. Send back the failing command's output (it holds no secret).
+
+## Owner checklist: base images and the Trivy allowlist
+
+Two things in the supply chain wait for the repository's owner, and a build is not "done" until both are:
+
+1. **Pin the base images, once.** On a machine with Docker and network access to the registry: `scripts/pin-base-images`, read `git diff Dockerfile` (the `FROM` lines should now end in `@sha256:...` and the line `# base-image-pins: pending` should be gone), then `scripts/pin-base-images --check`, and commit it. Until you do, CI prints a notice instead of failing, and the image is not reproducible from one month to the next. Afterwards, Dependabot's weekly `docker` update opens a pull request when the digest moves.
+2. **Decide on the Trivy allowlist.** `.trivyignore.yaml` holds the findings the first image scan raised (22 high findings in `tar`, carried by npm inside the Node base image) with a reason and an expiry. Each entry fails CI after its date. Choose, before it lapses: renew it with a fresh reason, or fix it properly with a base image whose npm carries a newer `tar`, or take npm out of the final image stage (and run the image after, since nobody did). The same rule holds for `security/audit-allowlist.json` (an entry needs a reason, and a date at most 90 days ahead). An allowlist is a record of a decision, so make it in the pull request that adds the entry.
 
 ## Step 7. Sign in and look at a board
 
@@ -213,6 +283,11 @@ These probes and wordings are from memory of each service and have only been run
 - Prometheus: `GET /api/v1/alerts`, `/api/v1/query` and `/api/v1/query_range`, and their `data.alerts` and `data.result`. Grafana: `GET /api/prometheus/grafana/api/v1/rules` (and the state words of its alert instances) and `/api/search?type=dash-db`.
 - LaunchDarkly: the flag and audit log shapes, the `Authorization` header without a scheme, and `GET /api/v2/projects/{key}?expand=environments`. How a flag's targeting becomes a rung is a heuristic of this adapter's, not an answer LaunchDarkly gives.
 - Resend: `POST https://api.resend.com/emails` with a bearer key and a JSON body of `from`, `to` (a list), `subject`, `text`, `html` and `reply_to`, and the meaning given to the answer's status number (401 and 403 the key, 429 slow down, 5xx unavailable). Nothing in Resend's answer is read.
-- OpenID Connect: the discovery fields, which are those of the OpenID Connect Discovery standard.
+- OpenID Connect: the discovery fields, which are those of the OpenID Connect Discovery standard. The `amr` and `acr` claims that count as a second factor are a guess at what providers send.
+- SCIM: how Entra ID and Okta call `/scim/v2` (the operations, filters and the way they send `active`), from memory of their behaviour and the RFCs.
+- Audit stream: the signature scheme, which is this project's own, and how a receiver reads it.
+- OpenAPI: that a real generator or gateway accepts `openapi.json`.
+- Signing: the `cosign` and `gh attestation` commands and the certificate identity, from the tools' documentation and never run.
+- OpenTelemetry: the OTLP/HTTP JSON request shapes.
 
 Where one is wrong, the check says "not known" or "not checked" and reading carries on. It never fails a setup that otherwise works. That difference is what to send back.

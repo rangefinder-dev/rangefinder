@@ -67,6 +67,16 @@ export const CAPABILITIES = [
     'Choose your backends',
     'Jira, Jira Server, Azure Boards, GitHub, GitLab, Bitbucket, Azure Repos, Confluence: pick what you use.',
   ],
+  [
+    'access',
+    'People, tokens and the audit log',
+    'Sessions a person can end, SCIM, read-only access tokens and an audit log that checks itself.',
+  ],
+  [
+    'evidence',
+    'Telemetry, email and supply chain',
+    'Where its own signals go, the few messages it sends, and what the build proves about the image.',
+  ],
   ['security', 'The security model', 'Who can write, where secrets live, and what the walls are.'],
 ];
 

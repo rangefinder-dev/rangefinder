@@ -2,7 +2,7 @@
 
 One deployment can serve many organisations ("tenants"), each with its own Jira (or Jira Server, or Azure Boards), GitHub (GitLab, Bitbucket or Azure Repos) and Confluence connections, settings, secrets, admins and sign-in, and strict walls between them. The reasoning is in [design/multi-tenancy.md](design/multi-tenancy.md). **A deployment with one config file is unchanged, and never needs anything here.**
 
-What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below), optional **self-service sign-up**, so a person can make a tenant of their own and become its first admin ([below](#self-service-sign-up)), and **tenant settings**: a tenant's own admins change their connections, admins, sign-in and modules from the app, with no config file and no environment variables ([below](#a-tenants-own-settings)).
+What is built so far: the platform config file, the platform store, the `tenants` commands, the move of an existing deployment in as a tenant, the **platform admin**: a page and an API, on a host of their own, to make, change, suspend, resume and delete tenants (below), optional **self-service sign-up**, so a person can make a tenant of their own and become its first admin ([below](#self-service-sign-up)), **limits and use** per tenant (the **Usage** page, `rangefinder tenants usage`), a tenant's own telemetry, audit log and sign-in sessions within what the platform allows ([telemetry.md](telemetry.md), [audit-log.md](audit-log.md), [sign-in.md](sign-in.md)), and **tenant settings**: a tenant's own admins change their connections, admins, sign-in and modules from the app, with no config file and no environment variables ([below](#a-tenants-own-settings)).
 
 ## Choose one mode
 
@@ -25,9 +25,13 @@ maxHeld: 50 # tenants held in memory at once; the one idle longest is let go (de
 limits: # optional; on by default for a platform deployment (see operations-multi-tenant.md); "limits: off" applies no limits or budgets but keeps the deny list
   perTenantRequestsPerMinute: 1200 # also platformRequestsPerMinute, adminRequestsPerMinute, unknownHostPerMinute,
   outboundPerHour: 20000 #   modelCallsPerDay, pinConnections and allowHosts: all optional, each with a default
+  maxSessionHours: 168 # also maxSessionIdleMinutes, auditRetentionDays, maxAuditRetentionDays, tenantAuditStreamAllowed and tenantAuditStreamHosts: see operations-multi-tenant.md
 store: # the platform store (below); leave out to serve only the tenants listed here
   path: /var/lib/rangefinder/platform.db
   keyEnv: RANGEFINDER_PLATFORM_KEY # the NAME of the variable that holds the platform key
+telemetry: # optional: the platform's own metrics, traces and logs to a collector; tenantExportersAllowed lets a tenant send its own (telemetry.md)
+  enabled: true
+  endpoint: https://collector.example
 platform: # the platform admin (below); leave out to manage tenants from the command line only
   adminHost: platform.rf.example # the one host the platform admin answers on; no tenant may have it
   admins: [pat@example.com] # who may use it, by the address their sign-in gives (letter case is ignored)
@@ -222,7 +226,7 @@ The Platform page (the same web app, marked by the server as the platform surfac
 
 ### Limits and use
 
-On a tenant's page on the platform admin host, **Limits and use** shows what the tenant has used and takes three numbers: requests a minute, outbound calls an hour and model calls a day. A box left empty is the platform's number (shown in it); a box for a limit the platform has switched off cannot be filled. They apply at once and are kept in the platform store. The platform-wide limits stay above them. Each save is the audit entry `tenant.limits-changed`. The **Usage** page lists every tenant: requests let in and turned away (counted since the server last started, not kept across a restart), outbound and model calls used of the limit with when the window ends, and which numbers were set for the tenant. It holds numbers only, never a tenant's work. The same view is `GET /platform-api/usage`, and `rangefinder tenants usage` prints the budgets as the running server last saved them. A tenant listed in the platform file has no record to keep numbers in and is changed in the file.
+On a tenant's page on the platform admin host, **Limits and use** shows what the tenant has used and takes three numbers: requests a minute, outbound calls an hour and model calls a day, and two more that switch a feature on for the tenant: **API tokens: the most active at once** and **SCIM: the most people active at once** (a tenant with no number has neither; its own admins can only lower them: [api.md](api.md), [scim.md](scim.md)). A box left empty is the platform's number (shown in it); a box for a limit the platform has switched off cannot be filled. They apply at once and are kept in the platform store. The platform-wide limits stay above them. Each save is the audit entry `tenant.limits-changed`. The **Usage** page lists every tenant: requests let in and turned away (counted since the server last started, not kept across a restart), outbound and model calls used of the limit with when the window ends, and which numbers were set for the tenant. It holds numbers only, never a tenant's work. The same view is `GET /platform-api/usage`, and `rangefinder tenants usage` prints the budgets as the running server last saved them. A tenant listed in the platform file has no record to keep numbers in and is changed in the file.
 
 ### A tenant's own settings
 
