@@ -54,7 +54,7 @@ test.describe('Access tokens', () => {
     expect(((await after.json()) as { error: { code: string } }).error.code).toBe('token_revoked');
   });
 
-  test('the history of settings records the token being made, used and revoked, never the token', async ({
+  test('the audit log records the token being made and first used, never the token', async ({
     page,
     stack,
   }) => {
@@ -64,12 +64,12 @@ test.describe('Access tokens', () => {
     await page.getByRole('button', { name: 'Make the token' }).click();
     const token = (await page.getByTestId('new-token').textContent()) ?? '';
     await page.request.get(`${stack.url}/api/v1/me`, { headers: { authorization: `Bearer ${token}` } });
-    const history = await page.request.get(`${stack.url}/api/audit`);
+    const history = await page.request.get(`${stack.url}/api/audit-log?limit=100`);
     const text = await history.text();
-    expect(text).toContain('"kind":"token"');
-    expect(text).toContain('first-use');
+    expect(text).toContain('token.created');
+    expect(text).toContain('token.first-used');
     expect(text).not.toContain(token);
-    expect(text).not.toContain(token.split('_')[2] ?? 'x');
+    expect(text).not.toContain(token.slice(17));
   });
 
   test('the page, with a new token shown, has no accessibility violations', async ({ page }) => {
