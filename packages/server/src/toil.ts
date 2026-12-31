@@ -20,7 +20,7 @@ import { oneAtATime, readStructuredNote, structuredNoteText } from '@rangefinder
 import { actorName, ITEM_KEY, OperateItemError } from './incidents.js';
 
 /*
- * The toil list (the book's chapter 13). A toil item is a ticket of the tracker, recognised by
+ * The toil list (the book's chapter 14). A toil item is a ticket of the tracker, recognised by
  * `tracker.toil`. How often it has happened is kept in a note on that ticket (`toil-occurrences`),
  * readable there: each "happened again" is one person's act and adds one dated line. Who added
  * it is kept in the note, and is never shown on the Toil page or counted in the report.
