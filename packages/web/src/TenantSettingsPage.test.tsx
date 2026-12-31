@@ -852,6 +852,35 @@ describe('Settings, Connections', () => {
     });
   });
 
+  it('selects and clears every part at once', async () => {
+    const user = userEvent.setup();
+    start(reads());
+    const modules = await panel('Parts that are on');
+    await user.click(within(modules).getByRole('button', { name: 'Select all' }));
+    for (const box of within(modules).getAllByRole('checkbox')) expect(box).toBeChecked();
+    await user.click(within(modules).getByRole('button', { name: 'Clear all' }));
+    for (const box of within(modules).getAllByRole('checkbox')) expect(box).not.toBeChecked();
+  });
+
+  it('marks a section that is set up with a tick, and folds it away', async () => {
+    const user = userEvent.setup();
+    start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: { ...view().sections, sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN' } },
+        }),
+      }),
+    );
+    const code = await panel('Source control');
+    expect(within(code).getByRole('img', { name: 'Set up' })).toBeInTheDocument();
+    const change = within(code).getByRole('button', { name: 'Change' });
+    expect(change).toHaveAttribute('aria-expanded', 'false');
+    await user.click(change);
+    expect(within(code).getByRole('button', { name: 'Fold away' })).toHaveAttribute('aria-expanded', 'true');
+    // A section that is not set up has no tick and nothing to fold.
+    expect(within(await panel('Jira')).queryByRole('img', { name: 'Set up' })).toBeNull();
+  });
+
   it('goes back one change, and lists the earlier versions without any value', async () => {
     const user = userEvent.setup();
     const history = [

@@ -25,6 +25,16 @@ import { PageHeader } from './ui/PageHeader';
 
 type Section = Record<string, unknown>;
 
+/**
+ * A section is set up when something is saved for it that is not "off" (no backend, sample data).
+ * What is saved was checked when it was saved, so a saved section is one the server accepted.
+ */
+const isConfigured = (value: unknown): boolean => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const saved = value as Record<string, unknown>;
+  return Object.keys(saved).length > 0 && saved.kind !== 'none' && saved.kind !== 'memory';
+};
+
 const asObject = (value: unknown): Section =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Section) : {};
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -323,6 +333,11 @@ function Panel({
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState<string | null>(null);
   const alert = useRef<HTMLDivElement>(null);
+  // Parts that are on always has its defaults saved, so it is never "set up" in this sense.
+  const configured = section !== 'modules' && isConfigured(settings.sections[section]);
+  // A section that is set up starts folded; one that is not is open to be filled in.
+  const [open, setOpen] = useState(!configured);
+  const body = useId();
 
   const run = async (saving: boolean) => {
     if (busy) return;
@@ -346,6 +361,8 @@ function Panel({
         setChecked(null);
         setResult({ ...NO_RESULT, say: `Saved. ${inUse ?? title} is now in use.` });
         onSaved(saved);
+        // Saved, so set up: folded, the line above says it is in use.
+        if (section !== 'modules' && isConfigured(saved.sections[section])) setOpen(false);
       } else {
         const got: TenantCheck = await call('POST', '/api/tenant-settings/check', TenantCheckSchema, {
           sections: body,
@@ -380,47 +397,66 @@ function Panel({
   const problems = result.problems;
   return (
     <section id={id} className="panel setting" aria-labelledby={heading}>
-      <h2 id={heading} className="setting-heading">
-        {title}
-      </h2>
-      <div className="muted">{intro}</div>
-      <form
-        className="setting-form"
-        onSubmit={(event: FormEvent) => {
-          // Enter in a box checks, which changes nothing.
-          event.preventDefault();
-          void run(false);
-        }}
-        noValidate
-      >
-        <div className="setting-fields">{children(problems)}</div>
-        <Unplaced problems={problems} known={known} />
-        {result.warnings.length > 0 && (
-          <ul className="notice notice-warning">
-            {result.warnings.map((one) => (
-              <li key={one}>{one}</li>
-            ))}
-          </ul>
+      <h2 className="setting-heading">
+        <span id={heading}>{title}</span>
+        {configured && (
+          <>
+            {' '}
+            <span className="setting-tick" role="img" aria-label="Set up">
+              ✓
+            </span>
+            <button
+              type="button"
+              className="button setting-fold"
+              aria-expanded={open}
+              aria-controls={body}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? 'Fold away' : 'Change'}
+            </button>
+          </>
         )}
-        <div ref={alert} tabIndex={-1}>
-          {result.failure && (
-            <p role="alert" className="field-error">
-              {result.failure}
-            </p>
+      </h2>
+      <div id={body} className={open ? undefined : 'setting-folded'}>
+        <div className="muted">{intro}</div>
+        <form
+          className="setting-form"
+          onSubmit={(event: FormEvent) => {
+            // Enter in a box checks, which changes nothing.
+            event.preventDefault();
+            void run(false);
+          }}
+          noValidate
+        >
+          <div className="setting-fields">{children(problems)}</div>
+          <Unplaced problems={problems} known={known} />
+          {result.warnings.length > 0 && (
+            <ul className="notice notice-warning">
+              {result.warnings.map((one) => (
+                <li key={one}>{one}</li>
+              ))}
+            </ul>
           )}
-          <p role="status" className="muted">
-            {result.say}
+          <div ref={alert} tabIndex={-1}>
+            {result.failure && (
+              <p role="alert" className="field-error">
+                {result.failure}
+              </p>
+            )}
+            <p role="status" className="muted">
+              {result.say}
+            </p>
+          </div>
+          <p className="setting-actions">
+            <button type="button" className="button" aria-disabled={busy} onClick={() => void run(false)}>
+              Check these settings
+            </button>{' '}
+            <button type="button" className="button" aria-disabled={busy} onClick={() => void run(true)}>
+              Save
+            </button>
           </p>
-        </div>
-        <p className="setting-actions">
-          <button type="button" className="button" aria-disabled={busy} onClick={() => void run(false)}>
-            Check these settings
-          </button>{' '}
-          <button type="button" className="button" aria-disabled={busy} onClick={() => void run(true)}>
-            Save
-          </button>
-        </p>
-      </form>
+        </form>
+      </div>
     </section>
   );
 }
@@ -1472,6 +1508,9 @@ const MODULE_WORDS: Record<string, string> = {
   roadmap: 'Roadmap',
 };
 
+const allModules = (value: boolean): Record<string, boolean> =>
+  Object.fromEntries(Object.keys(MODULE_WORDS).map((name) => [name, value]));
+
 function ModulesPanel({ settings, onSaved }: PanelProps) {
   const current = asObject(settings.sections.modules);
   const [on, setOn] = useState<Record<string, boolean>>(() =>
@@ -1492,6 +1531,14 @@ function ModulesPanel({ settings, onSaved }: PanelProps) {
       {() => (
         <fieldset className="setting-field">
           <legend>Parts</legend>
+          <p>
+            <button type="button" className="button" onClick={() => setOn(allModules(true))}>
+              Select all
+            </button>{' '}
+            <button type="button" className="button" onClick={() => setOn(allModules(false))}>
+              Clear all
+            </button>
+          </p>
           {Object.entries(MODULE_WORDS).map(([name, label]) => (
             <p key={name}>
               <label>

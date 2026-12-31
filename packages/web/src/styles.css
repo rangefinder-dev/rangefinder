@@ -905,6 +905,23 @@ td.key {
   margin: 0 0 var(--space-1);
 }
 
+/* A section that is set up: a green tick by its name, and its form folded away until asked for. */
+.setting-tick {
+  color: #1a7f37;
+  font-weight: 700;
+}
+@media (prefers-color-scheme: dark) {
+  .setting-tick {
+    color: #3fb950;
+  }
+}
+.setting-folded {
+  display: none;
+}
+.setting-fold {
+  margin-left: var(--space-2);
+}
+
 /* The links to each section: a wrapping row, not a column the length of the page. */
 .settings-index ul {
   display: flex;
