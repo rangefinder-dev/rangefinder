@@ -1,8 +1,16 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { type User, UserSchema } from '@rangefinder-dev/core';
-import type { Identity, IdentityRequest, SignIn, SignInFailure, SignInStep } from '@rangefinder-dev/ports';
+import type {
+  Identity,
+  IdentityRequest,
+  SessionHooks,
+  SignIn,
+  SignInFailure,
+  SignInStep,
+} from '@rangefinder-dev/ports';
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
+import { authTimeOf, mfaVerdict } from './authentication.js';
 import { claim, userFromClaims } from './claims.js';
 import { ALLOWABLE_ALGORITHMS } from './config.js';
 import type { OidcIdentityConfig } from './oidc-config.js';
@@ -42,6 +50,12 @@ export interface OidcSignInOptions {
    * tenant's own name and key. Ignored for the default tenant, whose names never changed.
    */
   carryOverUntil?: number;
+  /**
+   * Where sessions are kept on the server. Given, a cookie is only a pointer to a record there: the
+   * session can be listed and ended early, and is held to an idle limit. Left out, the cookie alone
+   * is the session and nothing can end it before it runs out (no store configured).
+   */
+  sessions?: SessionHooks;
 }
 
 const DiscoverySchema = z.object({
@@ -65,6 +79,8 @@ const SessionSchema = z.object({
   name: z.string(),
   ev: z.boolean().optional(),
   groups: z.array(z.string().min(1).max(200)).max(100).optional(),
+  /** The server-side session this cookie points to, where sessions are kept there. */
+  sid: z.string().min(16).max(100).optional(),
   exp: z.number(),
 });
 const LoginSchema = z.object({
@@ -95,6 +111,7 @@ export class OidcSignIn implements Identity, SignIn {
   readonly #carryOver: { key: Buffer; sessionName: string; until: number } | null;
   readonly #domains: ReadonlySet<string> | null;
   readonly #keepGroups: ReadonlySet<string> | undefined;
+  readonly #sessions: SessionHooks | undefined;
   #discovery: { found: Discovery; at: number } | null = null;
   #jwks: { uri: string; resolver: ReturnType<typeof createRemoteJWKSet> } | null = null;
 
@@ -110,6 +127,7 @@ export class OidcSignIn implements Identity, SignIn {
     this.#now = options.now ?? Date.now;
     this.#logger = options.logger;
     this.#keepGroups = options.keepGroups;
+    this.#sessions = options.sessions;
     const tenant = options.tenant && options.tenant !== 'default' ? options.tenant : null;
     if (tenant !== null && !/^[a-z][a-z0-9-]{0,39}$/.test(tenant)) {
       throw new OidcConfigError(
@@ -164,7 +182,36 @@ export class OidcSignIn implements Identity, SignIn {
         !this.#domains.has(held.email.slice(held.email.lastIndexOf('@') + 1).toLowerCase())
       )
         return null;
+      if (this.#sessions && !this.#standing(held)) return null;
       return user.data;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the server still holds this session: not ended, not past its lifetime, not idle too
+   * long, and its person not deactivated. A cookie from before sessions were kept here has no id
+   * and is no session. Anything that goes wrong asking is a no.
+   */
+  #standing(held: { sid?: string | undefined; email: string }): boolean {
+    const sessions = this.#sessions;
+    if (!sessions || held.sid === undefined) return false;
+    const policy = sessions.policy();
+    const verdict = sessions.registry.check(
+      held.sid,
+      { absoluteMs: policy.hours * 3_600_000, idleMs: policy.idleMinutes * 60_000 },
+      new Date(this.#now()),
+    );
+    return verdict === 'ok' && sessions.admit(held.email);
+  }
+
+  /** The value of the session cookie that this request carries, once it is checked to be ours. */
+  currentSession(cookieHeader: string | undefined): string | null {
+    try {
+      const cookie = this.#cookie(cookieHeader, this.#sessionName);
+      const held = cookie === null ? null : this.#unseal('session', cookie, SessionSchema);
+      return held?.sid ?? null;
     } catch {
       return null;
     }
@@ -203,6 +250,7 @@ export class OidcSignIn implements Identity, SignIn {
   async finish(
     query: { code?: string | undefined; state?: string | undefined; error?: string | undefined },
     cookieHeader: string | undefined,
+    context: { userAgent?: string | undefined } = {},
   ): Promise<SignInStep | { failed: SignInFailure; setCookies: string[] }> {
     const clear = [this.#clear(this.#loginName)];
     const fail = (failed: SignInFailure) => ({ failed, setCookies: clear });
@@ -234,8 +282,30 @@ export class OidcSignIn implements Identity, SignIn {
             : 'the provider sent something we would not accept',
         );
       }
-      const seconds = this.#config.sessionHours * 3600;
+      // What the provider says about a second factor: refused here where the config requires one.
+      const mfa = mfaVerdict(payload, {
+        amrValues: this.#config.mfaAmrValues,
+        acrValues: this.#config.mfaAcrValues,
+      });
+      if (this.#config.requireMfa && mfa !== 'asserted') {
+        // The reason is kept to which kind of silence it was: never the values the provider sent.
+        this.#warn(mfa === 'silent' ? 'no amr or acr claim' : 'amr and acr not among those accepted');
+        return fail(
+          mfa === 'silent'
+            ? 'this sign-in needs a second factor, and the provider did not say that one was used'
+            : 'this sign-in needs a second factor, and what the provider said was not one that is accepted',
+        );
+      }
+      if (this.#sessions && !this.#sessions.admit(user.email)) {
+        this.#warn('person not allowed in');
+        return fail('this account is not allowed in');
+      }
+      const policy = this.#sessions?.policy();
+      const hours = policy ? Math.min(this.#config.sessionHours, policy.hours) : this.#config.sessionHours;
+      const seconds = hours * 3600;
+      const sid = this.#sessions ? randomBytes(24).toString('base64url') : undefined;
       const session = this.#seal('session', {
+        ...(sid ? { sid } : {}),
         id: user.id,
         email: user.email,
         name: user.name,
@@ -245,6 +315,25 @@ export class OidcSignIn implements Identity, SignIn {
       });
       // A cookie a browser would drop is a session that silently loses a group, and with it a role.
       if (session.length > MAX_COOKIE_VALUE) return fail('the provider sent something we would not accept');
+      if (this.#sessions && sid) {
+        const at = new Date(this.#now());
+        try {
+          this.#sessions.registry.start({
+            sid,
+            who: user.id,
+            email: user.email,
+            name: user.name,
+            at: at.toISOString(),
+            expiresAt: new Date(at.getTime() + seconds * 1000).toISOString(),
+            authTime: authTimeOf(payload) ?? at.toISOString(),
+            mfa: mfa === 'silent' ? null : mfa === 'asserted',
+            agent: context.userAgent ?? null,
+          });
+        } catch {
+          this.#warn('session could not be recorded');
+          return fail('the sign-in could not be recorded on the server');
+        }
+      }
       return {
         redirectTo: login.returnTo,
         setCookies: [this.#set(this.#sessionName, session, seconds), ...clear],
@@ -259,7 +348,15 @@ export class OidcSignIn implements Identity, SignIn {
     }
   }
 
-  end(): string[] {
+  end(cookieHeader?: string): string[] {
+    // The server's record of the session ends too, where there is one: a cookie kept by someone
+    // else is then no session. Failing to say so must not stop the cookies being cleared.
+    try {
+      const sid = this.#sessions ? this.currentSession(cookieHeader) : null;
+      if (sid) this.#sessions?.registry.end(sid, new Date(this.#now()));
+    } catch {
+      // The cookies are cleared all the same.
+    }
     return [
       this.#clear(this.#sessionName),
       this.#clear(this.#loginName),

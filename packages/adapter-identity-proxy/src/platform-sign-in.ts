@@ -1,6 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { type User, UserSchema } from '@rangefinder-dev/core';
-import type { Identity, IdentityRequest, SignIn, SignInFailure, SignInStep } from '@rangefinder-dev/ports';
+import type {
+  Identity,
+  IdentityRequest,
+  SessionHooks,
+  SignIn,
+  SignInFailure,
+  SignInStep,
+} from '@rangefinder-dev/ports';
 import { z } from 'zod';
 import { safeReturnTo } from './oidc-sign-in.js';
 
@@ -45,6 +52,7 @@ const SessionSchema = z.object({
   id: z.string(),
   email: z.string(),
   name: z.string(),
+  sid: z.string().min(16).max(100).optional(),
   exp: z.number(),
 });
 const LoginSchema = z.object({ state: z.string(), returnTo: z.string(), exp: z.number() });
@@ -147,6 +155,8 @@ export interface TenantPlatformSignInOptions {
   members: () => { emails: readonly string[]; domains: readonly string[] };
   now?: () => number;
   logger?: { warn(message: string): void };
+  /** Where this tenant's sessions are kept on the server. Left out: the cookie alone is the session. */
+  sessions?: () => SessionHooks | undefined;
 }
 
 /**
@@ -194,6 +204,7 @@ export class TenantPlatformSignIn implements Identity, SignIn {
       if (cookie === null) return null;
       const held = unseal(this.#sessionKey, 'session', cookie, SessionSchema, this.#now());
       if (held === null || !this.#allowed(held.email)) return null;
+      if (!this.#standing(held)) return null;
       const user = UserSchema.safeParse({
         id: held.id,
         email: held.email,
@@ -201,6 +212,30 @@ export class TenantPlatformSignIn implements Identity, SignIn {
         emailVerified: true,
       });
       return user.success ? user.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Whether the server still holds this session (see OidcSignIn): with no sessions kept there, the cookie is enough. */
+  #standing(held: { sid?: string | undefined; email: string }): boolean {
+    const sessions = this.#o.sessions?.();
+    if (!sessions) return true;
+    if (held.sid === undefined) return false;
+    const policy = sessions.policy();
+    const verdict = sessions.registry.check(
+      held.sid,
+      { absoluteMs: policy.hours * 3_600_000, idleMs: policy.idleMinutes * 60_000 },
+      new Date(this.#now()),
+    );
+    return verdict === 'ok' && sessions.admit(held.email);
+  }
+
+  currentSession(cookieHeader: string | undefined): string | null {
+    try {
+      const cookie = readCookie(cookieHeader, this.#sessionName);
+      if (cookie === null) return null;
+      return unseal(this.#sessionKey, 'session', cookie, SessionSchema, this.#now())?.sid ?? null;
     } catch {
       return null;
     }
@@ -233,6 +268,7 @@ export class TenantPlatformSignIn implements Identity, SignIn {
   async finish(
     query: { code?: string | undefined; state?: string | undefined; error?: string | undefined },
     cookieHeader: string | undefined,
+    context: { userAgent?: string | undefined } = {},
   ): Promise<SignInStep | { failed: SignInFailure; setCookies: string[] }> {
     const clear = [this.#clear(this.#loginName)];
     const fail = (failed: SignInFailure) => ({ failed, setCookies: clear });
@@ -258,14 +294,41 @@ export class TenantPlatformSignIn implements Identity, SignIn {
       // A verified address that nobody let in gets a session that opens nothing (`identify` asks
       // again on every request) so that the page can say who they signed in as and why they are not in.
       if (!this.#allowed(token.email)) this.#warn('person not allowed in');
-      const seconds = this.#o.sessionHours * 3600;
+      const sessions = this.#o.sessions?.();
+      if (sessions && !sessions.admit(token.email)) {
+        this.#warn('person not allowed in');
+        return fail('this account is not allowed in');
+      }
+      const hours = sessions ? Math.min(this.#o.sessionHours, sessions.policy().hours) : this.#o.sessionHours;
+      const seconds = hours * 3600;
+      const sid = sessions ? randomBytes(24).toString('base64url') : undefined;
       const session = seal(this.#sessionKey, 'session', {
+        ...(sid ? { sid } : {}),
         id: token.id,
         email: token.email,
         name: token.name,
         exp: this.#now() + seconds * 1000,
       });
       if (session.length > MAX_COOKIE_VALUE) return fail('the provider sent something we would not accept');
+      if (sessions && sid) {
+        const at = new Date(this.#now());
+        try {
+          sessions.registry.start({
+            sid,
+            who: token.id,
+            email: token.email,
+            name: token.name,
+            at: at.toISOString(),
+            expiresAt: new Date(at.getTime() + seconds * 1000).toISOString(),
+            authTime: at.toISOString(),
+            mfa: null,
+            agent: context.userAgent ?? null,
+          });
+        } catch {
+          this.#warn('session could not be recorded');
+          return fail('the sign-in could not be recorded on the server');
+        }
+      }
       return {
         redirectTo: login.returnTo,
         setCookies: [this.#set(this.#sessionName, session, seconds), ...clear],
@@ -276,7 +339,14 @@ export class TenantPlatformSignIn implements Identity, SignIn {
     }
   }
 
-  end(): string[] {
+  end(cookieHeader?: string): string[] {
+    try {
+      const sessions = this.#o.sessions?.();
+      const sid = sessions ? this.currentSession(cookieHeader) : null;
+      if (sessions && sid) sessions.registry.end(sid, new Date(this.#now()));
+    } catch {
+      // The cookies are cleared all the same.
+    }
     return [this.#clear(this.#sessionName), this.#clear(this.#loginName)];
   }
 

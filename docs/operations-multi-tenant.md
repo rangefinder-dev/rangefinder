@@ -56,6 +56,8 @@ Each tenant is found by its host name (`HostTenantResolver`): a tenant "acme" mi
 | `unknownHostPerMinute`       | requests a minute     | `unknownHosts`: this many in all, and a quarter of it (at least 1) for any one name                                              |
 | `outboundPerHour`            | requests an hour      | `tenantOutbound`                                                                                                                 |
 | `modelCallsPerDay`           | calls a day           | `tenantModelCalls`                                                                                                               |
+| `maxSessionHours`            | hours                 | the longest session any tenant may set (default 720). Held over a tenant's own `identity.sessionHours`                           |
+| `maxSessionIdleMinutes`      | minutes               | the longest idle time any tenant may set (default none). A tenant that asks for none gets this                                   |
 | `pinConnections`             | true or false         | `pinConnections` (below)                                                                                                         |
 | `allowHosts`                 | lower case host names | the deny list's allowed hosts: names a tenant may reach although they resolve inside a network (for example an on-premises Jira) |
 

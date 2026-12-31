@@ -1,6 +1,7 @@
 import { type Modules, roadmapOn } from '@rangefinder-dev/core/model';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import { AdminSessionsPage } from './AdminSessionsPage';
 import { AuditPage } from './AuditPage';
 import { AdminContext } from './admin-context';
 import { ApiError, api } from './api';
@@ -30,6 +31,7 @@ import { ReportingPage } from './ReportingPage';
 import { RequestPage } from './RequestPage';
 import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
+import { SessionsPage } from './SessionsPage';
 import { SettingsPage } from './SettingsPage';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
@@ -121,6 +123,20 @@ function NotAMember({ email }: { email: string }) {
   );
 }
 
+/** Signed in, but an admin has turned this person's access off. It says so, and that an admin is who to ask. */
+function Deactivated() {
+  usePageTitle('Access turned off');
+  return (
+    <main className="content" tabIndex={-1}>
+      <h1>Your access has been turned off</h1>
+      <p>
+        An admin of this organisation has deactivated your access. Ask an admin if you think that is a
+        mistake.
+      </p>
+    </main>
+  );
+}
+
 /** Why the first question to the server failed, in words a person can act on. */
 function whyMeFailed(error: unknown): string {
   if (!(error instanceof ApiError)) return 'something went wrong in the page';
@@ -182,6 +198,8 @@ export function App() {
   const [meFailed, setMeFailed] = useState<string | null>(null);
   /** The address of a person who is signed in but is not a member of this organisation. */
   const [notMember, setNotMember] = useState<string | null>(null);
+  /** True when an admin has deactivated this person: nothing else is shown. */
+  const [deactivated, setDeactivated] = useState(false);
   const [meTry, setMeTry] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
@@ -228,6 +246,10 @@ export function App() {
           setNotMember(error.email ?? '');
           return;
         }
+        if (error instanceof ApiError && error.code === 'deactivated') {
+          setDeactivated(true);
+          return;
+        }
         if (error instanceof ApiError && error.signIn && startSignIn()) return;
         setMeFailed(
           error instanceof ApiError && error.signIn
@@ -243,6 +265,7 @@ export function App() {
   }, [meTry]);
 
   if (notMember !== null) return <NotAMember email={notMember} />;
+  if (deactivated) return <Deactivated />;
 
   return (
     <ModulesContext.Provider value={modules}>
@@ -383,6 +406,23 @@ export function App() {
                                   Jobs
                                 </Link>
                               )}
+                              {/* Where Rangefinder keeps the session itself: a person's own sign-ins, and an admin's view of all. */}
+                              {canSignOut && (
+                                <Link
+                                  to="/sessions"
+                                  aria-current={pathname === '/sessions' ? 'page' : undefined}
+                                >
+                                  My sessions
+                                </Link>
+                              )}
+                              {admin && (
+                                <Link
+                                  to="/admin/sessions"
+                                  aria-current={pathname === '/admin/sessions' ? 'page' : undefined}
+                                >
+                                  Sessions and access
+                                </Link>
+                              )}
                               {canSignOut && (
                                 <button
                                   type="button"
@@ -471,6 +511,9 @@ export function App() {
                             <Route path="/check" element={<CheckPage />} />
                             {/* Runs of a model or an agent that go on in the server, for an admin. */}
                             <Route path="/jobs" element={<JobsPage />} />
+                            {/* A person's own sign-ins, and for an admin everyone's, with deactivation. */}
+                            <Route path="/sessions" element={<SessionsPage />} />
+                            <Route path="/admin/sessions" element={<AdminSessionsPage />} />
                             {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
                             <Route
                               path="/first-run"
