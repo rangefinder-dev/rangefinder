@@ -179,6 +179,8 @@ test('every other setting the app can change is still one with moves on', async 
     'agentJobs.paused',
     'onboarding.dismissed',
     'tenantTelemetry',
+    'auditLog.retentionDays',
+    'auditLog.stream',
   ]);
 });
 
