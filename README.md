@@ -90,4 +90,11 @@ A YAML or JSON file, named by `--config` or `RANGEFINDER_CONFIG`. See [docs/conf
 
 ## Licence and contributing
 
-MIT: see [LICENSE](LICENSE). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Rangefinder is **source available** under the [Elastic License 2.0](LICENSE). It is not open source as the Open Source Initiative defines it. In short (the licence itself is what counts):
+
+- **You may** run it for your own organisation, change it, and pass it on under the same terms, at no charge.
+- **You may not** provide it to third parties as a hosted or managed service that gives them a substantial set of its features. That holds whether customers share one deployment or each have their own.
+
+For any other use, ask the copyright holder, Nicholas Hobbs, about a separate licence. Parts taken from other projects keep their own licences and notices, which stay beside the code they cover.
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).

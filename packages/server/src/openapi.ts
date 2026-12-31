@@ -114,7 +114,7 @@ export function openApiDocument(): Record<string, unknown> {
         'Stability: this is version 1 (/api/v1/). Within it fields are only added, never removed, renamed or given another meaning, and an error `code` never changes. A client must ignore fields it does not know. A breaking change is a new version at /api/v2/, and v1 keeps answering for at least twelve months after v2 is announced in the changelog.',
         'Not verified against any client library or gateway: the description was written by hand from the code and checked against the routes by a test.',
       ].join('\n\n'),
-      license: { name: 'MIT', identifier: 'MIT' },
+      license: { name: 'Elastic License 2.0', identifier: 'Elastic-2.0' },
     },
     servers: [{ url: '/', description: 'The address you reach Rangefinder at.' }],
     security: [{ bearerAuth: [] }],

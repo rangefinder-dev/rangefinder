@@ -49,6 +49,7 @@ The way to find out is to run the Setup check against your own systems, and read
 - **It reads alerts and measures only where you connect them.** Prometheus and Grafana are read-only and optional, and only for a first diagnosis and the Setup check ([observability](doc:observability)). It reads no logs. It keeps no metrics store: its own metrics, traces and logs leave only for a collector you name, off by default ([telemetry](doc:telemetry)).
 - **It reads linked documents only where you allow it.** Without `documents` or a list of hosts it keeps the link and a line a person recorded, and reminds people when the line is old. With a list of hosts, the board walk checks that a link still answers. With a Confluence site connected, the Specify part reads the pages it is pointed to, from the spaces you allow ([documentation](doc:documentation), [specify](doc:specify)). It never judges whether a document still matches the code.
 - **It has no pricing, plans or hosted service.** There is nothing to buy. You run it.
+- **It is source available, not open source.** The Elastic License 2.0 lets you run it for your own organisation, change it and pass it on. It does not let you provide it to third parties as a hosted or managed service.
 
 ## What it will never do, by design
 
