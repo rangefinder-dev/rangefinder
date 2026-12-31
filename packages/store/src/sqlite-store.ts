@@ -15,6 +15,16 @@ import {
   legacyActionOf,
 } from './audit-log.js';
 import type { Db } from './db.js';
+import {
+  MAX_SCIM_GROUPS,
+  MAX_SCIM_PEOPLE_KEPT,
+  newScimId,
+  SCIM_MIGRATION_SQL,
+  type ScimStore,
+  ScimStoreError,
+  scimActorOf,
+  scimOn,
+} from './scim.js';
 import { open, seal } from './seal.js';
 import { accessOn, MAX_DEACTIVATED, SESSIONS_MIGRATION_SQL, sessionIdOf, sessionsOn } from './sessions.js';
 import {
@@ -63,7 +73,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 9;
+export const STORE_SCHEMA_VERSION = 10;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -87,6 +97,9 @@ const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 7, table: 'deactivated' },
   { version: 8, table: 'audit_meta' },
   { version: 9, table: 'api_tokens' },
+  { version: 10, table: 'scim_users' },
+  { version: 10, table: 'scim_groups' },
+  { version: 10, table: 'scim_group_members' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
@@ -228,6 +241,11 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
         rate_per_minute INTEGER NOT NULL, cidrs TEXT NOT NULL
       );
     `,
+  },
+  {
+    // People and groups provisioned by an identity provider over SCIM (docs/scim.md). No password, ever.
+    version: 10,
+    sql: SCIM_MIGRATION_SQL,
   },
 ];
 
@@ -374,7 +392,8 @@ export class SqliteStore implements Store {
       if (
         error instanceof VaultError ||
         error instanceof SettingRejectedError ||
-        error instanceof AuditEventError
+        error instanceof AuditEventError ||
+        error instanceof ScimStoreError
       ) {
         throw error;
       }
@@ -644,48 +663,208 @@ export class SqliteStore implements Store {
       }),
   };
 
+  /** Refuses a person from now on and ends their sessions, in the caller's transaction. */
+  #deactivateIn(db: Db, email: string, by: Actor, now: Date): { sessionsEnded: number; already: boolean } {
+    const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const already = accessOn.isDeactivated(db, lower);
+    if (!already) {
+      const held = Number(db.prepare('SELECT COUNT(*) AS n FROM deactivated').get()?.n ?? 0);
+      if (held >= MAX_DEACTIVATED) {
+        throw new StoreError('unreadable', 'Too many people are deactivated: reactivate some first.');
+      }
+      const who = actorOf(by.name, by.email);
+      db.prepare('INSERT INTO deactivated (email, at, by_name, by_email) VALUES (?, ?, ?, ?)').run(
+        lower,
+        now.toISOString(),
+        who.name,
+        who.email,
+      );
+    }
+    const sessionsEnded = sessionsOn.revokeFor(db, lower, by.email, 'deactivated', now);
+    if (!already) {
+      this.#event(
+        db,
+        { action: 'person.deactivated', by, target: lower, detail: { sessionsEnded } },
+        now.toISOString(),
+      );
+    }
+    return { sessionsEnded, already };
+  }
+
+  #reactivateIn(db: Db, email: string, by: Actor, at: string): boolean {
+    const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const done = Number(db.prepare('DELETE FROM deactivated WHERE email = ?').run(lower).changes) === 1;
+    if (done) this.#event(db, { action: 'person.reactivated', by, target: lower }, at);
+    return done;
+  }
+
   readonly access: Store['access'] = {
     deactivate: (email, by, now) =>
-      this.#write('deactivating a person', (db) => {
-        const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
-        const already = accessOn.isDeactivated(db, lower);
-        if (!already) {
-          const held = Number(db.prepare('SELECT COUNT(*) AS n FROM deactivated').get()?.n ?? 0);
-          if (held >= MAX_DEACTIVATED) {
-            throw new StoreError('unreadable', 'Too many people are deactivated: reactivate some first.');
-          }
-          const who = actorOf(by.name, by.email);
-          db.prepare('INSERT INTO deactivated (email, at, by_name, by_email) VALUES (?, ?, ?, ?)').run(
-            lower,
-            now.toISOString(),
-            who.name,
-            who.email,
-          );
-        }
-        const sessionsEnded = sessionsOn.revokeFor(db, lower, by.email, 'deactivated', now);
-        if (!already) {
-          this.#event(
-            db,
-            { action: 'person.deactivated', by, target: lower, detail: { sessionsEnded } },
-            now.toISOString(),
-          );
-        }
-        return { sessionsEnded, already };
-      }),
+      this.#write('deactivating a person', (db) => this.#deactivateIn(db, email, by, now)),
     reactivate: (email, by) =>
-      this.#write('reactivating a person', (db) => {
-        const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
-        const done = Number(db.prepare('DELETE FROM deactivated WHERE email = ?').run(lower).changes) === 1;
-        if (done) {
-          this.#event(db, { action: 'person.reactivated', by, target: lower }, this.#now().toISOString());
-        }
-        return done;
-      }),
+      this.#write('reactivating a person', (db) =>
+        this.#reactivateIn(db, email, by, this.#now().toISOString()),
+      ),
     isDeactivated: (email) =>
       this.#read('checking who is deactivated', (db) =>
         accessOn.isDeactivated(db, text(email, MAX_ACTOR_EMAIL_CHARS)),
       ),
     list: () => this.#read('listing who is deactivated', (db) => accessOn.list(db)),
+  };
+
+  readonly scim: ScimStore = {
+    listUsers: (query) => this.#read('listing provisioned people', (db) => scimOn.listUsers(db, query)),
+    getUser: (id) => this.#read('reading a provisioned person', (db) => scimOn.getUser(db, id)),
+    createUser: (given, by, maxPeople) =>
+      this.#write('provisioning a person', (db) => {
+        const state = { ...given, userName: given.userName.replace(/[A-Z]/g, (c) => c.toLowerCase()) };
+        const at = this.#now().toISOString();
+        const actor = scimActorOf(by);
+        if (scimOn.getUserByName(db, state.userName)) throw new ScimStoreError('uniqueness');
+        const kept = Number(db.prepare('SELECT COUNT(*) AS n FROM scim_users').get()?.n ?? 0);
+        if (kept >= MAX_SCIM_PEOPLE_KEPT) throw new ScimStoreError('too-many');
+        if (state.active && scimOn.activeCount(db) >= maxPeople) throw new ScimStoreError('limit');
+        const id = newScimId();
+        scimOn.insertUser(db, id, state, at);
+        this.#event(
+          db,
+          {
+            action: 'scim.user-provisioned',
+            by: actor,
+            target: state.userName,
+            detail: { token: by.tokenId, active: state.active },
+          },
+          at,
+        );
+        // The existing path: an inactive person is refused at once, and an active one is let back in.
+        if (state.active) this.#reactivateIn(db, state.userName, actor, at);
+        else this.#deactivateIn(db, state.userName, actor, new Date(at));
+        const made = scimOn.getUser(db, id);
+        if (!made) throw new ScimStoreError('not-found');
+        return made;
+      }),
+    updateUser: (id, state, by, maxPeople) =>
+      this.#write('changing a provisioned person', (db) => {
+        const at = this.#now().toISOString();
+        const actor = scimActorOf(by);
+        const before = scimOn.getUser(db, id);
+        if (!before) throw new ScimStoreError('not-found');
+        if (before.userName !== state.userName.replace(/[A-Z]/g, (c) => c.toLowerCase())) {
+          throw new ScimStoreError('immutable');
+        }
+        if (state.active && !before.active && scimOn.activeCount(db) >= maxPeople) {
+          throw new ScimStoreError('limit');
+        }
+        scimOn.saveUser(db, id, state, at);
+        if (before.active && !state.active) {
+          const done = this.#deactivateIn(db, before.userName, actor, new Date(at));
+          this.#event(
+            db,
+            {
+              action: 'scim.user-deactivated',
+              by: actor,
+              target: before.userName,
+              detail: { token: by.tokenId, sessionsEnded: done.sessionsEnded },
+            },
+            at,
+          );
+        } else if (!before.active && state.active) {
+          this.#reactivateIn(db, before.userName, actor, at);
+          this.#event(
+            db,
+            {
+              action: 'scim.user-reactivated',
+              by: actor,
+              target: before.userName,
+              detail: { token: by.tokenId },
+            },
+            at,
+          );
+        }
+        const after = scimOn.getUser(db, id);
+        if (!after) throw new ScimStoreError('not-found');
+        return after;
+      }),
+    listGroups: (query) => this.#read('listing provisioned groups', (db) => scimOn.listGroups(db, query)),
+    getGroup: (id) => this.#read('reading a provisioned group', (db) => scimOn.getGroup(db, id)),
+    createGroup: (state, by, role) =>
+      this.#write('provisioning a group', (db) => {
+        const at = this.#now().toISOString();
+        if (db.prepare('SELECT 1 AS one FROM scim_groups WHERE display_name = ?').get(state.displayName)) {
+          throw new ScimStoreError('uniqueness');
+        }
+        const held = Number(db.prepare('SELECT COUNT(*) AS n FROM scim_groups').get()?.n ?? 0);
+        if (held >= MAX_SCIM_GROUPS) throw new ScimStoreError('too-many');
+        const id = newScimId();
+        db.prepare(
+          'INSERT INTO scim_groups (id, display_name, external_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        ).run(id, state.displayName, state.externalId, at, at);
+        scimOn.setMembers(db, id, state.memberIds);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: state.displayName,
+            detail: { token: by.tokenId, role, members: new Set(state.memberIds).size },
+          },
+          at,
+        );
+        const made = scimOn.getGroup(db, id);
+        if (!made) throw new ScimStoreError('not-found');
+        return made;
+      }),
+    updateGroup: (id, state, by, role) =>
+      this.#write('changing a provisioned group', (db) => {
+        const at = this.#now().toISOString();
+        const before = scimOn.getGroup(db, id);
+        if (!before) throw new ScimStoreError('not-found');
+        if (
+          state.displayName !== before.displayName &&
+          db.prepare('SELECT 1 AS one FROM scim_groups WHERE display_name = ?').get(state.displayName)
+        ) {
+          throw new ScimStoreError('uniqueness');
+        }
+        db.prepare(
+          'UPDATE scim_groups SET display_name = ?, external_id = ?, updated_at = ? WHERE id = ?',
+        ).run(state.displayName, state.externalId, at, id);
+        scimOn.setMembers(db, id, state.memberIds);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: state.displayName,
+            detail: { token: by.tokenId, role, members: new Set(state.memberIds).size },
+          },
+          at,
+        );
+        const after = scimOn.getGroup(db, id);
+        if (!after) throw new ScimStoreError('not-found');
+        return after;
+      }),
+    deleteGroup: (id, by, role) =>
+      this.#write('removing a provisioned group', (db) => {
+        const at = this.#now().toISOString();
+        const before = scimOn.getGroup(db, id);
+        if (!before) return false;
+        db.prepare('DELETE FROM scim_group_members WHERE group_id = ?').run(id);
+        db.prepare('DELETE FROM scim_groups WHERE id = ?').run(id);
+        this.#event(
+          db,
+          {
+            action: 'scim.group-mapped',
+            by: scimActorOf(by),
+            target: before.displayName,
+            detail: { token: by.tokenId, role, members: 0 },
+          },
+          at,
+        );
+        return true;
+      }),
+    groupNamesOf: (email) =>
+      this.#read('reading the groups of a person', (db) => scimOn.groupNamesOf(db, email)),
+    summary: () => this.#read('counting provisioned people', (db) => scimOn.summary(db)),
   };
 
   readonly audit: Store['audit'] = {
@@ -1107,7 +1286,7 @@ export class SqliteStore implements Store {
         this.#event(
           db,
           {
-            action: 'token.created',
+            action: token.kind === 'scim' ? 'scim.token-created' : 'token.created',
             by: actor,
             target: token.id,
             detail: {
@@ -1182,7 +1361,7 @@ export class SqliteStore implements Store {
         this.#event(
           db,
           {
-            action: 'token.revoked',
+            action: row.kind === 'scim' ? 'scim.token-revoked' : 'token.revoked',
             by: actor,
             target: id,
             detail: { label: text(row.label, MAX_TOKEN_LABEL_CHARS), kind: text(row.kind, 10) },

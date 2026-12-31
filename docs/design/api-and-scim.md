@@ -1,6 +1,6 @@
-# The public API, access tokens and (next) SCIM: design
+# The public API, access tokens and SCIM: design
 
-Status: tokens and the read API are built. SCIM is designed here and built in the next change. Nothing here was run against a real client, gateway or identity provider.
+Status: tokens, the read API and SCIM are built. Nothing here was run against a real client, gateway or identity provider.
 
 ## Why
 
@@ -36,13 +36,28 @@ How a route is answered: for what the app already reads, the handler asks the ap
 
 Pagination is an opaque offset cursor over a list read whole, with `limit` up to 200. It is simple and honest about its limit (a list that changes between pages may repeat or skip); a keyset cursor needs the tracker to give a stable order, which not every adapter does.
 
-## SCIM (the next change)
+## SCIM
 
-SCIM 2.0 (RFC 7643 and 7644) so an identity provider can add and remove people and groups. Designed as: a SCIM bearer token (kind `scim`, its own scope, per tenant, made on the same page, off by default per tenant with its own number); `/scim/v2/` for ServiceProviderConfig, ResourceTypes, Schemas, Users and Groups; users and groups kept in the store as the identity provider sends them, never deleted in a way that loses history or notes; a SCIM group mapped to a role through the same `roles.*Groups` setting that the sign-in's group claim uses; deactivation ends a person's access.
+SCIM 2.0 (RFC 7643 and 7644) so an identity provider can add and remove people and groups. User guide and the list of what Entra and Okta send: [scim.md](../scim.md).
+
+- **Where.** `/scim/v2/` (ServiceProviderConfig, ResourceTypes, Schemas, Users, Groups), outside `/api` on purpose: none of the app's sign-in, cookie or role middleware applies, and nothing of `/api` can be reached with the token. Every route has its parameter last (the fast router cannot hold one in the middle, a test tries each route in it). Errors are the RFC 7644 error object, in fixed words that repeat nothing that was sent; the OpenAPI document stays the read API's alone.
+- **Its own token kind.** The same table, hashing, expiry rule, rate, source ranges and history as an access token (`api_tokens`, kind `scim`, prefix `rfs_`, scope `scim:provision`), made by an admin on the same routes (`POST /api/tokens` with `kind: scim`), but a token of one kind is refused by the other's door (`token_kind_mismatch`). At most five active SCIM tokens (a fixed number: a provider needs one, and a second to rotate to). Its rate is 600 a minute unless set, because a provisioning run is a burst.
+- **What is kept.** Three tables, store schema 10: `scim_users` (SCIM id, address, `externalId`, names, active, times), `scim_groups` and `scim_group_members`. No password column exists. The identity is the address: `userName` must be an email, is lower-cased, and cannot change after the person is made. `externalId` is a stored attribute only: nothing looks a person up by it or trusts it.
+- **People are deactivated, never deleted.** `active: false`, a patch and a `DELETE` all go through the store's one deactivation (`access.deactivate`, PR 194), in the same transaction as the SCIM row and its audit rows: sessions end at once and `person.deactivated` is written, then `scim.user-deactivated`. Reactivation is `access.reactivate` and `scim.user-reactivated`. A person sent as inactive when made is deactivated from the start. Counts of "people" for the limit are the active ones, so a deactivated row does not take a place for ever.
+- **Role from groups.** The existing group lists are `roles.memberGroups` and `roles.viewerGroups`, config only. SCIM reuses them and adds two tier 2 settings of the same shape, `scim.memberGroups` and `scim.viewerGroups`. A person's SCIM role is worked out on each request from the store (`scimRoleOf`) and set on the request's user as `scimRole`, which the sign-in can never set (it is dropped first and the page is never shown it). In `roleOf` it takes the place of `roles.defaultRole` and nothing above it: the file's admin addresses and groups, viewer and member address lists and claim groups still come first. It is never admin. Highest wins inside SCIM (member over viewer), as the owner asked; the sign-in claim's rule, where the role that holds back wins, is unchanged. If the store cannot be read while SCIM is on, the person is treated as a viewer for that request: a failure must not turn a restriction into a right.
+- **Quirks.** One reader for PATCH ("any casing", paths with a filter, no path and an object, dotted keys, the core schema prefix), `active` as text, quoted `eq` filters. Attributes the app does not keep are skipped, not refused, because providers send many; a value that is not clearly a yes or no for `active` is refused, because a guess would deactivate someone.
+- **Platform switch.** Off by default. A single server: `scim.enabled` in the file. A shared server: the platform admin gives each tenant a number, `scimPeople`, in the tenant's limits (the same record as `apiTokens`, so no new table); no number means off, whatever the tenant's own file says. The tenant's setting `scim.maxPeople` can only lower it.
+- **History.** Six new catalog acts through the one writer, so the chain verifies: `scim.token-created`, `scim.token-revoked`, `scim.user-provisioned`, `scim.user-deactivated`, `scim.user-reactivated`, `scim.group-mapped`. They are written as `system` acts by a name that says "SCIM token <label>" and an address that cannot sign in. A profile-only change (a display name) is not written.
+- **Owner decisions** (each is a default that can be changed in one place):
+  1. SCIM never gives admin. If an enterprise wants a SCIM group to make tenant admins, that is a decision to weigh against `admins` being tier 1 on purpose.
+  2. A change of `userName` is refused. Some providers rename addresses; the alternative (let it move) lets the identity be moved by whoever holds the token.
+  3. The provider is the authority for the people it provisions: making a person active reactivates them even if an admin deactivated them by hand.
+  4. A group `DELETE` removes the group and its list of people (never a person); the audit row says `role: none, members: 0`.
+  5. A deactivated person's SCIM row stays and keeps counting toward the 100,000 rows kept, not toward the active limit.
 
 ## Not in this change
 
-- SCIM.
+- SCIM bulk, sort, entity tags, password change and filters beyond `eq` on `userName` and `displayName`.
 - Platform-level tokens.
 - A write scope of any kind.
 - Per-token audit of every use (only the first is written).

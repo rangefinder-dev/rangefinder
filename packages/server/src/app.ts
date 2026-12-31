@@ -14,6 +14,7 @@ import {
   type RateLimiter,
   releaseSettings,
   roleOf,
+  scimRoleOf,
   type TenantSettingsEditor,
   TokenBucketLimiter,
 } from '@rangefinder-dev/compose';
@@ -238,6 +239,8 @@ import {
 } from './reviews.js';
 import { reworkCauses } from './rework-causes.js';
 import { buildRoadmap } from './roadmap.js';
+import { scimStateFor } from './scim-admin.js';
+import { scimRoutes } from './scim-routes.js';
 import {
   currentSessionId,
   type DeactivatedResponse,
@@ -349,7 +352,7 @@ export interface AppOptions {
    * asked on each request (a number is the most; left out means off). Left out of the options, the config file's
    * `api` section decides (docs/api.md).
    */
-  access?: () => { apiTokens?: number };
+  access?: () => { apiTokens?: number; scimPeople?: number };
   /** For tests: the clock access tokens are checked and rate limited by. */
   tokenNow?: () => number;
   /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
@@ -695,6 +698,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
 
   const tokenAuthority = new TokenAuthority(options.tokenNow ? { now: options.tokenNow } : {});
   const accessNow = () => accessOf(live, options.access);
+  // SCIM for an identity provider (docs/scim.md): its own token kind, checked in its own routes. Nothing under /api is used.
+  app.route('/scim/v2', scimRoutes({ live, access: accessNow, authority: tokenAuthority, logError }));
   /** The principal of an access token, as a person the rest of the app can name. It has no rights beyond reading v1. */
   const principalUser = (id: string, label: string): User => ({
     id: `token:${id}`,
@@ -806,11 +811,25 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       }
       if (deactivated) return c.json<ErrorResponse>({ error: 'deactivated' }, 403);
     }
-    c.set('user', user);
+    // What SCIM says of the person's groups, worked out afresh each request from what the identity
+    // provider provisioned: only a member or viewer role, and only in place of the default. Whatever a
+    // sign-in may have put in scimRole is dropped first: it is never read from there.
+    const { scimRole: _fromSignIn, ...signedIn } = user;
+    let known: User = signedIn;
+    if (live.store && accessNow().scim) {
+      try {
+        const role = scimRoleOf(live.file, live.store.scim.groupNamesOf(user.email));
+        if (role !== null) known = { ...signedIn, scimRole: role };
+      } catch {
+        // A store that cannot say must not turn a restriction into a right: the person can only look.
+        known = { ...signedIn, scimRole: 'viewer' };
+      }
+    }
+    c.set('user', known);
     // A viewer may look at everything and change nothing: not a move, a note, a model call or a decision.
     // Ending one's own sessions is no change of work, and is the person's to do whatever their role.
     if (
-      roleOf(live.file, user) === 'viewer' &&
+      roleOf(live.file, known) === 'viewer' &&
       c.req.method !== 'GET' &&
       c.req.method !== 'HEAD' &&
       !c.req.path.startsWith('/api/me/sessions')
@@ -853,9 +872,9 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   // tracker.moves absent this answer is exactly what it always was.
   app.get('/api/me', (c) =>
     c.json<MeResponse>({
-      user: c.get('user'),
-      // Only where the file has roles: without them every answer is as it always was.
-      ...(live.file.roles ? { role: roleOf(live.file, c.get('user')) } : {}),
+      user: withoutScimRole(c.get('user')),
+      // Only where the file has roles (or SCIM gave this person one): without them every answer is as it always was.
+      ...(live.file.roles || c.get('user').scimRole ? { role: roleOf(live.file, c.get('user')) } : {}),
       // Only for an admin: the navigation then links the Setup check. The server still checks each request.
       ...(roleOf(live.file, c.get('user')) === 'admin' ? { admin: true as const } : {}),
       // Only for an admin, where the list can be put away and has not been: the menu and the home page then offer it.
@@ -2301,6 +2320,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     return c.json(listTokensFor(live, c.get('user'), accessNow()));
   });
 
+  // --- SCIM (docs/scim.md): what an admin sees about it. The token routes above make and revoke its tokens ---
+  app.get('/api/scim', (c) => {
+    const origin = config.server.publicUrl?.replace(/\/+$/, '') ?? new URL(c.req.url).origin;
+    return c.json(scimStateFor(live, c.get('user'), accessNow(), `${origin}/scim/v2`));
+  });
+
   // --- the public read API, version 1 (docs/api.md). The table in ./api-v1.ts is the one description of it ---
   app.get('/api/openapi.json', (c) => {
     if (!isAdmin(live.file, c.get('user'))) return c.json<ErrorResponse>({ error: 'not_admin' }, 403);
@@ -2790,6 +2815,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   }
 
   return app;
+}
+
+/** A person as the page is told of them: the role SCIM worked out stays on the server. */
+function withoutScimRole(user: User): User {
+  const { scimRole: _kept, ...visible } = user;
+  return visible;
 }
 
 function readIndexHtml(staticDir: string): string {

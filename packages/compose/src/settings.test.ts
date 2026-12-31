@@ -80,6 +80,9 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'plan.serverDraft.repos',
     'prActions.merges',
     'prActions.statusCheck',
+    'scim.maxPeople',
+    'scim.memberGroups',
+    'scim.viewerGroups',
     'sourceControl.repos',
     'tenantTelemetry',
     'tracker.defects.urgentPriorities',
@@ -139,6 +142,9 @@ test('every entry reads from a config what it writes to it', () => {
     'members.domains': ['acme.example'],
     'api.tokenMaxDays': 90,
     'api.defaultRatePerMinute': 120,
+    'scim.memberGroups': ['builders'],
+    'scim.viewerGroups': ['readers'],
+    'scim.maxPeople': 2000,
     tenantTelemetry: {
       enabled: true,
       endpoint: 'https://collector.example.test:4318',
@@ -446,6 +452,7 @@ test('the effective values can be written out in the shape of the config file', 
   });
   expect(settingsAsConfig(settings)).toEqual({
     api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
+    scim: { memberGroups: [], viewerGroups: [] },
     board: {
       // The book's suggestions are not written as limits: pasted into a file they stay suggestions.
       limits: { 'in-build': null, 'in-review': null, handover: null },
@@ -470,6 +477,7 @@ test('the effective values can be written out in the shape of the config file', 
   // What does not apply is left out: pasting it into the file would be refused.
   expect(settingsAsConfig(effectiveConfig(base(), none).settings)).toEqual({
     api: { defaultRatePerMinute: 60, tokenMaxDays: 365 },
+    scim: { memberGroups: [], viewerGroups: [] },
     board: expect.any(Object),
     operate: { mainLine: ['main', 'master'] },
     agentJobs: { maxConcurrent: 2, retentionDays: 14 },

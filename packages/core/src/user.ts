@@ -16,5 +16,11 @@ export const UserSchema = z.object({
    * the provider costs nothing here.
    */
   groups: z.array(z.string().min(1).max(200)).max(100).optional(),
+  /**
+   * The role the person's SCIM groups map to (docs/scim.md), set by the server on each request from
+   * what the identity provider provisioned and never read from a sign-in. It is only ever member or
+   * viewer: SCIM cannot make anyone an admin, and it only replaces the default role.
+   */
+  scimRole: z.enum(['member', 'viewer']).optional(),
 });
 export type User = z.infer<typeof UserSchema>;

@@ -55,6 +55,7 @@ import {
 } from './backends.js';
 import { EmailConfigSchema } from './email-config.js';
 import { ReleaseConfigSchema } from './release.js';
+import { ScimConfigSchema } from './scim-config.js';
 import { TelemetryFileSchema } from './telemetry.js';
 import { TenantTelemetrySchema } from './tenant-exporter.js';
 
@@ -1026,6 +1027,7 @@ export const RangefinderConfigSchema = z
     reporting: ReportingConfigSchema.optional(),
     /** The public read API and its access tokens (docs/api.md). Left out, tokens are off. */
     api: ApiConfigSchema.optional(),
+    scim: ScimConfigSchema.optional(),
     /** Merging as a person, and the review's commit status (docs/pr-actions.md). Left out, both are off. */
     prActions: PrActionsConfigSchema.optional(),
     /** Operate (docs/operate.md). Only read when modules.operate is on. Left out, the defaults are in use. */

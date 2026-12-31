@@ -7,6 +7,7 @@ import type {
   AuditLogRow,
   AuditLogStats,
 } from './audit-log.js';
+import type { ScimStore } from './scim.js';
 import type { AccessStore, SessionsStore } from './sessions.js';
 
 /**
@@ -213,6 +214,8 @@ export interface Store {
   readonly access: AccessStore;
   /** Access tokens for the public API and for provisioning (docs/api.md). Only a hash of each secret is kept. */
   readonly tokens: TokenStore;
+  /** People and groups an identity provider provisions over SCIM (docs/scim.md). Never a password. */
+  readonly scim: ScimStore;
   close(): void;
 }
 

@@ -8,6 +8,7 @@ import {
   type PlatformStoreOptions,
   SqlitePlatformStore,
 } from './platform-store.js';
+import { SCIM_MIGRATION_SQL } from './scim.js';
 import { open, seal } from './seal.js';
 import { SESSIONS_MIGRATION_SQL } from './sessions.js';
 import {
@@ -154,6 +155,7 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  { version: 10, sql: SCIM_MIGRATION_SQL },
 ];
 
 /** The platform store's tables as Postgres has them, with `leases` after them (SQLite keeps leases in memory). */

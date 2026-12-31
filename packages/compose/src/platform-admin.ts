@@ -168,6 +168,8 @@ export const TenantLimitsSchema = z
     modelCallsPerDay: z.number().int().min(1).max(MAX_TENANT_LIMIT).nullable().optional(),
     /** The most access tokens active at once. Null switches tokens off for the tenant (they are off until set). */
     apiTokens: z.number().int().min(1).max(500).nullable().optional(),
+    /** The most people SCIM may keep active at once. Null switches SCIM off for the tenant (it is off until set). */
+    scimPeople: z.number().int().min(1).max(100_000).nullable().optional(),
   })
   .refine((limits) => Object.keys(limits).length > 0, 'says nothing to change');
 
@@ -396,7 +398,13 @@ export class PlatformAdmin {
     const next: TenantLimitOverride = parseTenantLimits(
       this.options.store.allTenantLimits().find((row) => row.tenantId === id)?.limits ?? '{}',
     );
-    for (const key of ['requestsPerMinute', 'outboundPerHour', 'modelCallsPerDay', 'apiTokens'] as const) {
+    for (const key of [
+      'requestsPerMinute',
+      'outboundPerHour',
+      'modelCallsPerDay',
+      'apiTokens',
+      'scimPeople',
+    ] as const) {
       const value = asked[key];
       if (value === null) delete next[key];
       else if (value !== undefined && isTenantLimit(value)) next[key] = value;
@@ -410,6 +418,7 @@ export class PlatformAdmin {
       outboundPerHour: next.outboundPerHour ?? 0,
       modelCallsPerDay: next.modelCallsPerDay ?? 0,
       apiTokens: next.apiTokens ?? 0,
+      scimPeople: next.scimPeople ?? 0,
     });
     const view = (await this.usage()).tenants.find((one) => one.id === id);
     if (!view) throw MISSING(id);

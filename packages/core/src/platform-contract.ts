@@ -109,6 +109,8 @@ export const PlatformTenantLimitsSchema = z.object({
   modelCallsPerDay: z.number().optional(),
   /** The most access tokens active at once. Left out: tokens are off for this tenant. */
   apiTokens: z.number().optional(),
+  /** The most people SCIM may keep active at once. Left out: SCIM is off for this tenant. */
+  scimPeople: z.number().optional(),
 });
 export type PlatformTenantLimits = z.infer<typeof PlatformTenantLimitsSchema>;
 

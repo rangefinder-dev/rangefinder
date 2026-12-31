@@ -48,6 +48,7 @@ The sample data (`tracker.kind: memory`) is dated from the moment Rangefinder st
 | `flagService`      | no       | Where flags are read from beside the record (LaunchDarkly), read-only. Default: none. See below and [launchdarkly.md](launchdarkly.md).                                                                        |
 | `deployments`      | no       | Where deployments are read from (GitHub, GitLab), read-only. Default: none. See the `sourceControl` section and [deployments.md](deployments.md).                                                              |
 | `api`              | no       | Access tokens and the read API: `tokens` (off by default), the longest expiry, the default rate, how many tokens may be active, and proxy hops. See below and [api.md](api.md).                                |
+| `scim`             | no       | SCIM provisioning from an identity provider: `enabled` (off by default), the most active people and the groups that give a role. See below and [scim.md](scim.md).                                             |
 | `operate`          | no       | The "What changed" tab. See below and [operate.md](operate.md).                                                                                                                                                |
 | `onboarding`       | no       | `dismissed`: whether the first-run checklist has been put away. See below.                                                                                                                                     |
 | `members`, `roles` | no       | Who may sign in to a tenant made by sign-up ([multi-tenancy.md](multi-tenancy.md)), and who holds which role ([roles.md](roles.md)).                                                                           |
@@ -276,6 +277,10 @@ Runs of a model or an agent that go on in the server: the plan check's model pas
 ### `api`
 
 Off unless `api.tokens: true`. Then an admin can make access tokens that read `/api/v1/`. Keys: `tokens` (default false), `tokenMaxDays` (1 to 365, default 365; also a setting), `defaultRatePerMinute` (1 to 6000, default 60; also a setting), `maxActiveTokens` (1 to 500, default 50) and `trustedProxyHops` (0 to 5, default 0; how many proxies you run in front, used to find the caller's address for a token's source ranges). On a shared server the platform admin switches this on for each tenant instead. See [api.md](api.md).
+
+### `scim`
+
+Off unless `scim.enabled: true`. Then an identity provider can add, change and deactivate people and groups over SCIM at `/scim/v2`, with a SCIM token an admin makes. Keys: `enabled` (default false), `maxPeople` (1 to 100000; 5000 where nothing says; also a setting), `memberGroups` and `viewerGroups` (SCIM group names that give member or viewer; also settings). There is no list for admin: SCIM never makes an admin. On a shared server the platform admin switches it on for each tenant instead, and this section's `enabled` is not read. See [scim.md](scim.md).
 
 ### `prActions`
 

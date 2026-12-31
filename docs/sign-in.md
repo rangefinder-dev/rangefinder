@@ -132,6 +132,10 @@ With `requireMfa: true`, Rangefinder reads the `amr` (methods used) and `acr` (s
 
 A request with `Authorization: Bearer rft_...` is an access token ([api.md](api.md)), not a person. It is checked before any sign-in is looked for, never passed to the proxy or the provider, and it can read only `/api/v1/`. A bearer value that is not shaped like one of ours is left alone for the sign-in, so a proxy that uses the `Authorization` header is not affected. Tokens are off unless the config file (or, on a shared server, the platform admin) switches them on.
 
+## SCIM is not a sign-in either
+
+Provisioning people from your identity provider is separate from signing them in: [scim.md](scim.md). A SCIM request carries a SCIM token (`rfs_...`) and reaches only `/scim/v2`; the person's sign-in is whatever you set up above. A person deactivated over SCIM has their sessions ended at once and is refused here like one an admin deactivated.
+
 ## The one thing Rangefinder cannot check for you
 
 **The container must accept traffic only from the proxy.** Bind it to a private network, or restrict the firewall or security group to the proxy's addresses. A signature cannot be forged, so someone reaching the container directly cannot invent an identity; but the proxy is where sign-in policy, session length and revocation live, and a token lifted from elsewhere can be replayed until it expires.
