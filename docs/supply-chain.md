@@ -98,6 +98,8 @@ vulnerabilities:
     expired_at: 2027-03-31
 ```
 
+The image scan's first run (31 December 2026) found 22 high findings, all in the `tar` package that npm carries inside the Node base image (version 7.5.22, fixed in 8.0.0). The app never runs npm or tar, so they are on `.trivyignore.yaml` until 31 March 2027 with that statement. A cleaner fix is a base image with a newer npm, or removing npm from the final image stage; neither was done here because the image was not run after such a change.
+
 Rules: every entry has a reason and a date, the date is at most 90 days ahead, and an entry that has passed its date fails CI (`node scripts/audit-gate.mjs --check-allowlists`, a test checks it too) until someone renews it with a fresh reason or removes it. The allowlist is for decisions, not for silencing a red build: prefer updating the package or the base image. Moderate and low findings are not gated; they appear in the scan output of the Trivy step only if you change its severity.
 
 ## What is not done

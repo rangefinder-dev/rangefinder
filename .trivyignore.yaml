@@ -3,4 +3,73 @@
 # (YYYY-MM-DD, at most 90 days ahead when added). Trivy stops ignoring an entry on its date, and
 # scripts/audit-gate.mjs --check-allowlists fails CI for an entry without a statement or a date.
 # See docs/supply-chain.md.
-vulnerabilities: []
+# First scan (31 Dec 2026): 22 high findings, all in the tar package bundled inside npm in the base
+# image (usr/local/lib/node_modules/npm/node_modules/tar, 7.5.22, fixed in 8.0.0). Rangefinder never
+# runs npm or tar at run time; the fix comes with a newer npm in a newer node base image.
+vulnerabilities:
+  - id: CVE-2026-140118
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140119
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140229
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140230
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140231
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140234
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140235
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140236
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140238
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140239
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140240
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140241
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140242
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140244
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140245
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140246
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140247
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140248
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140249
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140250
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140251
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
+  - id: CVE-2026-140252
+    statement: Bundled in npm of the node base image (tar 7.5.22), never run by the app; wait for a base image with a newer npm
+    expired_at: 2027-03-31
