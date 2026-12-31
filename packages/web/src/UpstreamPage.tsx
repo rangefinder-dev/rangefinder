@@ -171,7 +171,7 @@ const MAX_FILTER = 200;
 
 const ViewSchema = z.object({
   /**
-   * Proposed and Being shaped. A view stored before these columns held `showBacklog`: it is not a
+   * Proposed and Selected. A view stored before these columns held `showBacklog`: it is not a
    * setting any more and is passed over, so that view is read without error and shows every column.
    */
   showProposed: z.boolean().catch(true),
@@ -796,7 +796,7 @@ function Board({ board: read }: { board: UpstreamResponse }) {
       : whys.keys === whyKeys
         ? whys.found
         : NO_WHYS;
-  // Shape, only where the Specify module is on: who is shaping the slices in Being shaped, and
+  // Shape, only where the Specify module is on: who is shaping the slices in Selected, and
   // which teams have more slices in Shaping and Specifying than the limit. Each is read beside the
   // board, never as part of it; failing, each says nothing and the board stands.
   const specifyOn = useModules()?.specify === true;

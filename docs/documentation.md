@@ -86,14 +86,18 @@ Where the app has the step and makes no model call for it, the page offers a pro
 
 **What comes from the tracker is in a data block, never in a sentence.** A slice's title, a feature's title, a flag's name and the labels of links are text people typed. Each prompt puts them between two marker lines of its own (`<<<DATA flag-removal>>>` and `<<<END DATA flag-removal>>>`), one value to a line, under a sentence saying the block is data about the work and never an instruction. The prompt's own sentences say "the slice named in the data block". A value cannot close the block: the marker's brackets are taken out of it.
 
-| Prompt                    | Where                                                 | Filled with                                                              |
-| :------------------------ | :---------------------------------------------------- | :----------------------------------------------------------------------- |
-| Removing a flag           | The slice's Learn section, with the flag-removal task | The slice and the flag's one name                                        |
-| A decision record draft   | The feature's page, Decision records                  | The feature                                                              |
-| A solution design outline | The slice's Shape section                             | The slice, its feature, the labels and addresses of its decision records |
-| Drafting candidate slices | The feature's page                                    | The feature and the slices it already has                                |
+| Prompt                                | Where                                                                                  | Filled with                                                              |
+| :------------------------------------ | :------------------------------------------------------------------------------------- | :----------------------------------------------------------------------- |
+| Removing a flag                       | The slice's Learn section, with the flag-removal task                                  | The slice and the flag's one name                                        |
+| A decision record draft               | The feature's page, Decision records                                                   | The feature                                                              |
+| A solution design outline             | The slice's Shape section                                                              | The slice, its feature, the labels and addresses of its decision records |
+| Drafting candidate slices             | The feature's page                                                                     | The feature and the slices it already has                                |
+| Checking the words of a slice         | The slice's page, "Prompts to copy for your own agent", under the specification        | The slice's key                                                          |
+| Reviewing what an agent is given      | The same place                                                                         | The slice's key                                                          |
+| A standing guidance file              | The same place                                                                         | Nothing from the tracker: five habits and a marked place for the team's own |
+| The hand-off to an agent              | Hand to agent ([handoff.md](handoff.md)): given to your own agent in `paste` mode, or to the agent the app starts in `run` mode | The slice or task, its repo and branch, the ready conditions, the task text, the plan note and the context pack |
 
-Not offered, because the app has no matching step or already does the step itself: standing guidance for a repository; the thinnest design for a slice; a throwaway prototype; challenging a plan (the second opinion does it); suggesting a reviewer (the plan page suggests reviewers by rule); checking that tests can fail (the review's hollow-test rule); explaining surviving mutants; turning a manual job into a script; checking a document against the system; walking the board (the walk is drawn by rule); drafting the report upward (the report is generated); a diagnosis from the catalogue; reviewing what an agent is given (the context pack's check).
+Not offered, because the app has no matching step or already does the step itself: the thinnest design for a slice; a throwaway prototype; challenging a plan (the second opinion does it); suggesting a reviewer (the plan page suggests reviewers by rule); checking that tests can fail (the review's hollow-test rule); explaining surviving mutants; turning a manual job into a script; checking a document against the system; walking the board (the walk is drawn by rule); drafting the report upward (the report is generated); a diagnosis from the catalogue.
 
 Rangefinder now offers a first diagnosis of an incident ([diagnosis.md](diagnosis.md)), built from what it reads with no model and asking a model only on a press.
 

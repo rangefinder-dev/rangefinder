@@ -3,7 +3,7 @@ import type { Stage } from './stage.js';
 import { usesSliceSlot } from './team-board.js';
 
 /**
- * Active slices (the book's chapter 6): a team has one or two active slices. An active slice is
+ * Active slices (the book's chapters 6 and 16): a team has one or two active slices. An active slice is
  * a slice in build. A team with more than the limit is pointed out on the Team board and in the
  * walk of the board, and a move into In build that would make one more asks for a comment (the
  * gate `two-active-slices`). It never prevents anything.
