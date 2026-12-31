@@ -286,6 +286,9 @@ const STORE_UNREADABLE =
  */
 const SECRET_MISSING =
   'A saved setting names a secret that is not set, so the last working values are in use. Set the secret and it is used at once.';
+/** The refusal `secret()` makes for a variable that is not set: it names the variable and the setting, never a value. */
+const isMissingSecret = (error: unknown): error is ConfigError =>
+  error instanceof ConfigError && /\(named by [\w.]+\) is not set\.$/.test(error.message);
 const STORE_LOCKED =
   'The store is locked by another program, so the values last read are in use until it is free.';
 /**
@@ -332,7 +335,7 @@ export function composeLive(
         admit: (email) => !store.access.isDeactivated(email),
       }
     : null;
-  const base = compose(config, adapterEnv, {
+  const composeOptions = {
     ...(sessions ? { sessions } : {}),
     ...(given ? { today: { now: () => new Date(given()) } } : {}),
     ...(options.tenant ? { tenant: options.tenant } : {}),
@@ -340,9 +343,31 @@ export function composeLive(
     ...(options.outbound ? { outbound: options.outbound } : {}),
     ...(options.platformSignIn ? { platformSignIn: options.platformSignIn } : {}),
     ...(telemetry.enabled ? { telemetry, propagateTo } : {}),
-  });
+  };
+  /**
+   * A tenant's connection can be saved before the secret it names (the Jira email, say). Building
+   * its adapters then fails, and so would every request, including the one that sets the secret.
+   * So a tenant is built with no tracker and no source control until the secrets are there; each
+   * request tries again to build the real ones (see `current`).
+   */
+  let degraded = false;
+  const base = (() => {
+    try {
+      return compose(config, adapterEnv, composeOptions);
+    } catch (error) {
+      const ofATenant = options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID;
+      if (!ofATenant || !isMissingSecret(error)) throw error;
+      degraded = true;
+      return compose(
+        { ...config, tracker: { kind: 'memory' }, sourceControl: { kind: 'none' } } as RangefinderConfig,
+        adapterEnv,
+        composeOptions,
+      );
+    }
+  })();
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
+  if (degraded) logError(SECRET_MISSING);
 
   let held: { signature: string; effective: Effective; deps: Deps } = {
     signature: '',
@@ -350,9 +375,9 @@ export function composeLive(
     deps: base,
   };
   /** The tracker config the tracker now in use was built from, as text: a change means a rebuild. */
-  let trackerBuiltFrom = JSON.stringify(config.tracker);
+  let trackerBuiltFrom = degraded ? '' : JSON.stringify(config.tracker);
   /** Likewise for source control: a changed repo list means a rebuild, and nothing else of it can change. */
-  let sourceBuiltFrom = JSON.stringify(config.sourceControl);
+  let sourceBuiltFrom = degraded ? '' : JSON.stringify(config.sourceControl);
   let sourceControl = base.sourceControl;
   /** Likewise for alerts and measures: only a change to their settings (the queries, say) rebuilds them. */
   let observabilityBuiltFrom = JSON.stringify(config.observability ?? null);
@@ -373,7 +398,7 @@ export function composeLive(
   const discoveryDeps = options.outbound ? { fetch: options.outbound.fetch } : undefined;
   let problem: string | null = null;
   /** Set while a rebuild from the stored settings is refused for want of a secret; null when it is not. */
-  let unbuilt: string | null = null;
+  let unbuilt: string | null = degraded ? SECRET_MISSING : null;
   let askAgainAt = 0;
   const now = options.now ?? Date.now;
 
@@ -397,7 +422,7 @@ export function composeLive(
       stored = { overrides: [], problems: [] };
     }
     const signature = JSON.stringify(stored);
-    if (signature === held.signature) return held;
+    if (signature === held.signature && !degraded) return held;
     const effective = effectiveConfig(config, stored);
     // A setting that names a secret not yet in the vault (the connection saved before its secret, say)
     // must not make every request fail, the one that sets the secret included: the last working
@@ -442,8 +467,9 @@ export function composeLive(
         observabilityBuiltFrom = observabilityConfig;
       }
       unbuilt = null;
+      degraded = false;
     } catch (error) {
-      if (!(error instanceof ConfigError)) throw error;
+      if (!isMissingSecret(error)) throw error;
       if (unbuilt === null) logError(SECRET_MISSING);
       unbuilt = SECRET_MISSING;
       return held;
