@@ -10,6 +10,7 @@ export * from './flag-service.js';
 export * from './flags.js';
 export * from './http-failure.js';
 export * from './identity.js';
+export * from './log-format.js';
 export * from './mailer.js';
 export * from './note-signing.js';
 export * from './notifier.js';

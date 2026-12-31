@@ -327,11 +327,14 @@ async function startSingle(config: RangefinderConfig, given: StartOptions): Prom
 
 /**
  * The kind of failure, and nothing it holds: the class of the error, and the reason or code where the
- * store gives one. What an error says can repeat what was sent, so the words are never copied.
+ * store gives one. What an error says can repeat what was sent, so its words are not copied (a ConfigError, which only names settings, is the exception).
  */
 function whyOf(error: unknown): string {
   if (!(error instanceof Error)) return '';
   const detail =
     error instanceof StoreError ? error.reason : error instanceof VaultError ? error.code : undefined;
-  return ` (${error.name}${detail ? `: ${detail}` : ''})`;
+  // A ConfigError is worded by Rangefinder: it names a setting or a variable, never a value, so it is the one
+  // error whose words are written. Kept to one short line.
+  const said = error.name === 'ConfigError' ? error.message.replace(/\s+/g, ' ').slice(0, 300) : undefined;
+  return ` (${error.name}${detail ? `: ${detail}` : ''}${said ? `: ${said}` : ''})`;
 }

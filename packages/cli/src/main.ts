@@ -25,6 +25,8 @@ import { type SlicesResponse, stageWritten, workKind } from '@rangefinder-dev/co
 import {
   type AdapterKind,
   type Clock,
+  formatLogLine,
+  logFormatOf,
   PortUnavailableError,
   SliceStoriesRefusedError,
 } from '@rangefinder-dev/ports';
@@ -273,6 +275,11 @@ const EXIT = { ok: 0, config: 1, usage: 2, unavailable: 3, startup: 4, input: 5,
 const DEMO_CONFIG = 'config/demo.yaml';
 
 /** Runs one command. Returns the exit code; "serve" resolves once the server is listening. */
+/** The lines a running server writes, in the format RANGEFINDER_LOG_FORMAT asks for (plain, unless it says otherwise). */
+const errorLines = (io: Io) => (line: string) =>
+  io.err(formatLogLine('error', line, { format: logFormatOf(io.env) }));
+const infoLine = (io: Io, line: string) => formatLogLine('info', line, { format: logFormatOf(io.env) });
+
 /** What stands in for a config that would not load: it names nothing, so the bundle holds nothing of it. */
 const NOTHING_CONFIGURED = RangefinderConfigSchema.parse({
   modules: { plan: false, review: false, boardSummary: false },
@@ -856,7 +863,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
             },
             io.env.RANGEFINDER_STATIC_DIR,
             io.env,
-            (line) => io.err(line),
+            errorLines(io),
             made,
           );
         } catch (error) {
@@ -865,7 +872,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
           lock?.release();
           throw error;
         }
-        io.out(`Rangefinder is listening on ${server.url}`);
+        io.out(infoLine(io, `Rangefinder is listening on ${server.url}`));
         return EXIT.ok;
       }
       // Never start a server on a guessed config: the demo config switches safety checks off.
@@ -875,8 +882,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
       const staticDir = io.env.RANGEFINDER_STATIC_DIR;
       const config = loadConfig(given);
       const made = telemetryFor(config.telemetry, io, null);
-      const server = await startWithStatic(config, staticDir, io.env, (line) => io.err(line), made);
-      io.out(`Rangefinder is listening on ${server.url}`);
+      const server = await startWithStatic(config, staticDir, io.env, errorLines(io), made);
+      io.out(infoLine(io, `Rangefinder is listening on ${server.url}`));
       return EXIT.ok;
     }
     const deps = demoDeps();
@@ -988,7 +995,7 @@ function platformPart(
     io.env,
     io.env.RANGEFINDER_STATIC_DIR,
     io.env.RANGEFINDER_VERSION,
-    (line) => io.err(line),
+    errorLines(io),
     limits,
     telemetry,
   );

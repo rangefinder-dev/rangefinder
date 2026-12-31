@@ -604,13 +604,14 @@ Access tokens, SCIM and the audit log. Each is documented on its own page; the s
 
 ## Environment variables
 
-| Variable                   | Meaning                                                                                                                                                                        |
-| :------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                                                                                       |
-| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both.                                                                |
-| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                                                                                  |
-| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                                                                                        |
-| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs, the Confluence account (`documents`), and the store's key (`store.keyEnv`). |
+| Variable                   | Meaning                                                                                                                                                                                   |
+| :------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RANGEFINDER_CONFIG`       | Path of the config file.                                                                                                                                                                  |
+| `RANGEFINDER_CONFIG_YAML`  | The config itself, as YAML text, in place of a file. Wins over `RANGEFINDER_CONFIG`; `--config` wins over both.                                                                           |
+| `RANGEFINDER_LOG_FORMAT`   | `plain` (the default: lines as they are), `text` (the time and level first) or `json` (one object a line, for a log collector). Every request answered with a 5xx is a line in all three. |
+| `RANGEFINDER_STATIC_DIR`   | Where the built web app is. Set in the image.                                                                                                                                             |
+| `RANGEFINDER_VERSION`      | Set at build time. Shown by `/healthz` and `--version`.                                                                                                                                   |
+| whatever your config names | The secrets: tracker credentials, source control token, webhook address, anything the agent needs, the Confluence account (`documents`), and the store's key (`store.keyEnv`).            |
 
 A person's own Jira token, where moves are on, is never an environment variable and never in this file: each person pastes their own on the Settings page, and it is kept sealed in the store ([moves.md](moves.md)).
 
