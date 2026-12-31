@@ -209,7 +209,10 @@ async function startTenants(serving: TenantServing, given: StartOptions): Promis
     background,
     ...(options.version ? { version: options.version } : {}),
     ...(options.log
-      ? { logError: (error: unknown) => options.log?.(`A tenant could not be built or answered${whyOf(error)}.`) }
+      ? {
+          logError: (error: unknown) =>
+            options.log?.(`A tenant could not be built or answered${whyOf(error)}.`),
+        }
       : {}),
   });
   const { host, port } = serving.server;
