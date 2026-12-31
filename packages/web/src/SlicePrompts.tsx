@@ -1,7 +1,7 @@
-import { SpecifyTermsResponseSchema } from '@rangefinder-dev/core';
 import {
   agentContextReviewPrompt,
   checkTheWordsPrompt,
+  SpecifyTermsResponseSchema,
   standingGuidancePrompt,
 } from '@rangefinder-dev/core/model';
 import { useEffect, useState } from 'react';
