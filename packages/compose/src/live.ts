@@ -280,6 +280,12 @@ export interface Live {
 
 const STORE_UNREADABLE =
   "The store could not be read, so the config file's values are in use until it can be.";
+/**
+ * A saved setting names a secret that the vault does not hold (yet). Said in fixed words: the name
+ * is in the setting, and what a failure holds is not known.
+ */
+const SECRET_MISSING =
+  'A saved setting names a secret that is not set, so the last working values are in use. Set the secret and it is used at once.';
 const STORE_LOCKED =
   'The store is locked by another program, so the values last read are in use until it is free.';
 /**
@@ -366,6 +372,8 @@ export function composeLive(
   // The sign-in provider's description is asked for through the tenant's guarded fetch, where it has one.
   const discoveryDeps = options.outbound ? { fetch: options.outbound.fetch } : undefined;
   let problem: string | null = null;
+  /** Set while a rebuild from the stored settings is refused for want of a secret; null when it is not. */
+  let unbuilt: string | null = null;
   let askAgainAt = 0;
   const now = options.now ?? Date.now;
 
@@ -391,43 +399,54 @@ export function composeLive(
     const signature = JSON.stringify(stored);
     if (signature === held.signature) return held;
     const effective = effectiveConfig(config, stored);
-    const trackerConfig = JSON.stringify(effective.config.tracker);
-    if (trackerConfig !== trackerBuiltFrom) {
-      // Only Jira, Jira Server and Azure Boards have settings here. The sample tracker holds what was written to it: never rebuilt.
-      if (
-        effective.config.tracker.kind === 'jira' ||
-        effective.config.tracker.kind === 'jira-server' ||
-        effective.config.tracker.kind === 'azure-boards'
-      )
-        tracker = makeTracker(
-          effective.config,
-          adapterEnv,
-          undefined,
-          through(effective.config.tracker.kind),
-        );
-      trackerBuiltFrom = trackerConfig;
-    }
-    const sourceConfig = JSON.stringify(effective.config.sourceControl);
-    if (sourceConfig !== sourceBuiltFrom) {
-      // Only GitHub, GitLab, Bitbucket and Azure Repos have settings here; the sample is never rebuilt.
-      if (
-        effective.config.sourceControl.kind === 'github' ||
-        effective.config.sourceControl.kind === 'gitlab' ||
-        effective.config.sourceControl.kind === 'bitbucket' ||
-        effective.config.sourceControl.kind === 'azure-repos'
-      ) {
-        sourceControl = makeSourceControl(
-          effective.config,
-          adapterEnv,
-          through(effective.config.sourceControl.kind),
-        );
+    // A setting that names a secret not yet in the vault (the connection saved before its secret, say)
+    // must not make every request fail, the one that sets the secret included: the last working
+    // adapters stay in use and the next request tries again.
+    try {
+      const trackerConfig = JSON.stringify(effective.config.tracker);
+      if (trackerConfig !== trackerBuiltFrom) {
+        // Only Jira, Jira Server and Azure Boards have settings here. The sample tracker holds what was written to it: never rebuilt.
+        if (
+          effective.config.tracker.kind === 'jira' ||
+          effective.config.tracker.kind === 'jira-server' ||
+          effective.config.tracker.kind === 'azure-boards'
+        )
+          tracker = makeTracker(
+            effective.config,
+            adapterEnv,
+            undefined,
+            through(effective.config.tracker.kind),
+          );
+        trackerBuiltFrom = trackerConfig;
       }
-      sourceBuiltFrom = sourceConfig;
-    }
-    const observabilityConfig = JSON.stringify(effective.config.observability ?? null);
-    if (observabilityConfig !== observabilityBuiltFrom) {
-      observability = makeObservability(effective.config, adapterEnv, through('observability'));
-      observabilityBuiltFrom = observabilityConfig;
+      const sourceConfig = JSON.stringify(effective.config.sourceControl);
+      if (sourceConfig !== sourceBuiltFrom) {
+        // Only GitHub, GitLab, Bitbucket and Azure Repos have settings here; the sample is never rebuilt.
+        if (
+          effective.config.sourceControl.kind === 'github' ||
+          effective.config.sourceControl.kind === 'gitlab' ||
+          effective.config.sourceControl.kind === 'bitbucket' ||
+          effective.config.sourceControl.kind === 'azure-repos'
+        ) {
+          sourceControl = makeSourceControl(
+            effective.config,
+            adapterEnv,
+            through(effective.config.sourceControl.kind),
+          );
+        }
+        sourceBuiltFrom = sourceConfig;
+      }
+      const observabilityConfig = JSON.stringify(effective.config.observability ?? null);
+      if (observabilityConfig !== observabilityBuiltFrom) {
+        observability = makeObservability(effective.config, adapterEnv, through('observability'));
+        observabilityBuiltFrom = observabilityConfig;
+      }
+      unbuilt = null;
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      if (unbuilt === null) logError(SECRET_MISSING);
+      unbuilt = SECRET_MISSING;
+      return held;
     }
     // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.
     const read = readsDeployments(base.deployments) ? base.deployments : null;
@@ -455,7 +474,7 @@ export function composeLive(
     settings: () => current().effective,
     storeProblem: () => {
       current();
-      return problem;
+      return problem ?? unbuilt;
     },
     auditLog: () =>
       auditPolicyOf(current().effective.config, options.auditTerms ?? SINGLE_TENANT_AUDIT_TERMS),
