@@ -10,7 +10,13 @@ const ActorSchema = z.object({ name: z.string(), email: z.string() });
 
 /** What kind of form suits a setting. "json" is the fallback: the value as text. */
 /** What a secret was set for. A setting that names a secret takes one kind and no other. */
-export const SecretPurposeSchema = z.enum(['model-key', 'git-token', 'telemetry-headers', 'other']);
+export const SecretPurposeSchema = z.enum([
+  'model-key',
+  'git-token',
+  'telemetry-headers',
+  'audit-stream',
+  'other',
+]);
 export type SecretPurpose = z.infer<typeof SecretPurposeSchema>;
 
 export const SettingHintSchema = z.discriminatedUnion('kind', [
@@ -39,6 +45,8 @@ export const SettingHintSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('measures'), maxItems: z.number(), maxQueryLength: z.number() }),
   // A tenant's own telemetry destination: a section of its own, not a form in the list.
   z.object({ kind: z.literal('telemetry') }),
+  // Where the audit log is sent: a form on the Audit log page, not in the list.
+  z.object({ kind: z.literal('audit-stream') }),
   z.object({ kind: z.literal('json') }),
 ]);
 export type SettingHint = z.infer<typeof SettingHintSchema>;

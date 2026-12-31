@@ -96,6 +96,7 @@ import {
   SpecifyTryRequestSchema,
 } from '@rangefinder-dev/core';
 import {
+  currentTenantId,
   isPullNumber,
   isRepo,
   PortUnavailableError,
@@ -103,6 +104,7 @@ import {
   type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
+import type { Store } from '@rangefinder-dev/store';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -116,6 +118,21 @@ import {
   StartJobSchema,
 } from './agent-jobs.js';
 import { runAudit } from './audit.js';
+import {
+  AUDIT_LOG_CSV_HEADER,
+  type AuditLogFilter,
+  type AuditLogResponse,
+  type AuditLogStatusResponse,
+  type AuditLogVerifyResponse,
+  auditLogCsvRow,
+  auditLogRows,
+  auditLogStatus,
+  noteExport,
+  queryOf,
+  readAuditLog,
+  verifyAuditLog,
+} from './audit-log.js';
+import type { AuditLogService } from './audit-log-service.js';
 import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
@@ -309,6 +326,8 @@ const jobKindFilter = (kind: string | undefined): { kind?: string } =>
   kind !== undefined && isJobKind(kind) ? { kind } : {};
 
 export interface AppOptions {
+  /** Prunes this tenant's audit log by age and sends it on where a destination is set (docs/audit-log.md). Left out: neither. */
+  auditLog?: Pick<AuditLogService, 'maybe' | 'state'>;
   /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
   tenantTelemetry?: { status(): Promise<unknown>; maybe(): void };
   /** Where this tenant's metrics, traces and logs go (docs/telemetry.md). Left out: nothing is measured. */
@@ -2063,6 +2082,89 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   });
 
   app.get('/api/audit', (c) => c.json<AuditResponse>(listAudit(live, c.get('user'), c.req.query('limit'))));
+
+  // --- the audit log: who did what, kept in a chain a person can check (docs/audit-log.md) ---
+
+  const auditLogService = options.auditLog;
+  if (auditLogService) {
+    app.use('/api/audit-log', async (_c, next) => {
+      auditLogService.maybe();
+      await next();
+    });
+    app.use('/api/audit-log/*', async (_c, next) => {
+      auditLogService.maybe();
+      await next();
+    });
+  }
+  const auditFilterOf = (c: Context<Env>): AuditLogFilter => ({
+    action: c.req.query('action'),
+    person: c.req.query('person'),
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+    cursor: c.req.query('cursor'),
+    limit: c.req.query('limit'),
+  });
+  app.get('/api/audit-log', (c) =>
+    c.json<AuditLogResponse>(readAuditLog(live, c.get('user'), auditFilterOf(c))),
+  );
+  app.get('/api/audit-log/status', (c) =>
+    c.json<AuditLogStatusResponse>(auditLogStatus(live, c.get('user'), auditLogService?.state ?? null)),
+  );
+  app.get('/api/audit-log/verify', (c) =>
+    c.json<AuditLogVerifyResponse>(verifyAuditLog(live, c.get('user'))),
+  );
+  app.get('/api/audit-log/export', (c) => {
+    const user = c.get('user');
+    const format = c.req.query('format') ?? 'csv';
+    if (format !== 'csv' && format !== 'json') throw new SettingsRequestError(400, 'bad_filter');
+    // The filters are read before anything is noted or sent: a bad one is refused whole.
+    const query = queryOf(auditFilterOf(c));
+    delete query.limit;
+    delete query.before;
+    noteExport(live, user, format);
+    const store = live.store as Store;
+    const tenant = currentTenantId();
+    const pages = auditLogRows(store, query, tenant);
+    const encoder = new TextEncoder();
+    let first = true;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        try {
+          const next = pages.next();
+          if (next.done) {
+            if (first) controller.enqueue(encoder.encode(format === 'csv' ? AUDIT_LOG_CSV_HEADER : '['));
+            if (format === 'json') controller.enqueue(encoder.encode(']\n'));
+            controller.close();
+            return;
+          }
+          let text = '';
+          for (const entry of next.value) {
+            if (format === 'csv') text += (first ? AUDIT_LOG_CSV_HEADER : '') + auditLogCsvRow(entry);
+            else text += `${first ? '[\n' : ',\n'}${JSON.stringify(entry)}`;
+            first = false;
+          }
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          // Headers are gone: the file ends short, and says nothing of why.
+          logError(new Error('The audit log export failed.'));
+          controller.error(new Error('The audit log export failed.'));
+        }
+      },
+      cancel() {
+        pages.return(undefined);
+      },
+    });
+    const day = new Date().toISOString().slice(0, 10);
+    return new Response(body, {
+      status: 200,
+      headers: {
+        'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="audit-log-${tenant}-${day}.${format}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    });
+  });
 
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 

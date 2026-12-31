@@ -18,6 +18,12 @@ import {
   VaultError,
 } from '@rangefinder-dev/store';
 import {
+  type AuditLogPolicy,
+  type AuditLogTerms,
+  auditPolicyOf,
+  SINGLE_TENANT_AUDIT_TERMS,
+} from './audit-log.js';
+import {
   type ComposeOptions,
   compose,
   type Deps,
@@ -207,6 +213,8 @@ export interface LiveOptions extends OpenStoreChoice {
   propagateTo?: ComposeOptions['propagateTo'];
   /** The longest sessions and idle time the platform allows this tenant (limits.sessions). Left out: only the tenant's own settings. */
   sessionMaximums?: SessionMaximums;
+  /** What the platform lets this tenant do with its audit log. Left out: a single config file's own terms. */
+  auditTerms?: AuditLogTerms;
 }
 
 /** The composition as it stands now: the file's config with what the store overrides, read afresh each time. */
@@ -236,6 +244,8 @@ export interface Live {
   settings(): Effective;
   /** Why the store could not be read just now, or null. While it cannot, the file's values are in use. */
   storeProblem(): string | null;
+  /** How long the audit log is kept and where it is sent, from the settings in use held to what the platform allows. */
+  auditLog(): AuditLogPolicy;
   /** The status map the Jira workflow suggests, or null where the tracker is not Jira. Changes nothing. */
   suggestStatusMap(): Promise<StatusMapSuggestion | null>;
   /** What the source control in use can help with on the Settings page, by what the adapter declares. */
@@ -447,6 +457,8 @@ export function composeLive(
       current();
       return problem;
     },
+    auditLog: () =>
+      auditPolicyOf(current().effective.config, options.auditTerms ?? SINGLE_TENANT_AUDIT_TERMS),
     suggestStatusMap: () => suggestStatusMapFrom(current().deps.tracker),
     sourceHelp: () => sourceHelpOf(current().deps.sourceControl),
     suggestStatusMapOf: (candidate) =>
@@ -480,6 +492,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     deps: () => deps,
     settings: () => effective,
     storeProblem: () => null,
+    auditLog: () => auditPolicyOf(deps.config, SINGLE_TENANT_AUDIT_TERMS),
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     sourceHelp: () => sourceHelpOf(deps.sourceControl),
     suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),

@@ -2,6 +2,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, lstatSync, openSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import {
+  AUDIT_LOG_COLUMNS_SQL,
+  AUDIT_SYSTEM_ACTOR,
+  AuditEventError,
+  type AuditEventInput,
+  type AuditLogRow,
+  type AuditRowInput,
+  appendAudit,
+  auditLogOn,
+  checkEvent,
+  legacyActionOf,
+} from './audit-log.js';
 import type { Db } from './db.js';
 import { open, seal } from './seal.js';
 import { accessOn, MAX_DEACTIVATED, SESSIONS_MIGRATION_SQL, sessionIdOf, sessionsOn } from './sessions.js';
@@ -18,7 +30,6 @@ import {
   type JobState,
   MAX_ACTOR_EMAIL_CHARS,
   MAX_ACTOR_NAME_CHARS,
-  MAX_AUDIT_KEPT,
   MAX_AUDIT_LISTED,
   MAX_JOB_NAME_CHARS,
   MAX_JOB_REASON_CHARS,
@@ -46,7 +57,7 @@ import {
 } from './store.js';
 
 /** The newest schema this code knows. A store that names a later one is refused, never guessed at. */
-export const STORE_SCHEMA_VERSION = 7;
+export const STORE_SCHEMA_VERSION = 8;
 
 /** "RFND", so that a store is told from any other SQLite file before anything in it is believed. */
 const APPLICATION_ID = 0x52464e44;
@@ -57,6 +68,8 @@ const APPLICATION_ID = 0x52464e44;
  */
 const READ_BUSY_TIMEOUT_MS = 250;
 const WRITE_BUSY_TIMEOUT_MS = 3000;
+/** Walking a long log takes longer than a settings read; it is still bounded. */
+const VERIFY_BUSY_TIMEOUT_MS = 2000;
 const TABLES = ['meta', 'settings', 'secrets', 'audit'] as const;
 /** Tables added by a later version: looked for only once that version's migration has run. */
 const TABLES_SINCE: readonly { version: number; table: string }[] = [
@@ -66,6 +79,7 @@ const TABLES_SINCE: readonly { version: number; table: string }[] = [
   { version: 6, table: 'agent_jobs' },
   { version: 7, table: 'sessions' },
   { version: 7, table: 'deactivated' },
+  { version: 8, table: 'audit_meta' },
 ];
 /** No deployment has this many settings; a file that says so is not read without end. */
 const MAX_SETTING_ROWS = 1000;
@@ -76,10 +90,13 @@ const MAX_JOURNAL_MESSAGE_CHARS = 600;
 const MAX_JOURNAL_ROWS = 1000;
 const MAX_ISSUE_CHARS = 300;
 
+/** The history was kept to its newest rows by count at first (version 2). Version 8 replaced that with retention by age. */
+const FIRST_AUDIT_CAP = 5000;
+
 /**
- * The history cannot be rewritten: a change to a row is refused by the database itself, and so is
- * the deletion of any of the newest MAX_AUDIT_KEPT rows. Only rows older than those can go, which
- * is what keeps the file from growing without end (version 2).
+ * The history cannot be rewritten: a change to a row is refused by the database itself. A row can be
+ * deleted only while a prune has named the number it may go up to, in the log's own bookkeeping
+ * (version 8: by age, from the oldest, never by count).
  */
 const MIGRATIONS: readonly { version: number; sql: string }[] = [
   {
@@ -111,7 +128,7 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     sql: `
       DROP TRIGGER audit_no_delete;
       CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
-        WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${MAX_AUDIT_KEPT}
+        WHEN OLD.id > (SELECT MAX(id) FROM audit) - ${FIRST_AUDIT_CAP}
         BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
     `,
   },
@@ -176,6 +193,19 @@ const MIGRATIONS: readonly { version: number; sql: string }[] = [
     // people who have been deactivated (see sessions.ts). Only a hash of a session's cookie value is kept.
     version: 7,
     sql: SESSIONS_MIGRATION_SQL,
+  },
+  {
+    // The audit log (see audit-log.ts): the catalog's action name and facts on each row, a hash
+    // chain over the rows, and the log's own bookkeeping. Rows from before are left as they were,
+    // with no hash. The count cap on deleting is replaced by "only what a prune has named".
+    version: 8,
+    sql: `
+      ${AUDIT_LOG_COLUMNS_SQL}
+      DROP TRIGGER audit_no_delete;
+      CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit
+        WHEN OLD.id > COALESCE((SELECT CAST(value AS INTEGER) FROM audit_meta WHERE name = 'prune_through'), 0)
+        BEGIN SELECT RAISE(ABORT, 'the history is append-only'); END;
+    `,
   },
 ];
 
@@ -286,7 +316,13 @@ export class SqliteStore implements Store {
       db.exec(`PRAGMA busy_timeout = ${wait}`);
       return work(db);
     } catch (error) {
-      if (error instanceof VaultError || error instanceof SettingRejectedError) throw error;
+      if (
+        error instanceof VaultError ||
+        error instanceof SettingRejectedError ||
+        error instanceof AuditEventError
+      ) {
+        throw error;
+      }
       throw storeError(error, doing);
     }
   }
@@ -319,6 +355,7 @@ export class SqliteStore implements Store {
     );
   }
 
+  /** One row of the settings history, which is also a row of the audit log (same writer, same chain). */
   #record(
     db: Db,
     entry: {
@@ -331,12 +368,36 @@ export class SqliteStore implements Store {
     before: string | null,
     after: string | null,
   ): void {
-    db.prepare(
-      'INSERT INTO audit (at, who_name, who_email, kind, target, action, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(entry.at, entry.by.name, entry.by.email, entry.kind, entry.target, entry.action, before, after);
-    // In the same transaction as the row just added: the oldest go as the newest arrive. The
-    // trigger lets exactly these rows be deleted and no others.
-    db.prepare('DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?').run(MAX_AUDIT_KEPT);
+    const event = legacyActionOf(entry.kind, entry.action);
+    appendAudit(db, {
+      at: entry.at,
+      by: entry.by,
+      kind: entry.kind,
+      target: entry.target,
+      action: entry.action,
+      before,
+      after,
+      event,
+      // A secret's row says what it was for, and a setting's or a connection's says nothing more.
+      detail: entry.kind === 'secret' && after !== null ? { purpose: after } : {},
+    });
+  }
+
+  /** One row that is no settings history: sessions, people, work, the log itself. */
+  #event(db: Db, input: AuditEventInput, at: string): AuditLogRow {
+    const checked = checkEvent(input);
+    const row: AuditRowInput = {
+      at,
+      by: actorOf(input.by.name, input.by.email),
+      kind: 'event',
+      target: checked.target ?? '',
+      action: 'event',
+      before: null,
+      after: null,
+      event: checked.action,
+      detail: checked.detail,
+    };
+    return appendAudit(db, row);
   }
 
   readonly settings: Store['settings'] = {
@@ -431,7 +492,20 @@ export class SqliteStore implements Store {
   };
 
   readonly sessions: Store['sessions'] = {
-    start: (session) => this.#write('starting a session', (db) => sessionsOn.start(db, session)),
+    start: (session) =>
+      this.#write('starting a session', (db) => {
+        const id = sessionsOn.start(db, session);
+        this.#event(
+          db,
+          {
+            action: 'session.signed-in',
+            by: { name: session.name, email: session.email },
+            ...(session.mfa === undefined || session.mfa === null ? {} : { detail: { mfa: session.mfa } }),
+          },
+          session.at,
+        );
+        return id;
+      }),
     check: (sid, limits, now) => {
       const seen = this.#read('checking a session', (db) => sessionsOn.verdict(db, sid, limits, now));
       if (seen.verdict === 'ok' && seen.touch && !this.#readOnly) {
@@ -446,17 +520,73 @@ export class SqliteStore implements Store {
     list: (filter, now, limits) =>
       this.#read('listing sessions', (db) => sessionsOn.list(db, filter, now, limits)),
     revoke: (id, by, reason, now) =>
-      this.#write('ending a session', (db) => sessionsOn.revoke(db, id, by.email, reason, now)),
+      this.#write('ending a session', (db) => {
+        const held = db.prepare('SELECT email FROM sessions WHERE id = ?').get(id);
+        const done = sessionsOn.revoke(db, id, by.email, reason, now);
+        if (done) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              target: text(held?.email, MAX_ACTOR_EMAIL_CHARS),
+              detail: { reason, count: 1 },
+            },
+            now.toISOString(),
+          );
+        }
+        return done;
+      }),
     revokeFor: (email, by, reason, now, exceptId) =>
-      this.#write('ending sessions', (db) =>
-        sessionsOn.revokeFor(db, email, by.email, reason, now, exceptId),
-      ),
+      this.#write('ending sessions', (db) => {
+        const ended = sessionsOn.revokeFor(db, email, by.email, reason, now, exceptId);
+        if (ended > 0) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              target: text(email, MAX_ACTOR_EMAIL_CHARS),
+              detail: { reason, count: ended },
+            },
+            now.toISOString(),
+          );
+        }
+        return ended;
+      }),
     revokeAll: (by, reason, now, exceptId) =>
-      this.#write('ending sessions', (db) => sessionsOn.revokeAll(db, by.email, reason, now, exceptId)),
+      this.#write('ending sessions', (db) => {
+        const ended = sessionsOn.revokeAll(db, by.email, reason, now, exceptId);
+        if (ended > 0) {
+          this.#event(
+            db,
+            {
+              action: 'session.revoked',
+              by: { name: '', email: by.email },
+              detail: { reason, count: ended },
+            },
+            now.toISOString(),
+          );
+        }
+        return ended;
+      }),
     end: (sid, now) =>
-      this.#write('signing out', (db) =>
-        sessionsOn.revoke(db, sessionIdOf(sid), 'system', 'signed-out', now),
-      ),
+      this.#write('signing out', (db) => {
+        const id = sessionIdOf(sid);
+        const held = db.prepare('SELECT email, name FROM sessions WHERE id = ?').get(id);
+        const done = sessionsOn.revoke(db, id, 'system', 'signed-out', now);
+        if (done && held) {
+          this.#event(
+            db,
+            {
+              action: 'session.signed-out',
+              by: { name: text(held.name, 200), email: text(held.email, 254) },
+            },
+            now.toISOString(),
+          );
+        }
+        return done;
+      }),
   };
 
   readonly access: Store['access'] = {
@@ -478,18 +608,24 @@ export class SqliteStore implements Store {
           );
         }
         const sessionsEnded = sessionsOn.revokeFor(db, lower, by.email, 'deactivated', now);
+        if (!already) {
+          this.#event(
+            db,
+            { action: 'person.deactivated', by, target: lower, detail: { sessionsEnded } },
+            now.toISOString(),
+          );
+        }
         return { sessionsEnded, already };
       }),
-    reactivate: (email) =>
-      this.#write(
-        'reactivating a person',
-        (db) =>
-          Number(
-            db
-              .prepare('DELETE FROM deactivated WHERE email = ?')
-              .run(text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase())).changes,
-          ) === 1,
-      ),
+    reactivate: (email, by) =>
+      this.#write('reactivating a person', (db) => {
+        const lower = text(email, MAX_ACTOR_EMAIL_CHARS).replace(/[A-Z]/g, (c) => c.toLowerCase());
+        const done = Number(db.prepare('DELETE FROM deactivated WHERE email = ?').run(lower).changes) === 1;
+        if (done) {
+          this.#event(db, { action: 'person.reactivated', by, target: lower }, this.#now().toISOString());
+        }
+        return done;
+      }),
     isDeactivated: (email) =>
       this.#read('checking who is deactivated', (db) =>
         accessOn.isDeactivated(db, text(email, MAX_ACTOR_EMAIL_CHARS)),
@@ -504,7 +640,7 @@ export class SqliteStore implements Store {
       return this.#read('reading the history', (db) =>
         db
           .prepare(
-            'SELECT id, at, who_name, who_email, kind, target, action, before, after FROM audit ORDER BY id DESC LIMIT ?',
+            "SELECT id, at, who_name, who_email, kind, target, action, before, after FROM audit WHERE kind IN ('setting', 'secret', 'connection') ORDER BY id DESC LIMIT ?",
           )
           .all(bounded)
           .map(
@@ -530,6 +666,39 @@ export class SqliteStore implements Store {
           ),
       );
     },
+    record: (event) => {
+      const at = this.#now().toISOString();
+      return this.#write('writing the audit log', (db) => this.#event(db, event, at));
+    },
+    page: (query = {}) => this.#read('reading the audit log', (db) => auditLogOn.page(db, query)),
+    since: (query = {}) => this.#read('reading the audit log', (db) => auditLogOn.since(db, query)),
+    stats: () => this.#read('measuring the audit log', (db) => auditLogOn.stats(db)),
+    verify: () => this.#read('checking the audit log', (db) => auditLogOn.verify(db), VERIFY_BUSY_TIMEOUT_MS),
+    prune: (days, now) => {
+      if (!Number.isFinite(days) || days < 1) return { removed: 0 };
+      const cutoff = new Date(now.getTime() - Math.trunc(days) * 86_400_000).toISOString();
+      return this.#write('removing old rows of the audit log', (db) => {
+        const done = auditLogOn.prune(db, cutoff);
+        if (done.removed > 0) {
+          this.#event(
+            db,
+            {
+              action: 'audit-log.pruned',
+              by: AUDIT_SYSTEM_ACTOR,
+              detail: { removed: done.removed, days: Math.trunc(days) },
+            },
+            now.toISOString(),
+          );
+        }
+        return { removed: done.removed };
+      });
+    },
+    streamThrough: () => this.#read('reading the audit stream', (db) => auditLogOn.streamThrough(db)),
+    setStreamThrough: (id) =>
+      this.#write('noting the audit stream', (db) => {
+        if (id === null) auditLogOn.clearStreamThrough(db);
+        else auditLogOn.setStreamThrough(db, id);
+      }),
   };
 
   #vaultKey(): Buffer {

@@ -61,6 +61,8 @@ export const DOC_GROUPS = [
       'telemetry',
       'design/telemetry',
       'design/identity-sessions-audit',
+      'audit-log',
+      'design/audit-log',
       'email',
       'design/email',
       'systems',

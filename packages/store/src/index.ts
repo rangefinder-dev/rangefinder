@@ -1,3 +1,4 @@
+export * from './audit-log.js';
 export * from './db.js';
 export * from './lease.js';
 export * from './pg-db.js';

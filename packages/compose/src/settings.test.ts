@@ -60,6 +60,8 @@ test('the registry is exactly the settings that may be changed in the app', () =
     'agentJobs.maxConcurrent',
     'agentJobs.paused',
     'agentJobs.retentionDays',
+    'auditLog.retentionDays',
+    'auditLog.stream',
     'board.limits',
     'board.releasedWithinDays',
     'board.reviewLimit',
@@ -144,6 +146,8 @@ test('every entry reads from a config what it writes to it', () => {
     'agentJobs.retentionDays': 30,
     'agentJobs.paused': true,
     'agentJobs.documentCheck.postProposals': true,
+    'auditLog.retentionDays': 90,
+    'auditLog.stream': { enabled: true, kind: 'webhook', url: 'https://siem.example.test/audit' },
   };
   const config0 = {
     ...jira({ defects: {}, noteSigning: { keyEnv: 'NOTE_KEY' } }),

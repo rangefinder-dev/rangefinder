@@ -228,7 +228,7 @@ export function reactivate(live: Live, user: User, email: string): { reactivated
   mustBeAdmin(live, user);
   if (!live.store) throw new SettingsRequestError(409, 'no_store');
   const store = live.store;
-  const reactivated = guarded(() => store.access.reactivate(email));
+  const reactivated = guarded(() => store.access.reactivate(email, { name: user.name, email: user.email }));
   if (!reactivated) throw new SettingsRequestError(404, 'not_deactivated');
   return { reactivated };
 }

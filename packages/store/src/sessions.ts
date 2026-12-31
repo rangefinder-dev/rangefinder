@@ -154,8 +154,8 @@ export interface AccessStore {
    * sessions it ended. Doing it twice changes nothing and says 0.
    */
   deactivate(email: string, by: Actor, now: Date): { sessionsEnded: number; already: boolean };
-  /** True when the person was deactivated. */
-  reactivate(email: string): boolean;
+  /** True when the person was deactivated. `by` is the admin who lets them back in (it is recorded in the audit log). */
+  reactivate(email: string, by: Actor): boolean;
   isDeactivated(email: string): boolean;
   list(): DeactivatedPerson[];
 }

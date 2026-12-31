@@ -1,6 +1,9 @@
 import type { Deps } from '@rangefinder-dev/compose';
 import {
   type AdminSuggestion,
+  AUDIT_RETENTION_KEY,
+  AUDIT_STREAM_KEY,
+  type AuditStream,
   type BoardLimitSuggestion,
   type DriftReport,
   type EffectiveSetting,
@@ -11,8 +14,10 @@ import {
   type MainLineSuggestion,
   type PlatformStoriesSuggestion,
   type RepoSuggestion,
+  retentionProblem,
   type StatusMapSuggestion,
   settingOf,
+  streamProblem,
   type TeamIdSuggestion,
 } from '@rangefinder-dev/compose';
 import { isClaimed, type User } from '@rangefinder-dev/core';
@@ -128,6 +133,28 @@ function isPlain(value: unknown, depth = 0): boolean {
   if (depth >= MAX_BODY_DEPTH) return false;
   if (Array.isArray(value)) return value.every((item) => isPlain(item, depth + 1));
   return Object.entries(value).every(([key, item]) => !RESERVED_KEYS.has(key) && isPlain(item, depth + 1));
+}
+
+/** What the platform's audit terms say against a value, as the issues of a refusal. */
+function auditBoundsProblems(
+  live: Live,
+  key: string,
+  value: unknown,
+): Array<{ path: string; message: string }> {
+  const policy = live.auditLog();
+  const terms = {
+    defaultRetentionDays: policy.defaultDays,
+    maxRetentionDays: policy.maxDays,
+    streamAllowed: policy.streamAllowed,
+    allowedHosts: policy.allowedHosts,
+  };
+  const problem =
+    key === AUDIT_RETENTION_KEY
+      ? typeof value === 'number'
+        ? retentionProblem(value, terms)
+        : null
+      : streamProblem(value as AuditStream | null, terms);
+  return problem === null ? [] : [{ path: '', message: problem }];
 }
 
 const actor = (user: User) => ({ name: user.name, email: user.email });
@@ -337,6 +364,13 @@ export function putSetting(live: Live, user: User, key: string, body: unknown): 
   if (setting.check) {
     const fits = setting.schema.safeParse(sent.data.value);
     const against = fits.success ? setting.check(live.file, fits.data) : [];
+    if (against.length > 0) throw new SettingsRequestError(400, 'invalid_setting', against);
+  }
+  // What the platform bounds for the audit log (the longest retention, whether a destination is
+  // allowed, at which hosts) is asked here: the file cannot say it, the platform's terms do.
+  if (key === AUDIT_RETENTION_KEY || key === AUDIT_STREAM_KEY) {
+    const fits = setting.schema.safeParse(sent.data.value);
+    const against = fits.success ? auditBoundsProblems(live, key, fits.data) : [];
     if (against.length > 0) throw new SettingsRequestError(400, 'invalid_setting', against);
   }
   // A secret a setting names must be in the vault, and kept for exactly the purpose the setting
