@@ -134,6 +134,7 @@ describe("a tenant's own limits", () => {
       requestsPerMinute: null,
       outboundPerHour: null,
       modelCallsPerDay: 30,
+      apiTokens: null,
     });
   });
 
