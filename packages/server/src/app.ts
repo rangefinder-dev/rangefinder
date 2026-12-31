@@ -220,6 +220,7 @@ import {
   writePositionWhy,
 } from './position-why.js';
 import { PrActionError, PrActions } from './pr-actions.js';
+import { requestLog } from './request-log.js';
 import { listSlicePullRequests } from './pull-requests.js';
 import type { PackOptions } from './release-pack.js';
 import { registerReleaseRoutes } from './release-routes.js';
@@ -374,6 +375,8 @@ export interface AppOptions {
   /** Directory holding the built web app. When absent, only the API is served. */
   staticDir?: string;
   logError?: (error: unknown) => void;
+  /** Where the line for a request answered with a 5xx goes. Default: the console, with the tenant. */
+  logRequest?: (line: string) => void;
   /** Where the last errors of each backend are kept, for the diagnostics bundle. Left out, the app keeps its own. */
   errorJournal?: ErrorJournal;
   /** For tests: how long a Team board view waits for the code host. Left out, BUILD_BUDGET_MS. */
@@ -462,6 +465,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
   const app = new Hono<Env>();
   // First of all, so that it sees every request and how it ended (nothing, where telemetry is off).
   if (options.telemetry?.enabled) app.use('*', requestTelemetry(options.telemetry));
+  // Every 5xx is a line of its own, with the route and the code it answered with: the one place that says a request failed.
+  app.use('*', requestLog(options.logRequest ?? ((line) => tenantConsole.error(line))));
   // A tenant's own exporter follows its settings: looked at again (at most every few seconds) as the tenant is used.
   const tenantTelemetry = options.tenantTelemetry;
   if (tenantTelemetry) {

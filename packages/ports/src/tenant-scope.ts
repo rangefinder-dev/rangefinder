@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { formatLogLine, type LogLevel, logFormatOf } from './log-format.js';
 
 /** The tenant of a deployment that is not multi-tenant, and the one an existing config becomes. */
 export const DEFAULT_TENANT_ID = 'default';
@@ -60,14 +61,33 @@ export const tenantConsole = {
 
 function emit(sink: Sink, args: unknown[]): void {
   const tenant = currentTenantId();
+  const level: LogLevel = sink === console.warn ? 'warn' : 'error';
   if (consoleTap) {
     try {
-      consoleTap(sink === console.warn ? 'warn' : 'error', args, tenant);
+      consoleTap(level, args, tenant);
     } catch {
       // Telemetry never stops a line from being written.
     }
   }
   const [first, ...rest] = args;
+  const format = logFormatOf();
+  if (format === 'json') {
+    // One object a line: the tenant is a field of its own, and an error is its name and message, never its stack.
+    const words = args.map((one) => (one instanceof Error ? `${one.name}: ${one.message}` : String(one)));
+    sink(
+      formatLogLine(level, words.join(' ').replace(/[\r\n\u2028\u2029]/g, ' '), {
+        format,
+        ...(tenant === DEFAULT_TENANT_ID ? {} : { tenant }),
+      }),
+    );
+    return;
+  }
+  if (format === 'text') {
+    // The time and the level in front; an error object that follows is still logged as one.
+    if (typeof first === 'string') sink(formatLogLine(level, tenantLine(first, tenant), { format }), ...rest);
+    else sink(formatLogLine(level, tenantLine('', tenant).trim(), { format }), ...args);
+    return;
+  }
   if (tenant === DEFAULT_TENANT_ID) sink(...args);
   else if (typeof first === 'string') sink(tenantLine(first, tenant), ...rest);
   else sink(`[tenant ${tenant}]`, ...args);
