@@ -296,9 +296,9 @@ test('a tenant builds from its own secrets only: a variable the platform has is 
     logError: () => undefined,
   });
   const res = await only.app.request(`https://${acme().host}/api/me`, { headers: { host: acme().host } });
-  expect(res.status).toBe(503);
-  expect(await res.json()).toEqual({ error: 'tenant_unavailable' });
-  expect(only.held()).toEqual([]);
+  // Its own secrets are not set, so it is built without the connections that name them (it still answers,
+  // so that the secrets can be set), and what the platform has is not what it signs in or reads with.
+  expect(res.status).toBe(401);
   vi.unstubAllEnvs();
 
   function buildFrom(t: Tenant): TenantRuntime {

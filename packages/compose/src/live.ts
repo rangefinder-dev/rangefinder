@@ -499,8 +499,8 @@ export function composeLive(
         observability = makeObservability(effective.config, adapterEnv, through('observability'));
         observabilityBuiltFrom = observabilityConfig;
       }
-      unbuilt = null;
-      degraded = false;
+      // Still short of a secret for another connection: that is said until the whole build succeeds (at the top).
+      unbuilt = degraded ? SECRET_MISSING : null;
     } catch (error) {
       if (!isMissingSecret(error)) throw error;
       if (unbuilt === null) logError(SECRET_MISSING);
