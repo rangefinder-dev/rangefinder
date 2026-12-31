@@ -41,10 +41,10 @@ export default {
   /**
    * The repository that holds the code and the docs. Edit links and "view source" links are built from
    * it, but only when `public` is true: while the repository is private those addresses answer 404 for
-   * every reader, so the site shows no link (the text stays, as plain text). Set `public: true` in the
-   * same change that makes the repository public.
+   * every reader, so the site shows no link (the text stays, as plain text). The repository
+   * is public; set this to false if it is ever made private.
    */
-  repo: { owner: 'rangefinder-dev', name: 'rangefinder', branch: 'main', public: false },
+  repo: { owner: 'rangefinder-dev', name: 'rangefinder', branch: 'main', public: true },
   /** The book this product is the working system for. */
   book: { title: umbrella.name },
   /**

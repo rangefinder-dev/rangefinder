@@ -85,7 +85,7 @@ plan:
 
 ## 3. Coolify
 
-1. **New resource > from your Git repository**, build pack **Docker Compose**, compose location `/compose.coolify.yaml`. The repo is private, so use Coolify's GitHub app or a deploy key.
+1. **New resource > from your Git repository**, build pack **Docker Compose**, compose location `/compose.coolify.yaml`. The repo is public, so Coolify can read it without a key; for a private fork, use Coolify's GitHub app or a deploy key.
 2. **Environment variables.** Coolify lists the ones the compose file names:
 
    | Variable                                           | Value                                                                                                                                                                                                                                                                                                                 |

@@ -65,17 +65,31 @@ describe('the site build', () => {
   });
 
   test('while the repository is private, no page links to github.com and no doc is left out of the navigation', () => {
-    expect(config.repo.public).toBe(false);
-    expect(result.warnings).toEqual([]);
-    for (const f of walk(out).filter((p) => p.endsWith('.html'))) {
-      const html = readFileSync(f, 'utf8');
-      expect(html, f).not.toMatch(/href="https:\/\/github\.com\/rangefinder-dev/);
-      expect(html, f).not.toContain('Edit this page on GitHub');
-      expect(html, f).not.toContain('Source on GitHub');
+    const privateOut = mkdtempSync(join(tmpdir(), 'rangefinder-site-private-'));
+    try {
+      const priv = build({
+        out: privateOut,
+        base: '/',
+        config: { ...config, repo: { ...config.repo, public: false } },
+      });
+      expect(priv.warnings).toEqual([]);
+      for (const f of walk(privateOut).filter((p) => p.endsWith('.html'))) {
+        const html = readFileSync(f, 'utf8');
+        expect(html, f).not.toMatch(/href="https:\/\/github\.com\/rangefinder-dev/);
+        expect(html, f).not.toContain('Edit this page on GitHub');
+        expect(html, f).not.toContain('Source on GitHub');
+      }
+      // A link into the repository keeps its words, as plain text.
+      const sec = readFileSync(join(privateOut, 'rangefinder/docs/latest/jira/index.html'), 'utf8');
+      expect(sec).toContain('<span>');
+    } finally {
+      rmSync(privateOut, { recursive: true, force: true });
     }
-    // A link into the repository keeps its words, as plain text.
-    const sec = readFileSync(join(out, 'rangefinder/docs/latest/jira/index.html'), 'utf8');
-    expect(sec).toContain('<span>');
+  });
+
+  test('the site is built as a public repository, with no warnings', () => {
+    expect(config.repo.public).toBe(true);
+    expect(result.warnings).toEqual([]);
   });
 
   test('when the repository is public, edit and source links are shown and point at the configured repository', () => {
