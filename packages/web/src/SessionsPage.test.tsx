@@ -55,7 +55,7 @@ describe('my sessions', () => {
         sessions: [session('a'.repeat(32), { current: true }), session(other)],
       },
     });
-    routed.on('POST', `/api/me/sessions/${other}/end`, jsonResponse(200, { ended: true }));
+    routed.on('POST', '/api/me/sessions/end', jsonResponse(200, { ended: true }));
     render(
       <MemoryRouter>
         <SessionsPage />
@@ -65,7 +65,7 @@ describe('my sessions', () => {
     if (!row) throw new Error('no row');
     await userEvent.click(within(row).getByRole('button', { name: /End this session/ }));
     expect(routed.sent).toEqual([
-      expect.objectContaining({ method: 'POST', path: `/api/me/sessions/${other}/end`, body: {} }),
+      expect.objectContaining({ method: 'POST', path: '/api/me/sessions/end', body: { id: other } }),
     ]);
     expect(routed.asked.filter((one) => one === '/api/me/sessions')).toHaveLength(2);
   });
@@ -86,7 +86,7 @@ describe('my sessions', () => {
     const routed = routedFetch({
       '/api/me/sessions': { kept: true, sessions: [session(other)] },
     });
-    routed.on('POST', `/api/me/sessions/${other}/end`, jsonResponse(404, { error: 'session_not_found' }));
+    routed.on('POST', '/api/me/sessions/end', jsonResponse(404, { error: 'session_not_found' }));
     render(
       <MemoryRouter>
         <SessionsPage />
@@ -126,7 +126,7 @@ describe('sessions and access, for an admin', () => {
   it('ends one session, naming whose', async () => {
     const id = 'a'.repeat(32);
     const routed = open([session(id, { email: 'ann@example.com', name: 'Ann' })]);
-    routed.on('POST', `/api/sessions/${id}/revoke`, jsonResponse(200, { revoked: true }));
+    routed.on('POST', '/api/sessions/revoke', jsonResponse(200, { revoked: true }));
     await userEvent.click(await screen.findByRole('button', { name: /End this session/ }));
     expect(await screen.findByRole('status')).toHaveTextContent('Ended the session of ann@example.com.');
   });

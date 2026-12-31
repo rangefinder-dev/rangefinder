@@ -40,8 +40,9 @@ export interface DeactivatedResponse {
 }
 
 const EmailBody = z.strictObject({ email: z.email().max(254) });
+const IdBody = z.strictObject({ id: z.string().min(1).max(64) });
 const RevokeAllBody = z.strictObject({ includeMine: z.boolean().default(false) });
-export const SessionBodies = { EmailBody, RevokeAllBody };
+export const SessionBodies = { EmailBody, RevokeAllBody, IdBody };
 
 export function mustBeAdmin(live: Live, user: User): void {
   if (!isAdmin(live.file, user)) throw new SettingsRequestError(403, 'not_admin');

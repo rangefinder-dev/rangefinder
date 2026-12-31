@@ -96,8 +96,8 @@ export function AdminSessionsPage() {
           disabled={busy}
           onClick={() =>
             void act(
-              `/api/sessions/${session.id}/revoke`,
-              {},
+              '/api/sessions/revoke',
+              { id: session.id },
               () => `Ended the session of ${session.email ?? 'a person'}.`,
             )
           }

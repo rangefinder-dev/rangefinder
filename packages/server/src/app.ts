@@ -1840,8 +1840,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         c.header('Set-Cookie', cookie, { append: true });
     return c.json(done);
   });
-  app.post('/api/me/sessions/:id/end', (c) => {
-    const id = c.req.param('id');
+  app.post('/api/me/sessions/end', async (c) => {
+    const sent = await jsonBody(c);
+    const body = SessionBodies.IdBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    const id = body.data.id;
     const done = endMine(live, c.get('user'), id, sessionNow());
     if (signIn && id === thisSession(c)) {
       for (const cookie of signIn.end(c.req.header('cookie')))
@@ -1884,9 +1891,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       );
     return c.json(revokePerson(live, c.get('user'), body.data.email, thisSession(c), sessionNow()));
   });
-  app.post('/api/sessions/:id/revoke', (c) =>
-    c.json(revokeOne(live, c.get('user'), c.req.param('id'), sessionNow())),
-  );
+  app.post('/api/sessions/revoke', async (c) => {
+    mustBeAdmin(live, c.get('user'));
+    const sent = await jsonBody(c);
+    const body = SessionBodies.IdBody.safeParse(sent.status === 200 ? sent.body : undefined);
+    if (sent.status !== 200 || !body.success)
+      return c.json<ErrorResponse>(
+        refused(sent.status === 200 ? 400 : sent.status),
+        sent.status === 200 ? 400 : sent.status,
+      );
+    return c.json(revokeOne(live, c.get('user'), body.data.id, sessionNow()));
+  });
   app.get('/api/people/deactivated', (c) =>
     c.json<DeactivatedResponse>(listDeactivated(live, c.get('user'))),
   );

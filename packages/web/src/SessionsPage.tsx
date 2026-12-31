@@ -62,7 +62,7 @@ export function SessionsPage() {
   const end = async (session: SessionView) => {
     setBusy(true);
     try {
-      await noteRequest(`/api/me/sessions/${session.id}/end`, z.object({ ended: z.boolean() }), {});
+      await noteRequest('/api/me/sessions/end', z.object({ ended: z.boolean() }), { id: session.id });
       // Ending the one in use signs this browser out: the next read says so, and the page goes to sign in.
       if (session.current) window.location.assign('/');
       else await load();

@@ -135,13 +135,13 @@ test("a person ends another of their own sessions, and cannot end anyone else's 
   }[];
   const second = list.find((one) => !one.current);
   expect(second).toBeDefined();
-  expect((await call('POST', `/api/me/sessions/${second?.id}/end`, mine)).status).toBe(200);
+  expect((await call('POST', '/api/me/sessions/end', mine, { id: second?.id })).status).toBe(200);
   expect((await call('GET', '/api/me/sessions', other)).status).toBe(401);
   expect((await call('GET', '/api/me/sessions', mine)).status).toBe(200);
   const calsId = (await call('GET', '/api/me/sessions', cals)).body.sessions[0].id as string;
-  expect((await call('POST', `/api/me/sessions/${calsId}/end`, mine)).status).toBe(404);
+  expect((await call('POST', '/api/me/sessions/end', mine, { id: calsId })).status).toBe(404);
   expect((await call('GET', '/api/me/sessions', cals)).status).toBe(200);
-  expect((await call('POST', '/api/me/sessions/not-an-id/end', mine)).status).toBe(404);
+  expect((await call('POST', '/api/me/sessions/end', mine, { id: 'not-an-id' })).status).toBe(404);
   expect(live.store?.sessions.list({}, new Date())).toHaveLength(2);
 });
 
@@ -149,7 +149,7 @@ test('ending the session in use signs the browser out: its cookies are cleared',
   const { begin, call } = build();
   const mine = begin(BOB, 'sid-bob-1-aaaaaaaaaaaa');
   const id = (await call('GET', '/api/me/sessions', mine)).body.sessions[0].id as string;
-  const done = await call('POST', `/api/me/sessions/${id}/end`, mine);
+  const done = await call('POST', '/api/me/sessions/end', mine, { id });
   expect(done.res.headers.getSetCookie().join(' ')).toContain('Max-Age=0');
   expect((await call('GET', '/api/me/sessions', mine)).status).toBe(401);
 });
@@ -195,9 +195,9 @@ test("an admin ends one session, one person's sessions, or all, and an ended ses
   const id = (await call('GET', '/api/me/sessions', bob1)).body.sessions.find(
     (one: { current: boolean }) => one.current,
   ).id as string;
-  expect((await call('POST', `/api/sessions/${id}/revoke`, admin)).status).toBe(200);
+  expect((await call('POST', '/api/sessions/revoke', admin, { id })).status).toBe(200);
   expect((await call('GET', '/api/me/sessions', bob1)).status).toBe(401);
-  expect((await call('POST', `/api/sessions/${id}/revoke`, admin)).status).toBe(404);
+  expect((await call('POST', '/api/sessions/revoke', admin, { id })).status).toBe(404);
   expect((await call('POST', '/api/sessions/revoke-person', admin, { email: BOB })).body).toEqual({
     ended: 1,
   });
