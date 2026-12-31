@@ -60,6 +60,7 @@ export const DOC_GROUPS = [
       'observability',
       'telemetry',
       'design/telemetry',
+      'design/identity-sessions-audit',
       'email',
       'design/email',
       'systems',
@@ -82,6 +83,7 @@ export const DOC_GROUPS = [
     docs: [
       'architecture',
       'security-adapters',
+      'supply-chain',
       'design/design',
       'design/roadmap',
       'design/signed-notes',

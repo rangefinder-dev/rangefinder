@@ -39,6 +39,9 @@ const MODEL_CODES = [
   'unrequested',
   'risk_missed',
   'changes_acceptance_test',
+  'task_too_large',
+  'flag_not_in_one_place',
+  'flag_unsafe_off',
   'other',
 ] as const;
 const MAX_MODEL_FINDINGS = 20;
@@ -131,6 +134,9 @@ function buildPrompt(slice: Slice, plan: Plan, guidance: readonly GuidanceFile[]
     '- reuse_available: does the plan write something the guidance says already exists, or add a dependency where one is already used?',
     '- unrequested: does any task or addition go beyond what the examples ask for?',
     '- risk_missed: does a task touch a public contract, stored data, security or money without saying so in "touches", change stored data without saying so in "storedData", or give a risk tier ("low", "medium", "high") lower than what it changes calls for? The tiers in a plan are suggestions and a person sets the real one, but a change to standing guidance (agent instruction files, the rules a team works to) is always high.',
+    '- task_too_large: is any task too large to review in one sitting? A task is a technical piece that can be reviewed and deployed by itself. Name the task and how it could be split.',
+    '- flag_not_in_one_place: is the flag checked in one place in each repository, and is there a task to remove it afterwards? Say which is missing. A plan may leave the removal to be raised later, once the slice is established: say so instead of calling it missing if the plan says that.',
+    '- flag_unsafe_off: if stored data changes, can the flag be switched off again safely, and what does the old path do with records created while the flag was on?',
     '- changes_acceptance_test: does the plan change, skip or loosen any acceptance test, any test that checks an example of the slice? It should not: the acceptance tests are fixed, and a change to one is made by a person first, with its example.',
     '- other: anything else a careful engineer would challenge before building.',
     'Say nothing about things that are fine. If there is nothing to challenge, return an empty list of findings.',

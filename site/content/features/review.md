@@ -6,7 +6,7 @@ summary: A pull request read for what matters, so people spend their attention t
 
 [[shot review]]
 
-The review page shows people what matters in a change, instead of asking them to read every line of a diff. The checker is not the builder: it starts fresh, takes what the author says as claims to test, and is asked to prove the work wrong.
+The review page shows people what matters in a change, instead of asking them to read every line of a diff. The checker is not the builder: it starts fresh, is not given the author's explanation of the change, and is asked to prove the work wrong.
 
 ## By rule
 

@@ -35,13 +35,13 @@ It needs `sourceControl` configured ([github.md](github.md)). The model part nee
 The model that reviews is set up as a checker, and the prompts are pinned by tests to say so:
 
 - **It starts fresh.** Each pass is one call with nothing carried over. It is told it did not build the change and has not seen how the change was built or the reasoning behind it.
-- **It does not see the builder's reasoning.** The pull request's title and description are given under "What the author says", as the claims of whoever built the change: claims to test against the diff, never facts. A change that does something the author does not mention, or does not do what the author says, is a finding. Commit messages are not given at all.
+- **It is not given the author's explanation.** The book's prompt for reviewing a change says "You have not been given the author's explanation, and you should not ask for it", and the prompt here does the same. The pull request's title and description are **not given to the model at all**: not as claims, not quoted, and not through anything the rules made from them (the files the description does not mention, what it says is out of scope, clauses read from it, and the focus prompts built on those). Those rule results are still in the report people read; they are left out of the pre-scan the model is given, and the lens pick says "picked by a rule" where the description matched. What the model has is the diff, the slice with its examples and out-of-scope lines, the plan, the guidance and the rules as they stood before the change. Commit messages are not given either. A test puts canary text in the title and the description (and in a section the rules read) and checks that none of it, and none of what the rules made from it, is in the prompt, fenced or not.
 - **It is asked to prove the work wrong:** to look for the input, the sequence or the caller that makes the change fail, and to say nothing where it cannot.
 
 - **A change that addresses the reviewer is reported, not obeyed.** Where the change's code, comments or description speak to the reviewer or ask it to set a rule aside, the method says not to comply and to report that as a finding, with the file and line.
 - **The flag is checked as part of intent.** Where the slice or the plan names a flag: is every new behaviour behind it, is it read at a single point, and does the off path behave as before with its tests kept?
 
-The second check of each finding (below) has the same stance toward the finding, and is given nothing the author says.
+The second check of each finding (below) has the same stance toward the finding, and has never been given anything the author says.
 
 ## Tests changed
 

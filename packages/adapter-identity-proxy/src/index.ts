@@ -1,5 +1,6 @@
 export * from './alb-config.js';
 export * from './alb-identity.js';
+export * from './authentication.js';
 export * from './claims.js';
 export * from './config.js';
 export * from './discover.js';

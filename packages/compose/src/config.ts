@@ -706,6 +706,39 @@ export const SpecifyConfigSchema = z.strictObject({
    * and who the real decider is) is pointed out. Advice only, and off unless this is true.
    */
   authorityAtCommitment: z.boolean().default(false),
+  /**
+   * The program's business terms (the book's chapter 8): each with one meaning, and the other words
+   * people use for it that the list says not to. The check of a slice's words reads this list, by
+   * rule and with no model. Empty, the default, is no list: nothing is then checked. Only in the
+   * file: the words belong to the people who own them, and are reviewed like any change.
+   */
+  terms: z
+    .array(
+      z.strictObject({
+        term: z
+          .string()
+          .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u, 'must be one short line of plain text')
+          .refine((v) => v.trim() !== '', 'must not be blank'),
+        meaning: z
+          .string()
+          .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,300}$/u, 'must be one line of plain text')
+          .refine((v) => v.trim() !== '', 'must not be blank'),
+        notThese: z
+          .array(
+            z.string().regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,60}$/u, 'must be one short line of plain text'),
+          )
+          .max(10)
+          .default([]),
+      }),
+    )
+    .max(100)
+    .default([]),
+  /**
+   * Whether the check of a slice's words may also ask the configured agent (the book's example
+   * prompt 25, over the list and the slice's words; the code is not read). Off unless true. It
+   * counts against `specify.limits` like any other use of the agent.
+   */
+  termsModelPass: z.boolean().default(false),
 });
 export type SpecifyConfig = z.infer<typeof SpecifyConfigSchema>;
 /** The limits in use when the config says nothing of them. */
@@ -799,6 +832,8 @@ export const PlatformIdentityConfigSchema = z.strictObject({
   kind: z.literal('platform'),
   /** How long a person stays signed in. */
   sessionHours: z.number().int().min(1).max(720).default(8),
+  /** A session left unused this long ends. 0 turns the idle limit off. */
+  idleMinutes: z.number().int().min(0).max(43_200).default(120),
   /** As for the other kinds: an admin must have a verified address. Signing in always does. */
   adminsNeedVerifiedEmail: z.boolean().default(true),
 });

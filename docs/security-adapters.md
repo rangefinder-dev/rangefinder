@@ -2,6 +2,8 @@
 
 What was checked, what was found and what was done. The multi-tenant platform has its own review ([design/multi-tenancy.md](design/multi-tenancy.md)). Everything here was checked against stand-ins and by reading the code: no real Jira, Jira Server, GitHub, GitLab, Bitbucket, Azure DevOps, Confluence, LaunchDarkly or chat service was contacted.
 
+What the build produces to prove what is in the image and where it came from (SBOM, signature, provenance, scans) is in [supply-chain.md](supply-chain.md).
+
 ## What was already in place
 
 Checked and found sound, so not changed:
@@ -114,6 +116,10 @@ Checked against the stand-in for GitHub ([pr-actions.md](pr-actions.md)); the re
 - **Fixed words only.** Every refusal is one of our own phrases. Nothing GitHub sent is repeated, and a token is never in an error, a log or an answer (tests search for it).
 - **The commit status** is written with the deployment's own credential, to one fixed context with fixed words, only when an admin turned it on, and never throws into the review. It needs the Commit statuses write permission and no more. Rangefinder never requires it.
 - **Not done.** Other hosts are refused in words. Nothing is rate limited at GitHub's side beyond twelve asks a minute for one person here.
+
+## Sessions and second factor (added later)
+
+Sessions are kept in the tenant's store (a hash of the cookie id, never the id), can be ended by the person, by an admin, or by deactivating the person, and end after an absolute time or an idle time; both are bounded by the platform. A sign-in can require that the provider asserted a second factor (`amr` or `acr`). The check fails closed: a store that cannot be read refuses the session, and a sign-in that cannot be recorded is refused. Not verified: `amr` and `acr` handling against any real provider; the platform admin console's sign-in keeps no session and cannot be ended early; for a proxy or load balancer only deactivation applies, and it lets the request through if the store cannot be read. [design/identity-sessions-audit.md](design/identity-sessions-audit.md).
 
 ## Not verified
 

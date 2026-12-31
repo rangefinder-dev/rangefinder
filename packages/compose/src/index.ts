@@ -33,6 +33,7 @@ export * from './platform-admin.js';
 export * from './platform-audit.js';
 export * from './platform-config.js';
 export * from './release.js';
+export * from './sessions.js';
 export * from './settings.js';
 export * from './settings-export.js';
 export * from './signup.js';

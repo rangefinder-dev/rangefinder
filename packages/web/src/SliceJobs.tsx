@@ -50,8 +50,10 @@ const ResultSchema = z.discriminatedUnion('kind', [
     kind: z.literal('document-check'),
     name: z.string(),
     title: z.string(),
-    status: z.enum(['matches', 'proposals']),
+    status: z.enum(['matches', 'proposals', 'record']),
     edits: z.array(z.object({ find: z.string(), replace: z.string(), why: z.string() })),
+    omissions: z.array(z.string()).default([]),
+    note: z.string().default(''),
     left: z.number(),
     diff: z.string(),
     posted: z.union([z.object({ on: z.string() }), z.object({ why: z.string() })]),
@@ -223,11 +225,23 @@ export function JobResultBody({ id }: { id: string }) {
   return (
     <div>
       <p>
-        {result.status === 'matches'
-          ? `${result.title} matches the code as far as the check could tell.`
-          : `${result.title}: ${result.edits.length} suggested ${result.edits.length === 1 ? 'change' : 'changes'}.`}
+        {result.status === 'record'
+          ? `${result.title} is a record: it is not corrected. ${result.note}`
+          : result.status === 'matches'
+            ? `${result.title} matches the code as far as the check could tell.`
+            : `${result.title}: ${result.edits.length} suggested ${result.edits.length === 1 ? 'change' : 'changes'}.`}
       </p>
       {result.diff && <pre>{result.diff}</pre>}
+      {result.omissions.length > 0 && (
+        <>
+          <p className="muted">Left out of the document, told to you and not proposed as a change:</p>
+          <ul>
+            {result.omissions.map((o) => (
+              <li key={o}>{o}</li>
+            ))}
+          </ul>
+        </>
+      )}
       <p className="muted">
         {'on' in result.posted
           ? `Left as a note on ${result.posted.on}.`

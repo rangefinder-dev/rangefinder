@@ -129,6 +129,16 @@ export const PlatformLimitsFileSchema = z.strictObject({
   outboundPerHour: z.number().int().min(1).max(100_000_000).optional(),
   /** Model calls by one tenant, a day. */
   modelCallsPerDay: z.number().int().min(1).max(100_000_000).optional(),
+  /**
+   * The longest any tenant's sign-in may last, in hours, whatever the tenant sets (docs/sign-in.md).
+   * Left out: a tenant's own value stands (up to 720).
+   */
+  maxSessionHours: z.number().int().min(1).max(720).optional(),
+  /**
+   * The longest any tenant's sign-in may sit unused, in minutes. A tenant that turns the idle limit
+   * off is held to this one. Left out: a tenant's own value stands.
+   */
+  maxSessionIdleMinutes: z.number().int().min(1).max(43_200).optional(),
   /** Connect to the address the deny list checked (default true). False only to go through a proxy. */
   pinConnections: z.boolean().optional(),
   /** Lower case host names a tenant may reach although they resolve inside a network. */
@@ -471,6 +481,9 @@ export function platformLimitsFromFile(
   }
   if (given.allowHosts !== undefined) config.denyPrivate = { allowHosts: given.allowHosts };
   if (given.pinConnections !== undefined) config.pinConnections = given.pinConnections;
+  if (given.maxSessionHours !== undefined || given.maxSessionIdleMinutes !== undefined) {
+    config.sessions = { hours: given.maxSessionHours ?? 720, idleMinutes: given.maxSessionIdleMinutes ?? 0 };
+  }
   if (unsafe) config.denyPrivate = false;
   return PlatformLimits.withDefaults(config, now);
 }

@@ -8,6 +8,7 @@ import {
   SqlitePlatformStore,
 } from './platform-store.js';
 import { open, seal } from './seal.js';
+import { SESSIONS_MIGRATION_SQL } from './sessions.js';
 import {
   type OpenStoreOptions,
   SHARED_WITH_POSTGRES,
@@ -121,6 +122,7 @@ export const PG_STORE_MIGRATIONS: readonly Migration[] = [
       CREATE INDEX agent_jobs_created ON agent_jobs (created_at);
     `,
   },
+  { version: 7, sql: SESSIONS_MIGRATION_SQL },
 ];
 
 /** The platform store's tables as Postgres has them, with `leases` after them (SQLite keeps leases in memory). */

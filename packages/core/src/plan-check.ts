@@ -20,6 +20,13 @@ export interface PlanRulesResult {
   routes: ReviewRoute[];
 }
 
+/**
+ * A task that names more files than this is flagged as possibly too large to review in one sitting.
+ * A rough signal and no more: the book's question is "is any task too large to review in one sitting",
+ * which only a person can answer. The finding says what it counted and asks to be told if it is fine.
+ */
+export const TASK_FILES_SIGNAL = 15;
+
 const SEVERITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 /** A report is read by a person; past this it stops being one. */
 const MAX_FINDINGS = 200;
@@ -234,6 +241,21 @@ export function checkPlanRules(slice: Slice, plan: Plan): PlanRulesResult {
         code: 'not_dark',
         severity: 'medium',
         message: `${task(t)} cannot merge dark. It will be visible as soon as it deploys.`,
+        taskId: t.id,
+      });
+    }
+  }
+
+  // The book's plan check asks whether any task is too large to review in one sitting. The question
+  // about a task to remove the flag is left to the model pass: this app raises the removal task in Learn,
+  // once the slice is established, so a rule on every plan without one would be noise.
+  for (const t of plan.tasks) {
+    const count = (t.files ?? []).length;
+    if (count > TASK_FILES_SIGNAL) {
+      add({
+        code: 'task_too_large',
+        severity: 'medium',
+        message: `${task(t)} names ${count} files. A task is a technical piece that can be reviewed and deployed by itself, and one that names more than ${TASK_FILES_SIGNAL} files may be too large to review in one sitting. Could it be split? Say if it is fine as it is. This is advice: you decide.`,
         taskId: t.id,
       });
     }

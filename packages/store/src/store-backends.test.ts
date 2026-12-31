@@ -232,6 +232,156 @@ for (const [name, home, run] of [
       store.close();
     });
 
+    describe('sessions and who is deactivated', () => {
+      const t0 = new Date('2026-12-01T09:00:00.000Z');
+      const at = (minutes: number) => new Date(t0.getTime() + minutes * 60_000);
+      const limits = { absoluteMs: 0, idleMs: 0 };
+      const begin = (store: Store, sid: string, who: string, email: string, hours = 8) =>
+        store.sessions.start({
+          sid,
+          who,
+          email,
+          name: email,
+          at: t0.toISOString(),
+          expiresAt: new Date(t0.getTime() + hours * 3_600_000).toISOString(),
+        });
+
+      test('a session stands until it ends, is revoked, is idle too long or passes its lifetime', () => {
+        const store = fresh().open();
+        begin(store, 'sid-a', 'id-ada', 'Ada@Example.com');
+        expect(store.sessions.check('sid-a', limits, at(5))).toBe('ok');
+        expect(store.sessions.check('sid-unknown', limits, at(5))).toBe('unknown');
+        // Idle: not used for 30 minutes against a 20 minute limit.
+        expect(store.sessions.check('sid-a', { absoluteMs: 0, idleMs: 20 * 60_000 }, at(40))).toBe('idle');
+        // Used again within the limit, so still fine and the idle clock restarts.
+        expect(store.sessions.check('sid-a', { absoluteMs: 0, idleMs: 20 * 60_000 }, at(15))).toBe('ok');
+        expect(store.sessions.check('sid-a', { absoluteMs: 0, idleMs: 20 * 60_000 }, at(30))).toBe('ok');
+        // Absolute: a limit shorter than the record's own end applies at once.
+        expect(store.sessions.check('sid-a', { absoluteMs: 60 * 60_000, idleMs: 0 }, at(61))).toBe('expired');
+        expect(store.sessions.check('sid-a', limits, at(8 * 60 + 1))).toBe('expired');
+        store.close();
+      });
+
+      test('the cookie value is not kept, and a session is listed by the person, newest first', () => {
+        const place = fresh();
+        const store = place.open();
+        const id = begin(store, 'sid-secret-value', 'id-ada', 'ada@example.com');
+        expect(id).toMatch(/^[0-9a-f]{32}$/);
+        begin(store, 'sid-b', 'id-bob', 'bob@example.com');
+        const listed = store.sessions.list({ who: 'id-ada' }, at(1));
+        expect(listed.map((one) => one.id)).toEqual([id]);
+        expect(JSON.stringify(listed)).not.toContain('sid-secret-value');
+        expect(store.sessions.list({ email: 'BOB@example.com' }, at(1))).toHaveLength(1);
+        expect(store.sessions.list({}, at(1))).toHaveLength(2);
+        store.close();
+      });
+
+      test("an admin ends one session, one person's sessions, or every session, and an ended one is not active", () => {
+        const store = fresh().open();
+        const a = begin(store, 'sid-a', 'id-ada', 'ada@example.com');
+        begin(store, 'sid-a2', 'id-ada', 'ada@example.com');
+        begin(store, 'sid-b', 'id-bob', 'bob@example.com');
+        expect(store.sessions.revoke(a, { email: 'root@example.com' }, 'revoked-by-admin', at(1))).toBe(true);
+        expect(store.sessions.revoke(a, { email: 'root@example.com' }, 'revoked-by-admin', at(1))).toBe(
+          false,
+        );
+        expect(store.sessions.check('sid-a', limits, at(2))).toBe('revoked');
+        expect(
+          store.sessions.revokeFor(
+            'ada@example.com',
+            { email: 'root@example.com' },
+            'revoked-by-admin',
+            at(2),
+          ),
+        ).toBe(1);
+        expect(store.sessions.check('sid-b', limits, at(2))).toBe('ok');
+        expect(store.sessions.revokeAll({ email: 'root@example.com' }, 'signed-out-everywhere', at(3))).toBe(
+          1,
+        );
+        expect(store.sessions.list({}, at(4))).toEqual([]);
+        const all = store.sessions.list({ includeEnded: true }, at(4));
+        expect(all.map((one) => one.revokedBy)).toEqual([
+          'root@example.com',
+          'root@example.com',
+          'root@example.com',
+        ]);
+        store.close();
+      });
+
+      test('everyone but one session can be ended, and a person signs out their own', () => {
+        const store = fresh().open();
+        const keep = begin(store, 'sid-a', 'id-ada', 'ada@example.com');
+        begin(store, 'sid-a2', 'id-ada', 'ada@example.com');
+        expect(
+          store.sessions.revokeFor(
+            'ada@example.com',
+            { email: 'ada@example.com' },
+            'revoked-by-person',
+            at(1),
+            keep,
+          ),
+        ).toBe(1);
+        expect(store.sessions.check('sid-a', limits, at(2))).toBe('ok');
+        expect(store.sessions.end('sid-a', at(2))).toBe(true);
+        expect(store.sessions.end('sid-a', at(2))).toBe(false);
+        expect(store.sessions.check('sid-a', limits, at(3))).toBe('revoked');
+        store.close();
+      });
+
+      test("deactivating ends the person's sessions in the same step, and can be undone", () => {
+        const place = fresh();
+        const store = place.open();
+        begin(store, 'sid-a', 'id-ada', 'ada@example.com');
+        expect(store.access.isDeactivated('ada@example.com')).toBe(false);
+        expect(store.access.deactivate('Ada@Example.com', ada, at(1))).toEqual({
+          sessionsEnded: 1,
+          already: false,
+        });
+        expect(store.access.isDeactivated('ADA@example.com')).toBe(true);
+        expect(store.access.deactivate('ada@example.com', ada, at(2))).toEqual({
+          sessionsEnded: 0,
+          already: true,
+        });
+        expect(store.sessions.check('sid-a', limits, at(2))).toBe('revoked');
+        expect(store.access.list().map((one) => [one.email, one.by.email])).toEqual([
+          ['ada@example.com', 'ada@example.com'],
+        ]);
+        store.close();
+        const again = place.open();
+        expect(again.access.isDeactivated('ada@example.com')).toBe(true);
+        expect(again.access.reactivate('ada@example.com')).toBe(true);
+        expect(again.access.reactivate('ada@example.com')).toBe(false);
+        expect(again.access.isDeactivated('ada@example.com')).toBe(false);
+        again.close();
+      });
+
+      test('sessions that ended long ago are let go as new ones begin, and active ones never are', () => {
+        const store = fresh().open();
+        const old = begin(store, 'sid-old', 'id-ada', 'ada@example.com', 1);
+        const live = store.sessions.start({
+          sid: 'sid-live',
+          who: 'id-bob',
+          email: 'bob@example.com',
+          name: 'Bob',
+          at: new Date(t0.getTime() + 40 * 86_400_000).toISOString(),
+          expiresAt: new Date(t0.getTime() + 41 * 86_400_000).toISOString(),
+        });
+        const kept = store.sessions.list({ includeEnded: true }, at(0)).map((one) => one.id);
+        expect(kept).toEqual([live]);
+        expect(kept).not.toContain(old);
+        store.close();
+      });
+
+      test('a store opened for reading cannot start or end a session', () => {
+        const place = fresh();
+        place.open().close();
+        const reader = place.open({ readOnly: true });
+        expect(reason(() => begin(reader, 'sid-x', 'id-ada', 'ada@example.com'))).toBe('read-only');
+        expect(reader.sessions.check('sid-x', limits, at(1))).toBe('unknown');
+        reader.close();
+      });
+    });
+
     test('a store opened for reading refuses to write, and one not made yet is absent', () => {
       const place = fresh();
       expect(reason(() => place.open({ readOnly: true }))).toBe('absent');
