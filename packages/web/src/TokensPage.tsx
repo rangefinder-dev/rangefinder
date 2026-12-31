@@ -1,10 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { z } from 'zod';
 import { usePageTitle } from './load';
-import { Panel } from './ui/Panel';
-import { DataTable, type DataColumn } from './ui/DataTable';
+import { type DataColumn, DataTable } from './ui/DataTable';
 import { FormField } from './ui/FormField';
 import { PageHeader } from './ui/PageHeader';
+import { Panel } from './ui/Panel';
 
 /**
  * Access tokens for the public read API, for an admin. A token is shown once, when it is made, and
@@ -32,10 +32,8 @@ const ScopeSchema = z.object({ name: z.string(), description: z.string() });
 const ListSchema = z.object({
   enabled: z.boolean(),
   why: z.string().nullable(),
-  scim: z.object({ enabled: z.boolean() }),
   tokens: z.array(TokenSchema),
   scopes: z.array(ScopeSchema),
-  scimScopes: z.array(ScopeSchema),
   limits: z.object({
     maxDays: z.number(),
     defaultRatePerMinute: z.number(),
@@ -82,7 +80,8 @@ async function send<T>(
     : { ok: false, reason: 'The page and the server are different versions: rebuild, restart and reload.' };
 }
 
-const day = (iso: string | null): string => (iso === null ? 'never' : iso.slice(0, 16).replace('T', ' ') + ' UTC');
+const day = (iso: string | null): string =>
+  iso === null ? 'never' : `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 
 export function TokensPage() {
   usePageTitle('Access tokens');
@@ -279,7 +278,12 @@ export function TokensPage() {
         <Panel title="Make a token">
           <form onSubmit={(event) => void make(event)} noValidate>
             <FormField label="Label (what it is for)">
-              <input type="text" value={label} maxLength={80} onChange={(event) => setLabel(event.target.value)} />
+              <input
+                type="text"
+                value={label}
+                maxLength={80}
+                onChange={(event) => setLabel(event.target.value)}
+              />
             </FormField>
             <fieldset>
               <legend>May read</legend>
@@ -305,10 +309,22 @@ export function TokensPage() {
               ))}
             </fieldset>
             <FormField label={`Expires in (days, 1 to ${list.limits.maxDays})`}>
-              <input type="text" inputMode="numeric" value={days} onChange={(event) => setDays(event.target.value)} />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={days}
+                onChange={(event) => setDays(event.target.value)}
+              />
             </FormField>
-            <FormField label={`Requests a minute (empty: ${list.limits.defaultRatePerMinute}; at most ${list.limits.maxRatePerMinute})`}>
-              <input type="text" inputMode="numeric" value={rate} onChange={(event) => setRate(event.target.value)} />
+            <FormField
+              label={`Requests a minute (empty: ${list.limits.defaultRatePerMinute}; at most ${list.limits.maxRatePerMinute})`}
+            >
+              <input
+                type="text"
+                inputMode="numeric"
+                value={rate}
+                onChange={(event) => setRate(event.target.value)}
+              />
             </FormField>
             <FormField label="Only from these addresses (optional: addresses or ranges such as 203.0.113.0/24, separated by spaces)">
               <input type="text" value={ranges} onChange={(event) => setRanges(event.target.value)} />

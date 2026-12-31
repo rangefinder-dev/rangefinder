@@ -330,11 +330,7 @@ export class TokenAuthority {
     return window;
   }
 
-  authenticate(
-    store: Store,
-    secret: string,
-    context: { ip: string; kind: TokenKind },
-  ): TokenVerdict {
+  authenticate(store: Store, secret: string, context: { ip: string; kind: TokenKind }): TokenVerdict {
     const now = this.#now();
     const shaped = TOKEN_SHAPE.exec(secret);
     // An address that keeps sending tokens that do not exist is slowed before the store is asked.

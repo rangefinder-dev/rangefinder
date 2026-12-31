@@ -28,11 +28,23 @@ function setup(extra: Record<string, unknown> = { api: { tokens: true } }) {
       ...extra,
     }),
   );
-  const open = () => openStore({ path: storePath, key: readKey(key, 'RF_STORE_KEY'), schemas: settingSchemas() });
+  const open = () =>
+    openStore({ path: storePath, key: readKey(key, 'RF_STORE_KEY'), schemas: settingSchemas() });
   return { env: { RANGEFINDER_CONFIG: configPath, RF_STORE_KEY: key }, open };
 }
 
-const CREATE = ['tokens', 'create', '--label', 'dashboard', '--scope', 'read:slices', '--scope', 'read:board', '--days', '30'];
+const CREATE = [
+  'tokens',
+  'create',
+  '--label',
+  'dashboard',
+  '--scope',
+  'read:slices',
+  '--scope',
+  'read:board',
+  '--days',
+  '30',
+];
 
 test('create prints the token once, and list shows it without the token', async () => {
   const { env, open } = setup();
@@ -48,7 +60,9 @@ test('create prints the token once, and list shows it without the token', async 
   expect(listed.all()).not.toContain(token.split('_')[2]);
   const store = open();
   expect(JSON.stringify(store.audit.list(20))).not.toContain(token.split('_')[2]);
-  expect(store.audit.list(20).some((entry) => entry.kind === 'token' && entry.action === 'create')).toBe(true);
+  expect(store.audit.list(20).some((entry) => entry.kind === 'token' && entry.action === 'create')).toBe(
+    true,
+  );
   store.close();
 });
 
@@ -85,9 +99,15 @@ test('create is refused, in words, when tokens are off, a scope is not known, or
     [['tokens', 'create', '--scope', 'read:slices', '--days', '30'], '--label'],
     [['tokens', 'create', '--label', 'x', '--days', '30'], 'at least one --scope'],
     [['tokens', 'create', '--label', 'x', '--scope', 'read:slices'], 'must expire'],
-    [['tokens', 'create', '--label', 'x', '--scope', 'write:slices', '--days', '30'], 'Choose at least one scope'],
+    [
+      ['tokens', 'create', '--label', 'x', '--scope', 'write:slices', '--days', '30'],
+      'Choose at least one scope',
+    ],
     [['tokens', 'create', '--label', 'x', '--scope', 'read:slices', '--days', '366'], 'from 1 to 365'],
-    [['tokens', 'create', '--label', 'x', '--scope', 'read:slices', '--days', '30', '--cidr', 'nonsense'], 'CIDR'],
+    [
+      ['tokens', 'create', '--label', 'x', '--scope', 'read:slices', '--days', '30', '--cidr', 'nonsense'],
+      'CIDR',
+    ],
     [['tokens', 'frobnicate'], 'Unknown tokens command'],
     [['tokens', 'revoke'], 'exactly one token id'],
   ] as const) {

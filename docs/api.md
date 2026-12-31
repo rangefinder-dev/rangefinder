@@ -60,19 +60,19 @@ curl -H "Authorization: Bearer $RANGEFINDER_TOKEN" "https://rangefinder.example/
 
 A token is a **service principal**. It can read the routes of `/api/v1/` its scopes allow, and nothing else: not another `/api/` route, not a write, whatever its scopes. It has no ticket-writing rights, no personal credential and no admin rights, and no setting can give it any.
 
-| Route                          | Scope           | What                                                                         |
-| :----------------------------- | :-------------- | :--------------------------------------------------------------------------- |
-| `GET /api/v1/me`               | any token       | Who is calling: the token's label, scopes and expiry                         |
-| `GET /api/v1/features/{key}`   | `read:slices`   | One feature                                                                  |
-| `GET /api/v1/slices`           | `read:slices`   | The slices (`team`, `feature`, paged)                                        |
-| `GET /api/v1/slices/{key}`     | `read:slices`   | One slice, its feature and its tasks                                         |
-| `GET /api/v1/slices/{key}/tasks` | `read:slices` | The tasks of a slice, each with its status (its `stage`), paged              |
-| `GET /api/v1/board`            | `read:board`    | The board snapshot (`team`)                                                  |
-| `GET /api/v1/reports/flow`     | `read:reports`  | The flow measures (`team`); needs the reporting module                       |
-| `GET /api/v1/reports/report`   | `read:reports`  | The five-part report (`team`, `since`)                                       |
-| `GET /api/v1/release`          | `read:releases` | The release view (`team`)                                                    |
-| `GET /api/v1/releases`         | `read:releases` | The releases (versions) the tracker knows, paged                             |
-| `GET /api/v1/audit`            | `read:audit`    | The history of settings, secrets (never their values) and tokens, paged      |
+| Route                            | Scope           | What                                                                    |
+| :------------------------------- | :-------------- | :---------------------------------------------------------------------- |
+| `GET /api/v1/me`                 | any token       | Who is calling: the token's label, scopes and expiry                    |
+| `GET /api/v1/features/{key}`     | `read:slices`   | One feature                                                             |
+| `GET /api/v1/slices`             | `read:slices`   | The slices (`team`, `feature`, paged)                                   |
+| `GET /api/v1/slices/{key}`       | `read:slices`   | One slice, its feature and its tasks                                    |
+| `GET /api/v1/slices/{key}/tasks` | `read:slices`   | The tasks of a slice, each with its status (its `stage`), paged         |
+| `GET /api/v1/board`              | `read:board`    | The board snapshot (`team`)                                             |
+| `GET /api/v1/reports/flow`       | `read:reports`  | The flow measures (`team`); needs the reporting module                  |
+| `GET /api/v1/reports/report`     | `read:reports`  | The five-part report (`team`, `since`)                                  |
+| `GET /api/v1/release`            | `read:releases` | The release view (`team`)                                               |
+| `GET /api/v1/releases`           | `read:releases` | The releases (versions) the tracker knows, paged                        |
+| `GET /api/v1/audit`              | `read:audit`    | The history of settings, secrets (never their values) and tokens, paged |
 
 A module that is switched off is not there: its routes answer 404 `not_found`. A signed-in person (a browser session) may call the same routes, held to their role; `audit` needs an admin.
 
@@ -84,19 +84,18 @@ A single answer is `{ "data": ... }`. A list is `{ "data": [...], "page": { "lim
 
 **Errors** are `{ "error": { "code": "scope_missing", "message": "...", "required_scope": "read:board" } }`. The `code` is a fixed word to act on; the `message` is a sentence for a person and may change.
 
-| Status | Code                                                                               | Meaning                                                  |
-| :----- | :--------------------------------------------------------------------------------- | :------------------------------------------------------- |
-| 400    | `bad_limit`, `bad_cursor`, `not_paged`                                             | The query could not be read                              |
-| 401    | `invalid_token`, `token_expired`, `token_revoked`                                  | No valid token (`WWW-Authenticate: Bearer`)              |
-| 403    | `scope_missing` (with `required_scope`)                                            | The token does not have the scope the route needs        |
-| 403    | `route_not_allowed`                                                                | A token may use only the `GET` routes under `/api/v1/`   |
-| 403    | `source_not_allowed`                                                               | Not from one of the token's source ranges                |
-| 403    | `tokens_disabled`                                                                  | Tokens are off here                                      |
-| 403    | `token_kind_mismatch`                                                              | A SCIM token on the API, or the other way round          |
-| 403    | `admin_required`                                                                   | A person who is not an admin asked for the history       |
-| 404    | `not_found`, `slice_not_found`, `feature_not_found`                                | Nothing there                                            |
-| 429    | `rate_limited`                                                                     | Over the token's rate, or too many unknown tokens sent   |
-| 502    | `tracker_unavailable`, `source_control_unavailable`, ...                           | A system Rangefinder reads did not answer                |
+| Status | Code                                                     | Meaning                                                |
+| :----- | :------------------------------------------------------- | :----------------------------------------------------- |
+| 400    | `bad_limit`, `bad_cursor`, `not_paged`                   | The query could not be read                            |
+| 401    | `invalid_token`, `token_expired`, `token_revoked`        | No valid token (`WWW-Authenticate: Bearer`)            |
+| 403    | `scope_missing` (with `required_scope`)                  | The token does not have the scope the route needs      |
+| 403    | `route_not_allowed`                                      | A token may use only the `GET` routes under `/api/v1/` |
+| 403    | `source_not_allowed`                                     | Not from one of the token's source ranges              |
+| 403    | `tokens_disabled`                                        | Tokens are off here                                    |
+| 403    | `admin_required`                                         | A person who is not an admin asked for the history     |
+| 404    | `not_found`, `slice_not_found`, `feature_not_found`      | Nothing there                                          |
+| 429    | `rate_limited`                                           | Over the token's rate, or too many unknown tokens sent |
+| 502    | `tracker_unavailable`, `source_control_unavailable`, ... | A system Rangefinder reads did not answer              |
 
 **Rate limits.** Every answer to a token carries `RateLimit-Limit` (requests a minute), `RateLimit-Remaining` and `RateLimit-Reset` (seconds until the one-minute window ends); a `429` also has `Retry-After`. The count is kept in memory by the running server: a restart gives everyone a fresh minute, and two servers each count their own. An address that sends many tokens that do not exist is slowed (`429`) before the store is asked.
 

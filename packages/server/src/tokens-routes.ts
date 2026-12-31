@@ -8,10 +8,9 @@ import {
   MAX_RATE_PER_MINUTE,
   type MintedToken,
   mintToken,
-  SCIM_SCOPES,
   SCOPE_WORDS,
-  type TokenView,
   TokensRequestError,
+  type TokenView,
   viewOf,
 } from './api-tokens.js';
 
@@ -26,40 +25,31 @@ export interface Access {
   tokens: boolean;
   /** The most API tokens active at once. */
   maxActiveTokens: number;
-  scim: boolean;
-  /** The most people SCIM may hold. */
-  scimMaxUsers: number;
 }
 
-export const accessOf = (live: Live, platform?: () => { apiTokens?: number; scimUsers?: number }): Access => {
+export const accessOf = (live: Live, platform?: () => { apiTokens?: number }): Access => {
   const api = apiOf(live.file);
   if (platform) {
     const own = platform();
-    return {
-      tokens: own.apiTokens !== undefined,
-      maxActiveTokens: own.apiTokens ?? 0,
-      scim: own.scimUsers !== undefined,
-      scimMaxUsers: own.scimUsers ?? 0,
-    };
+    return { tokens: own.apiTokens !== undefined, maxActiveTokens: own.apiTokens ?? 0 };
   }
-  return {
-    tokens: api.tokens,
-    maxActiveTokens: api.maxActiveTokens,
-    scim: api.scim,
-    scimMaxUsers: api.scimMaxUsers,
-  };
+  return { tokens: api.tokens, maxActiveTokens: api.maxActiveTokens };
 };
 
 export interface TokensResponse {
   /** Whether tokens may be made and used here; when false, `why` says who decides. */
   enabled: boolean;
   why: string | null;
-  scim: { enabled: boolean };
   tokens: TokenView[];
   /** The scopes an API token may be given, with a sentence each. */
   scopes: { name: string; description: string }[];
-  scimScopes: { name: string; description: string }[];
-  limits: { maxDays: number; defaultRatePerMinute: number; maxRatePerMinute: number; maxActive: number; active: number };
+  limits: {
+    maxDays: number;
+    defaultRatePerMinute: number;
+    maxRatePerMinute: number;
+    maxActive: number;
+    active: number;
+  };
 }
 
 const MakeBodySchema = z.strictObject({
@@ -110,10 +100,8 @@ export function listTokensFor(live: Live, user: User, access: Access, now = Date
       : live.store === null
         ? 'Tokens are kept in the store, and this deployment has none.'
         : null,
-    scim: { enabled: access.scim },
     tokens: views,
     scopes: API_SCOPES.map((name) => ({ name, description: SCOPE_WORDS[name] ?? '' })),
-    scimScopes: SCIM_SCOPES.map((name) => ({ name, description: SCOPE_WORDS[name] ?? '' })),
     limits: {
       maxDays: api.tokenMaxDays,
       defaultRatePerMinute: api.defaultRatePerMinute,
@@ -142,14 +130,11 @@ export function makeTokenFor(
     );
   }
   const { kind, ...asked } = parsed.data;
-  const permitted = kind === 'api' ? access.tokens : access.scim;
-  if (!permitted) {
+  if (!access.tokens) {
     throw new TokensRequestError(
       403,
-      kind === 'api' ? 'tokens_disabled' : 'scim_disabled',
-      kind === 'api'
-        ? 'Access tokens are off here. The config file, or on a shared server the platform admin, switches them on.'
-        : 'SCIM is off here. The config file, or on a shared server the platform admin, switches it on.',
+      'tokens_disabled',
+      'Access tokens are off here. The config file, or on a shared server the platform admin, switches them on.',
     );
   }
   const api = apiOf(live.file);

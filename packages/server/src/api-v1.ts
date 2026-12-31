@@ -284,9 +284,7 @@ export const v1ErrorOf = (status: number, body: unknown): V1Error => {
     typeof body === 'object' && body !== null && typeof (body as { reason?: unknown }).reason === 'string'
       ? (body as { reason: string }).reason
       : code.replace(/_/g, ' ');
-  const known = (
-    [400, 401, 403, 404, 429, 502] as const
-  ).find((one) => one === status);
+  const known = ([400, 401, 403, 404, 429, 502] as const).find((one) => one === status);
   return new V1Error(known ?? 502, code, reason);
 };
 
@@ -299,17 +297,26 @@ export function transformV1(
   switch (route.id) {
     case 'listSlices': {
       const slices = Array.isArray(body.slices) ? (body.slices as { featureKey?: unknown }[]) : [];
-      const chosen = query.feature === undefined ? slices : slices.filter((s) => s.featureKey === query.feature);
+      const chosen =
+        query.feature === undefined ? slices : slices.filter((s) => s.featureKey === query.feature);
       return { ...paginate(chosen, query), problems: body.problems ?? [] };
     }
     case 'getSlice':
-      return { data: { slice: body.slice, feature: body.feature ?? null, tasks: body.tasks ?? [] }, problems: body.problems ?? [] };
+      return {
+        data: { slice: body.slice, feature: body.feature ?? null, tasks: body.tasks ?? [] },
+        problems: body.problems ?? [],
+      };
     case 'listTasks':
-      return { ...paginate(Array.isArray(body.tasks) ? body.tasks : [], query), problems: body.problems ?? [] };
+      return {
+        ...paginate(Array.isArray(body.tasks) ? body.tasks : [], query),
+        problems: body.problems ?? [],
+      };
     case 'listReleases':
-      return { ...paginate(Array.isArray(body.versions) ? body.versions : [], query), problems: body.notes ?? [] };
+      return {
+        ...paginate(Array.isArray(body.versions) ? body.versions : [], query),
+        problems: body.notes ?? [],
+      };
     default:
       return { data: body };
   }
 }
-

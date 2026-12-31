@@ -70,7 +70,6 @@ import { diagnoseCommand } from './diagnose-command.js';
 import { EmailUsageError, emailCommand } from './email-command.js';
 import { handoffCommand } from './handoff-command.js';
 import { jobsCommand } from './jobs-command.js';
-import { tokensCommand } from './tokens-command.js';
 import { learnDueCommand } from './learn-command.js';
 import {
   contextCommand,
@@ -92,6 +91,7 @@ import { specifyCheckCommand, specifyShowCommand } from './specify-commands.js';
 import { symptomsCommand } from './symptoms-command.js';
 import { TelemetryUsageError, telemetryCommand } from './telemetry-command.js';
 import { openPlatform, platformDeployment, tenantsCommand, UsageError } from './tenants-command.js';
+import { tokensCommand } from './tokens-command.js';
 
 export interface Io {
   out(line: string): void;

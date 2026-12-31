@@ -53,6 +53,10 @@ A line at the top of every page says the role is viewer. Under it everything rea
 
 `rangefinder check` says, under Identity, the default role and how many addresses and group names are listed, and says so when the default is viewer and nobody can be a member.
 
+## Tokens are not a role
+
+An access token ([api.md](api.md)) is a service principal, not a person, and has no role. It is never an admin and cannot be made one by `admins`, `roles` or a group: it reads the `GET` routes of `/api/v1/` that its scopes allow, and every other route refuses it. Only a signed-in admin makes, lists or revokes tokens.
+
 ## What roles are not
 
 They are not per-team or per-project permissions, and they do not limit what a person can read: a viewer reads whatever a member reads. The tracker and source control still decide what each person's own credential may do; roles only decide whether Rangefinder will act at all.

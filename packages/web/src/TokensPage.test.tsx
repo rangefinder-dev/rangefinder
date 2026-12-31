@@ -24,13 +24,11 @@ const view = (over: Record<string, unknown> = {}) => ({
 const list = (over: Record<string, unknown> = {}) => ({
   enabled: true,
   why: null,
-  scim: { enabled: false },
   tokens: [view()],
   scopes: [
     { name: 'read:slices', description: 'Read features, slices and their tasks.' },
     { name: 'read:board', description: 'Read the board snapshot.' },
   ],
-  scimScopes: [],
   limits: { maxDays: 365, defaultRatePerMinute: 60, maxRatePerMinute: 6000, maxActive: 50, active: 1 },
   ...over,
 });
@@ -68,7 +66,10 @@ describe('the access tokens page', () => {
   });
 
   it('says why tokens are off and offers nothing to make', async () => {
-    serve({ 'GET /api/tokens': () => jsonResponse(200, list({ enabled: false, why: 'Access tokens are off here.', tokens: [] })) });
+    serve({
+      'GET /api/tokens': () =>
+        jsonResponse(200, list({ enabled: false, why: 'Access tokens are off here.', tokens: [] })),
+    });
     show();
     expect(await screen.findByText('Access tokens are off here.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Make the token' })).toBeNull();
@@ -79,7 +80,8 @@ describe('the access tokens page', () => {
     const user = userEvent.setup();
     const calls = serve({
       'GET /api/tokens': () => jsonResponse(200, list()),
-      'POST /api/tokens': () => jsonResponse(201, { token: SECRET, view: view({ id: 'zzzzzzzzzzzz', label: 'ci' }) }),
+      'POST /api/tokens': () =>
+        jsonResponse(201, { token: SECRET, view: view({ id: 'zzzzzzzzzzzz', label: 'ci' }) }),
     });
     show();
     await user.type(await screen.findByLabelText(/Label/), 'ci');
@@ -90,7 +92,12 @@ describe('the access tokens page', () => {
     await user.click(screen.getByRole('button', { name: 'Make the token' }));
     expect(await screen.findByTestId('new-token')).toHaveTextContent(SECRET);
     const post = calls.find((call) => call.key === 'POST /api/tokens');
-    expect(post?.body).toEqual({ label: 'ci', scopes: ['read:slices'], expiresInDays: 30, cidrs: ['203.0.113.0/24'] });
+    expect(post?.body).toEqual({
+      label: 'ci',
+      scopes: ['read:slices'],
+      expiresInDays: 30,
+      cidrs: ['203.0.113.0/24'],
+    });
     await user.click(screen.getByRole('button', { name: 'I have kept it' }));
     expect(screen.queryByTestId('new-token')).toBeNull();
     expect(document.body.textContent).not.toContain(SECRET);
@@ -111,7 +118,8 @@ describe('the access tokens page', () => {
     const user = userEvent.setup();
     serve({
       'GET /api/tokens': () => jsonResponse(200, list()),
-      'POST /api/tokens': () => jsonResponse(400, { error: 'bad_scopes', reason: 'Choose at least one scope.' }),
+      'POST /api/tokens': () =>
+        jsonResponse(400, { error: 'bad_scopes', reason: 'Choose at least one scope.' }),
     });
     show();
     await user.click(await screen.findByRole('button', { name: 'Make the token' }));
@@ -123,7 +131,10 @@ describe('the access tokens page', () => {
     const calls = serve({
       'GET /api/tokens': () => jsonResponse(200, list()),
       'DELETE /api/tokens/abcdef123456': () =>
-        jsonResponse(200, list({ tokens: [view({ state: 'revoked', revokedAt: '2026-12-31T00:00:00.000Z' })] })),
+        jsonResponse(
+          200,
+          list({ tokens: [view({ state: 'revoked', revokedAt: '2026-12-31T00:00:00.000Z' })] }),
+        ),
     });
     show();
     await user.click(await screen.findByRole('button', { name: 'Revoke dashboard' }));
@@ -134,7 +145,10 @@ describe('the access tokens page', () => {
   });
 
   it('says so when it is not an admin', async () => {
-    serve({ 'GET /api/tokens': () => jsonResponse(403, { error: 'not_admin', reason: 'Only an admin may do this.' }) });
+    serve({
+      'GET /api/tokens': () =>
+        jsonResponse(403, { error: 'not_admin', reason: 'Only an admin may do this.' }),
+    });
     show();
     expect(await screen.findByRole('alert')).toHaveTextContent('Only an admin may do this.');
   });

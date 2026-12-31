@@ -78,12 +78,14 @@ test('what is not a token is refused, and the store holds a bounded number', () 
   expect(() => store.tokens.create(sample('abcdef123456', { hash: 'short' }), ada)).toThrow(StoreError);
   expect(() => store.tokens.create(sample('x'), ada)).toThrow(StoreError);
   expect(() => store.tokens.create(sample('abcdef123456', { label: '  ' }), ada)).toThrow(StoreError);
-  expect(() => store.tokens.create(sample('abcdef123456', { cidrs: Array(21).fill('10.0.0.0/8') }), ada)).toThrow(
-    StoreError,
-  );
+  expect(() =>
+    store.tokens.create(sample('abcdef123456', { cidrs: Array(21).fill('10.0.0.0/8') }), ada),
+  ).toThrow(StoreError);
   store.tokens.create(sample('abcdef123456'), ada);
   // The same hash twice is two rows for one secret: refused.
-  expect(() => store.tokens.create(sample('abcdef654321', { hash: hashOf('secret-abcdef123456') }), ada)).toThrow();
+  expect(() =>
+    store.tokens.create(sample('abcdef654321', { hash: hashOf('secret-abcdef123456') }), ada),
+  ).toThrow();
   for (let i = 1; i < MAX_TOKENS; i += 1) {
     store.tokens.create(sample(`t${String(i).padStart(11, '0')}`), ada);
   }

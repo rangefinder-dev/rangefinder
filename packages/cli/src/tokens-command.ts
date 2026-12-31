@@ -1,13 +1,18 @@
-import { apiOf, effectiveConfig, openConfiguredStore, type RangefinderConfig } from '@rangefinder-dev/compose';
-import { API_SCOPES, mintToken, TokensRequestError, viewOf, type TokenView } from '@rangefinder-dev/server';
+import {
+  apiOf,
+  effectiveConfig,
+  openConfiguredStore,
+  type RangefinderConfig,
+} from '@rangefinder-dev/compose';
+import { API_SCOPES, mintToken, TokensRequestError, type TokenView, viewOf } from '@rangefinder-dev/server';
 import type { Store } from '@rangefinder-dev/store';
 import { InputError, type Lines } from './plan-commands.js';
 
 /**
  * `rangefinder tokens create|list|revoke`: access tokens for the public read API (docs/api.md), kept in
  * the store the config names. `create` prints the token once and keeps only its hash; nothing here
- * can print a token again, and nothing here moves a ticket or writes to a tracker. It makes API tokens
- * only: a SCIM token is made on the Tokens page, where it is shown with what it is for.
+ * can print a token again, and nothing here moves a ticket or writes to a tracker. It makes read
+ * tokens only.
  */
 
 const NO_STORE = 'No store is set up in this config, and tokens are kept in the store.';
@@ -45,20 +50,20 @@ export async function tokensCommand(config: RangefinderConfig, options: TokensOp
   const { sub, rest } = options;
   if (sub !== 'create' && sub !== 'list' && sub !== 'revoke') {
     throw new InputError(
-      sub
-        ? `Unknown tokens command: ${sub}`
-        : 'tokens needs a sub-command: create, list or revoke <id>.',
+      sub ? `Unknown tokens command: ${sub}` : 'tokens needs a sub-command: create, list or revoke <id>.',
     );
   }
   if (sub !== 'revoke' && rest.length > 0) throw new InputError(`tokens ${sub} takes no arguments.`);
-  if (sub === 'revoke' && rest.length !== 1) throw new InputError('tokens revoke needs exactly one token id.');
+  if (sub === 'revoke' && rest.length !== 1)
+    throw new InputError('tokens revoke needs exactly one token id.');
   const env = options.env ?? process.env;
   const now = options.now?.() ?? new Date();
 
   if (sub === 'list') {
     const store = config.store ? openConfiguredStore(config, env, { mode: 'read' }) : null;
     if (!config.store) return { out: [NO_STORE], err: [] };
-    if (!store) return { out: ['The store has not been made yet: it is made when the server first starts.'], err: [] };
+    if (!store)
+      return { out: ['The store has not been made yet: it is made when the server first starts.'], err: [] };
     try {
       const views = store.tokens.list().map((token) => viewOf(token, now.getTime()));
       if (options.json) return { out: [JSON.stringify(views, null, 2)], err: [] };
@@ -83,7 +88,11 @@ export async function tokensCommand(config: RangefinderConfig, options: TokensOp
       const id = rest[0] ?? '';
       const done = /^[A-Za-z0-9]{6,24}$/.test(id) && store.tokens.revoke(id, COMMAND_LINE, now.toISOString());
       return {
-        out: [done ? `Revoked ${id}. It stops working at once; the history keeps the record.` : `No active token has the id ${id.slice(0, 40)}.`],
+        out: [
+          done
+            ? `Revoked ${id}. It stops working at once; the history keeps the record.`
+            : `No active token has the id ${id.slice(0, 40)}.`,
+        ],
         err: [],
       };
     }
@@ -116,7 +125,11 @@ export async function tokensCommand(config: RangefinderConfig, options: TokensOp
           ...(options.cidrs ? { cidrs: options.cidrs } : {}),
         },
         COMMAND_LINE,
-        { maxDays: api.tokenMaxDays, defaultRatePerMinute: api.defaultRatePerMinute, maxActive: api.maxActiveTokens },
+        {
+          maxDays: api.tokenMaxDays,
+          defaultRatePerMinute: api.defaultRatePerMinute,
+          maxActive: api.maxActiveTokens,
+        },
         now,
       );
       const view = viewOf(made.record, now.getTime());

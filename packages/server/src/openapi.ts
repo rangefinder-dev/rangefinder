@@ -52,13 +52,16 @@ function operation(route: V1Route): Record<string, unknown> {
     });
   }
   for (const one of route.query) {
-    parameters.push({ name: one.name, in: 'query', required: false, description: one.description, schema: { type: 'string' } });
+    parameters.push({
+      name: one.name,
+      in: 'query',
+      required: false,
+      description: one.description,
+      schema: { type: 'string' },
+    });
   }
   if (route.paged) {
-    parameters.push(
-      { $ref: '#/components/parameters/Limit' },
-      { $ref: '#/components/parameters/Cursor' },
-    );
+    parameters.push({ $ref: '#/components/parameters/Limit' }, { $ref: '#/components/parameters/Cursor' });
   }
   const scope = route.scope;
   return {
@@ -104,7 +107,8 @@ export function openApiDocument(): Record<string, unknown> {
     info: {
       title: 'Rangefinder public API',
       version: API_VERSION,
-      summary: 'Read-only access to what Rangefinder reads: features, slices, tasks, the board, reports, releases and the history.',
+      summary:
+        'Read-only access to what Rangefinder reads: features, slices, tasks, the board, reports, releases and the history.',
       description: [
         'Every route is a GET. Nothing here moves a ticket, approves or merges: the API has no write route and no scope that writes.',
         'Stability: this is version 1 (/api/v1/). Within it fields are only added, never removed, renamed or given another meaning, and an error `code` never changes. A client must ignore fields it does not know. A breaking change is a new version at /api/v2/, and v1 keeps answering for at least twelve months after v2 is announced in the changelog.',
@@ -114,7 +118,16 @@ export function openApiDocument(): Record<string, unknown> {
     },
     servers: [{ url: '/', description: 'The address you reach Rangefinder at.' }],
     security: [{ bearerAuth: [] }],
-    tags: [{ name: 'me' }, { name: 'features' }, { name: 'slices' }, { name: 'board' }, { name: 'reports' }, { name: 'release' }, { name: 'releases' }, { name: 'audit' }],
+    tags: [
+      { name: 'me' },
+      { name: 'features' },
+      { name: 'slices' },
+      { name: 'board' },
+      { name: 'reports' },
+      { name: 'release' },
+      { name: 'releases' },
+      { name: 'audit' },
+    ],
     paths,
     components: {
       securitySchemes: {
@@ -127,7 +140,8 @@ export function openApiDocument(): Record<string, unknown> {
           type: 'apiKey',
           in: 'cookie',
           name: 'rangefinder_session',
-          description: 'A signed-in person\u2019s browser session. For trying the API from the app; scripts use a token.',
+          description:
+            'A signed-in person\u2019s browser session. For trying the API from the app; scripts use a token.',
         },
       },
       parameters: {

@@ -20,6 +20,7 @@ import type {
   StoreProblem,
 } from '@rangefinder-dev/store';
 import { z } from 'zod';
+import { ApiConfigSchema, apiOf } from './api-config.js';
 import {
   AgentJobsConfigSchema,
   MemberDomainsSchema,
@@ -34,7 +35,6 @@ import {
   serverDraftModelProblems,
   serverDraftReposProblems,
 } from './config.js';
-import { ApiConfigSchema, apiOf } from './api-config.js';
 import { movesOf } from './moves.js';
 import { TENANT_HEADERS_SECRET, TenantTelemetrySchema } from './tenant-exporter.js';
 

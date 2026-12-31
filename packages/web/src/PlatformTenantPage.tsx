@@ -262,7 +262,7 @@ const NUMBER = new Intl.NumberFormat('en', { useGrouping: true });
  */
 function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
   const [usage, setUsage] = useState<PlatformTenantUsage | null>(null);
-  const [fields, setFields] = useState({ requests: '', outbound: '', models: '', tokens: '', scim: '' });
+  const [fields, setFields] = useState({ requests: '', outbound: '', models: '', tokens: '' });
   const [said, setSaid] = useState('');
   const [refused, setRefused] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -274,7 +274,6 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       outbound: one.limits.outboundPerHour?.toString() ?? '',
       models: one.limits.modelCallsPerDay?.toString() ?? '',
       tokens: one.limits.apiTokens?.toString() ?? '',
-      scim: one.limits.scimUsers?.toString() ?? '',
     });
   }, []);
   useEffect(() => {
@@ -306,7 +305,6 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
       outboundPerHour: parse(fields.outbound),
       modelCallsPerDay: parse(fields.models),
       apiTokens: parse(fields.tokens),
-      scimUsers: parse(fields.scim),
     };
     setSaid('');
     if (Object.values(asked).includes(undefined) || Object.values(asked).includes(0)) {
@@ -329,7 +327,6 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
             : {}),
           // Off until a number is given: empty takes the switch back off.
           apiTokens: asked.apiTokens ?? null,
-          scimUsers: asked.scimUsers ?? null,
         }),
       );
       setSaid('Saved. The limits apply at once.');
@@ -395,18 +392,9 @@ function LimitsPanel({ tenant }: { tenant: PlatformTenant }) {
             onChange={(event) => setFields({ ...fields, tokens: event.target.value })}
           />
         </FormField>
-        <FormField label="SCIM: the most people it may hold">
-          <input
-            type="text"
-            inputMode="numeric"
-            value={fields.scim}
-            placeholder="Empty: SCIM is off for this tenant"
-            onChange={(event) => setFields({ ...fields, scim: event.target.value })}
-          />
-        </FormField>
         <p className="muted">
-          Access tokens and SCIM are off for a tenant until a number is given. The tenant's own admins then
-          make tokens on their Tokens page; this page shows only the switch and the cap.
+          Access tokens are off for a tenant until a number is given. The tenant's own admins then make tokens
+          on their Tokens page; this page shows only the switch and the cap.
         </p>
         <div role="status">{said && <p>{said}</p>}</div>
         {refused !== null && <Refusal error={refused} />}

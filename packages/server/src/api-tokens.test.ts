@@ -2,10 +2,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { composeLive, RangefinderConfigSchema, settingSchemas } from '@rangefinder-dev/compose';
-import { newKey, openMemoryStore, readKey, type Store } from '@rangefinder-dev/store';
+import { newKey, openMemoryStore, readKey } from '@rangefinder-dev/store';
 import { expect, test } from 'vitest';
-import { createApp } from './app.js';
 import { hashToken, inAnyCidr, looksLikeToken, parseCidr } from './api-tokens.js';
+import { createApp } from './app.js';
+
+/** A parsed reply whose shape the test checks by looking. */
+type Loose = { [key: string]: Loose };
 
 const ADA = 'ada.admin@example.com';
 const BOB = 'bob@example.com';
@@ -50,7 +53,7 @@ async function mint(app: App, body: Record<string, unknown> = {}, email = ADA) {
     headers: { ...JSON_HEADERS, ...as(email) },
     body: JSON.stringify({ label: 'ci', scopes: ['read:slices'], expiresInDays: 30, ...body }),
   });
-  return { res, json: (await res.json()) as Record<string, any> };
+  return { res, json: (await res.json()) as Loose };
 }
 
 const withToken = (token: string, extra: Record<string, string> = {}) => ({
@@ -65,7 +68,13 @@ test('an admin makes a token: shown once, kept only as a hash, listed without it
   const secret = json.token as string;
   expect(looksLikeToken(secret)).toBe(true);
   expect(secret.startsWith('rft_')).toBe(true);
-  expect(json.view).toMatchObject({ label: 'ci', kind: 'api', scopes: ['read:slices'], state: 'active', ratePerMinute: 60 });
+  expect(json.view).toMatchObject({
+    label: 'ci',
+    kind: 'api',
+    scopes: ['read:slices'],
+    state: 'active',
+    ratePerMinute: 60,
+  });
   // The store holds the hash and not the secret.
   expect(store.tokens.find(hashToken(secret))?.id).toBe(json.view.id);
   const list = await app.request('/api/tokens', { headers: as(ADA) });
@@ -85,13 +94,25 @@ test('only an admin makes, lists or revokes tokens, and a token cannot', async (
     ['POST', '/api/tokens'],
     ['DELETE', `/api/tokens/${json.view.id}`],
   ] as const) {
-    const bob = await app.request(path, { method, headers: { ...JSON_HEADERS, ...as(BOB) }, body: method === 'POST' ? '{}' : null });
+    const bob = await app.request(path, {
+      method,
+      headers: { ...JSON_HEADERS, ...as(BOB) },
+      body: method === 'POST' ? '{}' : null,
+    });
     expect(bob.status).toBe(403);
-    const nobody = await app.request(path, { method, headers: JSON_HEADERS, body: method === 'POST' ? '{}' : null });
+    const nobody = await app.request(path, {
+      method,
+      headers: JSON_HEADERS,
+      body: method === 'POST' ? '{}' : null,
+    });
     expect(nobody.status).toBe(401);
-    const token = await app.request(path, { method, ...withToken(json.token), body: method === 'POST' ? '{}' : null });
+    const token = await app.request(path, {
+      method,
+      ...withToken(json.token),
+      body: method === 'POST' ? '{}' : null,
+    });
     expect(token.status).toBe(403);
-    expect(((await token.json()) as any).error.code).toBe('route_not_allowed');
+    expect(((await token.json()) as Loose).error.code).toBe('route_not_allowed');
   }
 });
 
@@ -102,9 +123,9 @@ test('tokens are off unless switched on: they cannot be made or used', async () 
   expect(made.json.error).toBe('tokens_disabled');
   const used = await app.request('/api/v1/slices', withToken(`rft_${'a'.repeat(12)}_${'b'.repeat(43)}`));
   expect(used.status).toBe(403);
-  expect(((await used.json()) as any).error.code).toBe('tokens_disabled');
+  expect(((await used.json()) as Loose).error.code).toBe('tokens_disabled');
   const list = await (await app.request('/api/tokens', { headers: as(ADA) })).json();
-  expect((list as any).enabled).toBe(false);
+  expect((list as Loose).enabled).toBe(false);
 });
 
 test('a platform admin decides per tenant: off until a number is given, and it is the most active tokens', async () => {
@@ -117,8 +138,10 @@ test('a platform admin decides per tenant: off until a number is given, and it i
   expect(second.res.status).toBe(409);
   expect(second.json.error).toBe('too_many_tokens');
   allowed = {};
-  const { json } = await (async () => ({ json: await (await app.request('/api/tokens', { headers: as(ADA) })).json() }))();
-  expect((json as any).enabled).toBe(false);
+  const { json } = await (async () => ({
+    json: await (await app.request('/api/tokens', { headers: as(ADA) })).json(),
+  }))();
+  expect((json as Loose).enabled).toBe(false);
 });
 
 test('expiry is required, at most 365 days, and the setting can lower it', async () => {
@@ -162,10 +185,10 @@ test('a token reads the v1 routes its scopes allow, and says its rate', async ()
   expect(res.headers.get('ratelimit-limit')).toBe('5');
   expect(res.headers.get('ratelimit-remaining')).toBe('4');
   expect(Number(res.headers.get('ratelimit-reset'))).toBeGreaterThan(0);
-  const body = (await res.json()) as any;
+  const body = (await res.json()) as Loose;
   expect(body.data).toHaveLength(3);
   expect(body.page.next).toEqual(expect.any(String));
-  const me = (await (await app.request('/api/v1/me', withToken(json.token))).json()) as any;
+  const me = (await (await app.request('/api/v1/me', withToken(json.token))).json()) as Loose;
   expect(me.data).toMatchObject({ kind: 'token', label: 'ci', scopes: ['read:slices'] });
 });
 
@@ -182,14 +205,20 @@ test('a route outside the scopes is refused with a machine-readable code', async
     const res = await app.request(path, withToken(json.token));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({
-      error: { code: 'scope_missing', message: `This token does not have the scope ${scope}.`, required_scope: scope },
+      error: {
+        code: 'scope_missing',
+        message: `This token does not have the scope ${scope}.`,
+        required_scope: scope,
+      },
     });
   }
 });
 
 test('a token has no way to write, and none to reach anything outside /api/v1', async () => {
   const { app } = build();
-  const { json } = await mint(app, { scopes: ['read:slices', 'read:board', 'read:reports', 'read:releases', 'read:audit'] });
+  const { json } = await mint(app, {
+    scopes: ['read:slices', 'read:board', 'read:reports', 'read:releases', 'read:audit'],
+  });
   for (const [method, path] of [
     ['POST', '/api/slices/CLAIM-1/claim'],
     ['PATCH', '/api/slices/CLAIM-1'],
@@ -202,9 +231,13 @@ test('a token has no way to write, and none to reach anything outside /api/v1', 
     ['POST', '/api/v1/slices'],
     ['DELETE', '/api/v1/slices/CLAIM-1'],
   ] as const) {
-    const res = await app.request(path, { method, headers: { ...JSON_HEADERS, authorization: `Bearer ${json.token}` }, body: method === 'GET' || method === 'DELETE' ? null : '{}' });
+    const res = await app.request(path, {
+      method,
+      headers: { ...JSON_HEADERS, authorization: `Bearer ${json.token}` },
+      body: method === 'GET' || method === 'DELETE' ? null : '{}',
+    });
     expect(res.status, `${method} ${path}`).toBe(403);
-    expect(((await res.json()) as any).error.code).toBe('route_not_allowed');
+    expect(((await res.json()) as Loose).error.code).toBe('route_not_allowed');
   }
 });
 
@@ -215,7 +248,7 @@ test('an unknown, revoked or expired token is refused in its own words, and the 
   const unknown = await app.request('/api/v1/slices', withToken(`rft_${'a'.repeat(12)}_${'b'.repeat(43)}`));
   expect(unknown.status).toBe(401);
   expect(unknown.headers.get('www-authenticate')).toContain('Bearer');
-  expect(((await unknown.json()) as any).error.code).toBe('invalid_token');
+  expect(((await unknown.json()) as Loose).error.code).toBe('invalid_token');
 
   await app.request('/api/v1/slices', withToken(json.token));
   await app.request('/api/v1/slices', withToken(json.token));
@@ -227,18 +260,27 @@ test('an unknown, revoked or expired token is refused in its own words, and the 
   now += 2 * 86_400_000;
   const expired = await app.request('/api/v1/slices', withToken(json.token));
   expect(expired.status).toBe(401);
-  expect(((await expired.json()) as any).error.code).toBe('token_expired');
+  expect(((await expired.json()) as Loose).error.code).toBe('token_expired');
 
   const other = await mint(app, { label: 'other', expiresInDays: 30 });
   expect((await app.request('/api/v1/slices', withToken(other.json.token))).status).toBe(200);
-  const revoke = await app.request(`/api/tokens/${other.json.view.id}`, { method: 'DELETE', headers: as(ADA) });
+  const revoke = await app.request(`/api/tokens/${other.json.view.id}`, {
+    method: 'DELETE',
+    headers: as(ADA),
+  });
   expect(revoke.status).toBe(200);
   const revoked = await app.request('/api/v1/slices', withToken(other.json.token));
   expect(revoked.status).toBe(401);
-  expect(((await revoked.json()) as any).error.code).toBe('token_revoked');
-  const again = await app.request(`/api/tokens/${other.json.view.id}`, { method: 'DELETE', headers: as(ADA) });
+  expect(((await revoked.json()) as Loose).error.code).toBe('token_revoked');
+  const again = await app.request(`/api/tokens/${other.json.view.id}`, {
+    method: 'DELETE',
+    headers: as(ADA),
+  });
   expect(again.status).toBe(404);
-  const actions = store.audit.list(50).filter((e) => e.kind === 'token').map((e) => e.action);
+  const actions = store.audit
+    .list(50)
+    .filter((e) => e.kind === 'token')
+    .map((e) => e.action);
   expect(actions).toContain('create');
   expect(actions).toContain('revoke');
 });
@@ -253,7 +295,7 @@ test('a token over its rate is told how long to wait', async () => {
   expect(third.status).toBe(429);
   expect(Number(third.headers.get('retry-after'))).toBeGreaterThan(0);
   expect(third.headers.get('ratelimit-remaining')).toBe('0');
-  expect(((await third.json()) as any).error.code).toBe('rate_limited');
+  expect(((await third.json()) as Loose).error.code).toBe('rate_limited');
   now += 61_000;
   expect((await app.request('/api/v1/me', withToken(json.token))).status).toBe(200);
 });
@@ -268,7 +310,7 @@ test('a token with source ranges works only from them', async () => {
   expect((await from('2001:db8:1::5')).status).toBe(200);
   const outside = await from('198.51.100.1');
   expect(outside.status).toBe(403);
-  expect(((await outside.json()) as any).error.code).toBe('source_not_allowed');
+  expect(((await outside.json()) as Loose).error.code).toBe('source_not_allowed');
   expect((await from('')).status).toBe(403);
 });
 
@@ -300,7 +342,7 @@ test('lists are paged with an opaque cursor and refuse a bad one', async () => {
       `/api/v1/slices?limit=7${cursor ? `&cursor=${cursor}` : ''}`,
       withToken(json.token),
     );
-    const body = (await res.json()) as any;
+    const body = (await res.json()) as Loose;
     seen.push(...body.data.map((slice: { key: string }) => slice.key));
     cursor = body.page.next;
     if (!cursor) break;
@@ -320,7 +362,7 @@ test('audit is read with its own scope, and a person who is not an admin may not
   const { json } = await mint(app, { scopes: ['read:audit'] });
   const res = await app.request('/api/v1/audit', withToken(json.token));
   expect(res.status).toBe(200);
-  const entries = ((await res.json()) as any).data as { kind: string; action: string }[];
+  const entries = ((await res.json()) as Loose).data as { kind: string; action: string }[];
   expect(entries.some((e) => e.kind === 'token' && e.action === 'create')).toBe(true);
   expect((await app.request('/api/v1/audit', { headers: as(BOB) })).status).toBe(403);
   expect((await app.request('/api/v1/audit', { headers: as(ADA) })).status).toBe(200);
@@ -330,7 +372,7 @@ test('audit is read with its own scope, and a person who is not an admin may not
 test('a signed-in person may read v1 too, held to their role', async () => {
   const { app } = build();
   expect((await app.request('/api/v1/slices', { headers: as(BOB) })).status).toBe(200);
-  const me = (await (await app.request('/api/v1/me', { headers: as(BOB) })).json()) as any;
+  const me = (await (await app.request('/api/v1/me', { headers: as(BOB) })).json()) as Loose;
   expect(me.data.kind).toBe('person');
   expect((await app.request('/api/v1/slices')).status).toBe(401);
   expect((await app.request('/api/v1/nothing-here', { headers: as(BOB) })).status).toBe(404);
@@ -340,7 +382,7 @@ test('a bad key is a 404 and a feature or slice that is not there is said so in 
   const { app } = build();
   const get = async (path: string) => {
     const res = await app.request(path, { headers: as(BOB) });
-    return { status: res.status, body: (await res.json()) as any };
+    return { status: res.status, body: (await res.json()) as Loose };
   };
   expect((await get('/api/v1/slices/not-a-key')).status).toBe(404);
   const missing = await get('/api/v1/slices/NOPE-999');
@@ -372,7 +414,17 @@ test('source ranges: addresses and CIDR, IPv4 and IPv6, and nothing else', () =>
   expect(parseCidr('10.0.0.1')).not.toBeNull();
   expect(parseCidr('2001:db8::/32')).not.toBeNull();
   expect(parseCidr('::1')).not.toBeNull();
-  for (const bad of ['', '10.0.0/8', '10.0.0.256', '10.0.0.0/33', '::1/129', '1.2.3.4/x', '1.2.3.4/8/8', 'a'.repeat(80), '2001:::1']) {
+  for (const bad of [
+    '',
+    '10.0.0/8',
+    '10.0.0.256',
+    '10.0.0.0/33',
+    '::1/129',
+    '1.2.3.4/x',
+    '1.2.3.4/8/8',
+    'a'.repeat(80),
+    '2001:::1',
+  ]) {
     expect(parseCidr(bad), bad).toBeNull();
   }
   expect(inAnyCidr('10.1.2.3', ['10.0.0.0/8'])).toBe(true);

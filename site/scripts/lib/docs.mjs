@@ -29,6 +29,7 @@ export const DOC_GROUPS = [
       'sign-in',
       'oauth',
       'roles',
+      'api',
     ],
   },
   {
@@ -86,6 +87,7 @@ export const DOC_GROUPS = [
       'design/roadmap',
       'design/signed-notes',
       'design/agent-jobs',
+      'design/api-and-scim',
       'design/cloud-spaces',
       'design/cloud-agents-requirements',
     ],

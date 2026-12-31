@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serveStatic } from '@hono/node-server/serve-static';
 import {
+  apiOf,
   BadTeamError,
   ConfigError,
   chooseTeam,
   type Deps,
-  apiOf,
   fixedLive,
   isAdmin,
   type Live,
@@ -103,6 +103,7 @@ import {
   type Telemetry,
   tenantConsole,
 } from '@rangefinder-dev/ports';
+import { MAX_AUDIT_LISTED } from '@rangefinder-dev/store';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
@@ -115,13 +116,19 @@ import {
   type JobView,
   StartJobSchema,
 } from './agent-jobs.js';
-import { runAudit } from './audit.js';
 import { bearerOf, clientAddress, looksLikeToken, TokenAuthority, TokensRequestError } from './api-tokens.js';
-import { MAX_AUDIT_LISTED } from '@rangefinder-dev/store';
-import { API_V1_PREFIX, matchV1, paginate, transformV1, V1_KEY, V1_ROUTES, V1Error, v1ErrorOf } from './api-v1.js';
+import {
+  API_V1_PREFIX,
+  matchV1,
+  paginate,
+  transformV1,
+  V1_KEY,
+  V1_ROUTES,
+  V1Error,
+  v1ErrorOf,
+} from './api-v1.js';
+import { runAudit } from './audit.js';
 import { auditCsv, auditMarkdown, type TicketAuditResponse } from './audit-render.js';
-import { openApiJson } from './openapi.js';
-import { accessOf, listTokensFor, makeTokenFor, revokeTokenFor } from './tokens-routes.js';
 import { Authoring, AuthoringRequestError } from './authoring.js';
 import { readAuthority } from './authority.js';
 import { type BoardResponse, buildBoard } from './board.js';
@@ -159,6 +166,7 @@ import { boardLearn } from './learn-undecided.js';
 import { makeLinkReader } from './link-reach.js';
 import { type MoveSaid, Moves, type MovesOptions, MovesRequestError } from './moves.js';
 import { type OnboardingResponse, offerOnboarding, onboardingFor } from './onboarding.js';
+import { openApiJson } from './openapi.js';
 import { DraftGate, draftAvailability, draftPlan, HANDOFF_WORDS, readContextPack } from './plan-draft.js';
 import {
   approveStoredPlan,
@@ -266,6 +274,7 @@ import {
   suggestTenantJiraStatuses,
 } from './tenant-settings.js';
 import { recordOccurrence, toilPage } from './toil.js';
+import { accessOf, listTokensFor, makeTokenFor, revokeTokenFor } from './tokens-routes.js';
 import { buildUpstream } from './upstream.js';
 
 /** The largest thing sent is a pasted plan; this leaves room for one and no more. */
@@ -297,11 +306,11 @@ const jobKindFilter = (kind: string | undefined): { kind?: string } =>
 
 export interface AppOptions {
   /**
-   * On a shared server: what the platform admin allows this tenant to do with access tokens and
-   * SCIM, asked on each request (a number is the most; left out means off). Left out of the options, the config file's
+   * On a shared server: what the platform admin allows this tenant to do with access tokens,
+   * asked on each request (a number is the most; left out means off). Left out of the options, the config file's
    * `api` section decides (docs/api.md).
    */
-  access?: () => { apiTokens?: number; scimUsers?: number };
+  access?: () => { apiTokens?: number };
   /** For tests: the clock access tokens are checked and rate limited by. */
   tokenNow?: () => number;
   /** This tenant's own telemetry exporter (docs/telemetry.md): its status, for the settings page. Left out: there is none. */
@@ -664,7 +673,8 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     // sign-in is looked for, and nothing but a read is let through.
     const internal = c.env?.internal;
     if (internal) {
-      if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return c.json<ErrorResponse>({ error: 'read_only' }, 403);
+      if (c.req.method !== 'GET' && c.req.method !== 'HEAD')
+        return c.json<ErrorResponse>({ error: 'read_only' }, 403);
       c.set('user', internal.user);
       c.set('deps', live.deps());
       return next();
@@ -679,7 +689,10 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     if (bearer !== null && looksLikeToken(bearer)) {
       const access = accessNow();
       if (!access.tokens || !live.store) {
-        return c.json(new V1Error(403, 'tokens_disabled', 'Access tokens are not switched on here.').body, 403);
+        return c.json(
+          new V1Error(403, 'tokens_disabled', 'Access tokens are not switched on here.').body,
+          403,
+        );
       }
       const ip = clientAddress(
         c.env?.incoming?.socket?.remoteAddress ?? '',
@@ -693,13 +706,15 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         c.header('RateLimit-Reset', String(verdict.rate.resetSeconds));
       }
       if (!verdict.ok) {
-        if (verdict.retryAfterSeconds !== undefined) c.header('Retry-After', String(verdict.retryAfterSeconds));
+        if (verdict.retryAfterSeconds !== undefined)
+          c.header('Retry-After', String(verdict.retryAfterSeconds));
         return tokenRefusal(c, new V1Error(verdict.status, verdict.code, verdict.reason));
       }
       const route = matchV1(c.req.method, c.req.path);
       if (!route) {
         return c.json(
-          new V1Error(403, 'route_not_allowed', 'An access token may use only the GET routes under /api/v1/.').body,
+          new V1Error(403, 'route_not_allowed', 'An access token may use only the GET routes under /api/v1/.')
+            .body,
           403,
         );
       }
@@ -2059,7 +2074,11 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       if (route.path.includes(':key') && !V1_KEY.test(key)) {
         throw new V1Error(404, 'not_found', 'There is nothing at that address.');
       }
-      if (route.adminSession === true && c.get('principal') === undefined && !isAdmin(live.file, c.get('user'))) {
+      if (
+        route.adminSession === true &&
+        c.get('principal') === undefined &&
+        !isAdmin(live.file, c.get('user'))
+      ) {
         throw new V1Error(403, 'admin_required', 'Only an admin may read this.');
       }
       const page = { limit: c.req.query('limit'), cursor: c.req.query('cursor') };
@@ -2070,8 +2089,20 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
         const principal = c.get('principal');
         return c.json({
           data: principal
-            ? { kind: 'token', id: principal.id, label: principal.label, scopes: [...principal.scopes], expiresAt: principal.expiresAt }
-            : { kind: 'person', id: c.get('user').id, label: c.get('user').name, scopes: [], expiresAt: null },
+            ? {
+                kind: 'token',
+                id: principal.id,
+                label: principal.label,
+                scopes: [...principal.scopes],
+                expiresAt: principal.expiresAt,
+              }
+            : {
+                kind: 'person',
+                id: c.get('user').id,
+                label: c.get('user').name,
+                scopes: [],
+                expiresAt: null,
+              },
         });
       }
       if (route.id === 'getFeature') {
@@ -2092,12 +2123,17 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       const answer = await readThrough(c, route.from.replace(':key', encodeURIComponent(key)), inner);
       if (answer.status !== 200) throw v1ErrorOf(answer.status, answer.body);
       return c.json(
-        transformV1(route, (answer.body ?? {}) as Record<string, unknown>, { ...page, feature: c.req.query('feature') }),
+        transformV1(route, (answer.body ?? {}) as Record<string, unknown>, {
+          ...page,
+          feature: c.req.query('feature'),
+        }),
       );
     });
   }
   // Anything else under /api/v1/ is not there: said in the v1 error shape, not the app's.
-  app.all(`${API_V1_PREFIX}/*`, (c) => c.json(new V1Error(404, 'not_found', 'There is nothing at that address.').body, 404));
+  app.all(`${API_V1_PREFIX}/*`, (c) =>
+    c.json(new V1Error(404, 'not_found', 'There is nothing at that address.').body, 404),
+  );
 
   // --- moving work, as the person who asks, with their own account in the tracker: see ./moves.ts ---
 

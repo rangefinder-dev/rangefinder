@@ -260,7 +260,10 @@ function tokenOf(row: Record<string, unknown>): TokenRecord {
     try {
       const parsed: unknown = JSON.parse(text(value, 4000));
       return Array.isArray(parsed)
-        ? parsed.filter((one): one is string => typeof one === 'string').slice(0, max).map((one) => text(one, 100))
+        ? parsed
+            .filter((one): one is string => typeof one === 'string')
+            .slice(0, max)
+            .map((one) => text(one, 100))
         : [];
     } catch {
       return [];
@@ -279,8 +282,7 @@ function tokenOf(row: Record<string, unknown>): TokenRecord {
     firstUsedAt: orNull(row.first_used_at),
     lastUsedAt: orNull(row.last_used_at),
     revokedAt: orNull(row.revoked_at),
-    revokedBy:
-      typeof row.revoked_at === 'string' ? actorOf(row.revoked_by_name, row.revoked_by_email) : null,
+    revokedBy: typeof row.revoked_at === 'string' ? actorOf(row.revoked_by_name, row.revoked_by_email) : null,
     ratePerMinute: Number.isSafeInteger(Number(row.rate_per_minute)) ? Number(row.rate_per_minute) : 60,
     cidrs: list(row.cidrs, MAX_TOKEN_CIDRS),
   };
@@ -843,7 +845,10 @@ export class SqliteStore implements Store {
       return this.#write('making a token', (db) => {
         const count = Number(db.prepare('SELECT COUNT(*) AS n FROM api_tokens').get()?.n ?? 0);
         if (count >= MAX_TOKENS) {
-          throw new StoreError('too-many', `The store keeps at most ${MAX_TOKENS} tokens: delete none, revoke and wait for the old to expire.`);
+          throw new StoreError(
+            'too-many',
+            `The store keeps at most ${MAX_TOKENS} tokens: delete none, revoke and wait for the old to expire.`,
+          );
         }
         const at = this.#now().toISOString();
         db.prepare(
@@ -893,8 +898,10 @@ export class SqliteStore implements Store {
     markUsed: (id, at) => {
       // A store opened to read cannot note a use: the use is still allowed, and nothing is written.
       if (this.#readOnly) return { first: false };
-      return this.#write('noting a token\'s use', (db) => {
-        const row = db.prepare('SELECT first_used_at, label, kind, scopes FROM api_tokens WHERE id = ?').get(id);
+      return this.#write("noting a token's use", (db) => {
+        const row = db
+          .prepare('SELECT first_used_at, label, kind, scopes FROM api_tokens WHERE id = ?')
+          .get(id);
         if (!row) return { first: false };
         const first = row.first_used_at === null;
         db.prepare(
@@ -916,7 +923,9 @@ export class SqliteStore implements Store {
       this.#write('revoking a token', (db) => {
         const when = at ?? this.#now().toISOString();
         const actor = actorOf(by.name, by.email);
-        const row = db.prepare('SELECT label, kind FROM api_tokens WHERE id = ? AND revoked_at IS NULL').get(id);
+        const row = db
+          .prepare('SELECT label, kind FROM api_tokens WHERE id = ? AND revoked_at IS NULL')
+          .get(id);
         if (!row) return false;
         db.prepare(
           'UPDATE api_tokens SET revoked_at = ?, revoked_by_name = ?, revoked_by_email = ? WHERE id = ?',

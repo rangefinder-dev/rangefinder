@@ -127,7 +127,6 @@ test('a platform admin sets a tenant its own limits: kept, applied at once, audi
     outboundPerHour: 0,
     modelCallsPerDay: 2,
     apiTokens: 0,
-    scimUsers: 0,
   });
 
   const listed = await admin.usage();
@@ -286,29 +285,27 @@ test('a creation refused after its secrets were written takes its new settings f
   expect(existsSync(join(dir, 'tenants', 'second.db'))).toBe(false);
 });
 
-test('access tokens and SCIM are off for a tenant until a platform admin gives a number, and then take it back', async () => {
+test('access tokens are off for a tenant until a platform admin gives a number, and then take it back', async () => {
   const limits = limitsOn();
   const admin = build(limits);
   await admin.create(ME, tenant('acme'));
   expect(limits.accessFor('acme')).toEqual({});
-  const set = await admin.setLimits(ME, 'acme', { apiTokens: 5, scimUsers: 200 });
-  expect(set.limits).toEqual({ apiTokens: 5, scimUsers: 200 });
-  expect(limits.accessFor('acme')).toEqual({ apiTokens: 5, scimUsers: 200 });
-  expect(limits.accessFor('beta')).toEqual({});
-  // Each is its own switch.
-  await admin.setLimits(ME, 'acme', { scimUsers: null });
+  const set = await admin.setLimits(ME, 'acme', { apiTokens: 5 });
+  expect(set.limits).toEqual({ apiTokens: 5 });
   expect(limits.accessFor('acme')).toEqual({ apiTokens: 5 });
+  expect(limits.accessFor('beta')).toEqual({});
   await admin.setLimits(ME, 'acme', { apiTokens: null });
   expect(limits.accessFor('acme')).toEqual({});
   expect(store.allTenantLimits()).toEqual([]);
   const entries = await audit.list({ action: 'tenant.limits-changed' });
-  expect(entries[0]?.detail).toMatchObject({ apiTokens: 0, scimUsers: 0 });
-  expect(entries[2]?.detail).toMatchObject({ apiTokens: 5, scimUsers: 200 });
+  expect(entries[0]?.detail).toMatchObject({ apiTokens: 0 });
+  expect(entries[1]?.detail).toMatchObject({ apiTokens: 5 });
   // Not a switch that can be set to nonsense.
   await expect(admin.setLimits(ME, 'acme', { apiTokens: 501 })).rejects.toBeInstanceOf(PlatformAdminError);
   await expect(admin.setLimits(ME, 'acme', { apiTokens: 0 })).rejects.toBeInstanceOf(PlatformAdminError);
 });
 
 test('saved access limits are read with care', () => {
-  expect(parseTenantLimits('{"apiTokens":3,"scimUsers":0}')).toEqual({ apiTokens: 3 });
+  expect(parseTenantLimits('{"apiTokens":3,"scimUsers":4}')).toEqual({ apiTokens: 3 });
+  expect(parseTenantLimits('{"apiTokens":0}')).toEqual({});
 });

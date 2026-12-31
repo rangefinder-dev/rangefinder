@@ -303,7 +303,8 @@ test('every registered /api route is recorded as admin only or open to anyone si
 });
 
 test('no route about settings, the vault, the history or drafting tests is left out of the admin list', () => {
-  const sensitive = /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|tokens|openapi|scim)/;
+  const sensitive =
+    /^[A-Z]+ \/api\/(settings|secrets|audit|plan\/server-draft|tenant-settings|tokens|openapi|scim)/;
   const unlisted = registered.filter(
     (route) =>
       sensitive.test(route) &&

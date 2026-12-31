@@ -633,8 +633,6 @@ export interface TenantLimitOverride {
   modelCallsPerDay?: number;
   /** Access tokens for the public API: the most active at once. Left out, tokens are off for this tenant. */
   apiTokens?: number;
-  /** People SCIM may hold for this tenant: the most. Left out, SCIM is off for this tenant. */
-  scimUsers?: number;
 }
 
 /** The largest number a limit may be: far beyond any use, and safe in a count. */
@@ -677,7 +675,6 @@ export function parseTenantLimits(text: string): TenantLimitOverride {
   if (isTenantLimit(record.outboundPerHour)) out.outboundPerHour = record.outboundPerHour;
   if (isTenantLimit(record.modelCallsPerDay)) out.modelCallsPerDay = record.modelCallsPerDay;
   if (isTenantLimit(record.apiTokens)) out.apiTokens = record.apiTokens;
-  if (isTenantLimit(record.scimUsers)) out.scimUsers = record.scimUsers;
   return out;
 }
 
@@ -828,15 +825,12 @@ export class PlatformLimits {
   }
 
   /**
-   * What this tenant may do with access tokens and SCIM: the numbers a platform admin set, and
-   * nothing where none was set (both are then off). Asked on each request, so a change is in force at once.
+   * What this tenant may do with access tokens: the number a platform admin set, and nothing
+   * where none was set (they are then off). Asked on each request, so a change is in force at once.
    */
-  accessFor(tenantId: string): { apiTokens?: number; scimUsers?: number } {
+  accessFor(tenantId: string): { apiTokens?: number } {
     const own = this.#overrides.get(tenantId);
-    return {
-      ...(own?.apiTokens !== undefined ? { apiTokens: own.apiTokens } : {}),
-      ...(own?.scimUsers !== undefined ? { scimUsers: own.scimUsers } : {}),
-    };
+    return own?.apiTokens !== undefined ? { apiTokens: own.apiTokens } : {};
   }
 
   /** Puts a tenant's own limits in force now (an empty object, or undefined, takes them away). */
