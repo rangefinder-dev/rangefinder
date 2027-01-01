@@ -27,7 +27,7 @@ test('a Jira Server tenant chooses it, checks and saves, and sees its own work o
   await work.getByLabel('Project key').fill('CLAIM');
   await work
     .getByLabel('Name of the secret that holds the personal access token')
-    .fill('ACME_JIRA_SERVER_TOKEN');
+    .selectOption('ACME_JIRA_SERVER_TOKEN');
   await work.getByRole('button', { name: 'Check these settings' }).click();
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();

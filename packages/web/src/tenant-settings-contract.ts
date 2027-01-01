@@ -76,6 +76,10 @@ export const TenantCheckSchema = z.object({
 });
 export type TenantCheck = z.infer<typeof TenantCheckSchema>;
 
+/** The repositories a GitHub token can see, and whether the list was cut short. */
+export const GithubReposSchema = z.object({ repos: z.array(z.string()), cut: z.boolean() });
+export type GithubRepos = z.infer<typeof GithubReposSchema>;
+
 /** What Jira's project holds for the status map: each status with the stage its name suggests, if any. */
 export const JiraStatusesSchema = z.object({
   statuses: z.array(z.object({ status: z.string(), stage: z.string().nullable() })),

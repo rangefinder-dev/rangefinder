@@ -51,7 +51,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
     await platform.makeTenant({ id: 'acme', admins: [ADA], connected: true });
   });
 
-  test('moving to secrets of its own: a name not set yet is refused beside its box; set it, and it is saved and used', async ({
+  test('moving to secrets of its own: only a secret that is set can be chosen; set it first, and it is saved and used', async ({
     page,
     platform,
   }) => {
@@ -66,13 +66,9 @@ test.describe('Jira, on a tenant that has it connected', () => {
       'Passed by the platform',
     );
 
-    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
-    await part.getByRole('button', { name: 'Check these settings' }).click();
-    await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
-    await expect(part.getByLabel('Name of the secret that holds the Jira token')).toHaveAccessibleDescription(
-      /ACME_JIRA_TOKEN, which is not set. Add it under Secrets first/,
-    );
+    // Only secrets that are already set can be chosen: the one not set yet is not offered.
+    const tokenBox = part.getByLabel('Name of the secret that holds the Jira token');
+    await expect(tokenBox.getByRole('option', { name: 'ACME_JIRA_TOKEN', exact: true })).toHaveCount(0);
 
     // Secrets first. The values are never shown again, and the form is empty afterwards.
     await addSecret(page, 'ACME_JIRA_EMAIL', 'vault-bot@acme.example');
@@ -81,6 +77,8 @@ test.describe('Jira, on a tenant that has it connected', () => {
     await expect(page.getByLabel('Value')).toHaveAttribute('type', 'password');
     await expect(page.locator('body')).not.toContainText('the-jira-token-of-acme');
 
+    await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
     await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
     await expect(names.getByRole('row').filter({ hasText: 'ACME_JIRA_TOKEN' })).toContainText(
       'Set under Secrets',
@@ -112,8 +110,8 @@ test.describe('Jira, on a tenant that has it connected', () => {
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
     const part = panel(page, 'Jira');
-    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+    await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
     await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
 
     await page.getByRole('button', { name: 'Delete ACME_JIRA_TOKEN' }).click();
@@ -159,8 +157,8 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
-    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+    await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
     await part.getByRole('button', { name: 'Check these settings' }).click();
     await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
     const map = part.getByRole('group', { name: 'Jira statuses and their stages' });
@@ -180,14 +178,11 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
-    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
-    // The secrets are not set yet: said beside the settings that name them.
-    await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
-    const map = part.getByRole('group', { name: 'Jira statuses and their stages' });
-    await expect(map.getByRole('alert')).toContainText('Add it under Secrets first');
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
+    await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
+    const map = part.getByRole('group', { name: 'Jira statuses and their stages' });
     // Jira refuses the account.
     jira.failNext(401);
     await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
@@ -208,7 +203,7 @@ test.describe('GitHub and Confluence', () => {
     await addSecret(page, 'ACME_GITHUB_TOKEN', 'ghp-token-of-acme');
     const part = panel(page, 'Source control');
     await part.getByLabel('Backend').selectOption('github');
-    await part.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
+    await part.getByLabel('Name of the secret that holds the GitHub token').selectOption('ACME_GITHUB_TOKEN');
     await part.getByLabel('Repositories, one on each line').fill('acme-org/claims-service\nacme-org/ios-app');
     await checkAndSave(page, 'Source control', 'Saved. Source control is now in use.');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
@@ -218,21 +213,19 @@ test.describe('GitHub and Confluence', () => {
     await expect(page.locator('body')).not.toContainText('ghp-token-of-acme');
   });
 
-  test('Confluence: the address and spaces are saved and kept, and a missing secret is refused first', async ({
+  test('Confluence: the address and spaces are saved and kept, with its secrets chosen from the vault', async ({
     page,
     platform,
   }) => {
     await openConnections(page, platform, HOST, ADA);
+    await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
+    await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
     const part = panel(page, 'Confluence');
     await part.getByLabel('Backend').selectOption('confluence');
     await part.getByLabel('Confluence address').fill('https://acme.atlassian.net');
-    await part.getByLabel('Name of the secret that holds the account email').fill('ACME_WIKI_EMAIL');
-    await part.getByLabel('Name of the secret that holds the token').fill('ACME_WIKI_TOKEN');
+    await part.getByLabel('Name of the secret that holds the account email').selectOption('ACME_WIKI_EMAIL');
+    await part.getByLabel('Name of the secret that holds the token').selectOption('ACME_WIKI_TOKEN');
     await part.getByLabel('Spaces pages may be read from, one on each line').fill('CLAIMS\nDOCS');
-    await part.getByRole('button', { name: 'Check these settings' }).click();
-    await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
-    await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
-    await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
     await checkAndSave(page, 'Confluence', 'Saved. Confluence is now in use.');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(
@@ -255,7 +248,9 @@ test.describe('GitHub and Confluence, left half-filled', () => {
 
     const github = panel(page, 'Source control');
     await github.getByLabel('Backend').selectOption('github');
-    await github.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
+    await github
+      .getByLabel('Name of the secret that holds the GitHub token')
+      .selectOption('ACME_GITHUB_TOKEN');
     await github.getByRole('button', { name: 'Check these settings' }).click();
     await expect(github.getByRole('alert')).toContainText('These settings cannot be saved yet.');
     const repos = github.getByLabel('Repositories, one on each line');
@@ -267,8 +262,10 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     const confluence = panel(page, 'Confluence');
     await confluence.getByLabel('Backend').selectOption('confluence');
     await confluence.getByLabel('Confluence address').fill('https://acme.atlassian.net');
-    await confluence.getByLabel('Name of the secret that holds the account email').fill('ACME_WIKI_EMAIL');
-    await confluence.getByLabel('Name of the secret that holds the token').fill('ACME_WIKI_TOKEN');
+    await confluence
+      .getByLabel('Name of the secret that holds the account email')
+      .selectOption('ACME_WIKI_EMAIL');
+    await confluence.getByLabel('Name of the secret that holds the token').selectOption('ACME_WIKI_TOKEN');
     await confluence.getByRole('button', { name: 'Check these settings' }).click();
     const spaces = confluence.getByLabel('Spaces pages may be read from, one on each line');
     await expect(spaces).toHaveAttribute('aria-invalid', 'true');
@@ -330,8 +327,8 @@ test.describe('sign-in', () => {
     const part = panel(page, 'Sign-in');
     await part.getByLabel('Provider address (issuer)').fill('https://sso.fake-idp.example');
     await part.getByLabel('Client id').fill('acme-claims');
-    await part.getByLabel('Name of the secret that holds the client secret').fill('ACME_OIDC_SECRET');
-    await part.getByLabel('Name of the secret that signs sessions').fill('ACME_SESSION_SECRET');
+    await part.getByLabel('Name of the secret that holds the client secret').selectOption('ACME_OIDC_SECRET');
+    await part.getByLabel('Name of the secret that signs sessions').selectOption('ACME_SESSION_SECRET');
     await part.getByLabel('Callback address (optional)').fill(`https://${HOST}/auth/callback`);
 
     await part.getByRole('button', { name: 'Save' }).click();
@@ -361,8 +358,8 @@ test.describe('sign-in', () => {
     const part = panel(page, 'Sign-in');
     await part.getByLabel('Provider address (issuer)').fill('http://localhost:9');
     await part.getByLabel('Client id').fill('acme-claims');
-    await part.getByLabel('Name of the secret that holds the client secret').fill('ACME_OIDC_SECRET');
-    await part.getByLabel('Name of the secret that signs sessions').fill('ACME_SESSION_SECRET');
+    await part.getByLabel('Name of the secret that holds the client secret').selectOption('ACME_OIDC_SECRET');
+    await part.getByLabel('Name of the secret that signs sessions').selectOption('ACME_SESSION_SECRET');
     await part.getByRole('button', { name: 'Check these settings' }).click();
     await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
     await expect(part.getByText(/https|provider was not accepted/i).first()).toBeVisible();

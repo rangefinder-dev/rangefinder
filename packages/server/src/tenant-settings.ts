@@ -1,4 +1,5 @@
 import {
+  GithubListRefused,
   isAdmin,
   type Live,
   MissingCandidateSecret,
@@ -34,6 +35,11 @@ const SaveBody = z.strictObject({
 const RevertBody = z.strictObject({
   seq: z.number().int().min(1).optional(),
   version: z.number().int().min(0),
+});
+
+const GithubLookupBody = z.strictObject({
+  apiUrl: z.string().max(300),
+  tokenEnv: z.string().max(100),
 });
 
 const JiraLookupBody = z.strictObject({
@@ -262,6 +268,43 @@ export function suggestTenantJiraStatuses(
     } catch (error) {
       if (error instanceof TenantSettingsError) throw error;
       throw new SettingsRequestError(503, 'jira_unreachable', [{ path: 'tracker', message: jiraWhy(error) }]);
+    }
+  });
+}
+
+/** Why GitHub could not be read, in words that name no secret and repeat nothing GitHub said. */
+function githubWhy(error: unknown): string {
+  if (error instanceof MissingCandidateSecret)
+    return 'A secret the settings name is not set. Add it under Secrets first.';
+  if (error instanceof GithubListRefused && (error.status === 401 || error.status === 403)) {
+    return 'GitHub did not accept the token. Check that it is current and can read repositories.';
+  }
+  return 'GitHub could not be reached. Check the address, then try again.';
+}
+
+/**
+ * The repositories the GitHub token an admin has chosen (not saved yet) can see, so that repositories are
+ * chosen from a list and not typed. Reads with the tenant's own secret through the tenant's guarded fetch,
+ * shows no value of either, and changes nothing: the choice is saved only when the admin saves the settings.
+ */
+export function listTenantGithubRepos(
+  live: Live,
+  user: User,
+  editor: TenantSettingsEditor | undefined,
+  body: unknown,
+): Promise<{ repos: string[]; cut: boolean }> {
+  const one = guard(live, user, editor);
+  const sent = plain(body) ? GithubLookupBody.safeParse(body) : null;
+  if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
+  return asRequest(async () => {
+    const candidate = await one.probeGithub(actorOf(user), sent.data, secretNames(live));
+    try {
+      return await live.listGithubReposOf(candidate);
+    } catch (error) {
+      if (error instanceof TenantSettingsError) throw error;
+      throw new SettingsRequestError(503, 'github_unreachable', [
+        { path: 'sourceControl', message: githubWhy(error) },
+      ]);
     }
   });
 }

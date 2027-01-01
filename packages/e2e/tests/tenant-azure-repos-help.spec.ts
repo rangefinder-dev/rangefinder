@@ -30,7 +30,9 @@ test('an Azure Repos tenant chooses it, gets "Suggest from Azure Repos" for its 
   const code = panel(page, 'Source control');
   await code.getByLabel('Backend').selectOption('azure-repos');
   await code.getByLabel('Azure DevOps organisation address').fill(ADDRESS);
-  await code.getByLabel('Name of the secret that holds the personal access token').fill('ACME_AZURE_TOKEN');
+  await code
+    .getByLabel('Name of the secret that holds the personal access token')
+    .selectOption('ACME_AZURE_TOKEN');
   await code
     .getByLabel('Repositories, one on each line')
     .fill('insurer/claims-service\ninsurer/ios-app\ninsurer/shifted\ninsurer/gone');

@@ -18,6 +18,7 @@ import {
 } from '@rangefinder-dev/adapter-jira';
 import { stageWritten } from '@rangefinder-dev/core';
 import {
+  GitHubRepoSchema,
   type OwnerGroup,
   PortUnavailableError,
   type RepoStanding,
@@ -571,4 +572,72 @@ export function driftInputOf(config: RangefinderConfig): DriftInput {
         : [],
     mainLine: [...(config.operate?.mainLine ?? [])],
   };
+}
+
+/** The address and the name of the secret that holds the token, of a GitHub connection that is not saved yet. */
+export interface GithubCandidate {
+  apiUrl: string;
+  tokenEnv: string;
+}
+
+/** GitHub answered a list of repositories with something other than a list. Says the status, never what GitHub said. */
+export class GithubListRefused extends Error {
+  readonly status: number | null;
+  constructor(status: number | null) {
+    super(status === null ? 'GitHub could not be reached.' : `GitHub answered ${status}.`);
+    this.name = 'GithubListRefused';
+    this.status = status;
+  }
+}
+
+/**
+ * Every repository the token can see (its own, its organisations', and those it collaborates on), so that an
+ * admin who is setting GitHub up can choose from them. Archived and disabled ones are left out. Reads only,
+ * with the token the candidate names (read through `env`) and the tenant's guarded `fetch`; keeps nothing.
+ * The shape is from memory of GitHub's REST API (GET /user/repos) and unverified against a live site.
+ */
+export async function listGithubReposOfCandidate(
+  candidate: GithubCandidate,
+  env: Record<string, string | undefined>,
+  fetchWith: typeof fetch = fetch,
+): Promise<{ repos: string[]; cut: boolean }> {
+  const token = env[candidate.tokenEnv];
+  if (!token) throw new MissingCandidateSecret(candidate.tokenEnv);
+  const base = candidate.apiUrl.replace(/\/+$/, '');
+  const found = new Map<string, string>();
+  const pages = 10;
+  let cut = false;
+  for (let page = 1; page <= pages; page += 1) {
+    let reply: Response;
+    try {
+      reply = await fetchWith(
+        `${base}/user/repos?affiliation=owner,organization_member,collaborator&per_page=100&page=${page}`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'rangefinder',
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+        },
+      );
+    } catch {
+      throw new GithubListRefused(null);
+    }
+    if (!reply.ok) throw new GithubListRefused(reply.status);
+    const list: unknown = await reply.json().catch(() => null);
+    if (!Array.isArray(list)) throw new GithubListRefused(null);
+    for (const one of list) {
+      if (one === null || typeof one !== 'object') continue;
+      const raw = one as { full_name?: unknown; archived?: unknown; disabled?: unknown };
+      if (typeof raw.full_name !== 'string' || raw.archived === true || raw.disabled === true) continue;
+      const parsed = GitHubRepoSchema.safeParse(raw.full_name);
+      if (parsed.success) found.set(parsed.data.toLowerCase(), parsed.data);
+    }
+    if (list.length < 100) break;
+    if (page === pages) cut = true;
+  }
+  const repos = [...found.values()].sort((a, b) => a.localeCompare(b, 'en'));
+  return { repos: repos.slice(0, 1000), cut: cut || repos.length > 1000 };
 }

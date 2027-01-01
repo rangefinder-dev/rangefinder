@@ -24,7 +24,9 @@ test('an Azure Boards tenant chooses it, checks and saves, and sees its own work
   await work.getByLabel('Backend').selectOption('azure-boards');
   await work.getByLabel('Azure DevOps organisation address').fill(ADDRESS);
   await work.getByLabel('Project').fill('Claims Project');
-  await work.getByLabel('Name of the secret that holds the personal access token').fill('ACME_AZURE_TOKEN');
+  await work
+    .getByLabel('Name of the secret that holds the personal access token')
+    .selectOption('ACME_AZURE_TOKEN');
   await work.getByRole('button', { name: 'Check these settings' }).click();
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();

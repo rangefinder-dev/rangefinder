@@ -537,6 +537,26 @@ test('the platform sign-in cannot be chosen where the server does not offer it',
   expect(check.problems.some((p) => p.path === 'identity.kind')).toBe(true);
 });
 
+test('a GitHub token that is typed and not saved is read like a save would read it, before its repositories are listed', async () => {
+  const editor = admin.settingsFor('acme');
+  const candidate = { apiUrl: 'https://api.github.com', tokenEnv: 'GH_TOKEN' };
+  const read = await editor.probeGithub(BOSS, candidate, [...SECRETS, 'GH_TOKEN']);
+  expect(read).toEqual({ apiUrl: 'https://api.github.com', tokenEnv: 'GH_TOKEN' });
+  // Nothing was saved by asking.
+  expect(store.get('acme')?.version).toBe(1);
+  // A secret that is not set is refused beside its setting.
+  const missing = await refused(editor.probeGithub(BOSS, candidate, SECRETS));
+  expect(missing.code).toBe('invalid_config');
+  expect(missing.problems).toEqual([
+    expect.objectContaining({ path: 'sourceControl.tokenEnv', message: expect.stringContaining('GH_TOKEN') }),
+  ]);
+  // Not an address.
+  const internal = await refused(
+    editor.probeGithub(BOSS, { ...candidate, apiUrl: 'nowhere' }, [...SECRETS, 'GH_TOKEN']),
+  );
+  expect(internal.code).toBe('invalid_config');
+});
+
 test('a Jira connection that is typed and not saved is read like a save would read it, before its statuses are looked up', async () => {
   const editor = admin.settingsFor('acme');
   const candidate = {

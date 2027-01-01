@@ -288,6 +288,10 @@ const OUTBOUND_ROUTES: Record<string, unknown> = {
   'POST /api/connection/test': {},
   'POST /api/connection/github/test': {},
   'POST /api/tenant-settings/check': { sections: { tracker: { kind: 'none' } } },
+  'POST /api/tenant-settings/github-repos': {
+    apiUrl: 'https://169.254.169.254',
+    tokenEnv: 'GITHUB_TOKEN',
+  },
   'POST /api/tenant-settings/jira-statuses': {
     baseUrl: 'https://169.254.169.254',
     projectKey: 'CLAIM',
@@ -396,6 +400,23 @@ describe('every route that can reach out for a tenant', () => {
       expect(globalFetch, `${route} used the global fetch`).not.toHaveBeenCalled();
       expect(connected, `${route} connected`).toEqual([]);
     }
+    live.close();
+  });
+
+  test('the GitHub repositories lookup is refused for an internal address, by the deny list and by the fetch beneath it', async () => {
+    const limits = limitsWith();
+    const { app, live } = await sweepApp(limits);
+    const sent = await app.request('http://acme.rf.example/api/tenant-settings/github-repos', {
+      method: 'POST',
+      headers: { host: 'acme.rf.example', 'x-test-email': ADMIN, 'content-type': 'application/json' },
+      body: JSON.stringify(OUTBOUND_ROUTES['POST /api/tenant-settings/github-repos']),
+    });
+    expect(sent.status).toBeGreaterThanOrEqual(400);
+    await expect(
+      live.listGithubReposOf({ apiUrl: 'https://169.254.169.254', tokenEnv: 'GITHUB_TOKEN' }),
+    ).rejects.toThrow();
+    expect(globalFetch).not.toHaveBeenCalled();
+    expect(connected).toEqual([]);
     live.close();
   });
 

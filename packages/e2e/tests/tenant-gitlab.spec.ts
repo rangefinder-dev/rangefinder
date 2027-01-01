@@ -36,7 +36,7 @@ test('GitLab can be chosen: address, secret name and projects are saved, the tok
   const code = panel(page, 'Source control');
   await code.getByLabel('Backend').selectOption('gitlab');
   await code.getByLabel('GitLab API address').fill(ADDRESS);
-  await code.getByLabel('Name of the secret that holds the GitLab token').fill('ACME_GITLAB_TOKEN');
+  await code.getByLabel('Name of the secret that holds the GitLab token').selectOption('ACME_GITLAB_TOKEN');
   await code.getByLabel('Projects, one on each line').fill('insurer/claims-service\ninsurer/ios-app');
   await checkAndSave(page, 'Saved. Source control is now in use.');
 
@@ -73,7 +73,7 @@ test('switching GitHub to GitLab clears the old fields, says what is dropped, an
   await addSecret(page, 'ACME_GITLAB_TOKEN', 'glpat-placeholder');
   const code = panel(page, 'Source control');
   await code.getByLabel('Backend').selectOption('github');
-  await code.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_GITHUB_TOKEN');
+  await code.getByLabel('Name of the secret that holds the GitHub token').selectOption('ACME_GITHUB_TOKEN');
   await code.getByLabel('Repositories, one on each line').fill('acme-org/claims-service');
   await checkAndSave(page, 'Saved. Source control is now in use.');
 
@@ -84,7 +84,7 @@ test('switching GitHub to GitLab clears the old fields, says what is dropped, an
   await expect(code.getByLabel('GitLab API address')).toHaveValue('');
   await expect(code.getByLabel('Projects, one on each line')).toHaveValue('');
   await code.getByLabel('GitLab API address').fill(ADDRESS);
-  await code.getByLabel('Name of the secret that holds the GitLab token').fill('ACME_GITLAB_TOKEN');
+  await code.getByLabel('Name of the secret that holds the GitLab token').selectOption('ACME_GITLAB_TOKEN');
   await code.getByLabel('Projects, one on each line').fill('acme-org/platform/claims-service');
   await code.getByRole('button', { name: 'Check these settings' }).click();
   await expect(code).toContainText('drops what was set for GitHub');
@@ -106,23 +106,14 @@ test('switching GitHub to GitLab clears the old fields, says what is dropped, an
   expect(seen.text).not.toContain('glpat-placeholder');
 });
 
-test('a token name that is not set is refused beside its box, and so is a project path that could climb', async ({
-  page,
-  platform,
-}) => {
+test('a project path that could climb is refused beside its box', async ({ page, platform }) => {
   platform.fakeGitLabFor('acme');
   await openConnections(page, platform, HOST, ADA);
   const code = panel(page, 'Source control');
   await code.getByLabel('Backend').selectOption('gitlab');
   await code.getByLabel('GitLab API address').fill(ADDRESS);
-  await code.getByLabel('Name of the secret that holds the GitLab token').fill('ACME_GITLAB_TOKEN');
-  await code.getByLabel('Projects, one on each line').fill('acme-org/claims-service');
-  await code.getByRole('button', { name: 'Check these settings' }).click();
-  await expect(code.getByRole('alert')).toContainText('These settings cannot be saved yet.');
-  await expect(code.getByLabel('Name of the secret that holds the GitLab token')).toHaveAccessibleDescription(
-    /ACME_GITLAB_TOKEN, which is not set. Add it under Secrets first/,
-  );
   await addSecret(page, 'ACME_GITLAB_TOKEN', 'glpat-placeholder');
+  await code.getByLabel('Name of the secret that holds the GitLab token').selectOption('ACME_GITLAB_TOKEN');
   await code.getByLabel('Projects, one on each line').fill('acme-org/../claims-service');
   await code.getByRole('button', { name: 'Check these settings' }).click();
   await expect(code.getByRole('alert')).toContainText('These settings cannot be saved yet.');

@@ -25,7 +25,7 @@ test('GitHub deployments can be chosen: the settings are saved, the token is not
   await expect(part.getByLabel('Backend')).toHaveValue('none');
   await part.getByLabel('Backend').selectOption('github');
   await part.getByLabel('GitHub API address').fill(ADDRESS);
-  await part.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_DEPLOY_TOKEN');
+  await part.getByLabel('Name of the secret that holds the GitHub token').selectOption('ACME_DEPLOY_TOKEN');
   await part.getByLabel('Repositories, one on each line').fill('example/service\nexample/worker');
   await part.getByRole('button', { name: 'Check these settings' }).click();
   await expect(part.getByRole('status').last()).toContainText('Checked. You can save.');
@@ -60,7 +60,7 @@ test('turning deployments off drops what was set and says so', async ({ page, pl
   const part = panel(page, 'Deployments');
   await part.getByLabel('Backend').selectOption('github');
   await part.getByLabel('GitHub API address').fill(ADDRESS);
-  await part.getByLabel('Name of the secret that holds the GitHub token').fill('ACME_DEPLOY_TOKEN');
+  await part.getByLabel('Name of the secret that holds the GitHub token').selectOption('ACME_DEPLOY_TOKEN');
   await part.getByLabel('Repositories, one on each line').fill('example/service');
   await part.getByRole('button', { name: 'Check these settings' }).click();
   await part.getByRole('button', { name: 'Save' }).click();

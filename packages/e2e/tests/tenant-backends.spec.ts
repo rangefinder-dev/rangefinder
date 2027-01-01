@@ -43,7 +43,7 @@ test('choosing another kind shows the settings that kind needs, and a switch dro
   await addSecret(page, 'ACME_HOOK_URL', 'https://hooks.example/placeholder');
   const chat = panel(page, 'Chat posts');
   await chat.getByLabel('Backend').selectOption('webhook');
-  await chat.getByLabel('Name of the secret that holds the webhook address').fill('ACME_HOOK_URL');
+  await chat.getByLabel('Name of the secret that holds the webhook address').selectOption('ACME_HOOK_URL');
   await chat.getByLabel('Format of the post (optional)').selectOption('plain-json');
   await chat.getByRole('button', { name: 'Check these settings' }).click();
   await expect(chat.getByRole('status').last()).toContainText('Checked. You can save.');
@@ -55,7 +55,7 @@ test('choosing another kind shows the settings that kind needs, and a switch dro
   await expect(chat.getByLabel('Format of the post (optional)')).toHaveCount(0);
   // Nothing of the old kind is carried over: the new one starts empty.
   await expect(chat.getByLabel('Name of the secret that holds the webhook address')).toHaveValue('');
-  await chat.getByLabel('Name of the secret that holds the webhook address').fill('ACME_HOOK_URL');
+  await chat.getByLabel('Name of the secret that holds the webhook address').selectOption('ACME_HOOK_URL');
   await chat.getByRole('button', { name: 'Check these settings' }).click();
   await expect(chat).toContainText('drops what was set for Webhook');
   await chat.getByRole('button', { name: 'Save' }).click();

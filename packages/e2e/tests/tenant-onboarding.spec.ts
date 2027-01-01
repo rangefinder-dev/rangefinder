@@ -28,8 +28,8 @@ test("sign up, connect Jira, map its statuses, and the boards load with the orga
   await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');
-  await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-  await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+  await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+  await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
 
   // The statuses are read from the project, with what is typed and before anything is saved.
   await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
@@ -93,8 +93,8 @@ test('a status that the map leaves out is not guessed: the slices in it are not 
   await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');
-  await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-  await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+  await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+  await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
   // Only one status is mapped by hand: the slices that sit in another are reported, not placed.
   await part.getByRole('button', { name: 'Add a status' }).click();
   await part.getByLabel('Jira status, row 1').fill('Released');

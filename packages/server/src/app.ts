@@ -308,6 +308,7 @@ import { boardSpecify, Specifying, type SpecifyOptions, SpecifyRequestError } fr
 import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } from './story-notes.js';
 import {
   checkTenantSettings,
+  listTenantGithubRepos,
   readTenantSettings,
   refuseSecretInUse,
   revertTenantSettings,
@@ -1885,6 +1886,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       '/api/diagnostics',
       '/api/tenant-settings/check',
       '/api/tenant-settings/jira-statuses',
+      '/api/tenant-settings/github-repos',
       '/api/settings/suggest/*',
       '/api/settings/drift',
     ]) {
@@ -2119,6 +2121,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json(await suggestTenantJiraStatuses(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  // The repositories the GitHub token being set up can see, to choose from. Reads only.
+  app.post('/api/tenant-settings/github-repos', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await listTenantGithubRepos(live, c.get('user'), options.tenantSettings, sent.body));
   });
   app.put('/api/tenant-settings', async (c) => {
     const sent = await settingsWrite(c);

@@ -39,6 +39,8 @@ import { type Effective, effectiveConfig, settingSchemas } from './settings.js';
 import {
   checkDriftFrom,
   driftInputOf,
+  type GithubCandidate,
+  listGithubReposOfCandidate,
   type StatusMapSuggestion,
   sourceHelpOf,
   suggestAdminsFrom,
@@ -255,6 +257,11 @@ export interface Live {
    * the tenant's guarded fetch. For a tenant's admin setting Jira up from the app. Changes nothing.
    */
   suggestStatusMapOf(config: JiraTrackerConfig): Promise<StatusMapSuggestion>;
+  /**
+   * Every repository the token a GitHub connection names can see, for a tenant's admin choosing repositories
+   * in the app, read with the tenant's own secret and guarded fetch. Changes nothing.
+   */
+  listGithubReposOf(candidate: GithubCandidate): Promise<{ repos: string[]; cut: boolean }>;
   /** The teams on recent tickets with the ids Jira gave them, or null where the tracker is not Jira. Changes nothing. */
   suggestTeamIds(): ReturnType<typeof suggestTeamIdsFrom>;
   /** The repos the credential can see, of the owners or groups listed, or null where the source control cannot say. Changes nothing. */
@@ -541,6 +548,8 @@ export function composeLive(
     sourceHelp: () => sourceHelpOf(current().deps.sourceControl),
     suggestStatusMapOf: (candidate) =>
       suggestStatusMapOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
+    listGithubReposOf: (candidate) =>
+      listGithubReposOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(current().deps.tracker),
     suggestRepos: () => suggestReposFrom(current().deps.sourceControl),
@@ -574,6 +583,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     sourceHelp: () => sourceHelpOf(deps.sourceControl),
     suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),
+    listGithubReposOf: (candidate) => listGithubReposOfCandidate(candidate, env),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),
     suggestRepos: () => suggestReposFrom(deps.sourceControl),
