@@ -27,3 +27,10 @@ export async function addSecret(page: Page, name: string, value: string): Promis
   await form.getByRole('button', { name: 'Save the secret' }).click();
   await expect(page.getByText(`Saved ${name}. Its value cannot be shown again.`)).toBeVisible();
 }
+
+/** Unfolds a panel that starts folded (one that is already set up), if it is folded. */
+export async function openPanel(page: Page, title: string): Promise<void> {
+  await expect(panel(page, title)).toBeVisible();
+  const fold = panel(page, title).getByRole('button', { name: 'Change', exact: true });
+  if ((await fold.count()) > 0) await fold.click();
+}

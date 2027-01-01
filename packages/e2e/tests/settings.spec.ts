@@ -10,14 +10,18 @@ const section = (page: import('@playwright/test').Page, name: string) =>
 
 test.describe('Settings', () => {
   test('opens with links to each section and says where to go for the rest', async ({ page }) => {
-    await page.goto('/settings');
-    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await page.goto('/settings/rules');
+    await expect(page.getByRole('heading', { level: 1, name: 'Rules and limits' })).toBeVisible();
     const sections = page.getByRole('navigation', { name: 'Settings sections' });
     await expect(sections.getByRole('link', { name: 'The board and its limits' })).toHaveAttribute(
       'href',
       '#group-board',
     );
-    await expect(sections.getByRole('link', { name: 'Secrets' })).toHaveAttribute('href', '#section-secrets');
+    await page.goto('/settings/people');
+    await expect(
+      page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Secrets' }),
+    ).toHaveAttribute('href', '#section-secrets');
+    await page.goto('/settings/rules');
     await expect(page.getByRole('link', { name: 'Setup check' }).first()).toHaveAttribute('href', '/check');
     await expect(page.getByRole('link', { name: 'Download the settings in use as YAML' })).toHaveAttribute(
       'href',
@@ -26,7 +30,7 @@ test.describe('Settings', () => {
   });
 
   test('choosing a section from the links puts the keyboard on its heading', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/people');
     await page
       .getByRole('navigation', { name: 'Settings sections' })
       .getByRole('link', { name: 'Secrets' })
@@ -35,7 +39,7 @@ test.describe('Settings', () => {
   });
 
   test('says where each value comes from', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     await expect(
       section(page, 'Days a released slice stays listed').getByText('From the config file.'),
     ).toBeVisible();
@@ -51,7 +55,7 @@ test.describe('Settings', () => {
   test('a tier 2 setting is changed in the app, kept, shown in the history and put back', async ({
     page,
   }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const days = section(page, 'Days a released slice stays listed');
     const box = days.getByRole('spinbutton', { name: 'Days a released slice stays listed' });
     await expect(box).toHaveValue('14');
@@ -67,12 +71,14 @@ test.describe('Settings', () => {
     );
 
     // The history says who changed what.
+    await page.goto('/settings/checks');
     const changes = section(page, 'Changes');
     await expect(changes.getByText('Nothing has been changed in the app yet.')).toHaveCount(0);
     await expect(changes).toContainText('board.releasedWithinDays');
     await expect(changes).toContainText('Ada Admin');
 
     // Put back: the file's value is in use again.
+    await page.goto('/settings/rules');
     await section(page, 'Days a released slice stays listed')
       .getByRole('button', { name: "Return to the config file's value" })
       .click();
@@ -85,7 +91,7 @@ test.describe('Settings', () => {
   });
 
   test('a value that does not fit is refused in words and nothing is saved', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const days = section(page, 'Days a released slice stays listed');
     await days.getByRole('spinbutton').fill('-3');
     await days.getByRole('button', { name: 'Save' }).click();
@@ -100,7 +106,7 @@ test.describe('Settings', () => {
   test('work-in-progress limits are saved whole and change what the Team board says', async ({ page }) => {
     await page.goto('/board');
     await expect(page.getByText('In testing is over its suggested limit')).toBeVisible();
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const limits = section(page, 'Work-in-progress limits');
     await limits.getByRole('spinbutton', { name: 'Planning' }).fill('5');
     await limits.getByRole('spinbutton', { name: 'In testing' }).fill('5');
@@ -116,7 +122,7 @@ test.describe('Settings: suggestions from Jira and GitHub', () => {
   test('"Suggest from Jira" for a field fills the box and saves nothing until the admin saves', async ({
     page,
   }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const team = section(page, 'Field that holds the owning team');
     const box = team.getByRole('textbox', { name: 'Field that holds the owning team' });
     await expect(box).toHaveValue('customfield_10001');
@@ -131,7 +137,7 @@ test.describe('Settings: suggestions from Jira and GitHub', () => {
   });
 
   test('"Suggest from Jira" for the flagged field says what it found', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const flagged = section(page, 'Field that says a ticket is flagged');
     await flagged.getByRole('button', { name: 'Suggest from Jira' }).click();
     await expect(flagged.getByRole('textbox')).toHaveValue('customfield_10021');
@@ -140,7 +146,7 @@ test.describe('Settings: suggestions from Jira and GitHub', () => {
   test('"Suggest from Jira" for the statuses places the ones it knows and names the rest', async ({
     page,
   }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const map = section(page, 'Jira statuses and their stages');
     await map.getByRole('button', { name: 'Suggest from Jira' }).click();
     await expect(map.getByRole('status')).not.toBeEmpty();
@@ -149,7 +155,7 @@ test.describe('Settings: suggestions from Jira and GitHub', () => {
   });
 
   test('"Suggest from GitHub" for the repos adds what the credential can see', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const repos = section(page, 'GitHub repos');
     await repos.getByRole('textbox', { name: 'GitHub repos' }).fill('insurer/claims-service');
     await repos.getByRole('button', { name: 'Suggest from GitHub' }).click();
@@ -158,14 +164,14 @@ test.describe('Settings: suggestions from Jira and GitHub', () => {
   });
 
   test('"Suggest from GitHub" for the main line gives each repo its default branch', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/rules');
     const main = section(page, 'Main line branches');
     await main.getByRole('button', { name: 'Suggest from GitHub' }).click();
     await expect(main.getByRole('textbox', { name: 'Main line branches' })).not.toHaveValue('');
   });
 
   test('"Look up who runs Jira and GitHub" lists people and changes nothing', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/people');
     const admins = section(page, 'Who could be an admin');
     await admins.getByRole('button', { name: 'Look up who runs Jira and GitHub' }).click();
     await expect(admins.getByText('site.admin@example.test')).toBeVisible();
@@ -178,7 +184,7 @@ test.describe('Settings: the check against Jira and GitHub', () => {
     page,
     stack,
   }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/checks');
     const drift = section(page, 'Check against Jira and GitHub');
     await drift.getByRole('button', { name: 'Check now' }).click();
     await expect(drift.getByRole('status').or(drift.getByRole('list')).first()).toBeVisible();
@@ -189,7 +195,7 @@ test.describe('Settings: the check against Jira and GitHub', () => {
 
 test.describe('Settings: secrets', () => {
   test('a secret is saved by name and purpose and its value is never shown again', async ({ page }) => {
-    await page.goto('/settings');
+    await page.goto('/settings/people');
     const secrets = section(page, 'Secrets');
     await secrets.getByRole('textbox', { name: 'Name' }).fill('MODEL_API_KEY');
     await secrets.getByRole('combobox', { name: 'What it is for' }).selectOption({ label: "A model's key" });

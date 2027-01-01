@@ -1,4 +1,4 @@
-import { openConnections, panel } from '../support/connections.ts';
+import { openConnections, openPanel, panel } from '../support/connections.ts';
 import { expect, test } from '../support/platform-fixtures.ts';
 import { answerAt } from '../support/platform-pages.ts';
 
@@ -24,6 +24,12 @@ test('the Members panel is there for the platform sign-in; a person is let in, i
   browser,
 }) => {
   await openConnections(page, platform, HOST, ADA);
+  await page
+    .getByRole('navigation', { name: 'Settings tabs' })
+    .getByRole('link', { name: 'People and access' })
+    .click();
+  await openPanel(page, 'Members');
+  await openPanel(page, 'Sign-in');
   const members = panel(page, 'Members');
   await expect(members).toBeVisible();
   // The platform sign-in is the sign-in this tenant has, and says who may come in.
@@ -83,6 +89,11 @@ test('a whole email domain can be let in, and an entry that is not an address is
   browser,
 }) => {
   await openConnections(page, platform, HOST, ADA);
+  await page
+    .getByRole('navigation', { name: 'Settings tabs' })
+    .getByRole('link', { name: 'People and access' })
+    .click();
+  await openPanel(page, 'Members');
   const members = panel(page, 'Members');
   await members.getByLabel('People let in by email address, one on each line').fill('not-an-address');
   await members.getByRole('button', { name: 'Check these settings' }).click();

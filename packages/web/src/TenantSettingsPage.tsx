@@ -1,8 +1,9 @@
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from './api';
+import { foldedByDefault } from './fold';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
-import { ChangeError, call, SecretsSection, whyRefused } from './SettingsPage';
+import { ChangeError, call, SecretNamesReader, SecretsSection, whyRefused } from './SettingsPage';
 import { type SecretHelp, secretHelp } from './secret-help';
 import {
   type BackendField,
@@ -508,7 +509,7 @@ function Panel({
   const configured =
     section !== 'modules' && settings.notRunning === null && isConfigured(settings.sections[section]);
   // A section that is set up starts folded; one that is not is open to be filled in.
-  const [open, setOpen] = useState(!configured);
+  const [open, setOpen] = useState(() => !configured && !foldedByDefault());
   const body = useId();
 
   const run = async (saving: boolean) => {
@@ -575,22 +576,23 @@ function Panel({
             <span className="setting-tick" role="img" aria-label="Set up">
               ✓
             </span>
-            <button
-              type="button"
-              className="button icon-button setting-fold"
-              aria-label={open ? 'Fold away' : 'Change'}
-              title={open ? 'Fold away' : 'Change'}
-              aria-expanded={open}
-              aria-controls={body}
-              onClick={() => setOpen(!open)}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M3 6l5 5 5-5" />
-              </svg>
-            </button>
           </>
         )}
+        <button
+          type="button"
+          className="button icon-button setting-fold"
+          aria-label={open ? 'Fold away' : 'Change'}
+          title={open ? 'Fold away' : 'Change'}
+          aria-expanded={open}
+          aria-controls={body}
+          onClick={() => setOpen(!open)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 6l5 5 5-5" />
+          </svg>
+        </button>
       </h2>
+      {!open && !configured && <p className="muted setting-glance">Not set up</p>}
       <div id={body} className={open ? undefined : 'setting-folded'}>
         <div className="muted">{intro}</div>
         <form
@@ -1966,8 +1968,18 @@ interface PanelProps {
 
 const read = () => call('GET', '/api/tenant-settings', TenantSettingsSchema);
 
-export function TenantSettingsPage() {
+/** The parts of the tenant's settings that each tab of the Settings area shows; 'all' is the whole page. */
+export type TenantPart = 'all' | 'connections' | 'people' | 'checks';
+
+export function TenantSettingsPage({
+  part = 'all',
+  bare = false,
+}: {
+  part?: TenantPart;
+  bare?: boolean;
+} = {}) {
   usePageTitle('Connections');
+  const shows = (one: Exclude<TenantPart, 'all'>) => part === 'all' || part === one;
   const { state, retry } = useLoad(read);
   const [fresh, setFresh] = useState<{ over: unknown; now: TenantSettings } | null>(null);
   const loaded = state.status === 'loaded' ? state.data : null;
@@ -1982,8 +1994,8 @@ export function TenantSettingsPage() {
 
   if (!shown) {
     return (
-      <section className="page">
-        <PageHeader title="Connections" />
+      <section className={bare ? undefined : 'page'}>
+        {!bare && <PageHeader title="Connections" />}
         {state.status === 'failed' ? (
           state.error instanceof ApiError &&
           (state.error.code === 'not_available' || state.error.status === 404) ? (
@@ -2008,61 +2020,113 @@ export function TenantSettingsPage() {
   // panel that saved keeps what was typed, which is what was saved.
   const key = epoch;
   return (
-    <section className="page">
-      <PageHeader title="Connections" />
-      <p className="muted">
-        What your organisation connects to, who its admins are, how people sign in and which parts are on.
-        Each part is checked before it is saved and takes effect at once. The secrets these settings name are
-        kept under Secrets at the top, and are never shown again once saved. The rest of the settings are on
-        the <Link to="/settings">Settings</Link> page.
-      </p>
-      <p className="muted">
-        Start with the secrets: add the tokens and the account email first, then choose them in the settings
-        below. When you add a secret for a setting, choose "A connection" for what it is for.
-      </p>
-      <SecretsSection onChanged={() => retry()} onNames={setSecretNames} onModelKeyNames={setModelKeyNames} />
-      {shown.notRunning !== null && (
-        <p className="notice notice-error" role="alert">
-          The saved connections are not in use, so the app is showing sample data. {shown.notRunning}
-        </p>
+    <section className={bare ? undefined : 'page'}>
+      {!bare && <PageHeader title="Connections" />}
+      {shows('connections') && (
+        <>
+          <p className="muted">
+            What your organisation connects to, who its admins are, how people sign in and which parts are on.
+            Each part is checked before it is saved and takes effect at once. The secrets these settings name
+            are kept under Secrets at the top, and are never shown again once saved. The rest of the settings
+            are on the <Link to="/settings">Settings</Link> page.
+          </p>
+          <p className="muted">
+            Start with the secrets: add the tokens and the account email first, then choose them in the
+            settings below. When you add a secret for a setting, choose "A connection" for what it is for.
+          </p>
+          <SecretsSection
+            onChanged={() => retry()}
+            onNames={setSecretNames}
+            onModelKeyNames={setModelKeyNames}
+          />
+          <SecretNames uses={shown.secrets} />
+          {shown.notRunning !== null && (
+            <p className="notice notice-error" role="alert">
+              The saved connections are not in use, so the app is showing sample data. {shown.notRunning}
+            </p>
+          )}
+          <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+          <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+          <ConfluencePanel
+            key={`confluence-${key}`}
+            settings={shown}
+            onSaved={saved}
+            secretNames={secretNames}
+          />
+          <FlagServicePanel
+            key={`flagService-${key}`}
+            settings={shown}
+            onSaved={saved}
+            secretNames={secretNames}
+          />
+          <AgentPanel key={`agent-${key}`} settings={shown} onSaved={saved} secretNames={modelKeyNames} />
+          <DeploymentsPanel
+            key={`deployments-${key}`}
+            settings={shown}
+            onSaved={saved}
+            secretNames={secretNames}
+          />
+          <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+          <ObservabilityPanel
+            key={`observability-${key}`}
+            settings={shown}
+            onSaved={saved}
+            secretNames={secretNames}
+          />
+          <ModulesPanel key={`modules-${key}`} settings={shown} onSaved={saved} />
+        </>
       )}
-      <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      <FlagServicePanel
-        key={`flagService-${key}`}
-        settings={shown}
-        onSaved={saved}
-        secretNames={secretNames}
-      />
-      <AgentPanel key={`agent-${key}`} settings={shown} onSaved={saved} secretNames={modelKeyNames} />
-      <DeploymentsPanel
-        key={`deployments-${key}`}
-        settings={shown}
-        onSaved={saved}
-        secretNames={secretNames}
-      />
-      <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      <ObservabilityPanel
-        key={`observability-${key}`}
-        settings={shown}
-        onSaved={saved}
-        secretNames={secretNames}
-      />
-      <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
-      <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (
-        <MembersPanel key={`members-${key}`} settings={shown} onSaved={saved} />
+      {part === 'people' && <SecretNamesReader onNames={setSecretNames} />}
+      {shows('people') && (
+        <>
+          <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
+          <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+          {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (
+            <MembersPanel key={`members-${key}`} settings={shown} onSaved={saved} />
+          )}
+        </>
       )}
-      <ModulesPanel key={`modules-${key}`} settings={shown} onSaved={saved} />
-      <SecretNames uses={shown.secrets} />
-      <Versions
-        settings={shown}
-        onChanged={(now) => {
-          saved(now);
-          setEpoch((n) => n + 1);
-        }}
-      />
+      {shows('checks') && (
+        <>
+          <Versions
+            settings={shown}
+            onChanged={(now) => {
+              saved(now);
+              setEpoch((n) => n + 1);
+            }}
+          />
+        </>
+      )}
     </section>
+  );
+}
+
+/** The connections in a few lines, for the Settings overview: which are set up and which are not. */
+export function ConnectionsSummary() {
+  const { state } = useLoad(read);
+  if (state.status !== 'loaded') return null;
+  const settings = state.data;
+  const parts = [
+    'tracker',
+    'sourceControl',
+    'documents',
+    'flagService',
+    'agent',
+    'deployments',
+    'notifier',
+    'observability',
+  ];
+  return (
+    <ul className="overview-list" aria-label="Connections">
+      {parts.map((part) => {
+        const set = settings.notRunning === null && isConfigured(settings.sections[part]);
+        return (
+          <li key={part}>
+            <span>{SECTION_WORDS[part]}</span>
+            <span className={set ? 'overview-set' : 'muted'}>{set ? 'Set up' : 'Not set up'}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

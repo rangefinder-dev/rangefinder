@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## Settings in five tabs
+
+Settings is now one area with five tabs, so each page is short and each setting has one home: Overview (what is set up and what needs attention), Connections (Jira, source control, Confluence, flags, the agent, deployments and the secrets they use; hosted tenants only), Rules and limits (every limit in one card, the status map, fields, reviews and jobs), People and access (admins, sign-in, members) and Checks and history (the setup check, lookups, the record of changes). Each block starts folded with its value in a line; one that is not set up yet starts open. An old link to one setting, such as `/settings#setting-tracker-statusMap`, lands on the tab that holds it. Not done yet: the audit log folded by default, and plainer wording without "config file" for hosted tenants.
+
 ## Made for a phone, first
 
 Under 40rem (a phone) no page scrolls sideways any more. A table is drawn as one block for each row, with each value under the name of its column; a label and its box stay on one line; and the Fold away / Change button on Connections is a small icon. A test opens each main page at phone width and fails if anything pokes out past the edge. Boards keep their own sideways-scrolling columns. Not yet done: a check by hand on a real phone, and the pages that need a layout of their own (the boards and the slice pages), which come next. The design is in docs/design/mobile-first.md.

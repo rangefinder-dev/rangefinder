@@ -121,8 +121,8 @@ test.describe('what a person who is not an admin sees', () => {
   });
 
   test('Settings shows what is set but offers nothing to change', async ({ page }) => {
-    await page.goto('/settings');
-    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await page.goto('/settings/rules');
+    await expect(page.getByRole('heading', { level: 1, name: 'Rules and limits' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Work-in-progress limits' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save the secret' })).toHaveCount(0);

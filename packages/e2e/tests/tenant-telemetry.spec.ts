@@ -14,7 +14,7 @@ const ENDPOINT = 'https://collector.e2e.example:4318/private/path';
 
 const openSection = async (page: Page, platform: PlatformStack) => {
   await platform.signInAs(page.context(), ADA);
-  await page.goto(`${platform.origin(HOST)}/settings`);
+  await page.goto(`${platform.origin(HOST)}/settings/connections`);
   const section = page.getByRole('region', { name: 'Telemetry to a backend of your own' });
   await expect(section).toBeVisible();
   return section;
@@ -62,7 +62,7 @@ test.describe('where the platform allows tenants to send their own telemetry', (
     expect(JSON.stringify(audit.json)).not.toContain('private');
 
     // The tenant is told, and cannot undo it by saving again.
-    await page.goto(`${platform.origin(HOST)}/settings`);
+    await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await platform.signInAs(page.context(), ADA);
     await page.reload();
     await expect(
@@ -103,9 +103,9 @@ test.describe('where the platform does not allow it', () => {
   test('the section says so, and nothing is sent', async ({ page, platform }) => {
     await platform.makeTenant({ id: 'acme', admins: [ADA] });
     await platform.signInAs(page.context(), ADA);
-    await page.goto(`${platform.origin(HOST)}/settings`);
+    await page.goto(`${platform.origin(HOST)}/settings/connections`);
     // No hub on this server: the section is not there at all.
-    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Telemetry to a backend of your own' })).toHaveCount(0);
     expect(platform.telemetry).toBeNull();
   });

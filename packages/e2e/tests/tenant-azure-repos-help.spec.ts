@@ -43,7 +43,7 @@ test('an Azure Repos tenant chooses it, gets "Suggest from Azure Repos" for its 
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 
-  await page.goto(`${platform.origin(HOST)}/settings`);
+  await page.goto(`${platform.origin(HOST)}/settings/rules`);
   const repos = page.getByRole('region', { name: 'Azure Repos repositories', exact: true });
   const box = repos.getByRole('textbox', { name: 'Azure Repos repositories' });
   await expect(box).toHaveValue(/insurer\/claims-service/);
@@ -69,6 +69,8 @@ test('an Azure Repos tenant chooses it, gets "Suggest from Azure Repos" for its 
     'insurer/shifted',
     'insurer/gone',
   ]);
+
+  await page.goto(`${platform.origin(HOST)}/settings/checks`);
 
   const drift = page.getByRole('region', { name: 'Check against Jira and Azure Repos', exact: true });
   await drift.getByRole('button', { name: 'Check now' }).click();

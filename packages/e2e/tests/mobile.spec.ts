@@ -58,8 +58,8 @@ test.describe('on a phone', () => {
   test('the Settings page is folded into short rows, and a link to one setting opens it', async ({
     page,
   }) => {
-    await page.goto('/settings');
-    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await page.goto('/settings/rules');
+    await expect(page.getByRole('heading', { level: 1, name: 'Rules and limits' })).toBeVisible();
     await page.waitForLoadState('networkidle');
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     expect(height).toBeLessThan(8000);
