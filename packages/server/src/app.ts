@@ -1871,8 +1871,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     options.checkLimiter ??
     (options.tenantSettings ? new TokenBucketLimiter({ perMinute: 12, burst: 6 }) : undefined);
   if (checkLimiter) {
+    // The Setup check page asks for every section at once (about twenty), so it has a bucket of its own,
+    // big enough for one full page and one "Check everything again", so opening it never limits itself.
+    const pageLimiter = options.checkLimiter ?? new TokenBucketLimiter({ perMinute: 30, burst: 24 });
     const limited = async (c: Context<Env>, next: () => Promise<void>) => {
-      const verdict = checkLimiter.take(c.get('user').id);
+      const onThePage = c.req.path.startsWith('/api/check/section/') || c.req.path === '/api/check/symptoms';
+      const verdict = (onThePage ? pageLimiter : checkLimiter).take(c.get('user').id);
       if (!verdict.ok) {
         c.header('Retry-After', String(Math.max(1, Math.ceil(verdict.retryAfterMs / 1000))));
         options.telemetry?.count('rangefinder.limit.hits', 1, { 'rangefinder.limit': 'rate' });
