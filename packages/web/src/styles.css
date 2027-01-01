@@ -1196,3 +1196,174 @@ td.key {
 .secret-edit {
   margin-top: 0.5rem;
 }
+
+/*
+ * Mobile first, where it matters: under 40rem nothing scrolls sideways.
+ *
+ * A table is drawn as one block for each row, with each value under the name of its column (the
+ * names are put on the cells by stack-tables.ts). The header row stays for screen readers and is
+ * taken off the screen. A row's own heading, where it has one, is the title of its block.
+ */
+@media (max-width: 40rem) {
+  table,
+  .slice-column > section table,
+  .slices-table {
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  table,
+  thead,
+  tbody,
+  tfoot,
+  tr,
+  th,
+  td {
+    display: block;
+    width: auto;
+  }
+
+  colgroup {
+    display: none;
+  }
+
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  tbody tr,
+  tfoot tr {
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+
+  tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  td,
+  tbody th {
+    padding: var(--space-1) 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  td:empty {
+    display: none;
+  }
+
+  td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--fs-small);
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .table-wrap {
+    overflow-x: visible;
+  }
+
+  /* Fields: one to a row, the label above the box and the box as wide as the screen allows. */
+  .setting-fields {
+    display: block;
+  }
+
+  .setting-field {
+    min-width: 0;
+  }
+
+  .setting-field input:not([type="checkbox"]):not([type="radio"]),
+  .setting-field select,
+  .setting-field textarea {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .setting-field input[type="number"] {
+    width: 7rem;
+  }
+}
+
+/*
+ * A small, square button that carries a picture and a name for assistive technology: where the
+ * word would only take room on a small screen.
+ */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control);
+  min-width: var(--control);
+  height: var(--control);
+  padding: 0;
+  line-height: 1;
+}
+
+.icon-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s ease;
+}
+
+.icon-button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-button svg {
+    transition: none;
+  }
+}
+
+/* Fields sit in a row where there is room, and each is at least as wide as a comfortable box. */
+@media (min-width: 40.0625rem) {
+  .setting-field {
+    flex: 1 1 18rem;
+    min-width: 0;
+  }
+
+  .setting-field input:not([type="checkbox"]):not([type="radio"]):not([type="number"]),
+  .setting-field select {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
+/* A label and its box stay on one line on a phone; the box takes what is left of the row. */
+@media (max-width: 40rem) {
+  .list-controls {
+    display: grid;
+    gap: var(--space-1);
+  }
+
+  .list-controls .control {
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+
+  .list-controls .control input:not([type="checkbox"]):not([type="number"]),
+  .list-controls .control select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* The first column is the block's title: it needs no name above it. */
+  td:first-child[data-label]::before {
+    display: none;
+  }
+
+  td:first-child {
+    font-weight: 600;
+  }
+}

@@ -577,12 +577,16 @@ function Panel({
             </span>
             <button
               type="button"
-              className="button setting-fold"
+              className="button icon-button setting-fold"
+              aria-label={open ? 'Fold away' : 'Change'}
+              title={open ? 'Fold away' : 'Change'}
               aria-expanded={open}
               aria-controls={body}
               onClick={() => setOpen(!open)}
             >
-              {open ? 'Fold away' : 'Change'}
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 6l5 5 5-5" />
+              </svg>
             </button>
           </>
         )}
