@@ -330,6 +330,13 @@ describe('what the issue types of the project say about the mapping', () => {
     );
   });
 
+  test('a project that spells the sub-task type "Subtask" is told so', () => {
+    const found = mappingFindings(config(), [TYPES.epic, TYPES.story, { ...TYPES.sub, name: 'Subtask' }]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toMatch(/no issue type "Sub-task"/);
+    expect(found[0]?.fix).toContain('(the project has "Subtask")');
+  });
+
   test('a project that fits the mapping has no finding, under each mapping', () => {
     expect(mappingFindings(config(), project('epic', 'story', 'sub'))).toEqual([]);
     expect(mappingFindings(config({ mapping: 'feature-epic' }), project('epic', 'story', 'sub'))).toEqual([]);

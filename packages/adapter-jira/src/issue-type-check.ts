@@ -63,6 +63,13 @@ export function mappingLines(config: Pick<JiraTrackerConfig, 'issueTypes' | 'map
   ];
 }
 
+/** "Sub-task" and "Subtask" are the same type spelled two ways: say which one the project has. */
+function spelledAlike(name: string, projectTypes: readonly ProjectIssueType[]): string {
+  const bare = (text: string) => text.toLowerCase().replace(/[\s_-]/g, '');
+  const near = projectTypes.find((one) => bare(one.name) === bare(name));
+  return near ? ` (the project has "${near.name}")` : '';
+}
+
 /**
  * What the project's issue types say against the mapping: a type the project does not have, and a
  * pairing Jira does not allow (a task that is a sub-task under an epic, a slice that is a sub-task,
@@ -88,7 +95,7 @@ export function mappingFindings(
       fix:
         kind === 'feature'
           ? 'Name the type your plan has above a slice in tracker.issueTypes.feature, or set it to null if there is none (Jira has a level above epic only on some plans; no feature is read then).'
-          : `Name the issue type the project uses in tracker.issueTypes.${kind}, or add "${name}" to the project's issue types.`,
+          : `Name the issue type the project uses in tracker.issueTypes.${kind}${spelledAlike(name, projectTypes)}, or add "${name}" to the project's issue types.`,
     });
   }
 
