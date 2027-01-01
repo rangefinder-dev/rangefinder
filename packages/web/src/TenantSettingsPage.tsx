@@ -500,7 +500,9 @@ function Panel({
   const [checked, setChecked] = useState<string | null>(null);
   const alert = useRef<HTMLDivElement>(null);
   // Parts that are on always has its defaults saved, so it is never "set up" in this sense.
-  const configured = section !== 'modules' && isConfigured(settings.sections[section]);
+  // A tick is earned by being in use: saved connections that cannot be built yet are not.
+  const configured =
+    section !== 'modules' && settings.notRunning === null && isConfigured(settings.sections[section]);
   // A section that is set up starts folded; one that is not is open to be filled in.
   const [open, setOpen] = useState(!configured);
   const body = useId();
@@ -1990,6 +1992,11 @@ export function TenantSettingsPage() {
         below. When you add a secret for a setting, choose "Something else" for what it is for.
       </p>
       <SecretsSection onChanged={() => retry()} onNames={setSecretNames} />
+      {shown.notRunning !== null && (
+        <p className="notice notice-error" role="alert">
+          The saved connections are not in use, so the app is showing sample data. {shown.notRunning}
+        </p>
+      )}
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
       <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />

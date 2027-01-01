@@ -50,6 +50,13 @@ export function checkParts(
   const options = outbound ? { outbound } : {};
   const bare: RangefinderConfig = {
     ...config,
+    // The platform's own sign-in is made by the deployment that serves sign-up, not by a part: built
+    // here it would refuse (a single config file cannot have one), and say so of every section.
+    // Sign-in is its own section, which takes the real one; the parts below never use it.
+    identity:
+      config.identity.kind === 'platform'
+        ? { kind: 'local', user: { id: 'check', name: 'Check', email: 'check@example.invalid' } }
+        : config.identity,
     tracker: { kind: 'none' },
     sourceControl: { kind: 'none' },
     notifier: { kind: 'none' },

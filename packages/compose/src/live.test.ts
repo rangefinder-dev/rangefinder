@@ -155,7 +155,8 @@ test('a tenant whose deployments name a secret not yet set still answers, and re
     { store, tenant: 'acme', logError: () => undefined },
   );
   expect(() => live.deps()).not.toThrow();
-  expect(live.storeProblem()).toMatch(/names a secret that is not set/);
+  // It says which: the secret and the setting that names it, never a value.
+  expect(live.storeProblem()).toMatch(/\(DEP_TOKEN, named by deployments\.tokenEnv\)/);
   store.vault.set('DEP_TOKEN', 'dep-token-value', ada);
   expect(live.deps().tracker).toBeInstanceOf(JiraTracker);
   expect(live.storeProblem()).toBeNull();

@@ -1038,6 +1038,22 @@ describe('Settings, Connections', () => {
     expect(within(code).queryByRole('group', { name: /Choose the repositories/ })).toBeNull();
   });
 
+  it('gives no tick, and says which secret is missing, while the saved connections are not in use', async () => {
+    start(
+      reads({
+        '/api/tenant-settings': view({
+          notRunning:
+            'A saved setting names a secret that is not set (GH_TOKEN, named by sourceControl.tokenEnv).',
+          sections: { ...view().sections, sourceControl: { kind: 'github', tokenEnv: 'GH_TOKEN' } },
+        }),
+      }),
+    );
+    const code = await panel('Source control');
+    expect(within(code).queryByRole('img', { name: 'Set up' })).toBeNull();
+    expect(await screen.findByText(/GH_TOKEN, named by sourceControl\.tokenEnv/)).toBeInTheDocument();
+    expect(screen.getByText(/showing sample data/)).toBeInTheDocument();
+  });
+
   it('goes back one change, and lists the earlier versions without any value', async () => {
     const user = userEvent.setup();
     const history = [
