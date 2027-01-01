@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## Jira issue types, set in Connections
+
+Under Jira in Settings, Connections you can now set how features, slices and tasks lie on your project's issue types (the mapping, and the type that is a feature, a slice and a task). A project that spells its sub-task type "Subtask" sets the task type to "Subtask"; the Setup check now says when the project has a type spelled a little differently from the one it looks for. A secret kept as a git token can also be used by a connection, and the first purpose offered for a new secret is "A connection". Not changed: the agent stays the platform's to set in a shared deployment.
+
 ## Secrets first, chosen from a list
 
 In Settings, Connections, every setting that names a secret is now a drop-down of the secrets already set under **Secrets**, so a secret has to be saved before it can be named. Each one has a "How do I get this?" pop-up with the steps for that service (Jira Cloud and Server, Azure DevOps, GitHub, GitLab, Bitbucket, Confluence, LaunchDarkly, Slack, Teams, a generic webhook, Prometheus, Grafana, the sign-in provider). Each secret has an **Edit** button that replaces its value and keeps its name and purpose; the value is never shown. For GitHub, "Load repositories from GitHub" lists the repositories the chosen token can see (admin only, through the guarded fetch, archived ones left out, at most 1000) and the repositories are ticked from that list; the text box stays for anything the token cannot list. Not verified: nothing was run against the real GitHub.
