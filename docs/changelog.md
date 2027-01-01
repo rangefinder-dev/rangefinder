@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## Made for a phone, first
+
+Under 40rem (a phone) no page scrolls sideways any more. A table is drawn as one block for each row, with each value under the name of its column; a label and its box stay on one line; and the Fold away / Change button on Connections is a small icon. A test opens each main page at phone width and fails if anything pokes out past the edge. Boards keep their own sideways-scrolling columns. Not yet done: a check by hand on a real phone, and the pages that need a layout of their own (the boards and the slice pages), which come next. The design is in docs/design/mobile-first.md.
+
 ## Jira issue types, set in Connections
 
 Under Jira in Settings, Connections you can now set how features, slices and tasks lie on your project's issue types (the mapping, and the type that is a feature, a slice and a task). A project that spells its sub-task type "Subtask" sets the task type to "Subtask"; the Setup check now says when the project has a type spelled a little differently from the one it looks for. A secret kept as a git token can also be used by a connection, and the first purpose offered for a new secret is "A connection".

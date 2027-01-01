@@ -92,6 +92,7 @@ export const DOC_GROUPS = [
       'design/roadmap',
       'design/signed-notes',
       'design/jira-mapping',
+      'design/mobile-first',
       'design/agent-jobs',
       'design/api-and-scim',
       'design/cloud-spaces',
