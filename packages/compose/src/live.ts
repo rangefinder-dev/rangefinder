@@ -294,7 +294,7 @@ const STORE_UNREADABLE =
 const SECRET_MISSING =
   'A saved setting names a secret that is not set, so the last working values are in use. Set the secret and it is used at once.';
 /** The same, naming the secret and the setting, which the refusal already holds and which is never a value. */
-const secretMissingFor = (error: unknown): string => {
+const secretMissingFor = (error: unknown, store: Store | null = null): string => {
   const found =
     error instanceof Error
       ? /^The environment variable (\S+) (?:\(named by ([\w.]+)\) )?is not set\.(?: \(([\w.]+)\))?$/.exec(
@@ -302,8 +302,18 @@ const secretMissingFor = (error: unknown): string => {
         )
       : null;
   if (!found) return SECRET_MISSING;
+  // Saved, but for something else: a connection can only use one kept as "Something else".
+  let elsewhere = false;
+  try {
+    elsewhere = store?.vault.list().some((one) => one.name === found[1] && one.purpose !== 'other') ?? false;
+  } catch {
+    elsewhere = false;
+  }
   const setting = found[2] ?? found[3];
   const where = setting ? `, named by ${setting}` : '';
+  if (elsewhere) {
+    return `${found[1]}${where} is saved, but for another purpose, and a connection can only use a secret kept as "Something else". Save it again with that choice, and it is used at once. The last working values are in use until then.`;
+  }
   return `A saved setting names a secret that is not set (${found[1]}${where}), so the last working values are in use. Set the secret and it is used at once.`;
 };
 /** The refusal `secret()` makes for a variable that is not set: it names the variable and the setting, never a value. */
@@ -380,7 +390,7 @@ export function composeLive(
       const ofATenant = options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID;
       if (!ofATenant || !isMissingSecret(error)) throw error;
       degraded = true;
-      degradedWhy = secretMissingFor(error);
+      degradedWhy = secretMissingFor(error, store);
       // Every connection that names a secret is left out, not only the two: any of them may be the one.
       // (Chat posts are not: a webhook that is not set still stops the tenant, as it always has.)
       const bare: Record<string, unknown> = {
@@ -525,7 +535,7 @@ export function composeLive(
       unbuilt = degraded ? degradedWhy : null;
     } catch (error) {
       if (!isMissingSecret(error)) throw error;
-      const why = secretMissingFor(error);
+      const why = secretMissingFor(error, store);
       if (unbuilt === null) logError(why);
       unbuilt = why;
       return held;

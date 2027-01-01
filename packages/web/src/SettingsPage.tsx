@@ -2198,7 +2198,11 @@ export function SecretsSection({
   const [fresh, setFresh] = useState<{ over: unknown; now: SecretsResponse } | null>(null);
   const loaded = state.status === 'loaded' ? state.data : null;
   const secrets = fresh && fresh.over === loaded ? fresh.now.secrets : (loaded?.secrets ?? []);
-  const namesKey = secrets.map((one) => one.name).join('\n');
+  // A connection can only use a secret kept as "Something else": only those are offered to choose.
+  const namesKey = secrets
+    .filter((one) => one.purpose === 'other')
+    .map((one) => one.name)
+    .join('\n');
   // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.
   useEffect(() => onNames?.(namesKey === '' ? [] : namesKey.split('\n')), [namesKey]);
 
