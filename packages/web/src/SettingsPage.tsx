@@ -2177,11 +2177,11 @@ const readSecrets = () => call('GET', '/api/secrets', SecretsResponseSchema);
 
 /** What a secret is for, in words. The order is the order they are offered in. */
 const PURPOSES: Record<SecretPurpose, string> = {
-  'model-key': "A model's key",
+  other: 'A connection (Jira, GitHub, Confluence, Slack)',
   'git-token': 'A token for cloning repos',
+  'model-key': "A model's key",
   'telemetry-headers': 'Headers for sending telemetry',
   'audit-stream': 'The key that signs what the audit log sends',
-  other: 'Something else',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 
@@ -2198,9 +2198,9 @@ export function SecretsSection({
   const [fresh, setFresh] = useState<{ over: unknown; now: SecretsResponse } | null>(null);
   const loaded = state.status === 'loaded' ? state.data : null;
   const secrets = fresh && fresh.over === loaded ? fresh.now.secrets : (loaded?.secrets ?? []);
-  // A connection can only use a secret kept as "Something else": only those are offered to choose.
+  // A connection can only use a secret kept for a connection or as a git token: only those are offered to choose.
   const namesKey = secrets
-    .filter((one) => one.purpose === 'other')
+    .filter((one) => one.purpose === 'other' || one.purpose === 'git-token')
     .map((one) => one.name)
     .join('\n');
   // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.

@@ -166,7 +166,7 @@ test('a secret saved for another purpose is said to be that, with what to do, an
   const store = memoryStore();
   store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
   store.vault.set('JIRA_TOKEN', 'token-value', ada);
-  store.vault.set('DEP_TOKEN', 'dep-token-value', ada, 'git-token');
+  store.vault.set('DEP_TOKEN', 'dep-token-value', ada, 'model-key');
   const live = composeLive(
     jira(
       {},
@@ -185,7 +185,7 @@ test('a secret saved for another purpose is said to be that, with what to do, an
   expect(() => live.deps()).not.toThrow();
   const said = live.storeProblem() ?? '';
   expect(said).toMatch(/DEP_TOKEN, named by deployments\.tokenEnv is saved, but for another purpose/);
-  expect(said).toContain('Something else');
+  expect(said).toContain('A connection');
   expect(said).not.toContain('dep-token-value');
   store.vault.set('DEP_TOKEN', 'dep-token-value', ada, 'other');
   expect(live.deps().tracker).toBeInstanceOf(JiraTracker);
