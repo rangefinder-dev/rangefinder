@@ -284,7 +284,7 @@ describe('in the app', () => {
 
   it('where the server does not say so, there is no tab, no pointer and nothing asked', async () => {
     const routes = await open(me());
-    await waitFor(() => expect(routes.asked).toContain('/api/settings'));
+    await waitFor(() => expect(routes.asked).toContain('/api/me'));
     expect(screen.queryByRole('link', { name: 'Connections' })).not.toBeInTheDocument();
     expect(routes.asked).not.toContain('/api/connection');
   });

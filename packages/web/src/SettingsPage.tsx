@@ -1,6 +1,7 @@
 import {
   createContext,
   type FormEvent,
+  Fragment,
   type ReactNode,
   useCallback,
   useContext,
@@ -14,6 +15,7 @@ import { Link, useLocation } from 'react-router';
 import type { z } from 'zod';
 import { ApiError } from './api';
 import { forgetAfterWrite } from './cache';
+import { foldedByDefault } from './fold';
 import { errorMessage, LoadError, Loading, TableRegion, useLoad, usePageTitle } from './load';
 import { MovesEnabledContext } from './moves';
 import {
@@ -1798,12 +1800,6 @@ function glance(value: unknown): string {
   return '';
 }
 
-/** A phone folds each setting away until asked for; a wider screen shows them open, as they always were. */
-const foldedByDefault = (): boolean =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(max-width: 40rem)').matches;
-
 /** What the index sends to a setting that is folded away, so it opens. */
 const OPEN_SETTING = 'rangefinder:open-setting';
 
@@ -2262,6 +2258,21 @@ const PURPOSES: Record<SecretPurpose, string> = {
   'audit-stream': 'The key that signs what the audit log sends',
 };
 const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
+
+/** Reads which secrets are set and tells the page their names; draws nothing. */
+export function SecretNamesReader({ onNames }: { onNames: (names: string[]) => void }) {
+  const { state } = useLoad(readSecrets);
+  const names =
+    state.status === 'loaded'
+      ? state.data.secrets
+          .filter((one) => one.purpose === 'other' || one.purpose === 'git-token')
+          .map((one) => one.name)
+          .join('\n')
+      : '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.
+  useEffect(() => onNames(names === '' ? [] : names.split('\n')), [names]);
+  return null;
+}
 
 export function SecretsSection({
   onChanged,
@@ -2766,8 +2777,12 @@ function ChangesSection({ version }: { version: number }) {
 
 const readSettings = () => call('GET', '/api/settings', SettingsResponseSchema);
 
-export function SettingsPage() {
+/** The parts of the settings that each tab of the Settings area shows; 'all' is the whole page. */
+export type SettingsPart = 'all' | 'rules' | 'connections' | 'people' | 'checks';
+
+export function SettingsPage({ part = 'all', bare = false }: { part?: SettingsPart; bare?: boolean } = {}) {
   usePageTitle('Settings');
+  const shows = (one: Exclude<SettingsPart, 'all'>) => part === 'all' || part === one;
   const moves = useContext(MovesEnabledContext);
   const tenantSettings = useContext(TenantSettingsContext);
   const { state, retry } = useLoad(readSettings);
@@ -2797,8 +2812,8 @@ export function SettingsPage() {
   }, [loaded !== null, hash]);
   if (!loaded) {
     return (
-      <section className="page">
-        <PageHeader title="Settings" />
+      <section className={bare ? undefined : 'page'}>
+        {!bare && <PageHeader title="Settings" />}
         {state.status === 'failed' ? (
           <LoadError error={state.error} onRetry={retry} />
         ) : (
@@ -2822,6 +2837,7 @@ export function SettingsPage() {
   };
   const canEdit = data.admin && data.store.configured;
   const groups = [...SETTING_GROUPS, OTHER_GROUP]
+    .filter((group) => shows(group.id === 'access' ? 'people' : 'rules'))
     .map((group) => ({
       id: group.id,
       title: group.title,
@@ -2832,12 +2848,20 @@ export function SettingsPage() {
     ...groups.map((group) => ({ id: `group-${group.id}`, label: group.title })),
     ...(canEdit
       ? [
-          { id: 'section-admins', label: 'Who could be an admin' },
-          { id: 'section-identity', label: 'Find sign-in details' },
-          { id: 'section-platform-stories', label: 'Stories that are really tasks' },
-          { id: 'section-unlinked', label: 'Slices with no repo link' },
-          { id: 'section-secrets', label: 'Secrets' },
-          { id: 'section-changes', label: 'Changes' },
+          ...(shows('people')
+            ? [
+                { id: 'section-admins', label: 'Who could be an admin' },
+                { id: 'section-identity', label: 'Find sign-in details' },
+              ]
+            : []),
+          ...(shows('checks')
+            ? [
+                { id: 'section-platform-stories', label: 'Stories that are really tasks' },
+                { id: 'section-unlinked', label: 'Slices with no repo link' },
+              ]
+            : []),
+          ...(shows('people') && !tenantSettings ? [{ id: 'section-secrets', label: 'Secrets' }] : []),
+          ...(shows('checks') ? [{ id: 'section-changes', label: 'Changes' }] : []),
         ]
       : []),
   ];
@@ -2856,53 +2880,61 @@ export function SettingsPage() {
     }
   };
 
+  const Wrap = bare ? Fragment : 'section';
+  const wrapProps = bare ? {} : { className: 'page' };
   return (
-    <section className="page">
-      <header className="page-header">
-        <h1 tabIndex={-1} ref={heading}>
-          Settings
-        </h1>
-      </header>
+    <Wrap {...wrapProps}>
+      {!bare && (
+        <header className="page-header">
+          <h1 tabIndex={-1} ref={heading}>
+            Settings
+          </h1>
+        </header>
+      )}
       {/* Above the forms and never in place of them: what was last read, and what is typed, stay. */}
       {state.status === 'failed' && (
         <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
       )}
       {state.status === 'loading' && <Loading>Reading the settings again</Loading>}
-      {tenantSettings ? (
-        <p className="muted">
-          These settings can be changed here by an admin, and take effect at once. What your organisation
-          connects to, who its admins are, how people sign in and which parts are on are changed on the{' '}
-          <Link to="/settings/connections">Connections</Link> page.
-        </p>
-      ) : (
-        <p className="muted">
-          These settings can be changed here by an admin, and take effect at once. Everything else, such as
-          who the admins are and what Rangefinder connects to, is set only in the config file.
-        </p>
+      {shows('rules') && (
+        <>
+          {tenantSettings ? (
+            <p className="muted">
+              These settings can be changed here by an admin, and take effect at once. What your organisation
+              connects to, who its admins are, how people sign in and which parts are on are changed on the{' '}
+              <Link to="/settings/connections">Connections</Link> page.
+            </p>
+          ) : (
+            <p className="muted">
+              These settings can be changed here by an admin, and take effect at once. Everything else, such
+              as who the admins are and what Rangefinder connects to, is set only in the config file.
+            </p>
+          )}
+          {moves && (
+            <p className="muted">
+              Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
+            </p>
+          )}
+          {data.admin && (
+            <p className="muted">
+              New here? The <Link to="/first-run">first-run checklist</Link> walks through these settings in
+              order.
+            </p>
+          )}
+          {data.admin && (
+            <p className="muted">
+              Is everything working? The <Link to="/check">Setup check</Link> tries each integration and says
+              what to fix.
+            </p>
+          )}
+          <p className="muted">
+            <a href="/api/settings/export" download="rangefinder-settings.yaml">
+              Download the settings in use as YAML
+            </a>{' '}
+            to paste into the config file. It holds the settings below as they are now, and never a secret.
+          </p>
+        </>
       )}
-      {moves && (
-        <p className="muted">
-          Your own connection to Jira is on the <Link to="/connections">Connections</Link> page.
-        </p>
-      )}
-      {data.admin && (
-        <p className="muted">
-          New here? The <Link to="/first-run">first-run checklist</Link> walks through these settings in
-          order.
-        </p>
-      )}
-      {data.admin && (
-        <p className="muted">
-          Is everything working? The <Link to="/check">Setup check</Link> tries each integration and says what
-          to fix.
-        </p>
-      )}
-      <p className="muted">
-        <a href="/api/settings/export" download="rangefinder-settings.yaml">
-          Download the settings in use as YAML
-        </a>{' '}
-        to paste into the config file. It holds the settings below as they are now, and never a secret.
-      </p>
       {!data.store.configured &&
         (data.demo ? (
           <p className="notice">
@@ -2948,7 +2980,7 @@ export function SettingsPage() {
           )}
         </section>
       )}
-      {sections.length > 1 && <SettingsIndex items={sections} />}
+      {sections.length > 1 && part !== 'connections' && <SettingsIndex items={sections} />}
       <SourceHelpContext.Provider value={data.sourceControl}>
         {groups.map((group) => (
           <fieldset key={group.id} id={`group-${group.id}`} className="settings-group">
@@ -2965,15 +2997,19 @@ export function SettingsPage() {
             ))}
           </fieldset>
         ))}
-        {canEdit && <DriftSection />}
-        {canEdit && <AdminsSection />}
+        {canEdit && shows('checks') && <DriftSection />}
+        {canEdit && shows('people') && <AdminsSection />}
       </SourceHelpContext.Provider>
-      {canEdit && <IdentitySection />}
-      {canEdit && <PlatformStoriesSection />}
-      {canEdit && <UnlinkedSlicesSection />}
-      {canEdit && <TelemetrySection version={version} onChanged={() => setVersion((n) => n + 1)} />}
-      {canEdit && <SecretsSection onChanged={() => setVersion((n) => n + 1)} />}
-      {canEdit && <ChangesSection version={version} />}
-    </section>
+      {canEdit && shows('people') && <IdentitySection />}
+      {canEdit && shows('checks') && <PlatformStoriesSection />}
+      {canEdit && shows('checks') && <UnlinkedSlicesSection />}
+      {canEdit && shows('connections') && (
+        <TelemetrySection version={version} onChanged={() => setVersion((n) => n + 1)} />
+      )}
+      {canEdit && shows('people') && !tenantSettings && (
+        <SecretsSection onChanged={() => setVersion((n) => n + 1)} />
+      )}
+      {canEdit && shows('checks') && <ChangesSection version={version} />}
+    </Wrap>
   );
 }

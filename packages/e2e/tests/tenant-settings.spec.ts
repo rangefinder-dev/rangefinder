@@ -1,4 +1,4 @@
-import { addSecret, openConnections, panel } from '../support/connections.ts';
+import { addSecret, openConnections, openPanel, panel } from '../support/connections.ts';
 import type { PlatformStack } from '../support/platform.ts';
 import { expect, type Page, test } from '../support/platform-fixtures.ts';
 import { answerAt } from '../support/platform-pages.ts';
@@ -283,13 +283,16 @@ test.describe('admins', () => {
     platform,
   }) => {
     await openConnections(page, platform, HOST, ADA);
+    await page.goto(`${platform.origin(HOST)}/settings/people`);
+    await openPanel(page, 'Admins');
     const part = panel(page, 'Admins');
     await expect(part.getByLabel('Admin email addresses, one on each line')).toHaveValue(ADA);
     await part.getByLabel('Admin email addresses, one on each line').fill('');
     await part.getByRole('button', { name: 'Save' }).click();
     await expect(part.getByRole('alert')).toBeVisible();
     await expect(part.getByRole('status')).not.toContainText('Saved');
-    await page.goto(`${platform.origin(HOST)}/settings/connections`);
+    await page.goto(`${platform.origin(HOST)}/settings/people`);
+    await openPanel(page, 'Admins');
     await expect(panel(page, 'Admins').getByLabel('Admin email addresses, one on each line')).toHaveValue(
       ADA,
     );
@@ -301,6 +304,8 @@ test.describe('admins', () => {
     browser,
   }) => {
     await openConnections(page, platform, HOST, ADA);
+    await page.goto(`${platform.origin(HOST)}/settings/people`);
+    await openPanel(page, 'Admins');
     const part = panel(page, 'Admins');
     await part.getByLabel('Admin email addresses, one on each line').fill('bea@acme.example');
     await part.getByRole('button', { name: 'Check these settings' }).click();
@@ -309,7 +314,7 @@ test.describe('admins', () => {
     await part.getByLabel('Admin email addresses, one on each line').fill(`${ADA}\nbea@acme.example`);
     await checkAndSave(page, 'Admins', 'Saved. Admins is now in use.');
     const bea = await platform.newPerson(browser, 'bea@acme.example');
-    await bea.page.goto(`${platform.origin(HOST)}/settings/connections`);
+    await bea.page.goto(`${platform.origin(HOST)}/settings/people`);
     await expect(bea.page.getByRole('region', { name: 'Admins', exact: true })).toBeVisible();
   });
 });
@@ -324,6 +329,8 @@ test.describe('sign-in', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_OIDC_SECRET', 'oidc-client-secret-of-acme');
     await addSecret(page, 'ACME_SESSION_SECRET', 'session-secret-of-acme-0123456789abcdef');
+    await page.goto(`${platform.origin(HOST)}/settings/people`);
+    await openPanel(page, 'Sign-in');
     const part = panel(page, 'Sign-in');
     await part.getByLabel('Provider address (issuer)').fill('https://sso.fake-idp.example');
     await part.getByLabel('Client id').fill('acme-claims');
@@ -355,6 +362,8 @@ test.describe('sign-in', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_OIDC_SECRET', 'oidc-client-secret-of-acme');
     await addSecret(page, 'ACME_SESSION_SECRET', 'session-secret-of-acme-0123456789abcdef');
+    await page.goto(`${platform.origin(HOST)}/settings/people`);
+    await openPanel(page, 'Sign-in');
     const part = panel(page, 'Sign-in');
     await part.getByLabel('Provider address (issuer)').fill('http://localhost:9');
     await part.getByLabel('Client id').fill('acme-claims');
@@ -374,6 +383,7 @@ test.describe('parts that are on, and taking a change back', () => {
     platform,
   }) => {
     await openConnections(page, platform, HOST, ADA);
+    await openPanel(page, 'Parts that are on');
     const part = panel(page, 'Parts that are on');
     await expect(part.getByRole('checkbox', { name: 'Reporting' })).not.toBeChecked();
     await part.getByRole('checkbox', { name: 'Reporting' }).check();
@@ -381,7 +391,9 @@ test.describe('parts that are on, and taking a change back', () => {
     await checkAndSave(page, 'Parts that are on', 'Saved. Parts that are on is now in use.');
 
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
+    await openPanel(page, 'Parts that are on');
     await expect(panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' })).toBeChecked();
+    await page.goto(`${platform.origin(HOST)}/settings/checks`);
     const earlier = panel(page, 'Earlier settings');
     await expect(earlier.getByRole('row').filter({ hasText: 'Parts that are on' })).toContainText('ada');
 
@@ -389,11 +401,16 @@ test.describe('parts that are on, and taking a change back', () => {
     await expect(earlier.getByRole('status')).toContainText(
       'Put back. The settings from before that change are in use again.',
     );
+    await page.goto(`${platform.origin(HOST)}/settings/connections`);
+    await openPanel(page, 'Parts that are on');
     await expect(
       panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' }),
     ).not.toBeChecked();
     // Going back is itself a change that can be taken back.
-    await expect(earlier.getByRole('row').filter({ hasText: 'Parts that are on' }).first()).toBeVisible();
+    await page.goto(`${platform.origin(HOST)}/settings/checks`);
+    await expect(
+      panel(page, 'Earlier settings').getByRole('row').filter({ hasText: 'Parts that are on' }).first(),
+    ).toBeVisible();
   });
 
   test('a save over settings that someone else changed is refused with a plain message', async ({
@@ -409,6 +426,8 @@ test.describe('parts that are on, and taking a change back', () => {
     await panel(other.page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' }).check();
     await checkAndSave(other.page, 'Parts that are on', 'Saved.');
 
+    await openPanel(page, 'Parts that are on');
+
     const part = panel(page, 'Parts that are on');
     await part.getByRole('checkbox', { name: 'Roadmap' }).check();
     await part.getByRole('button', { name: 'Save' }).click();
@@ -417,6 +436,7 @@ test.describe('parts that are on, and taking a change back', () => {
     );
     // After a reload the other change is there, and the save works.
     await page.reload();
+    await openPanel(page, 'Parts that are on');
     await expect(panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' })).toBeChecked();
     await panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Roadmap' }).check();
     await checkAndSave(page, 'Parts that are on', 'Saved.');

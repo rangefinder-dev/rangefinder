@@ -43,7 +43,7 @@ test('a Bitbucket tenant chooses it, gets "Suggest from Bitbucket" for its repos
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 
-  await page.goto(`${platform.origin(HOST)}/settings`);
+  await page.goto(`${platform.origin(HOST)}/settings/rules`);
   const repos = page.getByRole('region', { name: 'Bitbucket repositories', exact: true });
   const box = repos.getByRole('textbox', { name: 'Bitbucket repositories' });
   await expect(box).toHaveValue(/insurer\/claims-service/);
@@ -69,6 +69,8 @@ test('a Bitbucket tenant chooses it, gets "Suggest from Bitbucket" for its repos
     'insurer/shifted',
     'insurer/gone',
   ]);
+
+  await page.goto(`${platform.origin(HOST)}/settings/checks`);
 
   const drift = page.getByRole('region', { name: 'Check against Jira and Bitbucket', exact: true });
   await drift.getByRole('button', { name: 'Check now' }).click();

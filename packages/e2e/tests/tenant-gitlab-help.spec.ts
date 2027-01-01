@@ -39,7 +39,7 @@ test('a GitLab tenant gets "Suggest from GitLab" for its projects, and a drift c
   await code.getByRole('button', { name: 'Save' }).click();
   await expect(code.getByRole('status').last()).toContainText('Saved. Source control is now in use.');
 
-  await page.goto(`${platform.origin(HOST)}/settings`);
+  await page.goto(`${platform.origin(HOST)}/settings/rules`);
   const projects = page.getByRole('region', { name: 'GitLab projects', exact: true });
   const box = projects.getByRole('textbox', { name: 'GitLab projects' });
   await expect(box).toHaveValue(/insurer\/claims-service/);
@@ -65,6 +65,8 @@ test('a GitLab tenant gets "Suggest from GitLab" for its projects, and a drift c
     'insurer/android-app',
     'insurer/gone',
   ]);
+
+  await page.goto(`${platform.origin(HOST)}/settings/checks`);
 
   const drift = page.getByRole('region', { name: 'Check against Jira and GitLab', exact: true });
   await drift.getByRole('button', { name: 'Check now' }).click();

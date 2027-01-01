@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { axeViolations, summarise } from '../support/axe.ts';
-import { addSecret, openConnections, panel } from '../support/connections.ts';
+import { addSecret, openConnections, openPanel, panel } from '../support/connections.ts';
 import { PLATFORM_ADMIN, type PlatformStack } from '../support/platform.ts';
 import { expect, test } from '../support/platform-fixtures.ts';
 
@@ -163,7 +163,7 @@ test.describe('a tenant made by sign-up', () => {
     await page.goto(`${platform.origin('acme.app.localhost')}/first-run`);
     await expect(page.getByRole('heading', { level: 2, name: 'Connect Jira' })).toBeVisible();
     await clean(page);
-    await page.goto(`${platform.origin('acme.app.localhost')}/settings/connections`);
+    await page.goto(`${platform.origin('acme.app.localhost')}/settings/people`);
     await expect(panel(page, 'Members')).toBeVisible();
     await clean(page);
   });
@@ -176,15 +176,18 @@ test.describe('Connections', () => {
     await clean(page);
 
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
+    await openPanel(page, 'Jira');
     const part = panel(page, 'Jira');
     await part.getByLabel('Project key').fill('claim');
     await part.getByRole('button', { name: 'Check these settings' }).click();
     await expect(part.getByRole('alert')).toBeVisible();
     await clean(page);
 
+    await openPanel(page, 'Parts that are on');
     await panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' }).check();
     await panel(page, 'Parts that are on').getByRole('button', { name: 'Save' }).click();
     await expect(panel(page, 'Parts that are on').getByRole('status')).toContainText('Saved.');
+    await page.goto(page.url().replace('/settings/connections', '/settings/checks'));
     await expect(panel(page, 'Earlier settings').getByRole('table')).toBeVisible();
     await clean(page);
   });

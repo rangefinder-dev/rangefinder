@@ -34,11 +34,10 @@ import { ReviewPage } from './ReviewPage';
 import { RoadmapPage } from './RoadmapPage';
 import { ScimPage } from './ScimPage';
 import { SessionsPage } from './SessionsPage';
-import { SettingsPage } from './SettingsPage';
+import { SettingsArea } from './SettingsArea';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { SystemsPage } from './SystemsPage';
-import { TenantSettingsPage } from './TenantSettingsPage';
 import { ToilPage } from './ToilPage';
 import { TokensPage } from './TokensPage';
 import { TeamPicker, TeamProvider } from './team';
@@ -526,9 +525,15 @@ export function App() {
                             {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
                             <Route path="/reviews/*" element={<ReviewPage />} />
                             <Route path="/connections" element={<ConnectionsPage />} />
-                            <Route path="/settings" element={<SettingsPage />} />
+                            <Route path="/settings" element={<SettingsArea tab="overview" />} />
+                            <Route path="/settings/rules" element={<SettingsArea tab="rules" />} />
+                            <Route path="/settings/people" element={<SettingsArea tab="people" />} />
+                            <Route path="/settings/checks" element={<SettingsArea tab="checks" />} />
                             {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}
-                            <Route path="/settings/connections" element={<TenantSettingsPage />} />
+                            <Route
+                              path="/settings/connections"
+                              element={<SettingsArea tab="connections" />}
+                            />
                             {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
                             <Route path="/check" element={<CheckPage />} />
                             {/* Runs of a model or an agent that go on in the server, for an admin. */}
