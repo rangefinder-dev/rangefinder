@@ -92,6 +92,13 @@ export const ObservabilityBackendSchema = z.discriminatedUnion('kind', [
   GrafanaConfigSchema,
 ]);
 /** One kind today (LaunchDarkly); the day there are two, this becomes a union like the others. */
+/** What answers the model half of the checks: rules only, a command run as a program, or a model over its API. */
+export const AgentBackendSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('none') }),
+  CommandAgentConfigSchema,
+  ApiAgentConfigSchema,
+]);
+
 export const FlagServiceBackendSchema = LaunchDarklyConfigSchema;
 /** Where deployments to production are read from. Left out, none are read from a service. */
 export const DeploymentsBackendSchema = z.discriminatedUnion('kind', [
@@ -948,13 +955,7 @@ export const RangefinderConfigSchema = z
      * What answers the model half of the checks: a headless agent run as a command, or a model
      * asked over its API. "none" means rules only.
      */
-    agent: z
-      .discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('none') }),
-        CommandAgentConfigSchema,
-        ApiAgentConfigSchema,
-      ])
-      .default({ kind: 'none' }),
+    agent: AgentBackendSchema.default({ kind: 'none' }),
     /** Hand to agent (docs/handoff.md). Left out, nothing is handed off and nothing else changes. */
     handoff: HandoffConfigSchema.optional(),
     /** Runs left and collected later (docs/design/agent-jobs.md). The defaults are in use when it is left out. */

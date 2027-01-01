@@ -173,13 +173,20 @@ function revealForConnection(store: Store, name: string): string | null {
  * Nothing is copied: each read asks the vault, so a secret that was replaced is used at once, and
  * a value is never held anywhere but in the adapter that is about to use it.
  */
-export function tenantEnv(store: Store | null, env: Env, refused: readonly string[] = []): Env {
+export function tenantEnv(
+  store: Store | null,
+  env: Env,
+  refused: readonly string[] = [],
+  modelKeyEnv?: string,
+): Env {
   const read = (name: string | symbol): string | undefined => {
     if (typeof name !== 'string') return undefined;
     if (store?.hasKey && isSecretName(name)) {
       let held: string | null = null;
       try {
-        held = revealForConnection(store, name);
+        // The name the agent's key is kept under: read for a model's key, and only under that name.
+        held =
+          name === modelKeyEnv ? store.vault.reveal(name, 'model-key') : revealForConnection(store, name);
       } catch (error) {
         // A secret kept for another purpose is not this one's: the platform's variable of that name is used, if it passed one.
         if (!(error instanceof VaultError) || error.code !== 'wrong_purpose') {
@@ -370,7 +377,12 @@ export function composeLive(
   // config file (the default tenant) reads them from its environment, exactly as before.
   const adapterEnv =
     options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID
-      ? tenantEnv(store, env, config.store ? [config.store.keyEnv] : [])
+      ? tenantEnv(
+          store,
+          env,
+          config.store ? [config.store.keyEnv] : [],
+          config.agent.kind === 'api' ? config.agent.apiKeyEnv : undefined,
+        )
       : env;
   // Asked again on every request: a session's limits follow the settings in use, and a person
   // deactivated a moment ago is refused at the next request. `current` is defined below.

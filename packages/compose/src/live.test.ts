@@ -544,3 +544,15 @@ test("one tenant's vault is never read for another, and the default tenant keeps
   store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
   expect(() => composeLive(jira(), {}, { store, tenant: 'acme', logError: () => {} })).not.toThrow();
 });
+
+test('a model key is read under the name the agent names, and only by that name; a connection never reads it', () => {
+  const store = memoryStore();
+  store.vault.set('MODEL_KEY', 'model-key-value', ada, 'model-key');
+  store.vault.set('CLONE_TOKEN', 'clone-value', ada, 'git-token');
+  const env = tenantEnv(store, {}, [], 'MODEL_KEY');
+  expect(env.MODEL_KEY).toBe('model-key-value');
+  // A connection naming it (no agent names it) does not get it.
+  expect(tenantEnv(store, {}).MODEL_KEY).toBeUndefined();
+  // A git token is read by a connection, as any secret kept for one is.
+  expect(env.CLONE_TOKEN).toBe('clone-value');
+});

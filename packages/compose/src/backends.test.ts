@@ -1,3 +1,4 @@
+import { ApiAgentConfigSchema } from '@rangefinder-dev/adapter-agent-api';
 import { expect, test } from 'vitest';
 import {
   BACKEND_CATEGORIES,
@@ -8,6 +9,7 @@ import {
   registryWithPlannedKind,
 } from './backends.js';
 import {
+  makeAgent,
   makeDeployments,
   makeDocuments,
   makeFlagService,
@@ -28,6 +30,8 @@ import {
 } from './config.js';
 
 const SCHEMAS = {
+  // A tenant may set only a model over its API: a command agent runs a program on the server itself.
+  agent: ApiAgentConfigSchema,
   tracker: TrackerBackendSchema,
   sourceControl: SourceControlBackendSchema,
   documents: DocumentsBackendSchema,
@@ -92,7 +96,8 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
         (category === 'documents' ||
           category === 'deployments' ||
           category === 'observability' ||
-          category === 'flagService') &&
+          category === 'flagService' ||
+          category === 'agent') &&
         kind.id === 'none'
       )
         continue;
@@ -107,15 +112,17 @@ test('an available kind has a schema (or is "none" of a part that may be left ou
           ? makeTracker(config, ENV).tracker
           : category === 'sourceControl'
             ? makeSourceControl(config, ENV)
-            : category === 'documents'
-              ? makeDocuments(config, ENV)
-              : category === 'flagService'
-                ? makeFlagService(config, ENV)
-                : category === 'deployments'
-                  ? makeDeployments(config, ENV)
-                  : category === 'observability'
-                    ? makeObservability(config, ENV)
-                    : makeNotifier(config, ENV);
+            : category === 'agent'
+              ? makeAgent(config, ENV)
+              : category === 'documents'
+                ? makeDocuments(config, ENV)
+                : category === 'flagService'
+                  ? makeFlagService(config, ENV)
+                  : category === 'deployments'
+                    ? makeDeployments(config, ENV)
+                    : category === 'observability'
+                      ? makeObservability(config, ENV)
+                      : makeNotifier(config, ENV);
       expect(made, `${category}/${kind.id} is not composed`).not.toBeNull();
     }
   }

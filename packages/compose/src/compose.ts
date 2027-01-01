@@ -1049,7 +1049,7 @@ export function makeFlagService(
   );
 }
 
-function makeAgent(
+export function makeAgent(
   config: RangefinderConfig,
   env: Env,
   setting = 'agent',

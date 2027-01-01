@@ -194,6 +194,20 @@ const SESSION_SECRET: SecretHelp = {
 };
 
 /** The help for one secret field, by where it is (its section, its kind and the end of its path), or null where none is written. */
+const SAVE_MODEL =
+  'Come back to Secrets at the top of this page, choose "Add or replace a secret", give it a name in capital letters (such as MODEL_KEY), choose "A model\'s key" for what it is for, paste the value and save it.';
+
+const MODEL_KEY: SecretHelp = {
+  title: "A model's API key",
+  what: 'A key that lets Rangefinder ask a model to answer the checks. It is only ever used for that model, and only by the agent.',
+  steps: [
+    'Anthropic: in the Anthropic Console, open API keys and create one for Rangefinder. Another service: make a key there.',
+    'Copy the key when it is shown. It cannot be shown again.',
+    SAVE_MODEL,
+    THEN,
+  ],
+};
+
 export function secretHelp(category: string, kind: string, leaf: string): SecretHelp | null {
   if (category === 'tracker') {
     if (kind === 'jira') return leaf === 'emailEnv' ? JIRA_EMAIL : JIRA_TOKEN;
@@ -215,6 +229,7 @@ export function secretHelp(category: string, kind: string, leaf: string): Secret
     if (kind === 'webhook') return SLACK_WEBHOOK;
     return WEBHOOK;
   }
+  if (category === 'agent') return MODEL_KEY;
   if (category === 'identity') return leaf === 'sessionSecretEnv' ? SESSION_SECRET : OIDC_CLIENT_SECRET;
   if (category === 'observability') {
     if (kind === 'grafana') return GRAFANA_TOKEN;

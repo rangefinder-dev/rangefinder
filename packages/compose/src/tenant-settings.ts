@@ -38,6 +38,7 @@ export const EDITABLE_SECTIONS = [
   'notifier',
   'observability',
   'flagService',
+  'agent',
   'admins',
   'identity',
   'members',
