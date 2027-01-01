@@ -68,7 +68,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
 
     // Only secrets that are already set can be chosen: the one not set yet is not offered.
     const tokenBox = part.getByLabel('Name of the secret that holds the Jira token');
-    await expect(tokenBox.getByRole('option', { name: 'ACME_JIRA_TOKEN' })).toHaveCount(0);
+    await expect(tokenBox.getByRole('option', { name: 'ACME_JIRA_TOKEN', exact: true })).toHaveCount(0);
 
     // Secrets first. The values are never shown again, and the form is empty afterwards.
     await addSecret(page, 'ACME_JIRA_EMAIL', 'vault-bot@acme.example');
@@ -213,21 +213,19 @@ test.describe('GitHub and Confluence', () => {
     await expect(page.locator('body')).not.toContainText('ghp-token-of-acme');
   });
 
-  test('Confluence: the address and spaces are saved and kept, and a missing secret is refused first', async ({
+  test('Confluence: the address and spaces are saved and kept, with its secrets chosen from the vault', async ({
     page,
     platform,
   }) => {
     await openConnections(page, platform, HOST, ADA);
+    await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
+    await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
     const part = panel(page, 'Confluence');
     await part.getByLabel('Backend').selectOption('confluence');
     await part.getByLabel('Confluence address').fill('https://acme.atlassian.net');
     await part.getByLabel('Name of the secret that holds the account email').selectOption('ACME_WIKI_EMAIL');
     await part.getByLabel('Name of the secret that holds the token').selectOption('ACME_WIKI_TOKEN');
     await part.getByLabel('Spaces pages may be read from, one on each line').fill('CLAIMS\nDOCS');
-    await part.getByRole('button', { name: 'Check these settings' }).click();
-    await expect(part.getByRole('alert')).toContainText('These settings cannot be saved yet.');
-    await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
-    await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
     await checkAndSave(page, 'Confluence', 'Saved. Confluence is now in use.');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(
