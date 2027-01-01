@@ -2951,10 +2951,8 @@ export function SettingsPage() {
       {sections.length > 1 && <SettingsIndex items={sections} />}
       <SourceHelpContext.Provider value={data.sourceControl}>
         {groups.map((group) => (
-          <div key={group.id} id={`group-${group.id}`} role="group" aria-label={group.title}>
-            <p className="settings-group-title" aria-hidden="true">
-              {group.title}
-            </p>
+          <fieldset key={group.id} id={`group-${group.id}`} className="settings-group">
+            <legend className="settings-group-title">{group.title}</legend>
             {group.settings.map((setting) => (
               <SettingSection
                 key={setting.key}
@@ -2965,7 +2963,7 @@ export function SettingsPage() {
                 secretsVersion={version}
               />
             ))}
-          </div>
+          </fieldset>
         ))}
         {canEdit && <DriftSection />}
         {canEdit && <AdminsSection />}

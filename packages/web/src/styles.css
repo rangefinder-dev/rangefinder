@@ -1433,3 +1433,14 @@ td.key {
   color: var(--muted);
   letter-spacing: 0.04em;
 }
+
+.settings-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-group-title {
+  padding: 0;
+}
