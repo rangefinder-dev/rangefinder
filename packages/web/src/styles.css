@@ -1367,3 +1367,19 @@ td.key {
     font-weight: 600;
   }
 }
+
+/* A long list of links to each setting is a box of its own on a phone, not a page of links. */
+@media (max-width: 40rem) {
+  .settings-index ul {
+    max-height: 9rem;
+    overflow-y: auto;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .settings-index a {
+    min-height: 32px;
+  }
+}
