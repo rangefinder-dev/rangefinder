@@ -1367,3 +1367,80 @@ td.key {
     font-weight: 600;
   }
 }
+
+/* A long list of links to each setting is a box of its own on a phone, not a page of links. */
+@media (max-width: 40rem) {
+  .settings-index ul {
+    max-height: 9rem;
+    overflow-y: auto;
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .settings-index a {
+    min-height: 32px;
+  }
+}
+
+/* A setting is a row that opens: its name and a chevron, and its value in a few words when folded. */
+.setting-row {
+  margin: 0;
+}
+
+.setting-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control);
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.setting-toggle svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.setting-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.setting-glance {
+  margin: 0 0 var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.settings-group-title {
+  margin: var(--space-5) 0 var(--space-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.settings-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.settings-group-title {
+  padding: 0;
+}

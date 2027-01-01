@@ -9,6 +9,7 @@ import { NewFeature } from './NewFeature';
 import { NO_OWNING_TEAM } from './no-owning-team';
 import { stageLabel } from './stage-label';
 import { useTeam } from './team';
+import { IconButton } from './ui/IconButton';
 import { PageHeader } from './ui/PageHeader';
 
 const STORAGE_KEY = 'rangefinder.slices-view';
@@ -270,30 +271,26 @@ function SlicesView({ slices }: { slices: SliceSummary[] }) {
         </span>
         {groups.length > 0 && (
           <span className="control">
-            <button
-              type="button"
-              className="button"
+            <IconButton
+              name="Expand all"
+              direction="expand"
               onClick={() =>
                 setCollapsed(
                   groups.map((group) => group.id),
                   false,
                 )
               }
-            >
-              Expand all
-            </button>
-            <button
-              type="button"
-              className="button"
+            />
+            <IconButton
+              name="Collapse all"
+              direction="collapse"
               onClick={() =>
                 setCollapsed(
                   groups.map((group) => group.id),
                   true,
                 )
               }
-            >
-              Collapse all
-            </button>
+            />
           </span>
         )}
       </div>

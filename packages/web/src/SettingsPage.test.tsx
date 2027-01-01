@@ -126,6 +126,10 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
 });
 const sectionOf = async (name: string) => screen.findByRole('region', { name });
 
+/** The buttons that do something: a setting's own open-and-fold button is not one of them. */
+const actionButtons = (root: { queryAllByRole: (role: 'button') => HTMLElement[] }) =>
+  root.queryAllByRole('button').filter((button) => !button.hasAttribute('aria-expanded'));
+
 describe('the settings page, for everyone', () => {
   it('points an admin, and nobody else, to the setup check', async () => {
     start(adminReads());
@@ -227,7 +231,7 @@ describe('the settings page, for everyone', () => {
     const { asked } = start({ '/api/settings': settings({ admin: false }) });
     await sectionOf('Limit on slices in delivery');
     expect(screen.getByText(/Only an admin can change them/)).toBeVisible();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(actionButtons(screen)).toHaveLength(0);
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Secrets' })).not.toBeInTheDocument();
@@ -277,7 +281,7 @@ describe('the settings page, for everyone', () => {
     );
     const labels = await sectionOf('Labels that say a stage');
     expect(within(labels).getByText(/the tracker here is not Jira/)).toBeVisible();
-    expect(within(labels).queryByRole('button')).not.toBeInTheDocument();
+    expect(actionButtons(within(labels))).toHaveLength(0);
   });
 
   it('shows what a setting holds as text, whatever it holds', async () => {
@@ -1267,7 +1271,7 @@ describe('after review', () => {
     ];
     start({ '/api/settings': settings({ admin: false, problems }) });
     expect(await screen.findByText(/board\.oldSetting/)).toBeVisible();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(actionButtons(screen)).toHaveLength(0);
   });
 });
 
@@ -1503,10 +1507,10 @@ describe('the settings of drafting on the server', () => {
         'drafter-1 (anthropic) at https://api.model.example, with its key in the secret MODEL_KEY',
       ),
     ).toBeInTheDocument();
-    expect(model.queryByRole('button')).not.toBeInTheDocument();
+    expect(actionButtons(model)).toHaveLength(0);
     const repos = within(await section('Repos listed by hand'));
     expect(repos.getByText('legacy: https://git.example.com/acme/legacy at main')).toBeInTheDocument();
-    expect(repos.queryByRole('button')).not.toBeInTheDocument();
+    expect(actionButtons(repos)).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /Test the saved/ })).not.toBeInTheDocument();
   });
 });
@@ -1556,7 +1560,7 @@ describe('the settings page: a long page that is easy to move about in', () => {
     const names = links.map((link) => link.textContent);
     expect(names).toEqual(
       expect.arrayContaining([
-        'Work-in-progress limits',
+        'The board and its limits',
         'Who could be an admin',
         'Find sign-in details',
         'Stories that are really tasks',
@@ -1581,7 +1585,7 @@ describe('the settings page: a long page that is easy to move about in', () => {
       .getAllByRole('link')
       .map((link) => link.textContent);
     expect(names).not.toContain('Secrets');
-    expect(names).toContain('Work-in-progress limits');
+    expect(names).toContain('The board and its limits');
   });
 
   it('moves the keyboard to what a lookup found, and says what it is', async () => {
