@@ -2220,10 +2220,15 @@ export function SecretsSection({
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The secret whose value is being replaced, with a box for the new one (kept in the box alone, never in state). */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const editBox = useRef<HTMLInputElement>(null);
   /** Where the keyboard goes once the page has been drawn again. */
-  const [focusNext, setFocusNext] = useState<{ on: 'keep' | 'delete' | 'heading'; name: string } | null>(
-    null,
-  );
+  const [focusNext, setFocusNext] = useState<{
+    on: 'keep' | 'delete' | 'edit' | 'heading';
+    name: string;
+  } | null>(null);
   const table = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -2278,6 +2283,38 @@ export function SecretsSection({
     }
   };
 
+  // Replaces the value of a secret that is kept, under the same name and for the same purpose.
+  const replace = async (secret: string, purposeOf: SecretPurpose) => {
+    if (busy) return;
+    const value = editBox.current?.value ?? '';
+    if (value === '') {
+      setEditError('Give the new value to keep.');
+      editBox.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    setSaid('');
+    setEditError(null);
+    try {
+      changed(
+        await call('PUT', `/api/secrets/${encodeURIComponent(secret)}`, SecretsResponseSchema, {
+          value,
+          purpose: purposeOf,
+        }),
+      );
+      setSaid(`Saved ${secret}. Its value cannot be shown again.`);
+      setEditing(null);
+      setFocusNext({ on: 'edit', name: secret });
+    } catch (error) {
+      setEditError(whyRefused(error));
+    } finally {
+      // Sent or refused, the value does not stay on the page.
+      if (editBox.current) editBox.current.value = '';
+      setBusy(false);
+    }
+  };
+
   const remove = async (secret: string) => {
     if (busy) return;
     setBusy(true);
@@ -2304,7 +2341,7 @@ export function SecretsSection({
       <p className="notice">
         A secret's value can never be shown again once it is saved: not here, and not anywhere else in
         Rangefinder. Only its name, what it is for, who saved it and when are listed. To change one, or what
-        it is for, save a new value under the same name.
+        it is for, use Edit on its row, or save a new value under the same name.
       </p>
       <p className="muted">
         A secret is only ever used for what it was saved for: the model that drafts plans takes only a secret
@@ -2328,7 +2365,7 @@ export function SecretsSection({
                     <th scope="col">Saved by</th>
                     <th scope="col">When</th>
                     <th scope="col">
-                      <span className="visually-hidden">Delete</span>
+                      <span className="visually-hidden">Edit or delete</span>
                     </th>
                   </tr>
                 </thead>
@@ -2342,7 +2379,54 @@ export function SecretsSection({
                         <time dateTime={secret.at}>{when(secret.at)}</time>
                       </td>
                       <td>
-                        {confirming === secret.name ? (
+                        {editing === secret.name ? (
+                          <div className="secret-edit">
+                            <label htmlFor={`${valueId}-edit`}>New value for {secret.name}</label>{' '}
+                            {/* Never filled in: the value is not sent to the page, and the browser is told not to. */}
+                            <input
+                              id={`${valueId}-edit`}
+                              ref={editBox}
+                              type="password"
+                              autoComplete="new-password"
+                              spellCheck={false}
+                              aria-invalid={editError !== null}
+                              aria-describedby={editError ? `${valueId}-edit-error` : undefined}
+                              onChange={() => setEditError(null)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault();
+                                  void replace(secret.name, secret.purpose);
+                                }
+                              }}
+                            />{' '}
+                            <button
+                              type="button"
+                              className="button"
+                              aria-label={`Save the new value of ${secret.name}`}
+                              aria-disabled={busy}
+                              onClick={() => void replace(secret.name, secret.purpose)}
+                            >
+                              Save
+                            </button>{' '}
+                            <button
+                              type="button"
+                              className="button"
+                              aria-label={`Cancel editing ${secret.name}`}
+                              onClick={() => {
+                                setEditing(null);
+                                setEditError(null);
+                                setFocusNext({ on: 'edit', name: secret.name });
+                              }}
+                            >
+                              Cancel
+                            </button>
+                            {editError && (
+                              <p role="alert" className="field-error" id={`${valueId}-edit-error`}>
+                                {editError}
+                              </p>
+                            )}
+                          </div>
+                        ) : confirming === secret.name ? (
                           <>
                             <span>Delete {secret.name}? Anything that uses it will stop working.</span>{' '}
                             <button
@@ -2369,20 +2453,37 @@ export function SecretsSection({
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            className="button"
-                            data-act="delete"
-                            data-secret={secret.name}
-                            aria-label={`Delete ${secret.name}`}
-                            onClick={() => {
-                              setConfirming(secret.name);
-                              // The safe answer is the one the keyboard lands on.
-                              setFocusNext({ on: 'keep', name: secret.name });
-                            }}
-                          >
-                            Delete
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="button"
+                              data-act="edit"
+                              data-secret={secret.name}
+                              aria-label={`Edit ${secret.name}`}
+                              onClick={() => {
+                                setEditing(secret.name);
+                                setEditError(null);
+                                setSaid('');
+                                setTimeout(() => editBox.current?.focus(), 0);
+                              }}
+                            >
+                              Edit
+                            </button>{' '}
+                            <button
+                              type="button"
+                              className="button"
+                              data-act="delete"
+                              data-secret={secret.name}
+                              aria-label={`Delete ${secret.name}`}
+                              onClick={() => {
+                                setConfirming(secret.name);
+                                // The safe answer is the one the keyboard lands on.
+                                setFocusNext({ on: 'keep', name: secret.name });
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>

@@ -3,8 +3,10 @@ import { Link } from 'react-router';
 import { ApiError } from './api';
 import { LoadError, Loading, useLoad, usePageTitle } from './load';
 import { ChangeError, call, SecretsSection, whyRefused } from './SettingsPage';
+import { type SecretHelp, secretHelp } from './secret-help';
 import {
   type BackendField,
+  GithubReposSchema,
   JiraStatusesSchema,
   type Problem,
   type SecretUse,
@@ -13,6 +15,7 @@ import {
   type TenantSettings,
   TenantSettingsSchema,
 } from './tenant-settings-contract';
+import { ModalDialog } from './ui/ModalDialog';
 import { PageHeader } from './ui/PageHeader';
 
 /**
@@ -189,8 +192,10 @@ function Text({
 }
 
 /**
- * Names a secret. The secrets already set are offered as the box is used, so one is picked rather than
- * remembered; a name that is not among them can still be typed, and the check says it is not set yet.
+ * Names a secret, chosen from the secrets that are set, so that a secret is set first and then picked,
+ * and never remembered or mistyped. A name the settings hold that is not among them (one the platform
+ * passes, or one that was deleted) stays chosen and is marked, so that nothing is changed without being
+ * seen. Beside it, "How do I get this?" says where the secret comes from and what to do with it.
  */
 function SecretSelect({
   label,
@@ -199,6 +204,7 @@ function SecretSelect({
   problems,
   value,
   names,
+  help,
   onChange,
 }: {
   label: string;
@@ -207,9 +213,11 @@ function SecretSelect({
   problems: readonly Problem[];
   value: string;
   names: readonly string[];
+  help?: SecretHelp | null;
   onChange: (value: string) => void;
 }) {
-  const listId = useId();
+  const [asking, setAsking] = useState(false);
+  const strange = value !== '' && !names.includes(value);
   return (
     <Field
       label={label}
@@ -223,25 +231,183 @@ function SecretSelect({
     >
       {(props) => (
         <>
-          <input
-            {...props}
-            type="text"
-            list={listId}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={500}
-            placeholder={names.length > 0 ? 'Choose a secret' : ''}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-          />
-          <datalist id={listId}>
+          <select {...props} value={value} onChange={(event) => onChange(event.target.value)}>
+            <option value="">Choose a secret</option>
+            {strange && <option value={value}>{value} (not set under Secrets)</option>}
             {names.map((name) => (
-              <option key={name} value={name} />
+              <option key={name} value={name}>
+                {name}
+              </option>
             ))}
-          </datalist>
+          </select>
+          {help && (
+            <>
+              {' '}
+              <button type="button" className="button" onClick={() => setAsking(true)}>
+                How do I get this?
+              </button>
+              {asking && (
+                <ModalDialog title={help.title} onClose={() => setAsking(false)}>
+                  <p>{help.what}</p>
+                  <ol>
+                    {help.steps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ol>
+                  <p className="muted">
+                    Its value is saved once and can never be shown again. Use Edit on its row under Secrets to
+                    replace it later.
+                  </p>
+                  <div className="modal-actions">
+                    <button type="button" className="button" onClick={() => setAsking(false)}>
+                      Close
+                    </button>
+                  </div>
+                </ModalDialog>
+              )}
+            </>
+          )}
         </>
       )}
     </Field>
+  );
+}
+
+/**
+ * The repositories the GitHub token can see, to tick from. Loaded on request with the token the panel
+ * names (not saved yet); nothing is asked of GitHub until then. What is ticked is the same list as the
+ * box below it, which stays for a repository the token cannot list. A chosen repository the list does
+ * not hold stays shown, so it can be unticked.
+ */
+function RepoPicker({
+  chosen,
+  onChange,
+  apiUrl,
+  tokenEnv,
+}: {
+  chosen: readonly string[];
+  onChange: (repos: string[]) => void;
+  apiUrl: string;
+  tokenEnv: string;
+}) {
+  const [found, setFound] = useState<{ repos: string[]; cut: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const filterId = useId();
+  const load = async () => {
+    if (busy) return;
+    if (tokenEnv.trim() === '') {
+      setFailure('Choose the secret that holds the GitHub token first.');
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    try {
+      setFound(
+        await call('POST', '/api/tenant-settings/github-repos', GithubReposSchema, {
+          apiUrl: apiUrl.trim(),
+          tokenEnv: tokenEnv.trim(),
+        }),
+      );
+    } catch (error) {
+      setFailure(issuesOf(error)[0]?.message ?? why(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lower = new Set(chosen.map((one) => one.toLowerCase()));
+  const shown = (found?.repos ?? []).filter((one) => one.toLowerCase().includes(filter.trim().toLowerCase()));
+  const elsewhere = chosen.filter(
+    (one) => !(found?.repos ?? []).some((name) => name.toLowerCase() === one.toLowerCase()),
+  );
+  const toggle = (name: string, on: boolean) =>
+    onChange(on ? [...chosen, name] : chosen.filter((one) => one.toLowerCase() !== name.toLowerCase()));
+  return (
+    <div className="setting-field">
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void load()}>
+          {found ? 'Load the list again' : 'Load repositories from GitHub'}
+        </button>{' '}
+        <span className="muted">
+          Reads the repositories the token can see. It changes nothing on GitHub or here until you save.
+        </span>
+      </p>
+      {failure && (
+        <p role="alert" className="field-error">
+          {failure}
+        </p>
+      )}
+      {busy && <p role="status">Reading repositories from GitHub</p>}
+      {found && (
+        <fieldset className="repo-picker">
+          <legend>Choose the repositories Rangefinder may look at</legend>
+          <p className="muted" role="status">
+            {found.repos.length === 0
+              ? 'The token can see no repositories.'
+              : `${chosen.length} chosen of ${found.repos.length} found${found.cut ? ' (the list was cut short: type the rest below)' : ''}.`}
+          </p>
+          {found.repos.length > 0 && (
+            <>
+              <label htmlFor={filterId}>Filter the list</label>{' '}
+              <input
+                id={filterId}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />{' '}
+              <button
+                type="button"
+                className="button"
+                onClick={() => onChange([...chosen, ...shown.filter((one) => !lower.has(one.toLowerCase()))])}
+              >
+                Choose all shown
+              </button>{' '}
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  const drop = new Set(shown.map((one) => one.toLowerCase()));
+                  onChange(chosen.filter((one) => !drop.has(one.toLowerCase())));
+                }}
+              >
+                Clear all shown
+              </button>
+            </>
+          )}
+          <ul className="repo-list">
+            {shown.map((name) => (
+              <li key={name}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={lower.has(name.toLowerCase())}
+                    onChange={(event) => toggle(name, event.target.checked)}
+                  />{' '}
+                  {name}
+                </label>
+              </li>
+            ))}
+          </ul>
+          {elsewhere.length > 0 && (
+            <>
+              <p className="muted">Chosen, but not in the list this token can see:</p>
+              <ul className="repo-list">
+                {elsewhere.map((name) => (
+                  <li key={name}>
+                    <label>
+                      <input type="checkbox" checked onChange={() => toggle(name, false)} /> {name}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </fieldset>
+      )}
+    </div>
   );
 }
 
@@ -583,14 +749,19 @@ function useGenericFields(current: Section, kind: string, fields: readonly Backe
 
 function GenericFields({
   category,
+  kind,
   fields,
   state,
   problems,
+  names = [],
 }: {
   category: string;
+  kind: string;
   fields: readonly BackendField[];
   state: ReturnType<typeof useGenericFields>;
   problems: readonly Problem[];
+  /** The secrets that are set, to choose from where a field names a secret. */
+  names?: readonly string[];
 }) {
   return (
     <>
@@ -630,6 +801,19 @@ function GenericFields({
                 </select>
               )}
             </Field>
+          );
+        }
+        // A field that names a secret is chosen from the secrets that are set.
+        if (field.path.endsWith('Env')) {
+          return (
+            <SecretSelect
+              key={field.path}
+              {...common}
+              value={state.shown(field.path)}
+              names={names}
+              help={secretHelp(category, kind, field.path.split('.').pop() ?? field.path)}
+              onChange={(value) => state.set(field.path, value)}
+            />
           );
         }
         return (
@@ -896,7 +1080,14 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
             }}
           />
           {kind !== 'jira' && kind !== 'none' && kind !== 'memory' && (
-            <GenericFields category="tracker" fields={other} state={generic} problems={problems} />
+            <GenericFields
+              category="tracker"
+              kind={kind}
+              fields={other}
+              state={generic}
+              problems={problems}
+              names={secretNames}
+            />
           )}
           {kind === 'jira' && (
             <>
@@ -921,6 +1112,7 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                 problems={problems}
                 value={emailEnv}
                 names={secretNames}
+                help={secretHelp('tracker', 'jira', 'emailEnv')}
                 onChange={setEmailEnv}
               />
               <SecretSelect
@@ -929,6 +1121,7 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                 problems={problems}
                 value={tokenEnv}
                 names={secretNames}
+                help={secretHelp('tracker', 'jira', 'tokenEnv')}
                 onChange={setTokenEnv}
               />
               <StatusMapFields
@@ -1002,7 +1195,14 @@ function GithubPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
             }}
           />
           {kind !== 'github' && kind !== 'none' && kind !== 'memory' && (
-            <GenericFields category="sourceControl" fields={other} state={generic} problems={problems} />
+            <GenericFields
+              category="sourceControl"
+              kind={kind}
+              fields={other}
+              state={generic}
+              problems={problems}
+              names={secretNames}
+            />
           )}
           {kind === 'github' && (
             <>
@@ -1026,7 +1226,16 @@ function GithubPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                   problems={problems}
                   value={tokenEnv}
                   names={secretNames}
+                  help={secretHelp('sourceControl', 'github', 'tokenEnv')}
                   onChange={setTokenEnv}
+                />
+              )}
+              {!usesApp && (
+                <RepoPicker
+                  chosen={lines(repos)}
+                  onChange={(next) => setRepos(next.join('\n'))}
+                  apiUrl={apiUrl}
+                  tokenEnv={tokenEnv}
                 />
               )}
               <Lines
@@ -1054,6 +1263,7 @@ function GithubPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
 function DescribedPanel({
   settings,
   onSaved,
+  secretNames = [],
   category,
   id,
   title,
@@ -1095,7 +1305,14 @@ function DescribedPanel({
             }}
           />
           {kind !== 'none' && (
-            <GenericFields category={category} fields={fields} state={generic} problems={problems} />
+            <GenericFields
+              category={category}
+              kind={kind}
+              fields={fields}
+              state={generic}
+              problems={problems}
+              names={secretNames}
+            />
           )}
         </>
       )}
@@ -1230,7 +1447,7 @@ function AdminsPanel({ settings, onSaved }: PanelProps) {
 
 // --- Sign-in ------------------------------------------------------------------------------------
 
-function SignInPanel({ settings, onSaved }: PanelProps) {
+function SignInPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   const current = asObject(settings.sections.identity);
   const isOidc = current.kind === 'oidc';
   const isPlatform = current.kind === 'platform';
@@ -1366,20 +1583,24 @@ function SignInPanel({ settings, onSaved }: PanelProps) {
                 value={clientId}
                 onChange={setClientId}
               />
-              <Text
+              <SecretSelect
                 label="Name of the secret that holds the client secret"
-                hint="A name, not the secret. Set its value under Secrets, below, first."
+                hint="A name, not the secret. Set its value under Secrets, above, first."
                 path="identity.clientSecretEnv"
                 problems={problems}
                 value={clientSecretEnv}
+                names={secretNames}
+                help={secretHelp('identity', 'oidc', 'clientSecretEnv')}
                 onChange={setClientSecretEnv}
               />
-              <Text
+              <SecretSelect
                 label="Name of the secret that signs sessions"
                 hint="A name. Its value should be a long random text of 32 characters or more."
                 path="identity.sessionSecretEnv"
                 problems={problems}
                 value={sessionSecretEnv}
+                names={secretNames}
+                help={secretHelp('identity', 'oidc', 'sessionSecretEnv')}
                 onChange={setSessionSecretEnv}
               />
               <Text
@@ -1771,13 +1992,28 @@ export function TenantSettingsPage() {
       <SecretsSection onChanged={() => retry()} onNames={setSecretNames} />
       <JiraPanel key={`jira-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
       <GithubPanel key={`github-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
-      <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} />
-      <FlagServicePanel key={`flagService-${key}`} settings={shown} onSaved={saved} />
-      <DeploymentsPanel key={`deployments-${key}`} settings={shown} onSaved={saved} />
-      <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} />
-      <ObservabilityPanel key={`observability-${key}`} settings={shown} onSaved={saved} />
+      <ConfluencePanel key={`confluence-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+      <FlagServicePanel
+        key={`flagService-${key}`}
+        settings={shown}
+        onSaved={saved}
+        secretNames={secretNames}
+      />
+      <DeploymentsPanel
+        key={`deployments-${key}`}
+        settings={shown}
+        onSaved={saved}
+        secretNames={secretNames}
+      />
+      <NotifierPanel key={`notifier-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
+      <ObservabilityPanel
+        key={`observability-${key}`}
+        settings={shown}
+        onSaved={saved}
+        secretNames={secretNames}
+      />
       <AdminsPanel key={`admins-${key}`} settings={shown} onSaved={saved} />
-      <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} />
+      <SignInPanel key={`identity-${key}`} settings={shown} onSaved={saved} secretNames={secretNames} />
       {shown.sections.identity !== undefined && asObject(shown.sections.identity).kind === 'platform' && (
         <MembersPanel key={`members-${key}`} settings={shown} onSaved={saved} />
       )}

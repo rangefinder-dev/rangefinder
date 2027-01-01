@@ -924,6 +924,24 @@ describe('secrets', () => {
     expect(await within(secrets).findByText('OTHER_KEY')).toBeVisible();
   });
 
+  it('replaces the value of a secret from its Edit button, keeping its name and purpose', async () => {
+    const user = userEvent.setup();
+    const { sent } = start(adminReads({ '/api/secrets': held }), () => jsonResponse(200, held));
+    const secrets = await sectionOf('Secrets');
+    await user.click(await within(secrets).findByRole('button', { name: 'Edit MODEL_API_KEY' }));
+    const box = within(secrets).getByLabelText('New value for MODEL_API_KEY');
+    expect(box).toHaveAttribute('type', 'password');
+    expect(box).toHaveValue('');
+    await user.type(box, MARKER);
+    await user.click(within(secrets).getByRole('button', { name: 'Save the new value of MODEL_API_KEY' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]?.method).toBe('PUT');
+    expect(sent[0]?.url).toBe('/api/secrets/MODEL_API_KEY');
+    expect(sent[0]?.body).toEqual({ value: MARKER, purpose: 'other' });
+    expect(await within(secrets).findByText(/Saved MODEL_API_KEY/)).toBeVisible();
+    expect(document.body.innerHTML).not.toContain(MARKER);
+  });
+
   it('refuses a name that is not one before sending, and never repeats what was typed as a value', async () => {
     const user = userEvent.setup();
     const { sent } = start(adminReads());

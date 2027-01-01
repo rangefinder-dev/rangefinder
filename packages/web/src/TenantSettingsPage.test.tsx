@@ -400,7 +400,70 @@ function start(
 }
 const reads = (over: Record<string, unknown> = {}) => ({
   '/api/tenant-settings': view(),
-  '/api/secrets': { secrets: [] },
+  '/api/secrets': {
+    secrets: [
+      {
+        name: 'AZ_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'BB_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'CLIENT_SECRET',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'DEP_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'GL_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'JIRA_EMAIL',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'JIRA_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'LD_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'PROM_TOKEN',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
+        name: 'SESSION_SECRET',
+        purpose: 'other',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+    ],
+  },
   ...over,
 });
 const panel = (name: string) => screen.findByRole('region', { name });
@@ -459,7 +522,7 @@ describe('Settings, Connections', () => {
       'https://dev.azure.com/acme',
     );
     await user.type(within(work).getByLabelText('Project'), 'Claims');
-    await user.type(
+    await user.selectOptions(
       within(work).getByLabelText('Name of the secret that holds the Azure DevOps token'),
       'AZ_TOKEN',
     );
@@ -479,11 +542,11 @@ describe('Settings, Connections', () => {
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
-    await user.type(
+    await user.selectOptions(
       within(jira).getByLabelText('Name of the secret that holds the Jira email'),
       'JIRA_EMAIL',
     );
-    await user.type(
+    await user.selectOptions(
       within(jira).getByLabelText('Name of the secret that holds the Jira token'),
       'JIRA_TOKEN',
     );
@@ -588,11 +651,11 @@ describe('Settings, Connections', () => {
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
-    await user.type(
+    await user.selectOptions(
       within(jira).getByLabelText('Name of the secret that holds the Jira email'),
       'JIRA_EMAIL',
     );
-    await user.type(
+    await user.selectOptions(
       within(jira).getByLabelText('Name of the secret that holds the Jira token'),
       'JIRA_TOKEN',
     );
@@ -762,7 +825,7 @@ describe('Settings, Connections', () => {
     const flags = await panel('Flag service');
     expect(within(flags).getByText(/never switches a flag/)).toBeInTheDocument();
     await user.selectOptions(within(flags).getByLabelText('Backend'), 'launchdarkly');
-    await user.type(
+    await user.selectOptions(
       within(flags).getByLabelText('Name of the secret that holds the access token'),
       'LD_TOKEN',
     );
@@ -785,11 +848,14 @@ describe('Settings, Connections', () => {
     const sign = await panel('Sign-in');
     await user.type(within(sign).getByLabelText('Provider address (issuer)'), 'https://idp.example');
     await user.type(within(sign).getByLabelText('Client id'), 'client-1');
-    await user.type(
+    await user.selectOptions(
       within(sign).getByLabelText('Name of the secret that holds the client secret'),
       'CLIENT_SECRET',
     );
-    await user.type(within(sign).getByLabelText('Name of the secret that signs sessions'), 'SESSION_SECRET');
+    await user.selectOptions(
+      within(sign).getByLabelText('Name of the secret that signs sessions'),
+      'SESSION_SECRET',
+    );
     await user.click(within(sign).getByRole('button', { name: 'Save' }));
     expect(await within(sign).findByRole('alert')).toHaveTextContent('Check these settings first');
     expect(sent).toHaveLength(0);
@@ -879,6 +945,97 @@ describe('Settings, Connections', () => {
     expect(within(code).getByRole('button', { name: 'Fold away' })).toHaveAttribute('aria-expanded', 'true');
     // A section that is not set up has no tick and nothing to fold.
     expect(within(await panel('Jira')).queryByRole('img', { name: 'Set up' })).toBeNull();
+  });
+
+  it('chooses a secret from the ones that are set, and says where to get one in a pop-up', async () => {
+    const user = userEvent.setup();
+    start(reads());
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
+    const token = within(jira).getByLabelText('Name of the secret that holds the Jira token');
+    expect(token.tagName).toBe('SELECT');
+    const options = within(token)
+      .getAllByRole('option')
+      .map((one) => one.textContent);
+    expect(options).toContain('JIRA_TOKEN');
+    expect(options[0]).toBe('Choose a secret');
+    await user.click(within(jira).getAllByRole('button', { name: 'How do I get this?' })[1] as HTMLElement);
+    const help = await screen.findByRole('dialog', { name: 'A Jira API token' });
+    expect(within(help).getByText(/id\.atlassian\.com/)).toBeInTheDocument();
+    await user.click(within(help).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('lists the repositories the GitHub token can see, to tick from, and saves the ticked ones', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/github-repos')
+        ? jsonResponse(200, { repos: ['acme/api', 'acme/web', 'other/tool'], cut: false })
+        : one.url.endsWith('/check')
+          ? jsonResponse(200, check())
+          : jsonResponse(200, view({ version: 2 })),
+    );
+    const code = await panel('Source control');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'github');
+    // Asked for before a token is chosen, it says what is missing and asks GitHub nothing.
+    await user.click(within(code).getByRole('button', { name: 'Load repositories from GitHub' }));
+    expect(await within(code).findByRole('alert')).toHaveTextContent(
+      'Choose the secret that holds the GitHub token',
+    );
+    expect(sent).toEqual([]);
+    await user.selectOptions(
+      within(code).getByLabelText('Name of the secret that holds the GitHub token'),
+      'DEP_TOKEN',
+    );
+    await user.click(within(code).getByRole('button', { name: 'Load repositories from GitHub' }));
+    const list = await within(code).findByRole('group', {
+      name: 'Choose the repositories Rangefinder may look at',
+    });
+    expect(sent[0]?.body).toEqual({ apiUrl: 'https://api.github.com', tokenEnv: 'DEP_TOKEN' });
+    await user.click(within(list).getByRole('checkbox', { name: 'acme/api' }));
+    await user.click(within(list).getByRole('checkbox', { name: 'other/tool' }));
+    expect(within(code).getByLabelText('Repositories, one on each line')).toHaveValue('acme/api\nother/tool');
+    // Filtered to one owner, "choose all shown" takes only those.
+    await user.type(within(list).getByLabelText('Filter the list'), 'acme/');
+    await user.click(within(list).getByRole('button', { name: 'Choose all shown' }));
+    expect(within(code).getByLabelText('Repositories, one on each line')).toHaveValue(
+      'acme/api\nother/tool\nacme/web',
+    );
+    await user.click(within(list).getByRole('button', { name: 'Clear all shown' }));
+    expect(within(code).getByLabelText('Repositories, one on each line')).toHaveValue('other/tool');
+    // A chosen repository the token cannot list stays shown, so it can be unticked.
+    await user.clear(within(code).getByLabelText('Repositories, one on each line'));
+    await user.type(within(code).getByLabelText('Repositories, one on each line'), 'hidden/repo');
+    const extra = await within(code).findByRole('checkbox', { name: 'hidden/repo' });
+    await user.click(extra);
+    expect(within(code).getByLabelText('Repositories, one on each line')).toHaveValue('');
+  });
+
+  it('says why the repositories could not be read, and changes nothing', async () => {
+    const user = userEvent.setup();
+    start(reads(), (one) =>
+      one.url.endsWith('/github-repos')
+        ? jsonResponse(503, {
+            error: 'github_unreachable',
+            issues: [
+              {
+                path: 'sourceControl',
+                message:
+                  'GitHub did not accept the token. Check that it is current and can read repositories.',
+              },
+            ],
+          })
+        : jsonResponse(200, view()),
+    );
+    const code = await panel('Source control');
+    await user.selectOptions(within(code).getByLabelText('Backend'), 'github');
+    await user.selectOptions(
+      within(code).getByLabelText('Name of the secret that holds the GitHub token'),
+      'DEP_TOKEN',
+    );
+    await user.click(within(code).getByRole('button', { name: 'Load repositories from GitHub' }));
+    expect(await within(code).findByRole('alert')).toHaveTextContent(/GitHub did not accept the token/);
+    expect(within(code).queryByRole('group', { name: /Choose the repositories/ })).toBeNull();
   });
 
   it('goes back one change, and lists the earlier versions without any value', async () => {
@@ -1102,7 +1259,7 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(panelOf).getByLabelText('Backend')).toHaveValue('none');
     await user.selectOptions(within(panelOf).getByLabelText('Backend'), 'prometheus');
     await user.type(within(panelOf).getByLabelText('Prometheus address'), 'https://metrics.acme.example');
-    await user.type(
+    await user.selectOptions(
       within(panelOf).getByLabelText('Name of the secret that holds a bearer token (optional)'),
       'PROM_TOKEN',
     );
@@ -1170,7 +1327,7 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(box).queryByLabelText(/GitHub API address/)).toBeNull();
     await user.selectOptions(within(box).getByLabelText('Backend'), 'github');
     await user.type(within(box).getByLabelText('GitHub API address'), 'https://api.github.com');
-    await user.type(
+    await user.selectOptions(
       within(box).getByLabelText('Name of the secret that holds the GitHub token'),
       'DEP_TOKEN',
     );
@@ -1232,7 +1389,7 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(code).getByLabelText('GitLab API address')).toHaveValue('');
     expect(within(code).getByLabelText('Name of the secret that holds the GitLab token')).toHaveValue('');
     await user.type(within(code).getByLabelText('GitLab API address'), 'https://gitlab.example/api/v4');
-    await user.type(
+    await user.selectOptions(
       within(code).getByLabelText('Name of the secret that holds the GitLab token'),
       'GL_TOKEN',
     );
@@ -1262,7 +1419,7 @@ describe('Settings, Connections: choosing a backend', () => {
     const code = await panel('Source control');
     await user.selectOptions(within(code).getByLabelText('Backend'), 'bitbucket');
     await user.type(within(code).getByLabelText('Bitbucket API address'), 'https://api.bitbucket.org/2.0');
-    await user.type(
+    await user.selectOptions(
       within(code).getByLabelText('Name of the secret that holds the Bitbucket token or app password'),
       'BB_TOKEN',
     );
@@ -1299,7 +1456,7 @@ describe('Settings, Connections: choosing a backend', () => {
       within(code).getByLabelText('Azure DevOps organisation address'),
       'https://dev.azure.com/example-organisation',
     );
-    await user.type(
+    await user.selectOptions(
       within(code).getByLabelText('Name of the secret that holds the personal access token'),
       'AZ_TOKEN',
     );

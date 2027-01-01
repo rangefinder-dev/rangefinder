@@ -32,7 +32,7 @@ test('a Bitbucket tenant chooses it, gets "Suggest from Bitbucket" for its repos
   await code.getByLabel('Bitbucket API address').fill(ADDRESS);
   await code
     .getByLabel('Name of the secret that holds the Bitbucket token or app password')
-    .fill('ACME_BITBUCKET_TOKEN');
+    .selectOption('ACME_BITBUCKET_TOKEN');
   await code
     .getByLabel('Repositories, one on each line')
     .fill('insurer/claims-service\ninsurer/ios-app\ninsurer/shifted\ninsurer/gone');

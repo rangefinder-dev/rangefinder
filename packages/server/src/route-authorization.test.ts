@@ -58,6 +58,7 @@ const ADMIN_ONLY = [
   'POST /api/sessions/revoke-all',
   'POST /api/sessions/revoke-person',
   'POST /api/tenant-settings/check',
+  'POST /api/tenant-settings/github-repos',
   'POST /api/tenant-settings/jira-statuses',
   'POST /api/tenant-settings/revert',
   'POST /api/tokens',

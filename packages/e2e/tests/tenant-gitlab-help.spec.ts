@@ -30,7 +30,7 @@ test('a GitLab tenant gets "Suggest from GitLab" for its projects, and a drift c
   const code = panel(page, 'Source control');
   await code.getByLabel('Backend').selectOption('gitlab');
   await code.getByLabel('GitLab API address').fill(ADDRESS);
-  await code.getByLabel('Name of the secret that holds the GitLab token').fill('ACME_GITLAB_TOKEN');
+  await code.getByLabel('Name of the secret that holds the GitLab token').selectOption('ACME_GITLAB_TOKEN');
   await code
     .getByLabel('Projects, one on each line')
     .fill('insurer/claims-service\ninsurer/ios-app\ninsurer/android-app\ninsurer/gone');

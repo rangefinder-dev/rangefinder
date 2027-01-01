@@ -25,6 +25,9 @@ import type { PlatformTenantRegistry } from './tenant-registry.js';
 /** The one status the stand-in map of a Jira lookup holds. Never read: the lookup asks Jira for the real ones. */
 const PROBE_STATUS = 'rangefinder-lookup';
 
+/** The one repository the stand-in config of a GitHub lookup holds. Never read: the lookup asks GitHub for the real ones. */
+const PROBE_REPO = 'rangefinder-lookup/rangefinder-lookup';
+
 /** The sections of a config a tenant's admins may replace. Everything else is the platform's. */
 export const EDITABLE_SECTIONS = [
   'modules',
@@ -783,6 +786,42 @@ export class TenantSettingsEditor {
       throw new TenantSettingsError('invalid_config', 'Jira cannot be read yet.', problems);
     }
     return done.next.tracker;
+  }
+
+  /**
+   * A GitHub connection that is typed but not saved, read the way a save would read it, so that the
+   * repositories its token can see can be listed before it is connected: the same checks (the name of the
+   * secret, the address) with a stand-in repository, which the lookup does not use. Throws
+   * `invalid_config` with what to fix.
+   */
+  async probeGithub(
+    actor: TenantSettingsActor,
+    candidate: { apiUrl: string; tokenEnv: string },
+    secretNames: readonly string[],
+  ): Promise<{ apiUrl: string; tokenEnv: string }> {
+    const done = await this.#service.evaluate(
+      this.#id,
+      { sourceControl: { kind: 'github', ...candidate, repos: [PROBE_REPO] } },
+      actor,
+      secretNames,
+      { signInMustBeChecked: false, tryProvider: false },
+    );
+    const problems = [...done.check.problems];
+    if (!problems.some((one) => one.path === '(address)')) {
+      problems.push(...(await this.#service.addressProblems(candidate.apiUrl)));
+    }
+    for (const use of done.check.secrets) {
+      if (use.source !== 'missing' || !use.path.startsWith('sourceControl.')) continue;
+      if (problems.some((one) => one.path === use.path)) continue;
+      problems.push({
+        path: use.path,
+        message: `${use.path} names ${use.name}, which is not set. Add it under Secrets first (capital letters, digits and underscores).`,
+      });
+    }
+    if (problems.length > 0 || !done.next || done.next.sourceControl.kind !== 'github') {
+      throw new TenantSettingsError('invalid_config', 'GitHub cannot be read yet.', problems);
+    }
+    return { apiUrl: done.next.sourceControl.apiUrl, tokenEnv: candidate.tokenEnv };
   }
 
   /** Saves a change, after the same checks. The previous config is kept for one-step revert. */

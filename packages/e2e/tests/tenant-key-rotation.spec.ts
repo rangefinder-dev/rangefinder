@@ -81,8 +81,8 @@ test.describe('rotating a tenant data key', () => {
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
-    await part.getByLabel('Name of the secret that holds the Jira email').fill('ACME_JIRA_EMAIL');
-    await part.getByLabel('Name of the secret that holds the Jira token').fill('ACME_JIRA_TOKEN');
+    await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
+    await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
     await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
     await expect(
       part.getByRole('group', { name: 'Jira statuses and their stages' }).getByRole('status'),
