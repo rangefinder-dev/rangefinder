@@ -223,7 +223,7 @@ function SecretSelect({
       label={label}
       hint={
         names.length === 0
-          ? 'No secrets are set yet. Add one under Secrets above, then choose it here.'
+          ? 'No secrets are set yet. Add one under Secrets above, with "Something else" for what it is for, then choose it here.'
           : (hint ?? '')
       }
       path={path}

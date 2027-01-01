@@ -162,6 +162,36 @@ test('a tenant whose deployments name a secret not yet set still answers, and re
   expect(live.storeProblem()).toBeNull();
 });
 
+test('a secret saved for another purpose is said to be that, with what to do, and is used once saved again', () => {
+  const store = memoryStore();
+  store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);
+  store.vault.set('JIRA_TOKEN', 'token-value', ada);
+  store.vault.set('DEP_TOKEN', 'dep-token-value', ada, 'git-token');
+  const live = composeLive(
+    jira(
+      {},
+      {
+        deployments: {
+          kind: 'github',
+          apiUrl: 'https://api.github.com',
+          tokenEnv: 'DEP_TOKEN',
+          repos: ['acme/app'],
+        },
+      },
+    ),
+    {},
+    { store, tenant: 'acme', logError: () => undefined },
+  );
+  expect(() => live.deps()).not.toThrow();
+  const said = live.storeProblem() ?? '';
+  expect(said).toMatch(/DEP_TOKEN, named by deployments\.tokenEnv is saved, but for another purpose/);
+  expect(said).toContain('Something else');
+  expect(said).not.toContain('dep-token-value');
+  store.vault.set('DEP_TOKEN', 'dep-token-value', ada, 'other');
+  expect(live.deps().tracker).toBeInstanceOf(JiraTracker);
+  expect(live.storeProblem()).toBeNull();
+});
+
 test('a saved setting that names a secret not yet in the vault does not stop the requests that would set it', () => {
   const store = memoryStore();
   store.vault.set('JIRA_EMAIL', 'bot@example.com', ada);

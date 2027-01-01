@@ -403,6 +403,12 @@ const reads = (over: Record<string, unknown> = {}) => ({
   '/api/secrets': {
     secrets: [
       {
+        name: 'CLONE_TOKEN',
+        purpose: 'git-token',
+        by: { name: 'Ada', email: 'ada@acme.example' },
+        at: '2026-12-01T00:00:00Z',
+      },
+      {
         name: 'AZ_TOKEN',
         purpose: 'other',
         by: { name: 'Ada', email: 'ada@acme.example' },
@@ -958,6 +964,8 @@ describe('Settings, Connections', () => {
       .getAllByRole('option')
       .map((one) => one.textContent);
     expect(options).toContain('JIRA_TOKEN');
+    // One kept for another purpose cannot be used by a connection, so it is not offered.
+    expect(options).not.toContain('CLONE_TOKEN');
     expect(options[0]).toBe('Choose a secret');
     await user.click(within(jira).getAllByRole('button', { name: 'How do I get this?' })[1] as HTMLElement);
     const help = await screen.findByRole('dialog', { name: 'A Jira API token' });
