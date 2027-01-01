@@ -13,9 +13,9 @@ test.describe('Settings', () => {
     await page.goto('/settings');
     await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
     const sections = page.getByRole('navigation', { name: 'Settings sections' });
-    await expect(sections.getByRole('link', { name: 'Work-in-progress limits' })).toHaveAttribute(
+    await expect(sections.getByRole('link', { name: 'The board and its limits' })).toHaveAttribute(
       'href',
-      '#setting-board-limits',
+      '#group-board',
     );
     await expect(sections.getByRole('link', { name: 'Secrets' })).toHaveAttribute('href', '#section-secrets');
     await expect(page.getByRole('link', { name: 'Setup check' }).first()).toHaveAttribute('href', '/check');

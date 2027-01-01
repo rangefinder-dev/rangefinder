@@ -1757,6 +1757,56 @@ function Result({ label, value, children }: { label: string; value: unknown; chi
   );
 }
 
+/** The groups the settings are gathered into, in the order they are shown. A key goes to the first it matches. */
+const SETTING_GROUPS: Array<{ id: string; title: string; match: (key: string) => boolean }> = [
+  { id: 'board', title: 'The board and its limits', match: (key) => key.startsWith('board.') },
+  { id: 'jira', title: 'Jira', match: (key) => key.startsWith('tracker.') },
+  {
+    id: 'code',
+    title: 'Source control and repos',
+    match: (key) => key.startsWith('sourceControl.') || key.startsWith('operate.'),
+  },
+  {
+    id: 'review',
+    title: 'Plans, review and merging',
+    match: (key) => key.startsWith('plan.') || key.startsWith('prActions.'),
+  },
+  { id: 'incidents', title: 'Incidents', match: (key) => key.startsWith('observability.') },
+  { id: 'jobs', title: 'Jobs', match: (key) => key.startsWith('agentJobs.') },
+  {
+    id: 'access',
+    title: 'People and access',
+    match: (key) => key.startsWith('members.') || key.startsWith('api.') || key.startsWith('scim.'),
+  },
+];
+const OTHER_GROUP = { id: 'other', title: 'Other settings' };
+
+const groupIdOf = (key: string): string =>
+  SETTING_GROUPS.find((group) => group.match(key))?.id ?? OTHER_GROUP.id;
+
+/** A setting's value in a few words, for the row it is folded into. */
+function glance(value: unknown): string {
+  if (value === null || value === undefined || value === '') return 'Not set';
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (typeof value === 'number') return String(value);
+  if (typeof value === 'string') return value.length > 40 ? `${value.slice(0, 40)}...` : value;
+  if (Array.isArray(value)) return value.length === 0 ? 'None' : `${value.length} set`;
+  if (isRecord(value)) {
+    const set = Object.values(value).filter((one) => one !== null && one !== undefined && one !== '').length;
+    return set === 0 ? 'None' : `${set} set`;
+  }
+  return '';
+}
+
+/** A phone folds each setting away until asked for; a wider screen shows them open, as they always were. */
+const foldedByDefault = (): boolean =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(max-width: 40rem)').matches;
+
+/** What the index sends to a setting that is folded away, so it opens. */
+const OPEN_SETTING = 'rangefinder:open-setting';
+
 /** Links to each section, for a page that is long. Moves the keyboard to the heading it scrolls to. */
 function SettingsIndex({ items }: { items: Array<{ id: string; label: string }> }) {
   return (
@@ -1770,6 +1820,7 @@ function SettingsIndex({ items }: { items: Array<{ id: string; label: string }> 
                 const target = document.getElementById(item.id);
                 if (!target) return;
                 event.preventDefault();
+                window.dispatchEvent(new CustomEvent(OPEN_SETTING, { detail: item.id }));
                 target.scrollIntoView?.({ block: 'start' });
                 target.querySelector<HTMLElement>('h2')?.focus();
               }}
@@ -2130,45 +2181,72 @@ function SettingSection({
   secretsVersion: number;
 }) {
   const headingId = useId();
+  const bodyId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const allowed = setting.applies ? boundsOf(setting.key, bounds) : null;
+  const sectionId = settingSectionId(setting.key);
+  const { hash } = useLocation();
+  const [open, setOpen] = useState(() => !foldedByDefault() || hash === `#${sectionId}`);
+  // A link that names this setting, from another page or from the index, opens it.
+  useEffect(() => {
+    if (decodeURIComponent(hash) === `#${sectionId}`) setOpen(true);
+    const opener = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === sectionId) setOpen(true);
+    };
+    window.addEventListener(OPEN_SETTING, opener);
+    return () => window.removeEventListener(OPEN_SETTING, opener);
+  }, [hash, sectionId]);
   return (
-    <section id={settingSectionId(setting.key)} className="panel setting" aria-labelledby={headingId}>
-      <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
-        {setting.label}
+    <section id={sectionId} className="panel setting" aria-labelledby={headingId}>
+      <h2 id={headingId} className="setting-heading setting-row" tabIndex={-1} ref={heading}>
+        <button
+          type="button"
+          className="setting-toggle"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen(!open)}
+        >
+          <span>{setting.label}</span>
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M3 6l5 5 5-5" />
+          </svg>
+        </button>
       </h2>
-      <p className="muted">
-        {setting.description} <span className="key">{setting.key}</span>
-      </p>
-      {setting.applies ? (
-        <>
-          {/* Once: a person who can edit sees the value in the form's boxes, everyone else as text. */}
-          {!canEdit && <ShownValue value={setting.value} hint={setting.hint} />}
-          <p className="muted">
-            {setting.source === 'app'
-              ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
-              : sourceOfFile(setting.suggested ?? [])}
-          </p>
-          {allowed && <p className="muted">{allowed}</p>}
-          {canEdit && (
-            <SettingForm
-              setting={setting}
-              onChanged={onChanged}
-              focusHeading={() => heading.current?.focus()}
-              secretsVersion={secretsVersion}
-            />
-          )}
-          {canEdit && (setting.hint.kind === 'model' || setting.hint.kind === 'repos') && (
-            <SavedTest kind={setting.hint.kind} />
-          )}
-        </>
-      ) : (
-        // A setting the config file keeps to itself still applies: it says so in its own words.
+      {!open && setting.applies && <p className="muted setting-glance">{glance(setting.value)}</p>}
+      <div id={bodyId} hidden={!open}>
         <p className="muted">
-          {setting.whyNot?.startsWith('It is set in the config file') ? '' : 'Does not apply here. '}
-          {setting.whyNot}
+          {setting.description} <span className="key">{setting.key}</span>
         </p>
-      )}
+        {setting.applies ? (
+          <>
+            {/* Once: a person who can edit sees the value in the form's boxes, everyone else as text. */}
+            {!canEdit && <ShownValue value={setting.value} hint={setting.hint} />}
+            <p className="muted">
+              {setting.source === 'app'
+                ? `Changed in the app by ${setting.by?.name ?? 'someone'} on ${(setting.at ?? '').slice(0, 10)}.`
+                : sourceOfFile(setting.suggested ?? [])}
+            </p>
+            {allowed && <p className="muted">{allowed}</p>}
+            {canEdit && (
+              <SettingForm
+                setting={setting}
+                onChanged={onChanged}
+                focusHeading={() => heading.current?.focus()}
+                secretsVersion={secretsVersion}
+              />
+            )}
+            {canEdit && (setting.hint.kind === 'model' || setting.hint.kind === 'repos') && (
+              <SavedTest kind={setting.hint.kind} />
+            )}
+          </>
+        ) : (
+          // A setting the config file keeps to itself still applies: it says so in its own words.
+          <p className="muted">
+            {setting.whyNot?.startsWith('It is set in the config file') ? '' : 'Does not apply here. '}
+            {setting.whyNot}
+          </p>
+        )}
+      </div>
     </section>
   );
 }
@@ -2743,8 +2821,15 @@ export function SettingsPage() {
     ),
   };
   const canEdit = data.admin && data.store.configured;
+  const groups = [...SETTING_GROUPS, OTHER_GROUP]
+    .map((group) => ({
+      id: group.id,
+      title: group.title,
+      settings: data.settings.filter((setting) => groupIdOf(setting.key) === group.id),
+    }))
+    .filter((group) => group.settings.length > 0);
   const sections = [
-    ...data.settings.map((setting) => ({ id: settingSectionId(setting.key), label: setting.label })),
+    ...groups.map((group) => ({ id: `group-${group.id}`, label: group.title })),
     ...(canEdit
       ? [
           { id: 'section-admins', label: 'Who could be an admin' },
@@ -2863,17 +2948,24 @@ export function SettingsPage() {
           )}
         </section>
       )}
-      {sections.length > 3 && <SettingsIndex items={sections} />}
+      {sections.length > 1 && <SettingsIndex items={sections} />}
       <SourceHelpContext.Provider value={data.sourceControl}>
-        {data.settings.map((setting) => (
-          <SettingSection
-            key={setting.key}
-            setting={setting}
-            canEdit={canEdit}
-            onChanged={changed}
-            bounds={data.serverDraft}
-            secretsVersion={version}
-          />
+        {groups.map((group) => (
+          <div key={group.id} id={`group-${group.id}`} role="group" aria-label={group.title}>
+            <p className="settings-group-title" aria-hidden="true">
+              {group.title}
+            </p>
+            {group.settings.map((setting) => (
+              <SettingSection
+                key={setting.key}
+                setting={setting}
+                canEdit={canEdit}
+                onChanged={changed}
+                bounds={data.serverDraft}
+                secretsVersion={version}
+              />
+            ))}
+          </div>
         ))}
         {canEdit && <DriftSection />}
         {canEdit && <AdminsSection />}

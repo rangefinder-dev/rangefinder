@@ -334,7 +334,12 @@ describe('a setting the file keeps to itself while moves are on', () => {
     expect(await screen.findByText(why)).toBeVisible();
     expect(screen.queryByText(/Does not apply here/)).not.toBeInTheDocument();
     const section = screen.getByRole('region', { name: 'Labels that say a stage' });
-    expect(within(section).queryByRole('button')).not.toBeInTheDocument();
+    // A setting's own open-and-fold button is not an action.
+    expect(
+      within(section)
+        .queryAllByRole('button')
+        .filter((button) => !button.hasAttribute('aria-expanded')),
+    ).toHaveLength(0);
   });
 });
 

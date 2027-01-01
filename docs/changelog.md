@@ -6,6 +6,8 @@ A plain list of what was added to Rangefinder from pull request 169 to 198, newe
 
 Under 40rem (a phone) no page scrolls sideways any more. A table is drawn as one block for each row, with each value under the name of its column; a label and its box stay on one line; and the Fold away / Change button on Connections is a small icon. A test opens each main page at phone width and fails if anything pokes out past the edge. Boards keep their own sideways-scrolling columns. Not yet done: a check by hand on a real phone, and the pages that need a layout of their own (the boards and the slice pages), which come next. The design is in docs/design/mobile-first.md.
 
+The Settings page is gathered into groups (the board and its limits, Jira, source control, plans and review, incidents, jobs, people and access), with an index of the groups. On a phone each setting is a folded row showing its value in a few words; tap to open it. A link to one setting, such as from the first-run checklist, opens it. On a wider screen the settings are open as before. A phone now shows the page at about a third of its old length.
+
 ## Jira issue types, set in Connections
 
 Under Jira in Settings, Connections you can now set how features, slices and tasks lie on your project's issue types (the mapping, and the type that is a feature, a slice and a task). A project that spells its sub-task type "Subtask" sets the task type to "Subtask"; the Setup check now says when the project has a type spelled a little differently from the one it looks for. A secret kept as a git token can also be used by a connection, and the first purpose offered for a new secret is "A connection".

@@ -54,4 +54,21 @@ test.describe('on a phone', () => {
       expect(await overflowing(page)).toEqual([]);
     });
   }
+
+  test('the Settings page is folded into short rows, and a link to one setting opens it', async ({
+    page,
+  }) => {
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    expect(height).toBeLessThan(8000);
+    const toggle = page.getByRole('button', { name: 'Jira statuses and their stages' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.goto('/settings#setting-tracker-statusMap');
+    await expect(page.getByRole('button', { name: 'Jira statuses and their stages' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+  });
 });
