@@ -207,6 +207,24 @@ const BACKENDS = {
       },
     ],
   },
+  agent: {
+    id: 'agent',
+    section: 'agent',
+    name: 'The model that answers the checks',
+    absentWhenNone: true,
+    kinds: [
+      none,
+      {
+        id: 'api',
+        name: 'A model, asked over its API',
+        status: 'available',
+        fields: [
+          SECRET_NAME("Name of the secret that holds the model's key", 'apiKeyEnv'),
+          { path: 'model', label: "The model's id", type: 'text', required: true, help: 'The id.' },
+        ],
+      },
+    ],
+  },
   flagService: {
     id: 'flagService',
     section: 'flagService',
@@ -498,6 +516,7 @@ describe('Settings, Connections', () => {
       'Source control',
       'Confluence',
       'Flag service',
+      'Agent',
       'Deployments',
       'Chat posts',
       'Alerts and measures',
@@ -846,6 +865,31 @@ describe('Settings, Connections', () => {
     await within(flags).findByText('Checked. You can save.');
     expect(sent[0]?.body).toMatchObject({
       sections: { flagService: { kind: 'launchdarkly', tokenEnv: 'LD_TOKEN', projectKey: 'claims' } },
+    });
+    expect(JSON.stringify(sent[0]?.body)).not.toContain('"value"');
+  });
+
+  it('the agent is a panel of its own: only a secret kept as a model key is offered, and the key is never held', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) =>
+      one.url.endsWith('/check')
+        ? jsonResponse(200, check({ changed: ['agent'] }))
+        : jsonResponse(200, view({ version: 2 })),
+    );
+    const agent = await panel('Agent');
+    await user.selectOptions(within(agent).getByLabelText('Backend'), 'api');
+    const key = within(agent).getByLabelText("Name of the secret that holds the model's key");
+    const offered = within(key)
+      .getAllByRole('option')
+      .map((one) => one.textContent);
+    expect(offered).toContain('MODEL_KEY');
+    expect(offered).not.toContain('JIRA_TOKEN');
+    await user.selectOptions(key, 'MODEL_KEY');
+    await user.type(within(agent).getByLabelText("The model's id"), 'a-model-id');
+    await user.click(within(agent).getByRole('button', { name: 'Check these settings' }));
+    await within(agent).findByText('Checked. You can save.');
+    expect(sent[0]?.body).toMatchObject({
+      sections: { agent: { kind: 'api', apiKeyEnv: 'MODEL_KEY', model: 'a-model-id' } },
     });
     expect(JSON.stringify(sent[0]?.body)).not.toContain('"value"');
   });

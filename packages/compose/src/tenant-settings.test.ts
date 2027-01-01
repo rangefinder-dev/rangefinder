@@ -121,7 +121,7 @@ afterEach(() => store.close());
 test('the editable document holds the editable sections only, and no secret', async () => {
   const view = admin.settingsFor('acme').read(SECRETS);
   expect(Object.keys(view.sections).sort()).toEqual(
-    ['admins', 'identity', 'modules', 'notifier', 'sourceControl', 'tracker'].sort(),
+    ['admins', 'agent', 'identity', 'modules', 'notifier', 'sourceControl', 'tracker'].sort(),
   );
   for (const hidden of ['store', 'server', 'plan', 'demo']) expect(view.sections).not.toHaveProperty(hidden);
   expect(view).toMatchObject({ version: 1, hosts: ['acme.rf.example'], history: [] });
@@ -685,6 +685,7 @@ describe('choosing a backend', () => {
     expect(trackers.find((one) => one.id === 'jira-server')).toMatchObject({ status: 'available' });
     expect(trackers.find((one) => one.id === 'azure-boards')).toMatchObject({ status: 'available' });
     expect(Object.keys(view.backends).sort()).toEqual([
+      'agent',
       'deployments',
       'documents',
       'flagService',
@@ -1075,6 +1076,22 @@ describe('choosing a backend', () => {
     expect(check.ok).toBe(true);
     expect(check.warnings.join(' ')).toContain('Turning off');
   });
+  test('a tenant sets the agent over an API, naming the secret, and may not set a command agent', async () => {
+    const editor = admin.settingsFor('acme');
+    const names = [...SECRETS, 'MODEL_KEY'];
+    const api = { kind: 'api', provider: 'anthropic', model: 'a-model-id', apiKeyEnv: 'MODEL_KEY' };
+    const ok = await editor.validate(BOSS, { agent: api }, names);
+    expect(ok.ok).toBe(true);
+    expect(ok.changed).toContain('agent');
+    expect(JSON.stringify(ok)).not.toContain('sk-');
+    const command = await editor.validate(BOSS, { agent: { kind: 'command', preset: 'claude-code' } }, names);
+    expect(command.ok).toBe(false);
+    expect(JSON.stringify(command.problems)).toMatch(/not a kind of backend/);
+    const unset = await editor.validate(BOSS, { agent: api }, SECRETS);
+    expect(unset.ok).toBe(false);
+    expect(unset.problems.map((one) => one.path)).toContain('agent.apiKeyEnv');
+  });
+
   test('a tenant chooses where alerts and measures are read, and names the secret, never the token', async () => {
     const editor = admin.settingsFor('acme');
     const prometheus = {

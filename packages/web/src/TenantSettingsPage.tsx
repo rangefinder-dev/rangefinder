@@ -57,6 +57,7 @@ const SECTION_WORDS: Record<string, string> = {
   notifier: 'Chat posts',
   observability: 'Alerts and measures',
   flagService: 'Flag service',
+  agent: 'Agent',
   admins: 'Admins',
   identity: 'Sign-in',
   modules: 'Parts that are on',
@@ -205,6 +206,7 @@ function SecretSelect({
   value,
   names,
   help,
+  purpose = 'A connection',
   onChange,
 }: {
   label: string;
@@ -214,6 +216,8 @@ function SecretSelect({
   value: string;
   names: readonly string[];
   help?: SecretHelp | null;
+  /** What the secret is for, as the Secrets form words it. */
+  purpose?: string;
   onChange: (value: string) => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -223,7 +227,7 @@ function SecretSelect({
       label={label}
       hint={
         names.length === 0
-          ? 'No secrets are set yet. Add one under Secrets above, with "A connection" for what it is for, then choose it here.'
+          ? `No secrets are set for this yet. Add one under Secrets above, with "${purpose}" for what it is for, then choose it here.`
           : (hint ?? '')
       }
       path={path}
@@ -813,6 +817,7 @@ function GenericFields({
               {...common}
               value={state.shown(field.path)}
               names={names}
+              purpose={category === 'agent' ? "A model's key" : 'A connection'}
               help={secretHelp(category, kind, field.path.split('.').pop() ?? field.path)}
               onChange={(value) => state.set(field.path, value)}
             />
@@ -1271,7 +1276,7 @@ function DescribedPanel({
   title,
   intro,
 }: PanelProps & {
-  category: 'documents' | 'deployments' | 'notifier' | 'observability' | 'flagService';
+  category: 'documents' | 'deployments' | 'notifier' | 'observability' | 'flagService' | 'agent';
   id: string;
   title: string;
   intro: ReactNode;
@@ -1333,6 +1338,25 @@ function ConfluencePanel(props: PanelProps) {
         <p>
           Where linked pages are read from, for specifying work. You can leave it out. The account used reads
           for everyone, so list only spaces that everyone here may read.
+        </p>
+      }
+    />
+  );
+}
+
+function AgentPanel(props: PanelProps) {
+  return (
+    <DescribedPanel
+      {...props}
+      category="agent"
+      id="section-agent"
+      title="Agent"
+      intro={
+        <p>
+          The model that answers the model half of the checks: the plan check and the review. You can leave it
+          out, and the checks then run their rules only. Rangefinder asks the model over its API, once for
+          each prompt; the model has no tools and reads nothing but the prompt, and its answer is only advice.
+          The key is a secret kept under Secrets with "A model's key" for what it is for, and named here.
         </p>
       }
     />
@@ -1948,6 +1972,7 @@ export function TenantSettingsPage() {
   const last = useRef<TenantSettings | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [secretNames, setSecretNames] = useState<string[]>([]);
+  const [modelKeyNames, setModelKeyNames] = useState<string[]>([]);
   if (settings) last.current = settings;
   const shown = last.current;
 
@@ -1991,7 +2016,7 @@ export function TenantSettingsPage() {
         Start with the secrets: add the tokens and the account email first, then choose them in the settings
         below. When you add a secret for a setting, choose "A connection" for what it is for.
       </p>
-      <SecretsSection onChanged={() => retry()} onNames={setSecretNames} />
+      <SecretsSection onChanged={() => retry()} onNames={setSecretNames} onModelKeyNames={setModelKeyNames} />
       {shown.notRunning !== null && (
         <p className="notice notice-error" role="alert">
           The saved connections are not in use, so the app is showing sample data. {shown.notRunning}
@@ -2006,6 +2031,7 @@ export function TenantSettingsPage() {
         onSaved={saved}
         secretNames={secretNames}
       />
+      <AgentPanel key={`agent-${key}`} settings={shown} onSaved={saved} secretNames={modelKeyNames} />
       <DeploymentsPanel
         key={`deployments-${key}`}
         settings={shown}

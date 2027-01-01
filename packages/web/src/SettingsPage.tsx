@@ -2188,10 +2188,13 @@ const readAudit = () => call('GET', '/api/audit', AuditResponseSchema);
 export function SecretsSection({
   onChanged,
   onNames,
+  onModelKeyNames,
 }: {
   onChanged: () => void;
   /** Told the names of the secrets that are set, each time they change, so a form can offer them. */
   onNames?: (names: string[]) => void;
+  /** Told the names of the secrets kept as a model's key, likewise, so the agent's form can offer them. */
+  onModelKeyNames?: (names: string[]) => void;
 }) {
   const { state, retry } = useLoad(readSecrets);
   /** What the last change answered with, until the list is next read from the server. */
@@ -2205,6 +2208,12 @@ export function SecretsSection({
     .join('\n');
   // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.
   useEffect(() => onNames?.(namesKey === '' ? [] : namesKey.split('\n')), [namesKey]);
+  const modelKeysKey = secrets
+    .filter((one) => one.purpose === 'model-key')
+    .map((one) => one.name)
+    .join('\n');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told again only when the names change.
+  useEffect(() => onModelKeyNames?.(modelKeysKey === '' ? [] : modelKeysKey.split('\n')), [modelKeysKey]);
 
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);

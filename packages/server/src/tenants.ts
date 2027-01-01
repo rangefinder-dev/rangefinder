@@ -671,7 +671,15 @@ export function buildTenantRuntime(
     jobs,
     // The Setup check looks where the adapters look: for a tenant of a shared server, its own vault first.
     check: {
-      env: tenant.id === DEFAULT_TENANT_ID ? tenant.env : tenantEnv(live.store, tenant.env),
+      env:
+        tenant.id === DEFAULT_TENANT_ID
+          ? tenant.env
+          : tenantEnv(
+              live.store,
+              tenant.env,
+              [],
+              tenant.config.agent.kind === 'api' ? tenant.config.agent.apiKeyEnv : undefined,
+            ),
       // The file's own exporter (one config file): the running server's last send.
       ...(telemetry && tenant.id === DEFAULT_TENANT_ID && tenant.config.telemetry
         ? {

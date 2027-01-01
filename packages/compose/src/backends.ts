@@ -1,3 +1,4 @@
+import { ApiAgentConfigSchema } from '@rangefinder-dev/adapter-agent-api';
 import { AzureBoardsConfigSchema } from '@rangefinder-dev/adapter-azure-boards';
 import { AzureReposConfigSchema } from '@rangefinder-dev/adapter-azure-repos';
 import { BitbucketConfigSchema } from '@rangefinder-dev/adapter-bitbucket';
@@ -38,7 +39,8 @@ export type BackendCategory =
   | 'deployments'
   | 'notifier'
   | 'observability'
-  | 'flagService';
+  | 'flagService'
+  | 'agent';
 export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'tracker',
   'sourceControl',
@@ -47,6 +49,7 @@ export const BACKEND_CATEGORIES: readonly BackendCategory[] = [
   'notifier',
   'observability',
   'flagService',
+  'agent',
 ];
 
 /**
@@ -533,6 +536,51 @@ const LAUNCHDARKLY: Registered = {
   },
 };
 
+/** A model asked over its API: the only agent a tenant may set (a command agent runs a program on the server). */
+const API_AGENT: Registered = {
+  id: 'api',
+  name: 'A model, asked over its API',
+  status: 'available',
+  schema: ApiAgentConfigSchema,
+  fields: [
+    {
+      path: 'provider',
+      label: 'Kind of API',
+      type: 'choice',
+      required: true,
+      help: 'anthropic: the Anthropic API. openai-compatible: OpenAI, a company gateway, LiteLLM, vLLM and similar.',
+      choices: ['anthropic', 'openai-compatible'],
+    },
+    {
+      path: 'model',
+      label: "The model's id",
+      type: 'text',
+      required: true,
+      help: 'The id as the API names it. No default is guessed, so a model that is retired is never used by accident.',
+    },
+    {
+      path: 'apiKeyEnv',
+      label: "Name of the secret that holds the model's key",
+      type: 'secretName',
+      required: true,
+      help: `${SECRET_HELP} Save it under Secrets first, with "A model's key" for what it is for.`,
+    },
+    {
+      path: 'baseUrl',
+      label: 'Address of the API',
+      type: 'address',
+      required: false,
+      help: 'Left out for anthropic. Required for openai-compatible, with its path, such as https://gateway.example/v1.',
+    },
+  ],
+  example: {
+    kind: 'api',
+    provider: 'anthropic',
+    model: 'example-model-id',
+    apiKeyEnv: 'EXAMPLE_MODEL_KEY',
+  },
+};
+
 const PRODUCTION_ENVIRONMENTS_FIELD: BackendField = {
   path: 'productionEnvironments',
   label: 'Environments that are production, one on each line',
@@ -780,6 +828,15 @@ const REGISTRY: Record<BackendCategory, { name: string; absentWhenNone: boolean;
     // "None" here is not a config kind: it means the section is left out, so it has no schema.
     kinds: [{ id: 'none', name: 'Nothing yet', status: 'available', sample: true, fields: [] }, LAUNCHDARKLY],
   },
+  agent: {
+    name: 'The model that answers the checks',
+    absentWhenNone: true,
+    // "None" here is not a config kind: it means the section is left out, and the checks run their rules only.
+    kinds: [
+      { id: 'none', name: 'No model: rules only', status: 'available', sample: true, fields: [] },
+      API_AGENT,
+    ],
+  },
 };
 
 // ---- reading the registry ------------------------------------------------------------------------
@@ -824,6 +881,7 @@ export function registeredBackends(): Record<BackendCategory, readonly Registere
     notifier: REGISTRY.notifier.kinds,
     observability: REGISTRY.observability.kinds,
     flagService: REGISTRY.flagService.kinds,
+    agent: REGISTRY.agent.kinds,
   };
 }
 
