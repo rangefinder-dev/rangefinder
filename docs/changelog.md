@@ -4,7 +4,7 @@ A plain list of what was added to Rangefinder from pull request 169 to 198, newe
 
 ## Jira issue types, set in Connections
 
-Under Jira in Settings, Connections you can now set how features, slices and tasks lie on your project's issue types (the mapping, and the type that is a feature, a slice and a task). A project that spells its sub-task type "Subtask" sets the task type to "Subtask"; the Setup check now says when the project has a type spelled a little differently from the one it looks for. A secret kept as a git token can also be used by a connection, and the first purpose offered for a new secret is "A connection". 
+Under Jira in Settings, Connections you can now set how features, slices and tasks lie on your project's issue types (the mapping, and the type that is a feature, a slice and a task). A project that spells its sub-task type "Subtask" sets the task type to "Subtask"; the Setup check now says when the project has a type spelled a little differently from the one it looks for. A secret kept as a git token can also be used by a connection, and the first purpose offered for a new secret is "A connection".
 
 The agent can now be set in Connections too: a model over its API (Anthropic, or an OpenAI-compatible service), with its key chosen from secrets saved as "A model's key". A command agent stays refused on a shared server, because it runs a program on the machine. Not verified: nothing was asked of a real model.
 
