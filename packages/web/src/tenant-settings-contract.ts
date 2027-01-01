@@ -63,6 +63,8 @@ export const TenantSettingsSchema = z.object({
   /** What can be chosen for each of tracker, sourceControl, documents, deployments, notifier, observability and flagService. */
   backends: z.record(z.string(), BackendCategorySchema).default({}),
   vault: z.boolean(),
+  /** Why the saved connections are not in use (a secret is not set, named), or null when they are. */
+  notRunning: z.string().nullable().default(null),
 });
 export type TenantSettings = z.infer<typeof TenantSettingsSchema>;
 

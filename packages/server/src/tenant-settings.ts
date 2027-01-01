@@ -109,6 +109,11 @@ async function asRequest<T>(work: () => Promise<T> | T): Promise<T> {
 export interface TenantSettingsResponse extends TenantSettingsView {
   /** True when the vault can be used to set the secrets the settings name. */
   vault: boolean;
+  /**
+   * Why the saved connections are not the ones in use (a secret they name is not set, naming which),
+   * or null when they are. While it is said, a tick would be a free one.
+   */
+  notRunning: string | null;
 }
 
 export function readTenantSettings(
@@ -117,7 +122,11 @@ export function readTenantSettings(
   editor: TenantSettingsEditor | undefined,
 ): Promise<TenantSettingsResponse> {
   const one = guard(live, user, editor);
-  return asRequest(() => ({ ...one.read(secretNames(live)), vault: live.store?.hasKey === true }));
+  return asRequest(() => ({
+    ...one.read(secretNames(live)),
+    vault: live.store?.hasKey === true,
+    notRunning: live.storeProblem(),
+  }));
 }
 
 export function checkTenantSettings(
@@ -144,7 +153,7 @@ export function saveTenantSettings(
   return asRequest(async () => {
     const view = await one.save(actorOf(user), sent.data, secretNames(live));
     noteSaved(live, user, 'tenant-settings.saved', view);
-    return { ...view, vault: live.store?.hasKey === true };
+    return { ...view, vault: live.store?.hasKey === true, notRunning: live.storeProblem() };
   });
 }
 
@@ -160,7 +169,7 @@ export function revertTenantSettings(
   return asRequest(async () => {
     const view = await one.revert(actorOf(user), sent.data, secretNames(live));
     noteSaved(live, user, 'tenant-settings.reverted', view);
-    return { ...view, vault: live.store?.hasKey === true };
+    return { ...view, vault: live.store?.hasKey === true, notRunning: live.storeProblem() };
   });
 }
 

@@ -293,6 +293,19 @@ const STORE_UNREADABLE =
  */
 const SECRET_MISSING =
   'A saved setting names a secret that is not set, so the last working values are in use. Set the secret and it is used at once.';
+/** The same, naming the secret and the setting, which the refusal already holds and which is never a value. */
+const secretMissingFor = (error: unknown): string => {
+  const found =
+    error instanceof Error
+      ? /^The environment variable (\S+) (?:\(named by ([\w.]+)\) )?is not set\.(?: \(([\w.]+)\))?$/.exec(
+          error.message,
+        )
+      : null;
+  if (!found) return SECRET_MISSING;
+  const setting = found[2] ?? found[3];
+  const where = setting ? `, named by ${setting}` : '';
+  return `A saved setting names a secret that is not set (${found[1]}${where}), so the last working values are in use. Set the secret and it is used at once.`;
+};
 /** The refusal `secret()` makes for a variable that is not set: it names the variable and the setting, never a value. */
 const MISSING_SECRET = /^The environment variable \S+ (?:\(named by [\w.]+\) )?is not set\.(?: \([\w.]+\))?$/;
 const isMissingSecret = (error: unknown): error is ConfigError =>
@@ -359,6 +372,7 @@ export function composeLive(
    * request tries again to build the real ones (see `current`).
    */
   let degraded = false;
+  let degradedWhy = SECRET_MISSING;
   const composeAll = (): Deps => {
     try {
       return compose(config, adapterEnv, composeOptions);
@@ -366,6 +380,7 @@ export function composeLive(
       const ofATenant = options.tenant !== undefined && options.tenant !== DEFAULT_TENANT_ID;
       if (!ofATenant || !isMissingSecret(error)) throw error;
       degraded = true;
+      degradedWhy = secretMissingFor(error);
       // Every connection that names a secret is left out, not only the two: any of them may be the one.
       // (Chat posts are not: a webhook that is not set still stops the tenant, as it always has.)
       const bare: Record<string, unknown> = {
@@ -380,7 +395,7 @@ export function composeLive(
   let base = composeAll();
   const fileOnly: Effective = effectiveConfig(config, { overrides: [], problems: [] });
   const logError = options.logError ?? ((line: string) => tenantConsole.error(line));
-  if (degraded) logError(SECRET_MISSING);
+  if (degraded) logError(degradedWhy);
 
   let held: { signature: string; effective: Effective; deps: Deps } = {
     signature: '',
@@ -411,7 +426,7 @@ export function composeLive(
   const discoveryDeps = options.outbound ? { fetch: options.outbound.fetch } : undefined;
   let problem: string | null = null;
   /** Set while a rebuild from the stored settings is refused for want of a secret; null when it is not. */
-  let unbuilt: string | null = degraded ? SECRET_MISSING : null;
+  let unbuilt: string | null = degraded ? degradedWhy : null;
   let askAgainAt = 0;
   const now = options.now ?? Date.now;
 
@@ -507,11 +522,12 @@ export function composeLive(
         observabilityBuiltFrom = observabilityConfig;
       }
       // Still short of a secret for another connection: that is said until the whole build succeeds (at the top).
-      unbuilt = degraded ? SECRET_MISSING : null;
+      unbuilt = degraded ? degradedWhy : null;
     } catch (error) {
       if (!isMissingSecret(error)) throw error;
-      if (unbuilt === null) logError(SECRET_MISSING);
-      unbuilt = SECRET_MISSING;
+      const why = secretMissingFor(error);
+      if (unbuilt === null) logError(why);
+      unbuilt = why;
       return held;
     }
     // Deployments read from a service are built once from the file and kept; only the fix versions' ones follow the tracker.
