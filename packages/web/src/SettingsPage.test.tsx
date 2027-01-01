@@ -967,7 +967,10 @@ describe('secrets', () => {
     start(adminReads(), () => jsonResponse(400, { error: 'bad_secret_value' }));
     const secrets = await sectionOf('Secrets');
     await user.type(within(secrets).getByLabelText('Name'), 'A_NAME');
-    await user.selectOptions(within(secrets).getByLabelText('What it is for'), 'Something else');
+    await user.selectOptions(
+      within(secrets).getByLabelText('What it is for'),
+      'A connection (Jira, GitHub, Confluence, Slack)',
+    );
     await user.type(within(secrets).getByLabelText('Value'), MARKER);
     await user.click(within(secrets).getByRole('button', { name: 'Save the secret' }));
     expect(await within(secrets).findByRole('alert')).toHaveTextContent(/1 to 8192 bytes/);
@@ -1539,7 +1542,7 @@ describe('what a secret is for', () => {
     expect(rows[1]).toHaveTextContent('GIT_TOKEN');
     expect(rows[1]).toHaveTextContent('A token for cloning repos');
     // A secret from before purposes were is for nothing in particular.
-    expect(rows[2]).toHaveTextContent('Something else');
+    expect(rows[2]).toHaveTextContent('A connection (Jira, GitHub, Confluence, Slack)');
     expect(await screen.findByText('Set the secret GIT_TOKEN, as: a token for cloning repos')).toBeVisible();
   });
 });

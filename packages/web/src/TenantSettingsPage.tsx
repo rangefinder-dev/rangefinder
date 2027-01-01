@@ -223,7 +223,7 @@ function SecretSelect({
       label={label}
       hint={
         names.length === 0
-          ? 'No secrets are set yet. Add one under Secrets above, with "Something else" for what it is for, then choose it here.'
+          ? 'No secrets are set yet. Add one under Secrets above, with "A connection" for what it is for, then choose it here.'
           : (hint ?? '')
       }
       path={path}
@@ -1989,7 +1989,7 @@ export function TenantSettingsPage() {
       </p>
       <p className="muted">
         Start with the secrets: add the tokens and the account email first, then choose them in the settings
-        below. When you add a secret for a setting, choose "Something else" for what it is for.
+        below. When you add a secret for a setting, choose "A connection" for what it is for.
       </p>
       <SecretsSection onChanged={() => retry()} onNames={setSecretNames} />
       {shown.notRunning !== null && (

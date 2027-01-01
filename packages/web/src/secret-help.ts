@@ -12,7 +12,7 @@ export interface SecretHelp {
 }
 
 const SAVE =
-  'Come back to Secrets at the top of this page, choose "Add or replace a secret", give it a name in capital letters (such as JIRA_TOKEN), choose "Something else" for what it is for, paste the value and save it.';
+  'Come back to Secrets at the top of this page, choose "Add or replace a secret", give it a name in capital letters (such as JIRA_TOKEN), choose "A connection" for what it is for, paste the value and save it.';
 const THEN = 'Then choose its name here.';
 
 const JIRA_EMAIL: SecretHelp = {

@@ -153,11 +153,23 @@ export function secretResolver(store: Store | null, env: Env): (name: string) =>
   };
 }
 
+/** The purposes a secret may be kept for and still be read by a connection (Jira, GitHub, Confluence, chat). */
+export const CONNECTION_PURPOSES: readonly string[] = ['other', 'git-token'];
+
+function revealForConnection(store: Store, name: string): string | null {
+  try {
+    return store.vault.reveal(name, 'other');
+  } catch (error) {
+    if (!(error instanceof VaultError) || error.code !== 'wrong_purpose') throw error;
+  }
+  return store.vault.reveal(name, 'git-token');
+}
+
 /**
  * The environment a tenant's adapters read the secrets their config names from (`tokenEnv: JIRA_TOKEN`),
  * on a shared server where a tenant has no environment of its own to set: the tenant's own vault
- * first, then the variables the platform passed it. Only a secret saved for no particular purpose
- * ("other") answers: one kept for a model's key or a git token is not handed to a connection.
+ * first, then the variables the platform passed it. Only a secret kept for a connection (or as a token for cloning repos) answers: one kept for
+ * a model's key, telemetry or the audit log is not handed to a connection.
  * Nothing is copied: each read asks the vault, so a secret that was replaced is used at once, and
  * a value is never held anywhere but in the adapter that is about to use it.
  */
@@ -167,7 +179,7 @@ export function tenantEnv(store: Store | null, env: Env, refused: readonly strin
     if (store?.hasKey && isSecretName(name)) {
       let held: string | null = null;
       try {
-        held = store.vault.reveal(name, 'other');
+        held = revealForConnection(store, name);
       } catch (error) {
         // A secret kept for another purpose is not this one's: the platform's variable of that name is used, if it passed one.
         if (!(error instanceof VaultError) || error.code !== 'wrong_purpose') {
@@ -302,17 +314,20 @@ const secretMissingFor = (error: unknown, store: Store | null = null): string =>
         )
       : null;
   if (!found) return SECRET_MISSING;
-  // Saved, but for something else: a connection can only use one kept as "Something else".
+  // Saved, but for something else: a connection can only use one kept for a connection (or a token for cloning repos).
   let elsewhere = false;
   try {
-    elsewhere = store?.vault.list().some((one) => one.name === found[1] && one.purpose !== 'other') ?? false;
+    elsewhere =
+      store?.vault
+        .list()
+        .some((one) => one.name === found[1] && !CONNECTION_PURPOSES.includes(one.purpose)) ?? false;
   } catch {
     elsewhere = false;
   }
   const setting = found[2] ?? found[3];
   const where = setting ? `, named by ${setting}` : '';
   if (elsewhere) {
-    return `${found[1]}${where} is saved, but for another purpose, and a connection can only use a secret kept as "Something else". Save it again with that choice, and it is used at once. The last working values are in use until then.`;
+    return `${found[1]}${where} is saved, but for another purpose, and a connection can only use a secret kept for "A connection". Save it again with that choice, and it is used at once. The last working values are in use until then.`;
   }
   return `A saved setting names a secret that is not set (${found[1]}${where}), so the last working values are in use. Set the secret and it is used at once.`;
 };
