@@ -126,18 +126,19 @@ Proposed 2 Jan 2027, at the owner's request. Built (RAN-112) except what "Not bu
 
 **The layout.**
 
-| Thing | Jira type | Parent or link |
-| :-- | :-- | :-- |
-| Feature | Epic (or Initiative where the plan has it) | none |
-| Slice | Story | parent: its feature epic |
-| Task | Task | a link of a configured type to its slice; its Jira parent is left alone (or the feature epic) |
-| Defect | Bug | linked to what it affects, as today |
+| Thing   | Jira type                                  | Parent or link                                                                                |
+| :------ | :----------------------------------------- | :-------------------------------------------------------------------------------------------- |
+| Feature | Epic (or Initiative where the plan has it) | none                                                                                          |
+| Slice   | Story                                      | parent: its feature epic                                                                      |
+| Task    | Task                                       | a link of a configured type to its slice; its Jira parent is left alone (or the feature epic) |
+| Defect  | Bug                                        | linked to what it affects, as today                                                           |
 
 Tasks and slices can have different workflows (Jira attaches workflows to issue types), which is what the book's two workflows need.
 
 **Setting.** `tracker.mapping: feature-link`, plus `tracker.taskLink` (a link type name, default "Relates"; the bootstrap proposes a dedicated "is part of" / "has part" type). Tier 1, like the other mapping settings.
 
 **Where the adapter changes** (`packages/adapter-jira`):
+
 - `config.ts`: a third `ISSUE_MAPPINGS` entry, its issue type defaults, `taskLink`, and the scope rules (a story is in a sprint, so sprint scope stays allowed).
 - `jira-tracker.ts` `listTasksFor` (about line 1257): today it searches `parent IN (slices)`. With links it reads `issuelinks` of the asked slices, or searches `issue IN linkedIssues(KEY, "<taskLink>")` per slice in groups, then checks each task links to exactly one asked slice. The same change is needed wherever tasks are counted under a slice (the feature story counts near line 462 are feature to slice and stay on `parent`).
 - `jira-tracker-writer.ts` `#createTask` (about line 583): write an issue link to the slice instead of `parent`. If the link fails after the task exists, report the task as created but unlinked, and the Setup check lists it.
@@ -146,6 +147,7 @@ Tasks and slices can have different workflows (Jira attaches workflows to issue 
 - Web: the Jira panel's mapping choice gains the option (Connections).
 
 **Limits, stated plainly.**
+
 - Jira's own boards still cannot group tasks by slice; the app's boards do. A Jira board can filter by a saved query per slice.
 - Reading links costs extra requests (links come with the issue, but a search by link is one query per group of slices). The task list may need the same cut-off and grouping the parent search has.
 - A task moved to another slice by changing the link is seen on the next read; nothing caches it.
