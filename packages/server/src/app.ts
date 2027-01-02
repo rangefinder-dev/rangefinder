@@ -874,6 +874,18 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       : usualLimit(c, next),
   );
 
+  // A hosted tenant with no live tracker has only sample data behind it: say so,
+  // so the pages show the setup and no sample data. Read from what is running, not what is saved.
+  const LIVE_TRACKERS = new Set(['jira', 'jira-server', 'azure-boards']);
+  const setupOf = (): { setup?: { missing: Array<'tracker' | 'sourceControl'> } } => {
+    if (!options.tenantSettings) return {};
+    const running = live.deps().config;
+    const broken = live.storeProblem() !== null;
+    const missing: Array<'tracker' | 'sourceControl'> = [];
+    if (broken || !LIVE_TRACKERS.has(running.tracker.kind)) missing.push('tracker');
+    return missing.length > 0 ? { setup: { missing } } : {};
+  };
+
   // Whether moves are on is the file's alone to say, and is said only when they are: with
   // tracker.moves absent this answer is exactly what it always was.
   app.get('/api/me', (c) =>
@@ -888,6 +900,7 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
       ...(options.tenantSettings && roleOf(live.file, c.get('user')) === 'admin'
         ? { tenantSettings: true as const }
         : {}),
+      ...setupOf(),
       modules: config.modules,
       ...(movesOf(live.file) ? { moves: { enabled: true } } : {}),
       // Only where the file lets people author: the pages then show the forms.

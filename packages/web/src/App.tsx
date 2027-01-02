@@ -35,6 +35,7 @@ import { RoadmapPage } from './RoadmapPage';
 import { ScimPage } from './ScimPage';
 import { SessionsPage } from './SessionsPage';
 import { SettingsArea } from './SettingsArea';
+import { allowedDuringSetup, SetupGate } from './SetupGate';
 import { SlicePage } from './SlicePage';
 import { SlicesPage } from './SlicesPage';
 import { SystemsPage } from './SystemsPage';
@@ -197,6 +198,8 @@ export function App() {
   const [onboarding, setOnboarding] = useState(false);
   /** True for an admin on a shared server where tenant admins change their own connections here. */
   const [tenantSettings, setTenantSettings] = useState(false);
+  /** What a hosted tenant still has to connect before anything but the setup is shown. */
+  const [setupMissing, setSetupMissing] = useState<Array<'tracker' | 'sourceControl'>>([]);
   const [meFailed, setMeFailed] = useState<string | null>(null);
   /** The address of a person who is signed in but is not a member of this organisation. */
   const [notMember, setNotMember] = useState<string | null>(null);
@@ -240,6 +243,7 @@ export function App() {
         setAdmin(me.admin === true);
         setOnboarding(me.onboarding === true);
         setTenantSettings(me.tenantSettings === true);
+        setSetupMissing(me.setup?.missing ?? []);
         setMeFailed(null);
       },
       (error: unknown) => {
@@ -488,70 +492,76 @@ export function App() {
                           </p>
                         )}
                         <main className="content" tabIndex={-1} ref={mainRef}>
-                          <Routes>
-                            <Route path="/" element={<SlicesPage />} />
-                            <Route path="/slices/:key" element={<SlicePage />} />
-                            <Route path="/board" element={<ColumnBoardPage />} />
-                            <Route path="/upstream" element={<UpstreamPage />} />
-                            <Route path="/replenishment" element={<ReplenishmentPage />} />
-                            {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
-                            <Route path="/features" element={<Navigate to="/upstream" replace />} />
-                            {/* One feature: its slices in order, its rough count and how it was funded. */}
-                            <Route path="/features/:key" element={<FeaturePage />} />
-                            {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
-                            <Route path="/deployment" element={<DeploymentBoardPage />} />
-                            <Route path="/release" element={<ReleasePage />} />
-                            {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
-                            {/* A release as an issue of its own, with its slices, forecast and flag. */}
-                            <Route path="/release-records" element={<ReleaseRecordsPage />} />
-                            <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
-                            <Route path="/releases" element={<ReleasesPage />} />
-                            <Route path="/releases/:id" element={<ReleasesPage />} />
-                            <Route path="/walk" element={<BoardPage />} />
-                            <Route path="/roadmap" element={<RoadmapPage />} />
-                            <Route path="/audit" element={<AuditPage />} />
-                            <Route path="/audit-log" element={<AuditLogPage />} />
-                            {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
-                            <Route path="/request" element={<RequestPage />} />
-                            <Route path="/reporting" element={<ReportingPage />} />
-                            <Route path="/changes" element={<ChangesPage />} />
-                            {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
-                            <Route path="/incidents/:key" element={<IncidentPage />} />
-                            {/* The toil list: how often each toil item has happened lately. Operate's. */}
-                            <Route path="/toil" element={<ToilPage />} />
-                            {/* The environment map, as the config file gives it. Read-only. */}
-                            <Route path="/systems" element={<SystemsPage />} />
-                            <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
-                            {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
-                            <Route path="/reviews/*" element={<ReviewPage />} />
-                            <Route path="/connections" element={<ConnectionsPage />} />
-                            <Route path="/settings" element={<SettingsArea tab="overview" />} />
-                            <Route path="/settings/rules" element={<SettingsArea tab="rules" />} />
-                            <Route path="/settings/people" element={<SettingsArea tab="people" />} />
-                            <Route path="/settings/checks" element={<SettingsArea tab="checks" />} />
-                            {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}
-                            <Route
-                              path="/settings/connections"
-                              element={<SettingsArea tab="connections" />}
-                            />
-                            {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
-                            <Route path="/check" element={<CheckPage />} />
-                            {/* Runs of a model or an agent that go on in the server, for an admin. */}
-                            <Route path="/jobs" element={<JobsPage />} />
-                            {/* A person's own sign-ins, and for an admin everyone's, with deactivation. */}
-                            <Route path="/sessions" element={<SessionsPage />} />
-                            <Route path="/admin/sessions" element={<AdminSessionsPage />} />
-                            {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
-                            <Route path="/tokens" element={<TokensPage />} />
-                            {/* SCIM for an identity provider, for an admin: its tokens, counts and group-to-role mapping. */}
-                            <Route path="/scim" element={<ScimPage />} />
-                            {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
-                            <Route
-                              path="/first-run"
-                              element={<OnboardingPage onDismissedChange={(away) => setOnboarding(!away)} />}
-                            />
-                            <Route path="*" element={<NotFoundPage />} />
-                          </Routes>
+                          {setupMissing.length > 0 && !allowedDuringSetup(pathname) ? (
+                            <SetupGate missing={setupMissing} admin={admin} />
+                          ) : (
+                            <Routes>
+                              <Route path="/" element={<SlicesPage />} />
+                              <Route path="/slices/:key" element={<SlicePage />} />
+                              <Route path="/board" element={<ColumnBoardPage />} />
+                              <Route path="/upstream" element={<UpstreamPage />} />
+                              <Route path="/replenishment" element={<ReplenishmentPage />} />
+                              {/* The Features page became the upstream board: old links and bookmarks still arrive. */}
+                              <Route path="/features" element={<Navigate to="/upstream" replace />} />
+                              {/* One feature: its slices in order, its rough count and how it was funded. */}
+                              <Route path="/features/:key" element={<FeaturePage />} />
+                              {/* What goes out in one deployment, as tasks and defects. The Release board's successor; /release stays as it was. */}
+                              <Route path="/deployment" element={<DeploymentBoardPage />} />
+                              <Route path="/release" element={<ReleasePage />} />
+                              {/* One release as the tracker names it. Reached from the Release board; the release module's. */}
+                              {/* A release as an issue of its own, with its slices, forecast and flag. */}
+                              <Route path="/release-records" element={<ReleaseRecordsPage />} />
+                              <Route path="/release-records/:key" element={<ReleaseRecordsPage />} />
+                              <Route path="/releases" element={<ReleasesPage />} />
+                              <Route path="/releases/:id" element={<ReleasesPage />} />
+                              <Route path="/walk" element={<BoardPage />} />
+                              <Route path="/roadmap" element={<RoadmapPage />} />
+                              <Route path="/audit" element={<AuditPage />} />
+                              <Route path="/audit-log" element={<AuditLogPage />} />
+                              {/* A new request, pasted: summarised and held against what exists. Part of Specify. */}
+                              <Route path="/request" element={<RequestPage />} />
+                              <Route path="/reporting" element={<ReportingPage />} />
+                              <Route path="/changes" element={<ChangesPage />} />
+                              {/* One production incident, and what it left behind. Reached from the Team board's top row. */}
+                              <Route path="/incidents/:key" element={<IncidentPage />} />
+                              {/* The toil list: how often each toil item has happened lately. Operate's. */}
+                              <Route path="/toil" element={<ToilPage />} />
+                              {/* The environment map, as the config file gives it. Read-only. */}
+                              <Route path="/systems" element={<SystemsPage />} />
+                              <Route path="/reviews/:owner/:repo/:number" element={<ReviewPage />} />
+                              {/* A GitLab project in a subgroup: group/subgroup/project, then the number. */}
+                              <Route path="/reviews/*" element={<ReviewPage />} />
+                              <Route path="/connections" element={<ConnectionsPage />} />
+                              <Route path="/settings" element={<SettingsArea tab="overview" />} />
+                              <Route path="/settings/rules" element={<SettingsArea tab="rules" />} />
+                              <Route path="/settings/people" element={<SettingsArea tab="people" />} />
+                              <Route path="/settings/checks" element={<SettingsArea tab="checks" />} />
+                              {/* On a shared server: a tenant's admins change their connections, admins, sign-in and modules. */}
+                              <Route
+                                path="/settings/connections"
+                                element={<SettingsArea tab="connections" />}
+                              />
+                              {/* What "rangefinder check" says, for an admin without a terminal. Read-only. */}
+                              <Route path="/check" element={<CheckPage />} />
+                              {/* Runs of a model or an agent that go on in the server, for an admin. */}
+                              <Route path="/jobs" element={<JobsPage />} />
+                              {/* A person's own sign-ins, and for an admin everyone's, with deactivation. */}
+                              <Route path="/sessions" element={<SessionsPage />} />
+                              <Route path="/admin/sessions" element={<AdminSessionsPage />} />
+                              {/* Access tokens for the read API, for an admin: shown once, kept as a hash. */}
+                              <Route path="/tokens" element={<TokensPage />} />
+                              {/* SCIM for an identity provider, for an admin: its tokens, counts and group-to-role mapping. */}
+                              <Route path="/scim" element={<ScimPage />} />
+                              {/* The steps to set up a new deployment, for an admin. Worked out from the settings; writes only its own put-away flag. */}
+                              <Route
+                                path="/first-run"
+                                element={
+                                  <OnboardingPage onDismissedChange={(away) => setOnboarding(!away)} />
+                                }
+                              />
+                              <Route path="*" element={<NotFoundPage />} />
+                            </Routes>
+                          )}
                         </main>
                       </TeamProvider>
                     </CloudHandoffEnabledContext.Provider>

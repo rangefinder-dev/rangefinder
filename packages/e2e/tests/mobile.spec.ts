@@ -14,6 +14,9 @@ const PAGES: Array<[string, string]> = [
   ['the What changed page', '/changes'],
   ['the first-run checklist', '/first-run'],
   ['the Settings page', '/settings'],
+  ['the Rules and limits tab', '/settings/rules'],
+  ['the People and access tab', '/settings/people'],
+  ['the Checks and history tab', '/settings/checks'],
   ['the Setup check', '/check'],
   ['the Release board', '/release'],
 ];
