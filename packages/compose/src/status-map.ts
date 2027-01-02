@@ -10,6 +10,8 @@ import {
   type ProxyDiscovery,
 } from '@rangefinder-dev/adapter-identity-proxy';
 import {
+  type ChoosableField,
+  choosableFields,
   type FieldSuggestion,
   JiraTracker,
   type JiraTrackerConfig,
@@ -88,6 +90,34 @@ export async function suggestStatusMapOfCandidate(
   const got = await suggestStatusMapFrom(reader);
   if (got === null) throw new Error('Not a Jira tracker.');
   return got;
+}
+
+/** What a tenant may choose from a list read with the secrets it has saved, before anything else is. */
+export type JiraListing =
+  | { what: 'projects'; projects: Array<{ key: string; name: string }> }
+  | { what: 'fields'; fields: ChoosableField[] }
+  | { what: 'teams'; teams: Array<{ name: string; id: string | null }> };
+
+/**
+ * Reads one list of a Jira site that is not connected yet: its projects, the fields a team could be
+ * kept in, or the teams on a project's recent tickets. Like the status read, with the tenant's own
+ * secrets and guarded fetch, and it changes nothing and keeps nothing.
+ */
+export async function listJiraOfCandidate(
+  config: JiraTrackerConfig,
+  what: JiraListing['what'],
+  env: Record<string, string | undefined>,
+  fetchWith?: typeof fetch,
+): Promise<JiraListing> {
+  const email = env[config.auth.emailEnv];
+  const token = env[config.auth.tokenEnv];
+  if (!email || !token) {
+    throw new MissingCandidateSecret(!email ? config.auth.emailEnv : config.auth.tokenEnv);
+  }
+  const reader = new JiraTracker(config, { email, token }, fetchWith ? { fetch: fetchWith } : {});
+  if (what === 'projects') return { what, projects: await reader.projectList() };
+  if (what === 'fields') return { what, fields: choosableFields(await reader.fieldList()) };
+  return { what, teams: await reader.teamValues() };
 }
 
 /** A secret the candidate names is not set. Names the secret, never a value. */

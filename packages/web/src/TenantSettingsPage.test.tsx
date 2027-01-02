@@ -718,6 +718,54 @@ describe('Settings, Connections', () => {
     });
   });
 
+  it('chooses the project and the owning team field from lists read with the saved secrets, and reads the team ids', async () => {
+    const user = userEvent.setup();
+    const sent = start(reads(), (one) => {
+      const body = one.body as { what?: string } | undefined;
+      if (one.url.endsWith('/jira-list')) {
+        if (body?.what === 'projects') {
+          return jsonResponse(200, { what: 'projects', projects: [{ key: 'RAN', name: 'Rangefinder' }] });
+        }
+        if (body?.what === 'fields') {
+          return jsonResponse(200, {
+            what: 'fields',
+            fields: [{ id: 'customfield_10001', name: 'Team', kind: 'team' }],
+          });
+        }
+        return jsonResponse(200, { what: 'teams', teams: [{ name: 'Alpha', id: 'uuid-1' }] });
+      }
+      return jsonResponse(200, check());
+    });
+    const jira = await panel('Jira');
+    await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
+    // Nothing is read until the secrets are chosen, and the box says so.
+    await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
+    await user.click(within(jira).getByRole('button', { name: 'Choose the project from Jira' }));
+    expect(
+      await within(jira).findByText(/Choose the secrets that hold the Jira email and token/),
+    ).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    await user.selectOptions(
+      within(jira).getByLabelText('Name of the secret that holds the Jira email'),
+      'JIRA_EMAIL',
+    );
+    await user.selectOptions(
+      within(jira).getByLabelText('Name of the secret that holds the Jira token'),
+      'JIRA_TOKEN',
+    );
+    await user.click(within(jira).getByRole('button', { name: 'Choose the project from Jira' }));
+    await user.selectOptions(await within(jira).findByLabelText('Project'), 'RAN');
+    expect(within(jira).getByLabelText('Project key')).toHaveValue('RAN');
+    await user.click(within(jira).getByRole('button', { name: 'Choose the owning team field from Jira' }));
+    await user.selectOptions(await within(jira).findByLabelText('Owning team field'), 'customfield_10001');
+    await user.click(within(jira).getByRole('button', { name: 'Read the teams and their ids' }));
+    expect(await within(jira).findByText(/Read 1 team, 1 with an id/)).toBeInTheDocument();
+    expect(sent.at(-1)).toMatchObject({
+      url: '/api/tenant-settings/jira-list',
+      body: { what: 'teams', projectKey: 'RAN', owningTeamField: 'customfield_10001' },
+    });
+  });
+
   it('keeps a status added by hand when the statuses are read again, and a stage the person chose', async () => {
     const user = userEvent.setup();
     start(reads(), () =>

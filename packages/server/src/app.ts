@@ -309,6 +309,7 @@ import { keepNoteFrom, SHOWN_HEADER, shownStillHolds, storyNotes, takeUpNotes } 
 import {
   checkTenantSettings,
   listTenantGithubRepos,
+  listTenantJira,
   readTenantSettings,
   refuseSecretInUse,
   revertTenantSettings,
@@ -2138,6 +2139,12 @@ export function createApp(deps: Deps, options: AppOptions = {}): Hono<Env> {
     const sent = await settingsWrite(c);
     if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
     return c.json(await suggestTenantJiraStatuses(live, c.get('user'), options.tenantSettings, sent.body));
+  });
+  // A list of the Jira site being set up (projects, team fields, teams), to choose from. Reads only.
+  app.post('/api/tenant-settings/jira-list', async (c) => {
+    const sent = await settingsWrite(c);
+    if (sent.status !== 200) return c.json<ErrorResponse>(refused(sent.status), sent.status);
+    return c.json(await listTenantJira(live, c.get('user'), options.tenantSettings, sent.body));
   });
   // The repositories the GitHub token being set up can see, to choose from. Reads only.
   app.post('/api/tenant-settings/github-repos', async (c) => {

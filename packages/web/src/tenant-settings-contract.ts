@@ -89,3 +89,20 @@ export const JiraStatusesSchema = z.object({
   unplaced: z.array(z.string()),
 });
 export type JiraStatuses = z.infer<typeof JiraStatusesSchema>;
+
+/** One list read from the Jira site being set up: its projects, the fields a team could be kept in, or the teams on a project's tickets. */
+export const JiraListSchema = z.discriminatedUnion('what', [
+  z.object({
+    what: z.literal('projects'),
+    projects: z.array(z.object({ key: z.string(), name: z.string() })),
+  }),
+  z.object({
+    what: z.literal('fields'),
+    fields: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['team', 'text', 'select']) })),
+  }),
+  z.object({
+    what: z.literal('teams'),
+    teams: z.array(z.object({ name: z.string(), id: z.string().nullable() })),
+  }),
+]);
+export type JiraList = z.infer<typeof JiraListSchema>;

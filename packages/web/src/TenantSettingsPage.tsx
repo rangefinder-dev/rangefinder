@@ -8,6 +8,8 @@ import { type SecretHelp, secretHelp } from './secret-help';
 import {
   type BackendField,
   GithubReposSchema,
+  type JiraList,
+  JiraListSchema,
   JiraStatusesSchema,
   type Problem,
   type SecretUse,
@@ -863,6 +865,151 @@ const stageWords = (stage: string): string => {
  * workflow. A new organisation has none yet, so they can be read from the project (with the address
  * and secrets typed above, which need not be saved first) and then changed by hand.
  */
+/** Why a list cannot be read yet, in words that name what to do, or null where it can. */
+function whyNotYet(
+  site: { baseUrl: string; emailEnv: string; tokenEnv: string },
+  names: readonly string[],
+): string | null {
+  if (site.baseUrl.trim() === '') return 'Enter the Jira address first.';
+  if (site.emailEnv.trim() === '' || site.tokenEnv.trim() === '') {
+    return 'Choose the secrets that hold the Jira email and token first.';
+  }
+  const unsaved = [site.emailEnv, site.tokenEnv].find((name) => !names.includes(name.trim()));
+  return unsaved ? `The secret ${unsaved.trim()} is not saved yet. Add it under Secrets first.` : null;
+}
+
+/**
+ * Choices read from Jira with the secrets that are saved: the project, the field that holds the owning
+ * team and, where that is Jira's own Team field, the ids of the teams. Nothing is kept until the panel is saved.
+ */
+function JiraChoices({
+  site,
+  secretNames,
+  onProject,
+  teamField,
+  onTeamField,
+  onTeamIds,
+}: {
+  site: { baseUrl: string; projectKey: string; emailEnv: string; tokenEnv: string };
+  secretNames: readonly string[];
+  onProject: (key: string) => void;
+  teamField: string;
+  onTeamField: (id: string) => void;
+  onTeamIds: (ids: Record<string, string>) => void;
+}) {
+  const [projects, setProjects] = useState<Array<{ key: string; name: string }> | null>(null);
+  const [fields, setFields] = useState<Array<{ id: string; name: string; kind: string }> | null>(null);
+  const [said, setSaid] = useState('');
+  const [failure, setFailure] = useState('');
+  const [busy, setBusy] = useState(false);
+  const projectId = useId();
+  const fieldId = useId();
+  const read = async (what: 'projects' | 'fields' | 'teams'): Promise<JiraList | null> => {
+    if (busy) return null;
+    const blocked = whyNotYet(site, secretNames);
+    const needsProject = what !== 'projects' && site.projectKey.trim() === '';
+    setSaid('');
+    setFailure(blocked ?? (needsProject ? 'Choose the Jira project first.' : ''));
+    if (blocked || needsProject) return null;
+    setBusy(true);
+    try {
+      return await call('POST', '/api/tenant-settings/jira-list', JiraListSchema, {
+        what,
+        baseUrl: site.baseUrl.trim(),
+        ...(what === 'projects' ? {} : { projectKey: site.projectKey.trim() }),
+        ...(what === 'teams' ? { owningTeamField: teamField } : {}),
+        auth: { emailEnv: site.emailEnv.trim(), tokenEnv: site.tokenEnv.trim() },
+      });
+    } catch (error) {
+      setFailure(issuesOf(error)[0]?.message ?? why(error));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const loadProjects = async () => {
+    const got = await read('projects');
+    if (got?.what !== 'projects') return;
+    setProjects(got.projects);
+    setSaid(got.projects.length === 0 ? 'This account can see no Jira projects.' : '');
+  };
+  const loadFields = async () => {
+    const got = await read('fields');
+    if (got?.what !== 'fields') return;
+    setFields(got.fields);
+    setSaid(got.fields.length === 0 ? 'No field that could hold a team was found on this site.' : '');
+  };
+  const loadTeams = async () => {
+    const got = await read('teams');
+    if (got?.what !== 'teams') return;
+    const map: Record<string, string> = {};
+    for (const team of got.teams) if (team.id !== null) map[team.name] = team.id;
+    onTeamIds(map);
+    setSaid(
+      got.teams.length === 0
+        ? 'No team was found on this project\u2019s recent tickets.'
+        : `Read ${got.teams.length} team${got.teams.length === 1 ? '' : 's'}, ${Object.keys(map).length} with an id. Check and save.`,
+    );
+  };
+  const chosen = fields?.find((one) => one.id === teamField);
+  return (
+    <div className="setting-field">
+      <p>
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void loadProjects()}>
+          {projects ? 'Load projects again' : 'Choose the project from Jira'}
+        </button>{' '}
+        <button type="button" className="button" aria-disabled={busy} onClick={() => void loadFields()}>
+          {fields ? 'Load fields again' : 'Choose the owning team field from Jira'}
+        </button>
+      </p>
+      {projects && projects.length > 0 && (
+        <p>
+          <label htmlFor={projectId}>Project</label>{' '}
+          <select
+            id={projectId}
+            value={projects.some((one) => one.key === site.projectKey) ? site.projectKey : ''}
+            onChange={(event) => onProject(event.target.value)}
+          >
+            <option value="">Choose a project</option>
+            {projects.map((one) => (
+              <option key={one.key} value={one.key}>
+                {one.name} ({one.key})
+              </option>
+            ))}
+          </select>
+        </p>
+      )}
+      {fields && fields.length > 0 && (
+        <p>
+          <label htmlFor={fieldId}>Owning team field</label>{' '}
+          <select id={fieldId} value={teamField} onChange={(event) => onTeamField(event.target.value)}>
+            <option value="">None</option>
+            {fields.map((one) => (
+              <option key={one.id} value={one.id}>
+                {one.name} ({one.kind === 'team' ? 'Jira Team' : one.kind === 'select' ? 'choice' : 'text'})
+              </option>
+            ))}
+          </select>
+        </p>
+      )}
+      {teamField !== '' && (!fields || chosen?.kind === 'team') && (
+        <p>
+          <button type="button" className="button" aria-disabled={busy} onClick={() => void loadTeams()}>
+            Read the teams and their ids
+          </button>{' '}
+          <span className="muted">Reads recent tickets. Only Jira&apos;s own Team field has ids.</span>
+        </p>
+      )}
+      {said && <p role="status">{said}</p>}
+      {failure && (
+        <p role="alert" className="field-error">
+          {failure}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function StatusMapFields({
   rows,
   onRows,
@@ -993,6 +1140,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   const [emailEnv, setEmailEnv] = useState(asText(auth.emailEnv));
   const [tokenEnv, setTokenEnv] = useState(asText(auth.tokenEnv));
   const [rows, setRows] = useState<StatusRow[]>(() => rowsOf(current.statusMap));
+  const [teamField, setTeamField] = useState(asText(current.owningTeamField));
+  const [teamIds, setTeamIds] = useState<Record<string, string> | null>(null);
   const wording = describer(settings, 'tracker', 'jira');
   const other = fieldsOf(settings, 'tracker', kind);
   const generic = useGenericFields(current, kind, other);
@@ -1012,6 +1161,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
           projectKey: projectKey.trim(),
           auth: { ...auth, emailEnv: emailEnv.trim(), tokenEnv: tokenEnv.trim() },
           statusMap: statusMap(),
+          ...(teamField.trim() !== '' ? { owningTeamField: teamField.trim() } : {}),
+          ...(teamIds && Object.keys(teamIds).length > 0 ? { teamIds } : {}),
         }
       : kind === 'memory'
         ? current
@@ -1060,6 +1211,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
         'tracker.projectKey',
         'tracker.auth',
         'tracker.statusMap',
+        'tracker.owningTeamField',
+        'tracker.teamIds',
         ...other.map((field) => `tracker.${field.path}`),
       ]}
       intro={
@@ -1136,6 +1289,17 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                 names={secretNames}
                 help={secretHelp('tracker', 'jira', 'tokenEnv')}
                 onChange={setTokenEnv}
+              />
+              <JiraChoices
+                site={{ baseUrl, projectKey, emailEnv, tokenEnv }}
+                secretNames={secretNames}
+                onProject={setProjectKey}
+                teamField={teamField}
+                onTeamField={(id) => {
+                  setTeamField(id);
+                  setTeamIds(null);
+                }}
+                onTeamIds={setTeamIds}
               />
               <StatusMapFields
                 rows={rows}

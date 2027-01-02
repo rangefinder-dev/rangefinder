@@ -60,6 +60,7 @@ const ADMIN_ONLY = [
   'POST /api/tenant-settings/check',
   'POST /api/tenant-settings/github-repos',
   'POST /api/tenant-settings/jira-statuses',
+  'POST /api/tenant-settings/jira-list',
   'POST /api/tenant-settings/revert',
   'POST /api/tokens',
   'PUT /api/secrets/:name',

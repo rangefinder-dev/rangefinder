@@ -1,6 +1,7 @@
 import {
   GithubListRefused,
   isAdmin,
+  type JiraListing,
   type Live,
   MissingCandidateSecret,
   type StatusMapSuggestion,
@@ -45,6 +46,15 @@ const GithubLookupBody = z.strictObject({
 const JiraLookupBody = z.strictObject({
   baseUrl: z.string().max(300),
   projectKey: z.string().max(100),
+  auth: z.strictObject({ emailEnv: z.string().max(100), tokenEnv: z.string().max(100) }),
+});
+
+const JiraListBody = z.strictObject({
+  what: z.enum(['projects', 'fields', 'teams']),
+  baseUrl: z.string().max(300),
+  /** Left out when the project is what is being chosen: a placeholder stands in, and is never used. */
+  projectKey: z.string().max(100).optional(),
+  owningTeamField: z.string().max(100).optional(),
   auth: z.strictObject({ emailEnv: z.string().max(100), tokenEnv: z.string().max(100) }),
 });
 
@@ -274,6 +284,38 @@ export function suggestTenantJiraStatuses(
     const candidate = await one.probeJira(actorOf(user), sent.data, secretNames(live));
     try {
       return await live.suggestStatusMapOf(candidate);
+    } catch (error) {
+      if (error instanceof TenantSettingsError) throw error;
+      throw new SettingsRequestError(503, 'jira_unreachable', [{ path: 'tracker', message: jiraWhy(error) }]);
+    }
+  });
+}
+
+/**
+ * One list of the Jira site an admin is setting up: its projects, the fields a team could be kept in, or the
+ * teams on a project's tickets, read with the secrets the settings name before anything is saved. Changes nothing.
+ */
+export function listTenantJira(
+  live: Live,
+  user: User,
+  editor: TenantSettingsEditor | undefined,
+  body: unknown,
+): Promise<JiraListing> {
+  const one = guard(live, user, editor);
+  const sent = plain(body) ? JiraListBody.safeParse(body) : null;
+  if (!sent?.success) throw new SettingsRequestError(400, 'bad_request');
+  const { what, owningTeamField, projectKey, ...site } = sent.data;
+  if (what === 'teams' && (!projectKey || !/^customfield_\d{1,12}$/.test(owningTeamField ?? ''))) {
+    throw new SettingsRequestError(400, 'bad_request');
+  }
+  return asRequest(async () => {
+    const candidate = await one.probeJira(
+      actorOf(user),
+      { ...site, projectKey: projectKey || 'PROJECT' },
+      secretNames(live),
+    );
+    try {
+      return await live.listJiraOf(owningTeamField ? { ...candidate, owningTeamField } : candidate, what);
     } catch (error) {
       if (error instanceof TenantSettingsError) throw error;
       throw new SettingsRequestError(503, 'jira_unreachable', [{ path: 'tracker', message: jiraWhy(error) }]);
