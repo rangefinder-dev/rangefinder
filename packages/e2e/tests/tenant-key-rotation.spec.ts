@@ -77,7 +77,7 @@ test.describe('rotating a tenant data key', () => {
     // The tenant's admin, still signed in, reloads: the secrets are listed, and Jira is read with them.
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');

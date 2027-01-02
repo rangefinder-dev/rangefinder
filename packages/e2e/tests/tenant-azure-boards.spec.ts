@@ -20,7 +20,7 @@ test('an Azure Boards tenant chooses it, checks and saves, and sees its own work
   const { azureBoards, token } = platform.fakeAzureBoardsFor('acme');
   await openConnections(page, platform, HOST, ADA);
   await addSecret(page, 'ACME_AZURE_TOKEN', token);
-  const work = panel(page, 'Jira');
+  const work = panel(page, 'Tracker');
   await work.getByLabel('Backend').selectOption('azure-boards');
   await work.getByLabel('Azure DevOps organisation address').fill(ADDRESS);
   await work.getByLabel('Project').fill('Claims Project');
@@ -31,7 +31,7 @@ test('an Azure Boards tenant chooses it, checks and saves, and sees its own work
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();
   // Once saved, the part is named by its backend.
-  await expect(panel(page, 'Azure Boards').getByRole('status').last()).toContainText('is now in use.');
+  await expect(panel(page, 'Tracker').getByRole('status').last()).toContainText('is now in use.');
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 

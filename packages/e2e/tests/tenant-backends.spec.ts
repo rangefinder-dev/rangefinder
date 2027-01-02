@@ -22,7 +22,7 @@ test('every backend that exists is listed and can be chosen, and none is marked 
 }) => {
   await openConnections(page, platform, HOST, ADA);
   const code = panel(page, 'Source control');
-  const work = panel(page, 'Jira');
+  const work = panel(page, 'Tracker');
   await expect(work.getByRole('option', { name: 'Azure Boards', exact: true })).toBeEnabled();
   await expect(work.getByRole('option', { name: 'Jira Server or Data Center', exact: true })).toBeEnabled();
   // No kind is only planned any more: none is disabled, and none is marked.

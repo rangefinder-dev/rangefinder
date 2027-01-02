@@ -32,7 +32,7 @@ test.describe('who may open the page', () => {
     await page.goto(`${platform.origin(HOST)}/first-run`);
     await page.getByRole('link', { name: 'Open Connections' }).first().click();
     await expect(page.getByRole('heading', { level: 1, name: 'Connections' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Jira', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Tracker', exact: true })).toBeVisible();
   });
 
   test('a person who is not an admin is told only an admin can change these settings', async ({
@@ -42,7 +42,7 @@ test.describe('who may open the page', () => {
     await platform.signInAs(page.context(), 'max@acme.example');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(page.getByText('Only an admin can change these settings.')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Tracker', exact: true })).toHaveCount(0);
   });
 });
 
@@ -58,7 +58,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
     const jira = platform.jiraOf('acme');
     if (!jira) throw new Error('the tenant was made connected');
     await openConnections(page, platform, HOST, ADA);
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     // What the platform passed it is shown by name, as being passed by the platform.
     await expect(part.getByLabel('Jira address')).toHaveValue('https://acme.atlassian.net');
     const names = page.getByRole('table', { name: 'Secrets that settings name' });
@@ -79,7 +79,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
 
     await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
     await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
-    await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
+    await checkAndSave(page, 'Tracker', 'Saved. Jira is now in use.');
     await expect(names.getByRole('row').filter({ hasText: 'ACME_JIRA_TOKEN' })).toContainText(
       'Set under Secrets',
     );
@@ -97,9 +97,9 @@ test.describe('Jira, on a tenant that has it connected', () => {
 
     // Still there after a reload, with the secrets as names only.
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
-    await expect(panel(page, 'Jira').getByLabel('Name of the secret that holds the Jira token')).toHaveValue(
-      'ACME_JIRA_TOKEN',
-    );
+    await expect(
+      panel(page, 'Tracker').getByLabel('Name of the secret that holds the Jira token'),
+    ).toHaveValue('ACME_JIRA_TOKEN');
   });
 
   test('a secret that a saved setting names cannot be deleted, but can be replaced', async ({
@@ -109,10 +109,10 @@ test.describe('Jira, on a tenant that has it connected', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Name of the secret that holds the Jira email').selectOption('ACME_JIRA_EMAIL');
     await part.getByLabel('Name of the secret that holds the Jira token').selectOption('ACME_JIRA_TOKEN');
-    await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
+    await checkAndSave(page, 'Tracker', 'Saved. Jira is now in use.');
 
     await page.getByRole('button', { name: 'Delete ACME_JIRA_TOKEN' }).click();
     await page.getByRole('button', { name: 'Yes, delete ACME_JIRA_TOKEN' }).click();
@@ -132,7 +132,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
     platform,
   }) => {
     await openConnections(page, platform, HOST, ADA);
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Jira address').fill('not an address');
     await part.getByLabel('Project key').fill('claim');
     await part.getByRole('button', { name: 'Check these settings' }).click();
@@ -153,7 +153,7 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
@@ -168,13 +168,13 @@ test.describe('Jira, on a tenant that has nothing connected yet', () => {
     await part.getByRole('button', { name: 'Read statuses from Jira' }).click();
     await expect(map.getByRole('status')).toContainText('Filled in from Jira.');
     await expect(map.getByLabel('Stage for Released')).toHaveValue('released');
-    await checkAndSave(page, 'Jira', 'Saved. Jira is now in use.');
+    await checkAndSave(page, 'Tracker', 'Saved. Jira is now in use.');
   });
 
   test('says why Jira cannot be read, in words, and keeps what was typed', async ({ page, platform }) => {
     const jira = platform.fakeJiraFor('acme');
     await openConnections(page, platform, HOST, ADA);
-    const part = panel(page, 'Jira');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Backend').selectOption('jira');
     await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
     await part.getByLabel('Project key').fill('CLAIM');
@@ -220,16 +220,16 @@ test.describe('GitHub and Confluence', () => {
     await openConnections(page, platform, HOST, ADA);
     await addSecret(page, 'ACME_WIKI_EMAIL', 'bot@acme.example');
     await addSecret(page, 'ACME_WIKI_TOKEN', 'wiki-token-of-acme');
-    const part = panel(page, 'Confluence');
+    const part = panel(page, 'Documents');
     await part.getByLabel('Backend').selectOption('confluence');
     await part.getByLabel('Confluence address').fill('https://acme.atlassian.net');
     await part.getByLabel('Name of the secret that holds the account email').selectOption('ACME_WIKI_EMAIL');
     await part.getByLabel('Name of the secret that holds the token').selectOption('ACME_WIKI_TOKEN');
     await part.getByLabel('Spaces pages may be read from, one on each line').fill('CLAIMS\nDOCS');
-    await checkAndSave(page, 'Confluence', 'Saved. Confluence is now in use.');
+    await checkAndSave(page, 'Documents', 'Saved. Documents is now in use.');
     await page.goto(`${platform.origin(HOST)}/settings/connections`);
     await expect(
-      panel(page, 'Confluence').getByLabel('Spaces pages may be read from, one on each line'),
+      panel(page, 'Documents').getByLabel('Spaces pages may be read from, one on each line'),
     ).toHaveValue('CLAIMS\nDOCS');
   });
 });
@@ -259,7 +259,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await repos.fill('acme-org/claims-service');
     await checkAndSave(page, 'Source control', 'Saved. Source control is now in use.');
 
-    const confluence = panel(page, 'Confluence');
+    const confluence = panel(page, 'Documents');
     await confluence.getByLabel('Backend').selectOption('confluence');
     await confluence.getByLabel('Confluence address').fill('https://acme.atlassian.net');
     await confluence
@@ -271,7 +271,7 @@ test.describe('GitHub and Confluence, left half-filled', () => {
     await expect(spaces).toHaveAttribute('aria-invalid', 'true');
     await expect(spaces).toHaveAccessibleDescription(/at least one space/);
     await spaces.fill('CLAIMS');
-    await checkAndSave(page, 'Confluence', 'Saved. Confluence is now in use.');
+    await checkAndSave(page, 'Documents', 'Saved. Documents is now in use.');
   });
 });
 
@@ -452,6 +452,6 @@ test.describe('a tenant that is listed in the platform file', () => {
     await platform.signInAs(page.context(), 'lee@listed.example');
     await page.goto(`${platform.origin('listed.localhost')}/settings/connections`);
     await expect(page.getByText('These settings are not changed from the app on this server')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Tracker', exact: true })).toHaveCount(0);
   });
 });

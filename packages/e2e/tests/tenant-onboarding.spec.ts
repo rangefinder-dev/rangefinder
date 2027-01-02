@@ -24,7 +24,7 @@ test("sign up, connect Jira, map its statuses, and the boards load with the orga
   await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
   await addSecret(page, 'ACME_JIRA_TOKEN', 'the-jira-token-of-acme');
 
-  const part = panel(page, 'Jira');
+  const part = panel(page, 'Tracker');
   await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');
@@ -57,7 +57,7 @@ test("sign up, connect Jira, map its statuses, and the boards load with the orga
 
   // The map is kept, with the change, after a reload.
   await page.reload();
-  const again = panel(page, 'Jira').getByRole('group', { name: 'Jira statuses and their stages' });
+  const again = panel(page, 'Tracker').getByRole('group', { name: 'Jira statuses and their stages' });
   await expect(again.getByLabel('Stage for Released')).toHaveValue('closed');
   await expect(again.getByLabel('Stage for Ready for Dev')).toHaveValue('ready');
   await expect(again.getByLabel('Stage for In Dev')).toHaveValue('in-build');
@@ -89,7 +89,7 @@ test('a status that the map leaves out is not guessed: the slices in it are not 
   await openConnections(page, platform, HOST, ADA);
   await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
   await addSecret(page, 'ACME_JIRA_TOKEN', 'one');
-  const part = panel(page, 'Jira');
+  const part = panel(page, 'Tracker');
   await part.getByLabel('Backend').selectOption('jira');
   await part.getByLabel('Jira address').fill('https://acme.atlassian.net');
   await part.getByLabel('Project key').fill('CLAIM');

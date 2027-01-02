@@ -53,7 +53,7 @@ test.describe('two tenants with their own Jira', () => {
     await openConnections(page, platform, 'acme.localhost', ADA);
     await page.goto(`${platform.origin('globex.localhost')}/settings/connections`);
     await expect(page.getByText('Only an admin can change these settings.')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Tracker', exact: true })).toHaveCount(0);
     expect((await answerAt(page, platform, 'globex.localhost', '/api/tenant-settings')).status).toBe(403);
     expect((await answerAt(page, platform, 'globex.localhost', '/api/secrets')).status).toBe(403);
     // Nothing of acme's admins or secrets is in anything it was shown.
@@ -145,7 +145,7 @@ test.describe('two tenants made by sign-up', () => {
       ada.page.getByRole('heading', { level: 1, name: 'You are not a member of this organisation' }),
     ).toBeVisible();
     await expect(ada.page.getByText(ADA)).toBeVisible();
-    await expect(ada.page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
+    await expect(ada.page.getByRole('region', { name: 'Tracker', exact: true })).toHaveCount(0);
     expect((await answerAt(ada.page, platform, b, '/api/tenant-settings')).status).toBe(403);
   });
 });

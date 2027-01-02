@@ -176,8 +176,8 @@ test.describe('Connections', () => {
     await clean(page);
 
     await addSecret(page, 'ACME_JIRA_EMAIL', 'bot@acme.example');
-    await openPanel(page, 'Jira');
-    const part = panel(page, 'Jira');
+    await openPanel(page, 'Tracker');
+    const part = panel(page, 'Tracker');
     await part.getByLabel('Project key').fill('claim');
     await part.getByRole('button', { name: 'Check these settings' }).click();
     await expect(part.getByRole('alert')).toBeVisible();
