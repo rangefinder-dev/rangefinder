@@ -190,6 +190,18 @@ test('claimed is counted team by team with no limit and no state, whatever board
   expect(board.cards.find((card) => card.key === 'S-8')?.team).toBe('sales');
 });
 
+test('a slice no team owns is never claimed: it waits in Committed and is not counted, whatever its status says', async () => {
+  const loose = seed();
+  loose.slices.push(
+    slice('S-30', 'planning', { owningTeam: null }),
+    slice('S-31', 'proved', { owningTeam: null }),
+  );
+  const board = await setup({ seed: loose }).upstream();
+  expect(board.cards.find((card) => card.key === 'S-30')?.stage).toBe('committed');
+  expect(board.cards.find((card) => card.key === 'S-31')?.stage).toBe('committed');
+  expect(board.claimed.teams.some((row) => row.team === null)).toBe(false);
+});
+
 test('board.upstreamLimit is still read, and counts nothing on the board; a team page costs no more reading for it', async () => {
   const plain = setup();
   await plain.upstream('?team=sales');

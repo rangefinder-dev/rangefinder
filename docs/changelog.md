@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## A slice no team owns is not claimed
+
+On the Upstream board a slice with no owning team is drawn in Committed under "No owning team: set Owning team in Jira", and is not counted as claimed, even when its Jira status maps to a claimed stage. Before, a status such as "To Do" mapped to Planning made every unowned slice appear under Claimed in a "No team" row. The Team board is unchanged.
+
 ## A third Jira mapping: tasks tied by a link
 
 `tracker.mapping: feature-link` reads and writes features as epics, slices as stories and tasks as ordinary tasks (with their own workflow) tied to their slice by an issue link instead of a parent. `tracker.taskLink` names the link type (default "Relates"). A new task's Jira parent is its feature epic. The Setup check reports a missing link type, a sub-task as the task type, and tasks Rangefinder made with no slice link or with two. The bootstrap takes `--mapping feature-link` and writes `taskLink`. Never tested against real Jira.
