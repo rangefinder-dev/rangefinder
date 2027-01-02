@@ -48,6 +48,7 @@ export interface MappingFinding {
 const WORDS: Record<IssueMapping, string> = {
   'feature-epic': 'Epic = feature, Story = slice, Sub-task = task',
   'slice-epic': "Epic = slice, a level above it = feature, Story or Task = task (the book's)",
+  'feature-link': 'Epic = feature, Story = slice, Task = task tied to its slice by an issue link',
 };
 
 /** What a config says about the mapping, from the config alone (no Jira needed). */
@@ -115,6 +116,12 @@ export function mappingFindings(
         fix: 'Name a standard type (Task or Story) in tracker.issueTypes.task, as the book does, or set tracker.mapping to feature-epic.',
       });
     }
+    if (mapping === 'feature-link' && task.subtask) {
+      found.push({
+        message: `"${task.name}" is a sub-task type, and a sub-task must have a parent, but under feature-link a task is tied to its slice by a link (${how}).`,
+        fix: 'Name a standard type (Task) in tracker.issueTypes.task, or set tracker.mapping to feature-epic so that tasks are sub-tasks.',
+      });
+    }
     if (mapping === 'feature-epic' && !task.subtask && slice.level === 0) {
       found.push({
         message: `"${task.name}" is not a sub-task type, and a standard issue cannot have a story as its parent, but the slice is "${slice.name}" (${how}).`,
@@ -135,4 +142,24 @@ export function mappingFindings(
     });
   }
   return found;
+}
+
+/** The link type names from Jira's answer (`GET /rest/api/3/issueLinkType`), or null when it did not say. */
+export function readLinkTypeNames(body: unknown): string[] | null {
+  const parsed = z.object({ issueLinkTypes: z.array(z.object({ name: z.string() })) }).safeParse(body);
+  return parsed.success ? parsed.data.issueLinkTypes.map((type) => type.name) : null;
+}
+
+/** Under feature-link, the problem when the project's site has no link type of the name `taskLink` gives. */
+export function taskLinkFinding(
+  config: Pick<JiraTrackerConfig, 'mapping' | 'taskLink'>,
+  linkTypes: readonly string[],
+): MappingFinding | null {
+  if (config.mapping !== 'feature-link') return null;
+  const name = config.taskLink ?? 'Relates';
+  if (linkTypes.some((one) => one.toLowerCase() === name.toLowerCase())) return null;
+  return {
+    message: `The site has no issue link type "${name}", which ties a task to its slice under feature-link.`,
+    fix: 'Name a link type the site has in tracker.taskLink, or add one in Jira (Settings, Issues, Issue linking).',
+  };
 }

@@ -201,8 +201,15 @@ const JIRA: Registered = {
       label: 'How features, slices and tasks lie on issue types',
       type: 'choice',
       required: false,
-      help: 'feature-epic: an epic is a feature, a story a slice, a sub-task a task. slice-epic (the book): an epic is a slice, a task a task. Left as the default, feature-epic.',
-      choices: ['feature-epic', 'slice-epic'],
+      help: 'feature-epic: an epic is a feature, a story a slice, a sub-task a task. slice-epic (the book): an epic is a slice, a task a task. feature-link: an epic is a feature, a story a slice, a task a task tied to its slice by an issue link. Left as the default, feature-epic.',
+      choices: ['feature-epic', 'slice-epic', 'feature-link'],
+    },
+    {
+      path: 'taskLink',
+      label: 'Link type that ties a task to its slice',
+      type: 'text',
+      required: false,
+      help: 'Only for feature-link. The name of an issue link type your site has. Left out, "Relates".',
     },
     {
       path: 'issueTypes.feature',

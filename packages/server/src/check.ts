@@ -18,6 +18,7 @@ import {
   releaseSettings,
   resolveCommand,
   resolveExporter,
+  taskLinkFinding,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
@@ -1155,6 +1156,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
           );
         } else {
           const found = mappingFindings(config.tracker, types);
+          const links = tracker as { linkTypeNames?: () => Promise<string[] | null> };
+          if (config.tracker.mapping === 'feature-link' && typeof links.linkTypeNames === 'function') {
+            const names = await before(deadline, links.linkTypeNames());
+            const missing = names === null ? null : taskLinkFinding(config.tracker, names);
+            if (missing) found.push(missing);
+          }
           problems.push(...found);
           if (found.length === 0) {
             lines.push('The issue types the mapping reads exist in the project and fit it.');

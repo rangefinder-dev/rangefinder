@@ -391,14 +391,19 @@ export type JiraWorkKinds = z.infer<typeof WorkKindsSchema>;
  * has always read. `slice-epic` is the book's (Initiative = feature, Epic = slice, Task = task): a
  * task cannot belong to a story in Jira, and a slice's tasks can belong to an epic.
  */
-export const ISSUE_MAPPINGS = ['feature-epic', 'slice-epic'] as const;
+export const ISSUE_MAPPINGS = ['feature-epic', 'slice-epic', 'feature-link'] as const;
 export type IssueMapping = (typeof ISSUE_MAPPINGS)[number];
 
 /** The issue types each mapping starts from, before `tracker.issueTypes` changes any. */
 export const MAPPING_ISSUE_TYPES: Record<IssueMapping, { feature: string; slice: string; task: string }> = {
   'feature-epic': { feature: 'Epic', slice: 'Story', task: 'Sub-task' },
   'slice-epic': { feature: 'Initiative', slice: 'Epic', task: 'Task' },
+  // Epic = feature, Story = slice, and a Task that is tied to its slice by an issue link (`taskLink`).
+  'feature-link': { feature: 'Epic', slice: 'Story', task: 'Task' },
 };
+
+/** The link type that ties a task to its slice under `feature-link`, when `taskLink` names none. */
+export const DEFAULT_TASK_LINK = 'Relates';
 
 /** How to read one Jira Cloud project as features, slices and tasks. */
 export const JiraTrackerConfigSchema = z
@@ -427,6 +432,12 @@ export const JiraTrackerConfigSchema = z
      * before the setting existed. See docs/design/jira-mapping.md.
      */
     mapping: z.enum(ISSUE_MAPPINGS).optional(),
+    /**
+     * Under `mapping: feature-link`, the name of the issue link type that ties a task to its slice
+     * (either direction is read; the task is written as the outward end). Read by no other mapping.
+     * Absent: "Relates". See docs/design/jira-mapping.md.
+     */
+    taskLink: jiraName('a link type').optional(),
     /** Jira status name (letter case ignored) to the book's stage. A status not listed here is reported, never guessed. */
     statusMap: StatusMapSchema,
     /**
@@ -565,6 +576,14 @@ export const JiraTrackerConfigSchema = z
         message: `is "${types.task}", which is also tracker.issueTypes.slice: every ticket of it would be read as a slice and as a task (names ignore letter case)`,
       });
     }
+    if (config.taskLink !== undefined && config.mapping !== 'feature-link') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['taskLink'],
+        message:
+          'is read only with tracker.mapping feature-link: the other mappings tie a task to its slice by its parent',
+      });
+    }
     if (config.mapping === 'slice-epic' && config.scope?.sprints) {
       ctx.addIssue({
         code: 'custom',
@@ -687,6 +706,16 @@ export type JiraTrackerConfig = z.infer<typeof JiraTrackerConfigSchema>;
 
 type KindsConfig = Pick<JiraTrackerConfig, 'issueTypes' | 'mapping' | 'workKinds'>;
 const lower = (value: string): string => value.toLowerCase();
+
+/** Whether tasks are tied to their slice by an issue link and not by their parent. */
+export function tasksByLink(config: Pick<JiraTrackerConfig, 'mapping'>): boolean {
+  return config.mapping === 'feature-link';
+}
+
+/** The name of the link type that ties a task to its slice under `feature-link`. */
+export function taskLinkOf(config: Pick<JiraTrackerConfig, 'taskLink'>): string {
+  return config.taskLink ?? DEFAULT_TASK_LINK;
+}
 
 /** The mapping a config reads by, and whether it says so. A config that names none reads as feature-epic. */
 export function mappingOf(config: Pick<JiraTrackerConfig, 'mapping'>): {

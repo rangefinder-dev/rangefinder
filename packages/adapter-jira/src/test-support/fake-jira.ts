@@ -139,6 +139,8 @@ export interface FakeJiraOptions {
   changelogAnswer?: unknown;
   /** Extra raw issues, for cases the seed cannot express (odd statuses, odd shapes). */
   extraIssues?: JiraIssue[];
+  /** A task type that is not a sub-task needs no parent when created (the tie to its slice is an issue link). */
+  tasksWithoutParent?: boolean;
   /** The status Jira gives a newly created issue. Default: Backlog. */
   initialStatus?: string;
   /** Search never shows an issue created through this fake, as Jira's index trails its data for a while. */
@@ -1210,7 +1212,8 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         errors.summary = 'The summary is invalid because it contains newline characters.';
       // A feature has no parent; a story or sub-task made under something must name one that exists.
       if (
-        (fields.parent !== undefined || type === (options.typeNames ?? CLASSIC_TYPE_NAMES).task) &&
+        (fields.parent !== undefined ||
+          (type === (options.typeNames ?? CLASSIC_TYPE_NAMES).task && options.tasksWithoutParent !== true)) &&
         !issues.some((i) => i.key === parent)
       )
         errors.parent = 'Could not find issue by id or key.';
@@ -1256,6 +1259,23 @@ export function fakeJira(seed: TrackerSeed, options: FakeJiraOptions = {}): Fake
         },
       });
       return json(201, { id: String(20_000 + highest), key, self: `${url.origin}/rest/api/3/issue/${key}` });
+    }
+    if (method === 'POST' && url.pathname === '/rest/api/3/issueLink') {
+      const denied = mayNotWrite();
+      if (denied) return denied;
+      const typeName = (body?.type as { name?: string } | undefined)?.name ?? '';
+      const inward = issues.find((i) => i.key === (body?.inwardIssue as { key?: string } | undefined)?.key);
+      const outward = issues.find((i) => i.key === (body?.outwardIssue as { key?: string } | undefined)?.key);
+      if (!typeName || !inward || !outward)
+        return json(404, { errorMessages: ['No issue link type or issue.'] });
+      const hold = (issue: JiraIssue, link: Record<string, unknown>) => {
+        const held = Array.isArray(issue.fields.issuelinks) ? issue.fields.issuelinks : [];
+        issue.fields.issuelinks = [...held, link];
+      };
+      // Each end sees the other, as in Jira: the inward issue lists the outward one, and the reverse.
+      hold(inward, { type: { name: typeName }, outwardIssue: { key: outward.key } });
+      hold(outward, { type: { name: typeName }, inwardIssue: { key: inward.key } });
+      return new Response(null, { status: 201 });
     }
     throw new Error(`fake Jira: unexpected request ${method} ${url.pathname}`);
   };
