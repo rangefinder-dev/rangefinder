@@ -40,7 +40,9 @@ import {
   checkDriftFrom,
   driftInputOf,
   type GithubCandidate,
+  type JiraListing,
   listGithubReposOfCandidate,
+  listJiraOfCandidate,
   type StatusMapSuggestion,
   sourceHelpOf,
   suggestAdminsFrom,
@@ -276,6 +278,8 @@ export interface Live {
    * the tenant's guarded fetch. For a tenant's admin setting Jira up from the app. Changes nothing.
    */
   suggestStatusMapOf(config: JiraTrackerConfig): Promise<StatusMapSuggestion>;
+  /** One list of a Jira site that is not connected yet (its projects, team fields or teams), read the same way. Changes nothing. */
+  listJiraOf(config: JiraTrackerConfig, what: JiraListing['what']): Promise<JiraListing>;
   /**
    * Every repository the token a GitHub connection names can see, for a tenant's admin choosing repositories
    * in the app, read with the tenant's own secret and guarded fetch. Changes nothing.
@@ -601,6 +605,8 @@ export function composeLive(
     sourceHelp: () => sourceHelpOf(current().deps.sourceControl),
     suggestStatusMapOf: (candidate) =>
       suggestStatusMapOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
+    listJiraOf: (candidate, what) =>
+      listJiraOfCandidate(candidate, what, adapterEnv, options.outbound?.fetch),
     listGithubReposOf: (candidate) =>
       listGithubReposOfCandidate(candidate, adapterEnv, options.outbound?.fetch),
     suggestFields: () => suggestFieldsFrom(current().deps.tracker),
@@ -636,6 +642,7 @@ export function fixedLive(deps: Deps, env: Env = {}): Live {
     suggestStatusMap: () => suggestStatusMapFrom(deps.tracker),
     sourceHelp: () => sourceHelpOf(deps.sourceControl),
     suggestStatusMapOf: (candidate) => suggestStatusMapOfCandidate(candidate, env),
+    listJiraOf: (candidate, what) => listJiraOfCandidate(candidate, what, env),
     listGithubReposOf: (candidate) => listGithubReposOfCandidate(candidate, env),
     suggestFields: () => suggestFieldsFrom(deps.tracker),
     suggestTeamIds: () => suggestTeamIdsFrom(deps.tracker),

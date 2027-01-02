@@ -1683,6 +1683,22 @@ export class JiraTracker implements Tracker {
     });
   }
 
+  /** The projects the account can see, at most 100, by name. Read for a choice and never kept. */
+  async projectList(): Promise<Array<{ key: string; name: string }>> {
+    const body = (await this.#request(
+      'GET',
+      '/rest/api/3/project/search?maxResults=100&orderBy=name',
+      undefined,
+    )) as { values?: Array<{ key?: unknown; name?: unknown }> } | null;
+    const found: Array<{ key: string; name: string }> = [];
+    for (const one of body?.values ?? []) {
+      const key = typeof one.key === 'string' ? one.key : '';
+      if (!/^[A-Z][A-Z0-9_]{1,99}$/.test(key)) continue;
+      found.push({ key, name: (typeof one.name === 'string' ? one.name : key).slice(0, 100) });
+    }
+    return found;
+  }
+
   /** The site's list of fields, as Jira sent it: read for a suggestion, never kept. */
   fieldList(): Promise<unknown> {
     return listFields({

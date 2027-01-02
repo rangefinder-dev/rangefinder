@@ -467,6 +467,72 @@ test('an admin reads the statuses of their Jira project with the secrets they se
   });
 });
 
+test('an admin reads the Jira projects and the fields that could hold a team, with the secrets they set', async () => {
+  await setSecrets();
+  const seen: string[] = [];
+  vi.stubGlobal('fetch', async (url: string | URL) => {
+    const at = String(url);
+    seen.push(at);
+    const body = at.includes('/project/search')
+      ? {
+          values: [
+            { key: 'RAN', name: 'Rangefinder' },
+            { key: 'bad key', name: 'x' },
+          ],
+        }
+      : at.includes('/rest/api/3/field')
+        ? [
+            { id: 'customfield_10001', name: 'Team', schema: { type: 'team', custom: 'x:atlassian-team' } },
+            { id: 'customfield_10002', name: 'Squad', schema: { type: 'string', custom: 'x:textfield' } },
+            { id: 'customfield_10003', name: 'Notes', schema: { type: 'string', custom: 'x:textarea' } },
+            { id: 'summary', name: 'Summary', schema: { type: 'string' } },
+          ]
+        : {};
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  try {
+    const { projectKey: _unused, ...site } = LOOKUP;
+    const projects = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-list', {
+      ...site,
+      what: 'projects',
+    });
+    expect(projects.status).toBe(200);
+    expect(projects.json.projects).toEqual([{ key: 'RAN', name: 'Rangefinder' }]);
+    const fields = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-list', {
+      ...site,
+      what: 'fields',
+      projectKey: 'RAN',
+    });
+    expect(fields.status).toBe(200);
+    expect(fields.json.fields).toEqual([
+      { id: 'customfield_10002', name: 'Squad', kind: 'text' },
+      { id: 'customfield_10001', name: 'Team', kind: 'team' },
+    ]);
+    expect(projects.text + fields.text).not.toContain(TOKEN_VALUE);
+    // Teams need the project and a custom field to read them from.
+    const bare = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-list', {
+      ...site,
+      what: 'teams',
+    });
+    expect(bare.status).toBe(400);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('the Jira lists are for an admin alone and say which secret is missing', async () => {
+  const body = { ...LOOKUP, what: 'projects' };
+  expect(
+    (await call('acme', 'someone@acme.example', 'POST', '/api/tenant-settings/jira-list', body)).status,
+  ).toBe(403);
+  const early = await call('acme', ACME, 'POST', '/api/tenant-settings/jira-list', body);
+  expect(early.status).toBe(400);
+  expect(JSON.stringify(early.json.issues)).toContain('Add it under Secrets first');
+});
+
 test('the lookup is for an admin of the tenant alone, and needs the secrets set first', async () => {
   expect((await call('acme', null, 'POST', '/api/tenant-settings/jira-statuses', LOOKUP)).status).toBe(401);
   expect(

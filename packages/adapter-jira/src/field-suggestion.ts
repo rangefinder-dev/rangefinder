@@ -61,3 +61,38 @@ export function suggestFields(list: unknown): FieldSuggestion {
     sliceOwner: out.sliceOwner.slice(0, MAX_CANDIDATES),
   };
 }
+
+/** A field an admin may choose for the owning team, by what it holds. */
+export interface ChoosableField {
+  readonly id: string;
+  readonly name: string;
+  /** A Jira Team field holds team ids; text and a single choice hold a name. */
+  readonly kind: 'team' | 'text' | 'select';
+}
+
+const MAX_CHOOSABLE = 200;
+
+/**
+ * The site's own custom fields that could hold a team: Jira's Team field, a short text, or a single
+ * choice, by name. Passed over: anything else, and entries in no recognised shape.
+ */
+export function choosableFields(list: unknown): ChoosableField[] {
+  if (!Array.isArray(list)) return [];
+  const out: ChoosableField[] = [];
+  for (const raw of list.slice(0, MAX_FIELDS)) {
+    const entry = Entry.safeParse(raw);
+    if (!entry.success || !/^customfield_\d{1,12}$/.test(entry.data.id)) continue;
+    const { id, name, schema } = entry.data;
+    const custom = (schema?.custom ?? '').toLowerCase();
+    const kind =
+      custom.includes('team') || schema?.type === 'team'
+        ? 'team'
+        : schema?.type === 'string' && !custom.includes('textarea')
+          ? 'text'
+          : custom.endsWith(':select') || schema?.type === 'option'
+            ? 'select'
+            : null;
+    if (kind) out.push({ id, name, kind });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'en')).slice(0, MAX_CHOOSABLE);
+}
