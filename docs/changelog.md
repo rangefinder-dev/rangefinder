@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## Setup first, no sample data
+
+A hosted tenant whose tracker is not connected and answering now sees a "Finish setup" page in place of the slices, boards and the rest, with no sample data. The first-run checklist, Settings, the Setup check and the sessions page stay open. An admin is pointed to the checklist; anyone else is told to ask one. "Answering" is read from what is running, not what was saved, so a saved tracker that is not in use still counts as missing. Only the tracker is required: source control can follow. The pages still answer if called directly; only the screens are gated.
+
 ## Settings in five tabs
 
 Settings is now one area with five tabs, so each page is short and each setting has one home: Overview (what is set up and what needs attention), Connections (Jira, source control, Confluence, flags, the agent, deployments and the secrets they use; hosted tenants only), Rules and limits (every limit in one card, the status map, fields, reviews and jobs), People and access (admins, sign-in, members) and Checks and history (the setup check, lookups, the record of changes). Each block starts folded with its value in a line; one that is not set up yet starts open. An old link to one setting, such as `/settings#setting-tracker-statusMap`, lands on the tab that holds it. The lists of changes and of earlier settings start folded. On a hosted tenant the words "config file" are gone: a value that was not changed says it is the default, and the admins are said to be set under People and access.

@@ -55,6 +55,12 @@ export const MeResponseSchema = z.object({
    * (Settings, Connections). Never present with a single config file.
    */
   tenantSettings: z.literal(true).optional(),
+  /**
+   * Present only on a hosted tenant whose tracker is not live yet (saved nothing,
+   * or saved but not answering): what is missing. The pages then show the setup instead of any
+   * sample data. Never present with a single config file.
+   */
+  setup: z.object({ missing: z.array(z.enum(['tracker', 'sourceControl'])) }).optional(),
   modules: ModulesSchema,
   /**
    * Present only where the config file lets people move work from the boards. It says nothing of

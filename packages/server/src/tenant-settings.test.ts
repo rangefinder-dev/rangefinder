@@ -154,6 +154,13 @@ async function call(
 const ACME = 'boss@acme.example';
 const BETA = 'boss@beta.example';
 
+test('a tenant with no live tracker is told what is missing, to everyone in it', async () => {
+  const admin = await call('acme', ACME, 'GET', '/api/me');
+  expect(admin.json.setup).toEqual({ missing: ['tracker'] });
+  const other = await call('acme', 'someone@acme.example', 'GET', '/api/me');
+  expect(other.json.setup).toEqual({ missing: ['tracker'] });
+});
+
 test('an admin sees the settings of their own tenant, and the page is offered to them alone', async () => {
   const me = await call('acme', ACME, 'GET', '/api/me');
   expect(me.json.tenantSettings).toBe(true);
