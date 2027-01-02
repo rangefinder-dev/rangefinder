@@ -1800,6 +1800,46 @@ export class JiraTracker implements Tracker {
     return readLinkTypeNames(await this.#request('GET', '/rest/api/3/issueLinkType', undefined));
   }
 
+  /**
+   * Under feature-link: the tasks Rangefinder made (they carry a task-ref label) that are tied to no slice
+   * by the task link, and those tied to more than one. Read-only. Empty when the mapping is another.
+   */
+  async taskLinkProblems(): Promise<{ unlinked: string[]; several: string[] }> {
+    const out = { unlinked: [] as string[], several: [] as string[] };
+    if (!tasksByLink(this.#config)) return out;
+    const { projectKey } = this.#config;
+    const types = issueTypesOf(this.#config);
+    const slices = new Set<string>();
+    await this.#search(
+      `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(types.slice)} ORDER BY key ASC`,
+      [],
+      MAX_SCAN,
+      (issue) => {
+        slices.add(issue.key.toUpperCase());
+        return true;
+      },
+    );
+    const wanted = linkTypeName(this.#config);
+    await this.#search(
+      `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(types.task)} ORDER BY key ASC`,
+      ['labels', 'issuelinks'],
+      MAX_SCAN,
+      (issue) => {
+        const labels = Array.isArray(issue.fields.labels) ? issue.fields.labels : [];
+        if (!labels.some((l) => typeof l === 'string' && l.startsWith('rf-task-'))) return true;
+        const ties = new Set(
+          linkedKeys(issue, wanted)
+            .map((k) => k.toUpperCase())
+            .filter((k) => slices.has(k)),
+        );
+        if (ties.size === 0) out.unlinked.push(issue.key);
+        else if (ties.size > 1) out.several.push(issue.key);
+        return true;
+      },
+    );
+    return out;
+  }
+
   names(): Promise<JiraNames> {
     const held = this.#names;
     if (held && (held.until === null || this.#now() < held.until)) return held.reading;

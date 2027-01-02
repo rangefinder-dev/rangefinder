@@ -9,7 +9,7 @@ export interface Facts {
   baseUrl: string;
   projectKey: string;
   /** Which mapping the types were looked for by; always written, so that a config says what it reads by. */
-  mapping: 'slice-epic' | 'feature-epic';
+  mapping: 'slice-epic' | 'feature-epic' | 'feature-link';
   /** `feature: null` says the project has no type above a slice. */
   issueTypes: { feature?: string | null; slice?: string; task?: string };
   owningTeamField?: string;
@@ -48,6 +48,10 @@ export function buildFragment(facts: Facts): string {
   lines.push(`  baseUrl: ${quote(facts.baseUrl)}`);
   lines.push(`  projectKey: ${quote(facts.projectKey)}`);
   lines.push(`  mapping: ${facts.mapping}`);
+  if (facts.mapping === 'feature-link') {
+    lines.push(comment('The link type that ties a task to its slice; Jira has Relates on every site.'));
+    lines.push(`  taskLink: ${quote('Relates')}`);
+  }
   lines.push('  auth:');
   lines.push('    emailEnv: RANGEFINDER_JIRA_EMAIL');
   lines.push('    tokenEnv: RANGEFINDER_JIRA_TOKEN');

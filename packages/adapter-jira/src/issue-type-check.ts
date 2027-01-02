@@ -163,3 +163,28 @@ export function taskLinkFinding(
     fix: 'Name a link type the site has in tracker.taskLink, or add one in Jira (Settings, Issues, Issue linking).',
   };
 }
+
+/** Under feature-link, the findings for tasks Rangefinder made that are tied to no slice, or to more than one. */
+export function taskTieFindings(
+  config: Pick<JiraTrackerConfig, 'mapping' | 'taskLink'>,
+  ties: { unlinked: readonly string[]; several: readonly string[] },
+): MappingFinding[] {
+  if (config.mapping !== 'feature-link') return [];
+  const name = config.taskLink ?? 'Relates';
+  const some = (keys: readonly string[]) =>
+    keys.slice(0, 5).join(', ') + (keys.length > 5 ? ` and ${keys.length - 5} more` : '');
+  const found: MappingFinding[] = [];
+  if (ties.unlinked.length > 0) {
+    found.push({
+      message: `${ties.unlinked.length} task(s) made by Rangefinder have no "${name}" link to a slice: ${some(ties.unlinked)}. They are shown under no slice.`,
+      fix: `Link each to its slice with "${name}" in Jira, or close it.`,
+    });
+  }
+  if (ties.several.length > 0) {
+    found.push({
+      message: `${ties.several.length} task(s) are linked to more than one slice with "${name}": ${some(ties.several)}. Each is shown under the first only.`,
+      fix: 'Keep one slice link on each task.',
+    });
+  }
+  return found;
+}

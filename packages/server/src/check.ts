@@ -19,6 +19,7 @@ import {
   resolveCommand,
   resolveExporter,
   taskLinkFinding,
+  taskTieFindings,
   UnconfiguredAgent,
 } from '@rangefinder-dev/compose';
 import {
@@ -1161,6 +1162,12 @@ async function checkTracker(parts: CheckParts, timeoutMs: number): Promise<Check
             const names = await before(deadline, links.linkTypeNames());
             const missing = names === null ? null : taskLinkFinding(config.tracker, names);
             if (missing) found.push(missing);
+          }
+          const ties = tracker as {
+            taskLinkProblems?: () => Promise<{ unlinked: string[]; several: string[] }>;
+          };
+          if (config.tracker.mapping === 'feature-link' && typeof ties.taskLinkProblems === 'function') {
+            found.push(...taskTieFindings(config.tracker, await before(deadline, ties.taskLinkProblems())));
           }
           problems.push(...found);
           if (found.length === 0) {

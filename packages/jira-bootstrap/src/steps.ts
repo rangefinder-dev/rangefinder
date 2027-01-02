@@ -234,6 +234,14 @@ const CLASSIC_TYPES: readonly WantedType[] = [
  * = feature, where the plan has one (Jira's own name for it is Initiative); Task = task. A level above
  * epic is a Jira plan matter and cannot be added by the API, so it is optional here.
  */
+/** feature-link: Epic = feature, Story = slice, Task = task (tied to its slice by a link, not a parent). */
+const LINK_TYPES: readonly WantedType[] = [
+  { word: 'Epic', config: 'feature', aliases: ['epic'] },
+  { word: 'Story', config: 'slice', aliases: ['story'] },
+  { word: 'Task', config: 'task', aliases: ['task'] },
+  { word: 'Bug', config: null, aliases: ['bug'] },
+];
+
 const BOOK_TYPES: readonly WantedType[] = [
   { word: 'Initiative', config: 'feature', aliases: ['initiative'], optional: true },
   { word: 'Epic', config: 'slice', aliases: ['epic'] },
@@ -243,7 +251,11 @@ const BOOK_TYPES: readonly WantedType[] = [
 
 export async function issueTypesStep(ctx: Ctx, opening: Opening): Promise<void> {
   const here = (aliases: readonly string[]) => opening.types.find((t) => aliases.includes(squash(t.name)));
-  for (const wanted of ctx.args.mapping === 'slice-epic' ? BOOK_TYPES : CLASSIC_TYPES) {
+  for (const wanted of ctx.args.mapping === 'slice-epic'
+    ? BOOK_TYPES
+    : ctx.args.mapping === 'feature-link'
+      ? LINK_TYPES
+      : CLASSIC_TYPES) {
     const found = here(wanted.aliases);
     if (found) {
       already(ctx, `issue type ${found.name}`);
@@ -594,7 +606,11 @@ async function topUpOptions(ctx: Ctx, fieldId: string, plan: FieldPlan): Promise
 /** The issue types that carry the owning team: the slice's, the task's and Bug, or only the first. */
 function typeWords(ctx: Ctx, first?: boolean): string {
   const book = ctx.args.mapping === 'slice-epic';
-  const names = book ? ['Epic', 'Task', 'Bug'] : ['Story', 'Sub-task', 'Bug'];
+  const names = book
+    ? ['Epic', 'Task', 'Bug']
+    : ctx.args.mapping === 'feature-link'
+      ? ['Story', 'Task', 'Bug']
+      : ['Story', 'Sub-task', 'Bug'];
   if (first === true) return names[0] ?? '';
   const rest = first === false ? names.slice(1) : names;
   return rest.length > 1 ? `${rest.slice(0, -1).join(', ')} and ${rest[rest.length - 1]}` : (rest[0] ?? '');
@@ -899,6 +915,9 @@ const BOOK_SAMPLES: SampleIssue[] = [
 
 /** Without a type above a slice the slices stand alone and the sample feature is left out. */
 function samplesFor(ctx: Ctx): SampleIssue[] {
+  // Under feature-link the sample tasks would need links, so only the feature, its stories and a bug are made.
+  if (ctx.args.mapping === 'feature-link')
+    return CLASSIC_SAMPLES.filter((sample) => sample.kind !== 'Sub-task');
   if (ctx.args.mapping !== 'slice-epic') return CLASSIC_SAMPLES;
   if (ctx.facts.issueTypes.feature !== null) return BOOK_SAMPLES;
   return BOOK_SAMPLES.slice(1).map((sample) => ({
