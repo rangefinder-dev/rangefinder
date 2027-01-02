@@ -127,3 +127,19 @@ test('the project key is quoted, and names lose control characters and lone surr
   expect(config.tracker.issueTypes?.slice).toBe('Story');
   expect(config.tracker.releases?.issueType).toBe('Release');
 });
+
+test('feature-link writes the mapping and the link type, and the config loads', () => {
+  const fragment = buildFragment({
+    baseUrl: 'https://example.atlassian.net',
+    projectKey: 'RF',
+    mapping: 'feature-link',
+    issueTypes: { feature: 'Epic', slice: 'Story', task: 'Task' },
+    statusMap: [['Done', 'released']],
+    manual: [],
+    dryRun: false,
+  });
+  expect(fragment).toContain('mapping: feature-link');
+  const config = load(fragment);
+  if (config.tracker.kind !== 'jira') throw new Error('not jira');
+  expect(config.tracker.taskLink).toBe('Relates');
+});

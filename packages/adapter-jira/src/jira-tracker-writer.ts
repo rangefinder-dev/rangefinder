@@ -574,6 +574,8 @@ export class JiraTrackerWriter implements TrackerWriter {
   }
 
   #inFlight = new Map<string, Promise<unknown>>();
+  /** Under feature-link, each slice's parent (its feature), as last read; a task made under it is parented there. */
+  #featureOfSlice = new Map<string, string | null>();
 
   async #createTasks(
     key: string,
@@ -609,7 +611,11 @@ export class JiraTrackerWriter implements TrackerWriter {
     // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
     const fields = {
       project: { key: projectKey },
-      ...(tasksByLink(this.#config) ? {} : { parent: { key: parent } }),
+      ...(tasksByLink(this.#config)
+        ? this.#featureOfSlice.get(parent)
+          ? { parent: { key: this.#featureOfSlice.get(parent) } }
+          : {}
+        : { parent: { key: parent } }),
       issuetype: { name: issueTypes.task },
       summary: taskTitle(task.title, task.ref),
       description: textToAdf(description),
@@ -688,7 +694,7 @@ export class JiraTrackerWriter implements TrackerWriter {
   async #subtasksOfSlice(key: string): Promise<string[] | null> {
     const body = await this.#request(
       'GET',
-      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,subtasks${tasksByLink(this.#config) ? ',issuelinks' : ''}`,
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,subtasks${tasksByLink(this.#config) ? ',issuelinks,parent' : ''}`,
       undefined,
       true,
     );
@@ -698,6 +704,8 @@ export class JiraTrackerWriter implements TrackerWriter {
     if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
     // Under feature-link the slice's tasks are the issues linked to it, not its sub-tasks.
     if (tasksByLink(this.#config)) {
+      const feature = (fields.parent as { key?: unknown } | undefined)?.key;
+      this.#featureOfSlice.set(key, typeof feature === 'string' ? this.#ownKey(feature) : null);
       return linkedIssueKeys(fields.issuelinks, taskLinkOf(this.#config))
         .map((linked) => this.#ownKey(linked))
         .filter((k): k is string => k !== null);

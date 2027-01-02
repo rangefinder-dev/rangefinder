@@ -4,7 +4,7 @@ A plain list of what was added to Rangefinder from pull request 169 to 198, newe
 
 ## A third Jira mapping: tasks tied by a link
 
-`tracker.mapping: feature-link` reads and writes features as epics, slices as stories and tasks as ordinary tasks (with their own workflow) tied to their slice by an issue link instead of a parent. `tracker.taskLink` names the link type (default "Relates"). The Setup check reports a missing link type or a sub-task as the task type. Not built yet: the check for a task with no link or two, and the bootstrap. Never tested against real Jira.
+`tracker.mapping: feature-link` reads and writes features as epics, slices as stories and tasks as ordinary tasks (with their own workflow) tied to their slice by an issue link instead of a parent. `tracker.taskLink` names the link type (default "Relates"). A new task's Jira parent is its feature epic. The Setup check reports a missing link type, a sub-task as the task type, and tasks Rangefinder made with no slice link or with two. The bootstrap takes `--mapping feature-link` and writes `taskLink`. Never tested against real Jira.
 
 ## Choose from what Jira shows
 

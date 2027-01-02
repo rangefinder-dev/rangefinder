@@ -86,6 +86,10 @@ test("the mapping is the book's unless told otherwise, and only the two known on
     ok: true,
     args: { mapping: 'feature-epic' },
   });
+  expect(parseArgs([...plain, '--mapping', 'feature-link'])).toMatchObject({
+    ok: true,
+    args: { mapping: 'feature-link' },
+  });
   expect(parseArgs([...plain, '--mapping', 'epics'])).toMatchObject({
     ok: false,
     problem: expect.stringMatching(/--mapping/),

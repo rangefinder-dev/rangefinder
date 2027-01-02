@@ -120,7 +120,7 @@ Refused when the file is read: `slice-epic` with `tracker.scope.sprints` (an epi
 
 ## A third mapping: features as epics, slices as stories, tasks tied to their slice by a link (`feature-link`)
 
-Proposed 2 Jan 2027, at the owner's request. Built (RAN-112) except what "Not built" below lists.
+Proposed 2 Jan 2027, at the owner's request. Built (RAN-112, RAN-113). Decided by the owner on 2 Jan: the link type defaults to "Relates", and a task's Jira parent is its feature epic.
 
 **Why.** Many teams find "epic = feature, story = slice" the natural reading. Jira does not let a task be a child of a story (stories, tasks and bugs share one level), and a sub-task cannot be ranked, reviewed or deployed on its own. The book therefore makes the slice the epic. This option keeps the natural reading and ties each task to its slice by an issue link instead of a parent, and the app supplies the grouping Jira's boards cannot: the app reads the links and builds the slice view, roll-up and task lists itself.
 
@@ -143,7 +143,7 @@ Tasks and slices can have different workflows (Jira attaches workflows to issue 
 - `jira-tracker.ts` `listTasksFor` (about line 1257): today it searches `parent IN (slices)`. With links it reads `issuelinks` of the asked slices, or searches `issue IN linkedIssues(KEY, "<taskLink>")` per slice in groups, then checks each task links to exactly one asked slice. The same change is needed wherever tasks are counted under a slice (the feature story counts near line 462 are feature to slice and stay on `parent`).
 - `jira-tracker-writer.ts` `#createTask` (about line 583): write an issue link to the slice instead of `parent`. If the link fails after the task exists, report the task as created but unlinked, and the Setup check lists it.
 - `issue-type-check.ts` (the Setup check): under `feature-link` the task type may not be a sub-task; the link type must exist; a task with no slice link, or with two, is a problem; a slice type must sit directly under the feature.
-- Not built: the Setup check does not yet report a task with no slice link or with two, and `packages/jira-bootstrap` does not yet know `--mapping feature-link`. Intended for the bootstrap: `--mapping feature-link`, creating the link type where the API allows it and writing `taskLink` into the fragment.
+- Built: the Setup check reports Rangefinder tasks with no slice link or with two; the bootstrap takes `--mapping feature-link` and writes `taskLink` into the fragment. Not built: creating a dedicated link type.
 - Web: the Jira panel's mapping choice gains the option (Connections).
 
 **Limits, stated plainly.**
