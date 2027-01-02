@@ -20,6 +20,7 @@ export const panel = (page: Page, title: string) => page.getByRole('region', { n
 
 /** Saves a secret in the vault, as the page's own form does, and waits for it to be said. */
 export async function addSecret(page: Page, name: string, value: string): Promise<void> {
+  await openSecrets(page);
   const form = page.getByRole('group', { name: 'Add or replace a secret' });
   await form.getByLabel('Name', { exact: true }).fill(name);
   await form.getByLabel('What it is for').selectOption('other');
@@ -33,4 +34,11 @@ export async function openPanel(page: Page, title: string): Promise<void> {
   await expect(panel(page, title)).toBeVisible();
   const fold = panel(page, title).getByRole('button', { name: 'Change', exact: true });
   if ((await fold.count()) > 0) await fold.click();
+}
+
+/** Unfolds the Secrets panel, which starts folded, if it is folded. */
+export async function openSecrets(page: Page): Promise<void> {
+  await expect(panel(page, 'Secrets')).toBeVisible();
+  const folded = panel(page, 'Secrets').locator('details.fold-body:not([open]) > summary');
+  if ((await folded.count()) > 0) await folded.first().click();
 }

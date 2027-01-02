@@ -512,9 +512,9 @@ describe('Settings, Connections', () => {
       }),
     );
     for (const name of [
-      'Jira',
+      'Tracker',
       'Source control',
-      'Confluence',
+      'Documents',
       'Flag service',
       'Agent',
       'Deployments',
@@ -541,7 +541,7 @@ describe('Settings, Connections', () => {
     start(reads(), (one) =>
       one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
     );
-    const work = await panel('Jira');
+    const work = await panel('Tracker');
     await user.selectOptions(within(work).getByLabelText('Backend'), 'azure-boards');
     // The introduction names the kind that is chosen, and does not talk of Jira statuses.
     expect(
@@ -569,7 +569,7 @@ describe('Settings, Connections', () => {
     const sent = start(reads(), (one) =>
       one.url.endsWith('/check') ? jsonResponse(200, check()) : jsonResponse(200, view({ version: 2 })),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
@@ -623,7 +623,7 @@ describe('Settings, Connections', () => {
         }),
       ),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
     const project = await within(jira).findByLabelText('Project key');
@@ -652,7 +652,7 @@ describe('Settings, Connections', () => {
         }),
       ),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Check these settings' }));
     const map = within(jira).getByRole('group', { name: 'Jira statuses and their stages' });
@@ -678,7 +678,7 @@ describe('Settings, Connections', () => {
         ? jsonResponse(200, check())
         : jsonResponse(200, view({ version: 2 }));
     });
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
     await user.type(within(jira).getByLabelText('Project key'), 'ABC');
@@ -736,7 +736,7 @@ describe('Settings, Connections', () => {
       }
       return jsonResponse(200, check());
     });
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     // Nothing is read until the secrets are chosen, and the box says so.
     await user.type(within(jira).getByLabelText('Jira address'), 'https://acme.atlassian.example');
@@ -775,7 +775,7 @@ describe('Settings, Connections', () => {
         unplaced: [],
       }),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Add a status' }));
     await user.type(within(jira).getByLabelText('Jira status, row 1'), 'Review');
@@ -800,7 +800,7 @@ describe('Settings, Connections', () => {
         issues: [{ path: 'tracker', message: 'Jira did not accept the account. Check the email and token.' }],
       }),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     await user.click(within(jira).getByRole('button', { name: 'Read statuses from Jira' }));
     const alert = await within(jira).findByText(/could not be read/);
@@ -828,7 +828,7 @@ describe('Settings, Connections', () => {
       }),
       () => jsonResponse(200, check()),
     );
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     expect(within(jira).getByLabelText('Jira status, row 1')).toHaveValue('Done');
     expect(within(jira).getByLabelText('Stage for Done')).toHaveValue('released');
     await user.clear(within(jira).getByLabelText('Project key'));
@@ -879,7 +879,7 @@ describe('Settings, Connections', () => {
       'aria-invalid',
       'true',
     );
-    const confluence = await panel('Confluence');
+    const confluence = await panel('Documents');
     await user.selectOptions(within(confluence).getByLabelText('Backend'), 'confluence');
     await user.click(within(confluence).getByRole('button', { name: 'Check these settings' }));
     const spaces = await within(confluence).findByLabelText(
@@ -1048,13 +1048,13 @@ describe('Settings, Connections', () => {
     await user.click(change);
     expect(within(code).getByRole('button', { name: 'Fold away' })).toHaveAttribute('aria-expanded', 'true');
     // A section that is not set up has no tick and nothing to fold.
-    expect(within(await panel('Jira')).queryByRole('img', { name: 'Set up' })).toBeNull();
+    expect(within(await panel('Tracker')).queryByRole('img', { name: 'Set up' })).toBeNull();
   });
 
   it('chooses a secret from the ones that are set, and says where to get one in a pop-up', async () => {
     const user = userEvent.setup();
     start(reads());
-    const jira = await panel('Jira');
+    const jira = await panel('Tracker');
     await user.selectOptions(within(jira).getByLabelText('Backend'), 'jira');
     const token = within(jira).getByLabelText('Name of the secret that holds the Jira token');
     expect(token.tagName).toBe('SELECT');
@@ -1317,7 +1317,7 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(code).getByRole('option', { name: 'Bitbucket Cloud' })).toBeEnabled();
     // The sample data is not offered where it is not in use.
     expect(within(code).queryByRole('option', { name: 'Sample data' })).not.toBeInTheDocument();
-    const work = await panel('Jira');
+    const work = await panel('Tracker');
     expect(within(work).queryByRole('option', { name: /Not available yet/ })).not.toBeInTheDocument();
     expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
     expect(within(work).getByRole('option', { name: 'Jira Server or Data Center' })).toBeEnabled();
@@ -1334,7 +1334,7 @@ describe('Settings, Connections: choosing a backend', () => {
       },
     };
     start(reads({ '/api/tenant-settings': view({ backends: withPlanned }) }));
-    const work = await panel('Jira');
+    const work = await panel('Tracker');
     const choice = within(work).getByLabelText('Backend') as HTMLSelectElement;
     const was = choice.value;
     await user.selectOptions(choice, 'future-tracker');
@@ -1343,7 +1343,7 @@ describe('Settings, Connections: choosing a backend', () => {
     expect(within(work).getByRole('option', { name: 'Azure Boards' })).toBeEnabled();
   });
 
-  it('names the part by the backend saved for it: the panel heading and the earlier-settings label', async () => {
+  it('names the panel by the part, and the earlier-settings label by the backend saved for it', async () => {
     const history = [
       {
         seq: 1,
@@ -1369,8 +1369,9 @@ describe('Settings, Connections: choosing a backend', () => {
         }),
       }),
     );
-    expect(await panel('Jira Server or Data Center')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Jira' })).not.toBeInTheDocument();
+    // The heading is the part, not the product; the backend is chosen inside it.
+    expect(await panel('Tracker')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Jira Server or Data Center' })).not.toBeInTheDocument();
     const earlier = await panel('Earlier settings');
     expect(within(earlier).getByText('Jira Server or Data Center, Admins')).toBeInTheDocument();
   });

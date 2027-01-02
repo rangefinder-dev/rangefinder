@@ -197,6 +197,7 @@ test.describe('Settings: secrets', () => {
   test('a secret is saved by name and purpose and its value is never shown again', async ({ page }) => {
     await page.goto('/settings/people');
     const secrets = section(page, 'Secrets');
+    await secrets.getByText('Show', { exact: true }).click();
     await secrets.getByRole('textbox', { name: 'Name' }).fill('MODEL_API_KEY');
     await secrets.getByRole('combobox', { name: 'What it is for' }).selectOption({ label: "A model's key" });
     await secrets.getByRole('textbox', { name: 'Value' }).fill('sk-this-is-not-a-real-key-0001');
@@ -208,6 +209,7 @@ test.describe('Settings: secrets', () => {
     await expect(page.locator('body')).not.toContainText('sk-this-is-not-a-real-key-0001');
     await page.reload();
     await expect(page.locator('body')).not.toContainText('sk-this-is-not-a-real-key-0001');
+    await section(page, 'Secrets').getByText('Show', { exact: true }).click();
     await expect(
       page
         .getByRole('region', { name: 'Secrets', exact: true })

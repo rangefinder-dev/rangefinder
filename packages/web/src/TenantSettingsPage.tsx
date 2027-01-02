@@ -53,9 +53,9 @@ const lines = (text: string): string[] =>
     .filter((one) => one !== '');
 
 const SECTION_WORDS: Record<string, string> = {
-  tracker: 'Jira',
+  tracker: 'Tracker',
   sourceControl: 'Source control',
-  documents: 'Confluence',
+  documents: 'Documents',
   deployments: 'Deployments',
   notifier: 'Chat posts',
   observability: 'Alerts and measures',
@@ -1069,7 +1069,7 @@ function StatusMapFields({
       {rows.map((row, index) => (
         // The list is edited in place, so a row's place in it is its identity.
         // biome-ignore lint/suspicious/noArrayIndexKey: rows have no other identity
-        <div className="setting-field" key={index}>
+        <div className="status-row" key={index}>
           <label>
             <span className="visually-hidden">Jira status, row {index + 1}</span>
             <input
@@ -1081,7 +1081,7 @@ function StatusMapFields({
               value={row.status}
               onChange={(event) => change(index, { status: event.target.value })}
             />
-          </label>{' '}
+          </label>
           <select
             aria-label={`Stage for ${row.status || `row ${index + 1}`}`}
             value={row.stage}
@@ -1093,14 +1093,15 @@ function StatusMapFields({
                 {stageWords(stage)}
               </option>
             ))}
-          </select>{' '}
+          </select>
           <button
             type="button"
-            className="button"
+            className="button status-row-remove"
             aria-label={`Remove ${row.status || `row ${index + 1}`}`}
+            title="Remove"
             onClick={() => onRows(rows.filter((_, at) => at !== index))}
           >
-            Remove
+            <span aria-hidden="true">×</span>
           </button>
         </div>
       ))}
@@ -1147,6 +1148,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   const [tokenEnv, setTokenEnv] = useState(asText(auth.tokenEnv));
   const [rows, setRows] = useState<StatusRow[]>(() => rowsOf(current.statusMap));
   const [teamField, setTeamField] = useState(asText(current.owningTeamField));
+  const [mapping, setMapping] = useState(asText(current.mapping));
+  const [taskLink, setTaskLink] = useState(asText(current.taskLink));
   const [teamIds, setTeamIds] = useState<Record<string, string> | null>(null);
   const wording = describer(settings, 'tracker', 'jira');
   const other = fieldsOf(settings, 'tracker', kind);
@@ -1167,6 +1170,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
           projectKey: projectKey.trim(),
           auth: { ...auth, emailEnv: emailEnv.trim(), tokenEnv: tokenEnv.trim() },
           statusMap: statusMap(),
+          ...(mapping !== '' ? { mapping } : {}),
+          ...(mapping === 'feature-link' && taskLink.trim() !== '' ? { taskLink: taskLink.trim() } : {}),
           ...(teamField.trim() !== '' ? { owningTeamField: teamField.trim() } : {}),
           ...(teamIds && Object.keys(teamIds).length > 0 ? { teamIds } : {}),
         }
@@ -1205,7 +1210,7 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
   return (
     <Panel
       id="section-tracker"
-      title={trackerName(settings, asText(current.kind) || 'none')}
+      title="Tracker"
       inUse={trackerName(settings, kind)}
       section="tracker"
       settings={settings}
@@ -1217,6 +1222,8 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
         'tracker.projectKey',
         'tracker.auth',
         'tracker.statusMap',
+        'tracker.mapping',
+        'tracker.taskLink',
         'tracker.owningTeamField',
         'tracker.teamIds',
         ...other.map((field) => `tracker.${field.path}`),
@@ -1307,6 +1314,41 @@ function JiraPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                 }}
                 onTeamIds={setTeamIds}
               />
+              <div className="setting-field">
+                <label htmlFor="tracker-mapping">How features, slices and tasks lie in Jira</label>
+                <select
+                  id="tracker-mapping"
+                  value={mapping}
+                  onChange={(event) => setMapping(event.target.value)}
+                >
+                  <option value="">
+                    Not set (features are epics, slices are stories, tasks are sub-tasks)
+                  </option>
+                  <option value="slice-epic">
+                    The book's: features are initiatives, slices are epics, tasks are tasks
+                  </option>
+                  <option value="feature-epic">
+                    Features are epics, slices are stories, tasks are sub-tasks
+                  </option>
+                  <option value="feature-link">
+                    Features are epics, slices are stories, tasks are tasks tied to their slice by a link
+                  </option>
+                </select>
+              </div>
+              {mapping === 'feature-link' && (
+                <div className="setting-field">
+                  <label htmlFor="tracker-task-link">Link type that ties a task to its slice</label>
+                  <input
+                    id="tracker-task-link"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="Relates"
+                    value={taskLink}
+                    onChange={(event) => setTaskLink(event.target.value)}
+                  />
+                </div>
+              )}
               <StatusMapFields
                 rows={rows}
                 onRows={setRows}
@@ -1510,7 +1552,7 @@ function ConfluencePanel(props: PanelProps) {
       {...props}
       category="documents"
       id="section-documents"
-      title="Confluence"
+      title="Documents"
       intro={
         <p>
           Where linked pages are read from, for specifying work. You can leave it out. The account used reads
@@ -1987,33 +2029,36 @@ function SecretNames({ uses }: { uses: readonly SecretUse[] }) {
       <h2 id="secret-names-heading" className="setting-heading">
         Secrets these settings use
       </h2>
-      <p className="muted">
-        Each setting above names a secret; the secret itself is kept apart, under Secrets at the top, and
-        cannot be shown again. A name that is not set yet stops the setting that names it from being saved.
-      </p>
-      {uses.length === 0 ? (
-        <p>No setting names a secret.</p>
-      ) : (
-        <table>
-          <caption className="visually-hidden">Secrets that settings name</caption>
-          <thead>
-            <tr>
-              <th scope="col">Name</th>
-              <th scope="col">Used by</th>
-              <th scope="col">Where it is read from</th>
-            </tr>
-          </thead>
-          <tbody>
-            {uses.map((use) => (
-              <tr key={`${use.path}:${use.name}`}>
-                <th scope="row">{use.name}</th>
-                <td>{use.path}</td>
-                <td>{SOURCE_WORDS[use.source]}</td>
+      <details className="fold-body">
+        <summary>Show</summary>
+        <p className="muted">
+          Each setting above names a secret; the secret itself is kept apart, under Secrets at the top, and
+          cannot be shown again. A name that is not set yet stops the setting that names it from being saved.
+        </p>
+        {uses.length === 0 ? (
+          <p>No setting names a secret.</p>
+        ) : (
+          <table>
+            <caption className="visually-hidden">Secrets that settings name</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Used by</th>
+                <th scope="col">Where it is read from</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+            </thead>
+            <tbody>
+              {uses.map((use) => (
+                <tr key={`${use.path}:${use.name}`}>
+                  <th scope="row">{use.name}</th>
+                  <td>{use.path}</td>
+                  <td>{SOURCE_WORDS[use.source]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </details>
     </section>
   );
 }

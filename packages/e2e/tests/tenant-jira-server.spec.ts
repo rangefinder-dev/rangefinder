@@ -21,7 +21,7 @@ test('a Jira Server tenant chooses it, checks and saves, and sees its own work o
   const { jiraServer, token } = platform.fakeJiraServerFor('acme');
   await openConnections(page, platform, HOST, ADA);
   await addSecret(page, 'ACME_JIRA_SERVER_TOKEN', token);
-  const work = panel(page, 'Jira');
+  const work = panel(page, 'Tracker');
   await work.getByLabel('Backend').selectOption('jira-server');
   await work.getByLabel('Jira address').fill(ADDRESS);
   await work.getByLabel('Project key').fill('CLAIM');
@@ -32,9 +32,7 @@ test('a Jira Server tenant chooses it, checks and saves, and sees its own work o
   await expect(work.getByRole('status').last()).toContainText('Checked. You can save.');
   await work.getByRole('button', { name: 'Save' }).click();
   // Once saved, the part is named by its backend.
-  await expect(panel(page, 'Jira Server or Data Center').getByRole('status').last()).toContainText(
-    'is now in use.',
-  );
+  await expect(panel(page, 'Tracker').getByRole('status').last()).toContainText('is now in use.');
   // The token is a secret held by the tenant, never shown back.
   await expect(page.locator('body')).not.toContainText(token);
 
