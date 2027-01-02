@@ -2,6 +2,7 @@ import type { Deps } from '@rangefinder-dev/compose';
 import {
   claimedCounts,
   heldToNameForm,
+  isClaimed,
   MAX_FEATURE_CARDS,
   MAX_UPSTREAM_CARDS,
   nameIsOff,
@@ -68,7 +69,9 @@ export async function buildUpstream(
     return {
       key: slice.key,
       title: slice.title,
-      stage: slice.stage,
+      // A team claims a slice, so one no team owns cannot be claimed, whatever its status says:
+      // it waits in Committed, under "No owning team", until Owning team is set in Jira.
+      stage: isClaimed(slice.stage) && !slice.owningTeam ? 'committed' : slice.stage,
       url: slice.url,
       featureKey: slice.featureKey,
       feature: featureOf(slice, flight),
@@ -158,7 +161,9 @@ export async function buildUpstream(
   // Claimed is on each team's own board (`board.claimedLimit`, and the older `board.upstreamLimit`,
   // are still read from the file and are not counted here).
   const claimed = claimedCounts(
-    flight.slices.map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null })),
+    flight.slices
+      .filter((slice) => slice.owningTeam)
+      .map((slice) => ({ stage: slice.stage, owningTeam: slice.owningTeam ?? null })),
     team,
   );
 
