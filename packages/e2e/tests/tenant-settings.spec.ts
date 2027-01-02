@@ -395,6 +395,7 @@ test.describe('parts that are on, and taking a change back', () => {
     await expect(panel(page, 'Parts that are on').getByRole('checkbox', { name: 'Reporting' })).toBeChecked();
     await page.goto(`${platform.origin(HOST)}/settings/checks`);
     const earlier = panel(page, 'Earlier settings');
+    await earlier.getByText('Show', { exact: true }).click();
     await expect(earlier.getByRole('row').filter({ hasText: 'Parts that are on' })).toContainText('ada');
 
     await earlier.getByRole('button', { name: 'Go back one change' }).click();
@@ -408,6 +409,7 @@ test.describe('parts that are on, and taking a change back', () => {
     ).not.toBeChecked();
     // Going back is itself a change that can be taken back.
     await page.goto(`${platform.origin(HOST)}/settings/checks`);
+    await panel(page, 'Earlier settings').getByText('Show', { exact: true }).click();
     await expect(
       panel(page, 'Earlier settings').getByRole('row').filter({ hasText: 'Parts that are on' }).first(),
     ).toBeVisible();
@@ -449,7 +451,7 @@ test.describe('a tenant that is listed in the platform file', () => {
   test('has no page here: its settings are kept in a file', async ({ page, platform }) => {
     await platform.signInAs(page.context(), 'lee@listed.example');
     await page.goto(`${platform.origin('listed.localhost')}/settings/connections`);
-    await expect(page.getByText('These settings are kept in a config file here')).toBeVisible();
+    await expect(page.getByText('These settings are not changed from the app on this server')).toBeVisible();
     await expect(page.getByRole('region', { name: 'Jira', exact: true })).toHaveCount(0);
   });
 });
