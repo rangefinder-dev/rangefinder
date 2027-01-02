@@ -124,7 +124,12 @@ const adminReads = (over: Record<string, unknown> = {}) => ({
   '/api/audit': { entries: [] },
   ...over,
 });
-const sectionOf = async (name: string) => screen.findByRole('region', { name });
+const sectionOf = async (name: string) => {
+  const found = await screen.findByRole('region', { name });
+  // Secrets is folded until asked for; these tests work with what is inside it.
+  if (name === 'Secrets') for (const fold of found.querySelectorAll('details')) fold.open = true;
+  return found;
+};
 
 /** The buttons that do something: a setting's own open-and-fold button is not one of them. */
 const actionButtons = (root: { queryAllByRole: (role: 'button') => HTMLElement[] }) =>

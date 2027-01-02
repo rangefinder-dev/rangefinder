@@ -2459,258 +2459,261 @@ export function SecretsSection({
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Secrets
       </h2>
-      <p className="notice">
-        A secret's value can never be shown again once it is saved: not here, and not anywhere else in
-        Rangefinder. Only its name, what it is for, who saved it and when are listed. To change one, or what
-        it is for, use Edit on its row, or save a new value under the same name.
-      </p>
-      <p className="muted">
-        A secret is only ever used for what it was saved for: the model that drafts plans takes only a secret
-        saved as a model's key, and cloning only one saved as a token for cloning repos.
-      </p>
-      {state.status === 'loading' && <Loading>Loading secrets</Loading>}
-      {state.status === 'failed' && (
-        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
-      )}
-      {state.status === 'loaded' &&
-        (secrets.length === 0 ? (
-          <p className="muted">No secrets are kept yet.</p>
-        ) : (
-          <div ref={table}>
-            <TableRegion label="List of secrets">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">What it is for</th>
-                    <th scope="col">Saved by</th>
-                    <th scope="col">When</th>
-                    <th scope="col">
-                      <span className="visually-hidden">Edit or delete</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {secrets.map((secret) => (
-                    <tr key={secret.name}>
-                      <td className="key">{secret.name}</td>
-                      <td>{PURPOSES[secret.purpose]}</td>
-                      <td>{secret.by.name}</td>
-                      <td>
-                        <time dateTime={secret.at}>{when(secret.at)}</time>
-                      </td>
-                      <td>
-                        {editing === secret.name ? (
-                          <div className="secret-edit">
-                            <label htmlFor={`${valueId}-edit`}>New value for {secret.name}</label>{' '}
-                            {/* Never filled in: the value is not sent to the page, and the browser is told not to. */}
-                            <input
-                              id={`${valueId}-edit`}
-                              ref={editBox}
-                              type="password"
-                              autoComplete="new-password"
-                              spellCheck={false}
-                              aria-invalid={editError !== null}
-                              aria-describedby={editError ? `${valueId}-edit-error` : undefined}
-                              onChange={() => setEditError(null)}
-                              onKeyDown={(event) => {
-                                if (event.key === 'Enter') {
-                                  event.preventDefault();
-                                  void replace(secret.name, secret.purpose);
-                                }
-                              }}
-                            />{' '}
-                            <button
-                              type="button"
-                              className="button"
-                              aria-label={`Save the new value of ${secret.name}`}
-                              aria-disabled={busy}
-                              onClick={() => void replace(secret.name, secret.purpose)}
-                            >
-                              Save
-                            </button>{' '}
-                            <button
-                              type="button"
-                              className="button"
-                              aria-label={`Cancel editing ${secret.name}`}
-                              onClick={() => {
-                                setEditing(null);
-                                setEditError(null);
-                                setFocusNext({ on: 'edit', name: secret.name });
-                              }}
-                            >
-                              Cancel
-                            </button>
-                            {editError && (
-                              <p role="alert" className="field-error" id={`${valueId}-edit-error`}>
-                                {editError}
-                              </p>
-                            )}
-                          </div>
-                        ) : confirming === secret.name ? (
-                          <>
-                            <span>Delete {secret.name}? Anything that uses it will stop working.</span>{' '}
-                            <button
-                              type="button"
-                              className="button"
-                              data-act="keep"
-                              data-secret={secret.name}
-                              aria-label={`Keep ${secret.name}`}
-                              onClick={() => {
-                                setConfirming(null);
-                                setFocusNext({ on: 'delete', name: secret.name });
-                              }}
-                            >
-                              Keep it
-                            </button>{' '}
-                            <button
-                              type="button"
-                              className="button"
-                              aria-label={`Yes, delete ${secret.name}`}
-                              aria-disabled={busy}
-                              onClick={() => void remove(secret.name)}
-                            >
-                              Yes, delete it
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              className="button"
-                              data-act="edit"
-                              data-secret={secret.name}
-                              aria-label={`Edit ${secret.name}`}
-                              onClick={() => {
-                                setEditing(secret.name);
-                                setEditError(null);
-                                setSaid('');
-                                setTimeout(() => editBox.current?.focus(), 0);
-                              }}
-                            >
-                              Edit
-                            </button>{' '}
-                            <button
-                              type="button"
-                              className="button"
-                              data-act="delete"
-                              data-secret={secret.name}
-                              aria-label={`Delete ${secret.name}`}
-                              onClick={() => {
-                                setConfirming(secret.name);
-                                // The safe answer is the one the keyboard lands on.
-                                setFocusNext({ on: 'keep', name: secret.name });
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </TableRegion>
-          </div>
-        ))}
-      <form className="setting-form" onSubmit={save} noValidate>
-        <fieldset>
-          <legend>Add or replace a secret</legend>
-          <div className="setting-fields">
-            <div className="setting-field">
-              <label htmlFor={nameId}>Name</label>
-              <input
-                id={nameId}
-                ref={nameBox}
-                type="text"
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                maxLength={100}
-                value={name}
-                aria-invalid={nameError !== null}
-                aria-describedby={`${nameId}-hint${nameError ? ` ${nameId}-error` : ''}`}
-                onChange={(event) => {
-                  setName(event.target.value);
-                  setNameError(null);
-                }}
-              />
-              <p className="muted" id={`${nameId}-hint`}>
-                Upper-case letters, digits and underscores, such as MODEL_API_KEY. The name is shown to
-                everyone who can see settings and kept in the history for good, so never put a secret in it.
-              </p>
-              {nameError && (
-                <p className="field-error" id={`${nameId}-error`}>
-                  {nameError}
-                </p>
-              )}
-            </div>
-            <div className="setting-field">
-              <label htmlFor={purposeId}>What it is for</label>
-              <select
-                id={purposeId}
-                ref={purposeBox}
-                value={purpose}
-                aria-invalid={purposeError !== null}
-                aria-describedby={`${purposeId}-hint${purposeError ? ` ${purposeId}-error` : ''}`}
-                onChange={(event) => {
-                  setPurpose(event.target.value as SecretPurpose | '');
-                  setPurposeError(null);
-                }}
-              >
-                <option value="">Choose what it is for</option>
-                {(Object.keys(PURPOSES) as SecretPurpose[]).map((one) => (
-                  <option key={one} value={one}>
-                    {PURPOSES[one]}
-                  </option>
-                ))}
-              </select>
-              <p className="muted" id={`${purposeId}-hint`}>
-                A secret is used only for this. It cannot be changed afterwards except by saving the secret
-                again.
-              </p>
-              {purposeError && (
-                <p className="field-error" id={`${purposeId}-error`}>
-                  {purposeError}
-                </p>
-              )}
-            </div>
-            <div className="setting-field">
-              <label htmlFor={valueId}>Value</label>
-              {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
-              <input
-                id={valueId}
-                ref={valueBox}
-                type="password"
-                autoComplete="new-password"
-                spellCheck={false}
-                aria-invalid={valueError !== null}
-                aria-describedby={valueError ? `${valueId}-error` : undefined}
-                onChange={() => setValueError(null)}
-              />
-              {valueError && (
-                <p className="field-error" id={`${valueId}-error`}>
-                  {valueError}
-                </p>
-              )}
-            </div>
-          </div>
-          <p className="setting-actions">
-            <button type="submit" className="button" aria-disabled={busy}>
-              Save the secret
-            </button>
-          </p>
-        </fieldset>
-        <p role="status" className="muted">
-          {said}
+      <details className="fold-body">
+        <summary>Show</summary>
+        <p className="notice">
+          A secret's value can never be shown again once it is saved: not here, and not anywhere else in
+          Rangefinder. Only its name, what it is for, who saved it and when are listed. To change one, or what
+          it is for, use Edit on its row, or save a new value under the same name.
         </p>
-        {failure && (
-          <p role="alert" className="field-error">
-            {failure}
-          </p>
+        <p className="muted">
+          A secret is only ever used for what it was saved for: the model that drafts plans takes only a
+          secret saved as a model's key, and cloning only one saved as a token for cloning repos.
+        </p>
+        {state.status === 'loading' && <Loading>Loading secrets</Loading>}
+        {state.status === 'failed' && (
+          <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
         )}
-      </form>
+        {state.status === 'loaded' &&
+          (secrets.length === 0 ? (
+            <p className="muted">No secrets are kept yet.</p>
+          ) : (
+            <div ref={table}>
+              <TableRegion label="List of secrets">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">What it is for</th>
+                      <th scope="col">Saved by</th>
+                      <th scope="col">When</th>
+                      <th scope="col">
+                        <span className="visually-hidden">Edit or delete</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {secrets.map((secret) => (
+                      <tr key={secret.name}>
+                        <td className="key">{secret.name}</td>
+                        <td>{PURPOSES[secret.purpose]}</td>
+                        <td>{secret.by.name}</td>
+                        <td>
+                          <time dateTime={secret.at}>{when(secret.at)}</time>
+                        </td>
+                        <td>
+                          {editing === secret.name ? (
+                            <div className="secret-edit">
+                              <label htmlFor={`${valueId}-edit`}>New value for {secret.name}</label>{' '}
+                              {/* Never filled in: the value is not sent to the page, and the browser is told not to. */}
+                              <input
+                                id={`${valueId}-edit`}
+                                ref={editBox}
+                                type="password"
+                                autoComplete="new-password"
+                                spellCheck={false}
+                                aria-invalid={editError !== null}
+                                aria-describedby={editError ? `${valueId}-edit-error` : undefined}
+                                onChange={() => setEditError(null)}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter') {
+                                    event.preventDefault();
+                                    void replace(secret.name, secret.purpose);
+                                  }
+                                }}
+                              />{' '}
+                              <button
+                                type="button"
+                                className="button"
+                                aria-label={`Save the new value of ${secret.name}`}
+                                aria-disabled={busy}
+                                onClick={() => void replace(secret.name, secret.purpose)}
+                              >
+                                Save
+                              </button>{' '}
+                              <button
+                                type="button"
+                                className="button"
+                                aria-label={`Cancel editing ${secret.name}`}
+                                onClick={() => {
+                                  setEditing(null);
+                                  setEditError(null);
+                                  setFocusNext({ on: 'edit', name: secret.name });
+                                }}
+                              >
+                                Cancel
+                              </button>
+                              {editError && (
+                                <p role="alert" className="field-error" id={`${valueId}-edit-error`}>
+                                  {editError}
+                                </p>
+                              )}
+                            </div>
+                          ) : confirming === secret.name ? (
+                            <>
+                              <span>Delete {secret.name}? Anything that uses it will stop working.</span>{' '}
+                              <button
+                                type="button"
+                                className="button"
+                                data-act="keep"
+                                data-secret={secret.name}
+                                aria-label={`Keep ${secret.name}`}
+                                onClick={() => {
+                                  setConfirming(null);
+                                  setFocusNext({ on: 'delete', name: secret.name });
+                                }}
+                              >
+                                Keep it
+                              </button>{' '}
+                              <button
+                                type="button"
+                                className="button"
+                                aria-label={`Yes, delete ${secret.name}`}
+                                aria-disabled={busy}
+                                onClick={() => void remove(secret.name)}
+                              >
+                                Yes, delete it
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="button"
+                                data-act="edit"
+                                data-secret={secret.name}
+                                aria-label={`Edit ${secret.name}`}
+                                onClick={() => {
+                                  setEditing(secret.name);
+                                  setEditError(null);
+                                  setSaid('');
+                                  setTimeout(() => editBox.current?.focus(), 0);
+                                }}
+                              >
+                                Edit
+                              </button>{' '}
+                              <button
+                                type="button"
+                                className="button"
+                                data-act="delete"
+                                data-secret={secret.name}
+                                aria-label={`Delete ${secret.name}`}
+                                onClick={() => {
+                                  setConfirming(secret.name);
+                                  // The safe answer is the one the keyboard lands on.
+                                  setFocusNext({ on: 'keep', name: secret.name });
+                                }}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </TableRegion>
+            </div>
+          ))}
+        <form className="setting-form" onSubmit={save} noValidate>
+          <fieldset>
+            <legend>Add or replace a secret</legend>
+            <div className="setting-fields">
+              <div className="setting-field">
+                <label htmlFor={nameId}>Name</label>
+                <input
+                  id={nameId}
+                  ref={nameBox}
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  maxLength={100}
+                  value={name}
+                  aria-invalid={nameError !== null}
+                  aria-describedby={`${nameId}-hint${nameError ? ` ${nameId}-error` : ''}`}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setNameError(null);
+                  }}
+                />
+                <p className="muted" id={`${nameId}-hint`}>
+                  Upper-case letters, digits and underscores, such as MODEL_API_KEY. The name is shown to
+                  everyone who can see settings and kept in the history for good, so never put a secret in it.
+                </p>
+                {nameError && (
+                  <p className="field-error" id={`${nameId}-error`}>
+                    {nameError}
+                  </p>
+                )}
+              </div>
+              <div className="setting-field">
+                <label htmlFor={purposeId}>What it is for</label>
+                <select
+                  id={purposeId}
+                  ref={purposeBox}
+                  value={purpose}
+                  aria-invalid={purposeError !== null}
+                  aria-describedby={`${purposeId}-hint${purposeError ? ` ${purposeId}-error` : ''}`}
+                  onChange={(event) => {
+                    setPurpose(event.target.value as SecretPurpose | '');
+                    setPurposeError(null);
+                  }}
+                >
+                  <option value="">Choose what it is for</option>
+                  {(Object.keys(PURPOSES) as SecretPurpose[]).map((one) => (
+                    <option key={one} value={one}>
+                      {PURPOSES[one]}
+                    </option>
+                  ))}
+                </select>
+                <p className="muted" id={`${purposeId}-hint`}>
+                  A secret is used only for this. It cannot be changed afterwards except by saving the secret
+                  again.
+                </p>
+                {purposeError && (
+                  <p className="field-error" id={`${purposeId}-error`}>
+                    {purposeError}
+                  </p>
+                )}
+              </div>
+              <div className="setting-field">
+                <label htmlFor={valueId}>Value</label>
+                {/* Never filled in: not by the page, which is never sent a value, and not by the browser. */}
+                <input
+                  id={valueId}
+                  ref={valueBox}
+                  type="password"
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  aria-invalid={valueError !== null}
+                  aria-describedby={valueError ? `${valueId}-error` : undefined}
+                  onChange={() => setValueError(null)}
+                />
+                {valueError && (
+                  <p className="field-error" id={`${valueId}-error`}>
+                    {valueError}
+                  </p>
+                )}
+              </div>
+            </div>
+            <p className="setting-actions">
+              <button type="submit" className="button" aria-disabled={busy}>
+                Save the secret
+              </button>
+            </p>
+          </fieldset>
+          <p role="status" className="muted">
+            {said}
+          </p>
+          {failure && (
+            <p role="alert" className="field-error">
+              {failure}
+            </p>
+          )}
+        </form>
+      </details>
     </section>
   );
 }
