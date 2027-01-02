@@ -4,7 +4,7 @@ A plain list of what was added to Rangefinder from pull request 169 to 198, newe
 
 ## Choose from what Jira shows
 
-On the Connections tab, once the Jira email and token secrets are saved, the Jira panel can read the projects the account sees and offer them in a list, and the fields that could hold the owning team (Jira's own Team field, a short text or a single choice). Where the field is Jira's Team field it can also read the teams and their ids from recent tickets. Each read uses the settings typed, before they are saved, and changes nothing. If a secret is missing the box says which one. The repository list for GitHub was already there.
+On the Connections tab, once the Jira email and token secrets are saved, the Jira panel can read the projects the account sees and offer them in a list, and the fields that could hold the owning team (Jira's own Team field, a short text or a single choice). Where the field is Jira's Team field it can also read the teams and their ids from recent tickets. Each read uses the settings typed, before they are saved, and changes nothing. If a secret is missing the box says which one. The repository list for GitHub was already there, and it now also says when the token secret it names is not saved yet, before asking GitHub anything.
 
 ## Setup first, no sample data
 

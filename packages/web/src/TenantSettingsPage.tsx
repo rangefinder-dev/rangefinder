@@ -291,11 +291,13 @@ function RepoPicker({
   onChange,
   apiUrl,
   tokenEnv,
+  secretNames,
 }: {
   chosen: readonly string[];
   onChange: (repos: string[]) => void;
   apiUrl: string;
   tokenEnv: string;
+  secretNames: readonly string[];
 }) {
   const [found, setFound] = useState<{ repos: string[]; cut: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -306,6 +308,10 @@ function RepoPicker({
     if (busy) return;
     if (tokenEnv.trim() === '') {
       setFailure('Choose the secret that holds the GitHub token first.');
+      return;
+    }
+    if (!secretNames.includes(tokenEnv.trim())) {
+      setFailure(`The secret ${tokenEnv.trim()} is not saved yet. Add it under Secrets first.`);
       return;
     }
     setBusy(true);
@@ -1413,6 +1419,7 @@ function GithubPanel({ settings, onSaved, secretNames = [] }: PanelProps) {
                   onChange={(next) => setRepos(next.join('\n'))}
                   apiUrl={apiUrl}
                   tokenEnv={tokenEnv}
+                  secretNames={secretNames}
                 />
               )}
               <Lines

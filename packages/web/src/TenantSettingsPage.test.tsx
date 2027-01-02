@@ -1145,6 +1145,23 @@ describe('Settings, Connections', () => {
     expect(within(code).queryByRole('group', { name: /Choose the repositories/ })).toBeNull();
   });
 
+  it('does not ask GitHub, and says which secret is missing, when the named token is not saved', async () => {
+    const user = userEvent.setup();
+    const sent = start(
+      reads({
+        '/api/tenant-settings': view({
+          sections: { ...view().sections, sourceControl: { kind: 'github', tokenEnv: 'GONE_TOKEN' } },
+        }),
+      }),
+    );
+    const code = await panel('Source control');
+    await user.click(within(code).getByRole('button', { name: 'Load repositories from GitHub' }));
+    expect(await within(code).findByRole('alert')).toHaveTextContent(
+      'The secret GONE_TOKEN is not saved yet. Add it under Secrets first.',
+    );
+    expect(sent.filter((one) => one.url.endsWith('/github-repos'))).toHaveLength(0);
+  });
+
   it('gives no tick, and says which secret is missing, while the saved connections are not in use', async () => {
     start(
       reads({
