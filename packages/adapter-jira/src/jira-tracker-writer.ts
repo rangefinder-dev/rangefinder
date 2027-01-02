@@ -41,6 +41,8 @@ import {
   type JiraCredentials,
   type JiraTrackerConfig,
   recognisedAs,
+  taskLinkOf,
+  tasksByLink,
 } from './config.js';
 import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { accountOf, COMMENT_ID, findOwnNote, noteMarkerLine } from './notes.js';
@@ -135,6 +137,25 @@ export interface JiraTrackerWriterOptions {
  * moment, and nowhere else; when that cannot be known, or is no longer the key asked for, nothing
  * is written. Tasks are not created for such a slice at all.
  */
+/** The keys of the issues an `issuelinks` value links by the link type of this name, in either direction. */
+function linkedIssueKeys(links: unknown, typeName: string): string[] {
+  if (!Array.isArray(links)) return [];
+  const out: string[] = [];
+  for (const raw of links) {
+    const link = raw as {
+      type?: { name?: unknown };
+      inwardIssue?: { key?: unknown };
+      outwardIssue?: { key?: unknown };
+    };
+    if (typeof link.type?.name !== 'string' || link.type.name.toLowerCase() !== typeName.toLowerCase())
+      continue;
+    for (const end of [link.inwardIssue, link.outwardIssue]) {
+      if (typeof end?.key === 'string') out.push(end.key);
+    }
+  }
+  return out;
+}
+
 export class JiraTrackerWriter implements TrackerWriter {
   readonly #config: JiraTrackerConfig;
   readonly #fetch: typeof fetch;
@@ -588,7 +609,7 @@ export class JiraTrackerWriter implements TrackerWriter {
     // Exactly these fields. No status, so the task starts wherever Jira starts a new issue; no assignee.
     const fields = {
       project: { key: projectKey },
-      parent: { key: parent },
+      ...(tasksByLink(this.#config) ? {} : { parent: { key: parent } }),
       issuetype: { name: issueTypes.task },
       summary: taskTitle(task.title, task.ref),
       description: textToAdf(description),
@@ -605,6 +626,21 @@ export class JiraTrackerWriter implements TrackerWriter {
       throw new PortUnavailableError(
         'tracker',
         new Error('Jira created an issue outside the configured project'),
+      );
+    }
+    // Under feature-link the task is tied to its slice by a link, made as the task is: the task is the
+    // outward end. If this fails the task stays, unlinked, and the Setup check lists it.
+    if (tasksByLink(this.#config)) {
+      await this.#request(
+        'POST',
+        '/rest/api/3/issueLink',
+        {
+          type: { name: taskLinkOf(this.#config) },
+          outwardIssue: { key: madeKey },
+          inwardIssue: { key: parent },
+        },
+        false,
+        true,
       );
     }
     return madeKey;
@@ -652,7 +688,7 @@ export class JiraTrackerWriter implements TrackerWriter {
   async #subtasksOfSlice(key: string): Promise<string[] | null> {
     const body = await this.#request(
       'GET',
-      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,subtasks`,
+      `/rest/api/3/issue/${encodeURIComponent(key)}?fields=issuetype,subtasks${tasksByLink(this.#config) ? ',issuelinks' : ''}`,
       undefined,
       true,
     );
@@ -660,6 +696,12 @@ export class JiraTrackerWriter implements TrackerWriter {
     const fields = parse(IssueSchema, body).fields;
     const type = (fields.issuetype as { name?: unknown } | undefined)?.name;
     if (typeof type !== 'string' || !isSliceIssueType(this.#config, type)) return null;
+    // Under feature-link the slice's tasks are the issues linked to it, not its sub-tasks.
+    if (tasksByLink(this.#config)) {
+      return linkedIssueKeys(fields.issuelinks, taskLinkOf(this.#config))
+        .map((linked) => this.#ownKey(linked))
+        .filter((k): k is string => k !== null);
+    }
     const listed = Array.isArray(fields.subtasks) ? fields.subtasks : [];
     return listed
       .map((entry) => {
@@ -732,10 +774,15 @@ export class JiraTrackerWriter implements TrackerWriter {
   /** The tasks already under the slice for these refs: ref to key, the lowest key when Jira holds more than one. */
   async #existingTasks(sliceKey: string, refs: readonly string[]): Promise<Map<string, string>> {
     const byLabel = new Map(refs.map((ref) => [taskRefLabel(ref), ref]));
-    const jql =
-      `project = ${jqlString(this.#config.projectKey)} AND parent = ${jqlString(sliceKey)} ` +
-      `AND labels IN (${[...byLabel.keys()].map(jqlString).join(', ')}) ORDER BY key ASC`;
     const found = new Map<string, string>();
+    const byLink = tasksByLink(this.#config);
+    // Under feature-link the candidates are the tasks linked to the slice; with none there is nothing to find.
+    const linked = byLink ? ((await this.#subtasksOfSlice(sliceKey)) ?? []) : [];
+    if (byLink && linked.length === 0) return found;
+    const jql =
+      `project = ${jqlString(this.#config.projectKey)} AND ` +
+      (byLink ? `key IN (${linked.map(jqlString).join(', ')}) ` : `parent = ${jqlString(sliceKey)} `) +
+      `AND labels IN (${[...byLabel.keys()].map(jqlString).join(', ')}) ORDER BY key ASC`;
     let nextPageToken: string | undefined;
     for (let page = 0; page < MAX_SEARCH_PAGES; page += 1) {
       const body = await this.#request('POST', '/rest/api/3/search/jql', {
@@ -749,7 +796,8 @@ export class JiraTrackerWriter implements TrackerWriter {
         const issueKey = this.#ownKey(issue.key);
         const parent = (issue.fields.parent as { key?: unknown } | undefined)?.key;
         // Jira matches labels without regard to letter case and we do not, so each answer is checked.
-        if (!issueKey || typeof parent !== 'string' || parent.toUpperCase() !== sliceKey) continue;
+        if (!issueKey) continue;
+        if (!byLink && (typeof parent !== 'string' || parent.toUpperCase() !== sliceKey)) continue;
         const labels = Array.isArray(issue.fields.labels) ? issue.fields.labels : [];
         for (const label of labels) {
           const ref = typeof label === 'string' ? byLabel.get(label) : undefined;
@@ -763,7 +811,13 @@ export class JiraTrackerWriter implements TrackerWriter {
     throw new PortUnavailableError('tracker', new Error('Jira kept returning more pages than could be real'));
   }
 
-  async #request(method: Method, path: string, body: unknown, notFoundIsNull = false): Promise<unknown> {
+  async #request(
+    method: Method,
+    path: string,
+    body: unknown,
+    notFoundIsNull = false,
+    answersEmpty = false,
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await this.#fetch(`${this.#config.baseUrl}${path}`, {
@@ -793,6 +847,8 @@ export class JiraTrackerWriter implements TrackerWriter {
         new Error(this.#withoutCredential(`${failureWords(response)}${why}`)),
       );
     }
+    // Jira answers a new issue link with 201 and no body.
+    if (answersEmpty) return null;
     return await readJson(response);
   }
 }

@@ -2,6 +2,10 @@
 
 A plain list of what was added to Rangefinder from pull request 169 to 198, newest first. It says what each does, where to read more, and what has **not** been verified. Everything here was tested against stand-ins written by the same people, and none of it against the real service (Postgres alone was run for real, in CI). The site's status page gives the full picture. The rules did not change: Rangefinder never moves a ticket by itself, merges only as the signed-in person with their own token, approves nothing anywhere, and its gates comment and never block (the one opt-in exception is the commit status below).
 
+## A third Jira mapping: tasks tied by a link
+
+`tracker.mapping: feature-link` reads and writes features as epics, slices as stories and tasks as ordinary tasks (with their own workflow) tied to their slice by an issue link instead of a parent. `tracker.taskLink` names the link type (default "Relates"). The Setup check reports a missing link type or a sub-task as the task type. Not built yet: the check for a task with no link or two, and the bootstrap. Never tested against real Jira.
+
 ## Choose from what Jira shows
 
 On the Connections tab, once the Jira email and token secrets are saved, the Jira panel can read the projects the account sees and offer them in a list, and the fields that could hold the owning team (Jira's own Team field, a short text or a single choice). Where the field is Jira's Team field it can also read the teams and their ids from recent tickets. Each read uses the settings typed, before they are saved, and changes nothing. If a secret is missing the box says which one. The repository list for GitHub was already there, and it now also says when the token secret it names is not saved yet, before asking GitHub anything.

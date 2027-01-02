@@ -17,6 +17,7 @@ export {
   mappingLines,
   mappingOf,
   type ProjectIssueType,
+  taskLinkFinding,
 } from '@rangefinder-dev/adapter-jira';
 export {
   type ExporterSettings,

@@ -78,12 +78,14 @@ import {
   recognisedAs,
   recognisedByLabel,
   sliceIssueTypeJql,
+  taskLinkOf,
+  tasksByLink,
   workKindOf,
 } from './config.js';
 import { splitDescription } from './examples.js';
 import { describeFailure, failureWords, parseAnswer as parse, readJson } from './http.js';
 import { intentBlocksOf } from './intent-blocks.js';
-import { type ProjectIssueType, readProjectIssueTypes } from './issue-type-check.js';
+import { type ProjectIssueType, readLinkTypeNames, readProjectIssueTypes } from './issue-type-check.js';
 import { JiraHistory } from './jira-history.js';
 import { type JiraNames, readNames } from './names.js';
 import {
@@ -139,6 +141,27 @@ const MAX_DEFECTS_RELEASE_STAGE = 200;
 /** How many defects one list looks through for them: a team's may be few among many. */
 const MAX_DEFECT_SCAN = 2000;
 const PARENTS_PER_QUERY = 100;
+
+const linkTypeName = (config: JiraTrackerConfig): string => taskLinkOf(config).toLowerCase();
+
+/** The keys of the issues linked to this one by the link type of this (lower-cased) name, either direction. */
+function linkedKeys(issue: Issue, typeName: string): string[] {
+  const links = issue.fields.issuelinks;
+  if (!Array.isArray(links)) return [];
+  const out: string[] = [];
+  for (const raw of links) {
+    const link = raw as {
+      type?: { name?: unknown };
+      inwardIssue?: { key?: unknown };
+      outwardIssue?: { key?: unknown };
+    };
+    if (typeof link.type?.name !== 'string' || link.type.name.toLowerCase() !== typeName) continue;
+    for (const end of [link.inwardIssue, link.outwardIssue]) {
+      if (typeof end?.key === 'string' && end.key !== '') out.push(end.key);
+    }
+  }
+  return out;
+}
 /** The most open features listed for the roadmap. Past it the list is cut, in key order, and says so. */
 export const MAX_FEATURES = 200;
 /**
@@ -1277,14 +1300,22 @@ export class JiraTracker implements Tracker {
     for (let i = 0; i < parents.length && !cut; i += PARENTS_PER_QUERY) {
       const group = parents.slice(i, i + PARENTS_PER_QUERY);
       const wanted = new Set(group);
+      // Under feature-link a task's slice is the one it is linked to, read from the slices; else its parent.
+      const linked = tasksByLink(this.#config) ? await this.#linkedTasks(group) : null;
+      if (linked !== null && linked.size === 0) continue;
       const jql =
         `project = ${jqlString(projectKey)} AND issuetype = ${jqlString(issueTypes.task)} ` +
         notIgnored +
-        `AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`;
+        (linked === null
+          ? `AND parent IN (${group.map(jqlString).join(', ')}) ORDER BY key ASC`
+          : `AND key IN (${[...linked.keys()].map(jqlString).join(', ')}) ORDER BY key ASC`);
       await this.#search(jql, this.#taskFields(), MAX_SCAN, (issue) => {
         if (seen.has(issue.key)) return true;
         seen.add(issue.key);
-        const parent = text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase();
+        const parent =
+          linked === null
+            ? text((issue.fields.parent as { key?: unknown } | undefined)?.key).toUpperCase()
+            : (linked.get(issue.key.toUpperCase()) ?? '');
         // Only tasks of the slices asked about: anything else is not ours to show here.
         const route = wanted.has(parent) ? routes.get(parent) : undefined;
         if (!route) return true;
@@ -1323,6 +1354,30 @@ export class JiraTracker implements Tracker {
       });
     }
     return { tasks, problems };
+  }
+
+  /**
+   * Under `feature-link`: the tasks linked to these slices, as task key to the slice it is linked to.
+   * The slices' own links are read (`issuelinks`, 100 at a time), and the link type is matched by name
+   * in either direction, so a task is found whichever end the link was made from. A key linked to
+   * more than one of the slices is shown under the first; the Setup check is where that is reported.
+   */
+  async #linkedTasks(sliceKeys: readonly string[]): Promise<Map<string, string>> {
+    const wanted = linkTypeName(this.#config);
+    const found = new Map<string, string>();
+    await this.#search(
+      `key IN (${sliceKeys.map(jqlString).join(', ')}) ORDER BY key ASC`,
+      ['issuelinks'],
+      MAX_SCAN,
+      (issue) => {
+        for (const other of linkedKeys(issue, wanted)) {
+          const key = other.toUpperCase();
+          if (!found.has(key)) found.set(key, issue.key.toUpperCase());
+        }
+        return true;
+      },
+    );
+    return found;
   }
 
   /**
@@ -1738,6 +1793,11 @@ export class JiraTracker implements Tracker {
       undefined,
     );
     return readProjectIssueTypes(body);
+  }
+
+  /** The names of the site's issue link types, or null when Jira did not say. Read-only. */
+  async linkTypeNames(): Promise<string[] | null> {
+    return readLinkTypeNames(await this.#request('GET', '/rest/api/3/issueLinkType', undefined));
   }
 
   names(): Promise<JiraNames> {
