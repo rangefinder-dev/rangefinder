@@ -1884,77 +1884,80 @@ function Versions({
       <h2 id="versions-heading" className="setting-heading">
         Earlier settings
       </h2>
-      <p className="muted">
-        The last five settings that were replaced are kept, so a change can be taken back in one step. Taking
-        one back is itself a change that can be taken back.
-      </p>
-      {newest ? (
-        <>
-          <p>
-            <button type="button" className="button" aria-disabled={busy} onClick={() => void back()}>
-              Go back one change
-            </button>{' '}
-            <span className="muted">
-              That puts back the settings from before the change made by {newest.by.name} at{' '}
-              <time dateTime={newest.at}>{when(newest.at)}</time>.
-            </span>
-          </p>
-          <table>
-            <caption className="visually-hidden">Earlier settings, newest first</caption>
-            <thead>
-              <tr>
-                <th scope="col">Replaced</th>
-                <th scope="col">By</th>
-                <th scope="col">What changed</th>
-                <th scope="col">
-                  <span className="visually-hidden">Put back</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {settings.history.map((entry) => (
-                <tr key={entry.seq}>
-                  <td>
-                    <time dateTime={entry.at}>{when(entry.at)}</time>
-                  </td>
-                  <td>{entry.by.name}</td>
-                  <td>{sectionWords(entry.sections, settings)}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="button"
-                      aria-disabled={busy}
-                      aria-label={`Put these back: the settings from before the change at ${when(entry.at)}`}
-                      onClick={() => void back(entry.seq)}
-                    >
-                      Put these back
-                    </button>
-                  </td>
+      <details className="fold-body">
+        <summary>Show</summary>
+        <p className="muted">
+          The last five settings that were replaced are kept, so a change can be taken back in one step.
+          Taking one back is itself a change that can be taken back.
+        </p>
+        {newest ? (
+          <>
+            <p>
+              <button type="button" className="button" aria-disabled={busy} onClick={() => void back()}>
+                Go back one change
+              </button>{' '}
+              <span className="muted">
+                That puts back the settings from before the change made by {newest.by.name} at{' '}
+                <time dateTime={newest.at}>{when(newest.at)}</time>.
+              </span>
+            </p>
+            <table>
+              <caption className="visually-hidden">Earlier settings, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Replaced</th>
+                  <th scope="col">By</th>
+                  <th scope="col">What changed</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Put back</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      ) : (
-        <p>Nothing has been changed here yet.</p>
-      )}
-      {failure && (
-        <div role="alert" className="field-error">
-          <p>{failure}</p>
-          {problems.length > 0 && (
-            <ul>
-              {problems.map((one) => (
-                <li key={`${one.path}:${one.message}`}>
-                  {one.path}: {one.message}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      <p role="status" className="muted">
-        {said}
-      </p>
+              </thead>
+              <tbody>
+                {settings.history.map((entry) => (
+                  <tr key={entry.seq}>
+                    <td>
+                      <time dateTime={entry.at}>{when(entry.at)}</time>
+                    </td>
+                    <td>{entry.by.name}</td>
+                    <td>{sectionWords(entry.sections, settings)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="button"
+                        aria-disabled={busy}
+                        aria-label={`Put these back: the settings from before the change at ${when(entry.at)}`}
+                        onClick={() => void back(entry.seq)}
+                      >
+                        Put these back
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : (
+          <p>Nothing has been changed here yet.</p>
+        )}
+        {failure && (
+          <div role="alert" className="field-error">
+            <p>{failure}</p>
+            {problems.length > 0 && (
+              <ul>
+                {problems.map((one) => (
+                  <li key={`${one.path}:${one.message}`}>
+                    {one.path}: {one.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        <p role="status" className="muted">
+          {said}
+        </p>
+      </details>
     </section>
   );
 }
@@ -2000,7 +2003,7 @@ export function TenantSettingsPage({
           state.error instanceof ApiError &&
           (state.error.code === 'not_available' || state.error.status === 404) ? (
             <p className="notice">
-              These settings are kept in a config file here, so they are not changed from the app. See{' '}
+              These settings are not changed from the app on this server. See{' '}
               <Link to="/settings">Settings</Link> for what can be.
             </p>
           ) : state.error instanceof ApiError && state.error.status === 403 ? (

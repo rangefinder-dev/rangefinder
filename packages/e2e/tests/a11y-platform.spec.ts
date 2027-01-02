@@ -188,6 +188,7 @@ test.describe('Connections', () => {
     await panel(page, 'Parts that are on').getByRole('button', { name: 'Save' }).click();
     await expect(panel(page, 'Parts that are on').getByRole('status')).toContainText('Saved.');
     await page.goto(page.url().replace('/settings/connections', '/settings/checks'));
+    await panel(page, 'Earlier settings').getByText('Show', { exact: true }).click();
     await expect(panel(page, 'Earlier settings').getByRole('table')).toBeVisible();
     await clean(page);
   });

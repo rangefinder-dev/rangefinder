@@ -46,6 +46,7 @@ import {
 import { TelemetrySection } from './TelemetrySection';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { PageHeader } from './ui/PageHeader';
+import { hostedWords } from './wording';
 
 /**
  * The settings an admin may change from the app, the vault of secrets, and the history of both.
@@ -154,6 +155,10 @@ function SuggestButton({
 }
 
 export function whyRefused(error: unknown): string {
+  return hostedWords(whyRefusedRaw(error));
+}
+
+function whyRefusedRaw(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong in the page';
   switch (error.code) {
     case 'not_admin':
@@ -191,6 +196,10 @@ const when = (at: string): string => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC
 /** A key of a setting as words: "in-build" is "In build". */
 /** Where a value that the app did not change came from: the file, or for some parts the book's suggestion. */
 function sourceOfFile(suggested: readonly string[]): string {
+  return hostedWords(sourceOfFileRaw(suggested));
+}
+
+function sourceOfFileRaw(suggested: readonly string[]): string {
   if (suggested.length === 0) return 'From the config file.';
   const names = suggested.map(words);
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -1848,14 +1857,22 @@ function AdminsSection() {
       setBusy(false);
     }
   };
+  const tenantSettings = useContext(TenantSettingsContext);
   return (
     <section id="section-admins" className="panel setting" aria-labelledby="admins-heading">
       <h2 id="admins-heading" className="setting-heading">
         Who could be an admin
       </h2>
       <p className="muted">
-        Who may change settings is set only in the config file, as <code>admins</code>: the app cannot add to
-        its own admins. This reads Jira's site admins{' '}
+        {tenantSettings ? (
+          'Who may change settings is set under People and access.'
+        ) : (
+          <>
+            Who may change settings is set only in the config file, as <code>admins</code>: the app cannot add
+            to its own admins.
+          </>
+        )}{' '}
+        This reads Jira's site admins{' '}
         {help.admins
           ? help.label === 'GitLab'
             ? "and GitLab's group owners and maintainers"
@@ -2153,7 +2170,9 @@ function SuggestField({
 function boundsOf(key: string, bounds: SettingsResponse['serverDraft']): string | null {
   if (!bounds) return null;
   if (key === 'plan.serverDraft.model') {
-    return `The config file allows a model API at: ${bounds.allowedModelHosts.join(', ')}. Only the file can change that.`;
+    return hostedWords(
+      `The config file allows a model API at: ${bounds.allowedModelHosts.join(', ')}. Only the file can change that.`,
+    );
   }
   if (key === 'plan.serverDraft.repos') {
     return bounds.allowedRepos.length === 0
@@ -2700,6 +2719,10 @@ type AuditEntry = AuditResponse['entries'][number];
 
 /** One change, as a sentence. A secret's line never has a value: the history holds none. */
 function whatChanged(entry: AuditEntry): string {
+  return hostedWords(whatChangedRaw(entry));
+}
+
+function whatChangedRaw(entry: AuditEntry): string {
   // A person's own connection: that it happened, never to which account and never a value.
   if (entry.kind === 'connection') {
     return entry.action === 'delete'
@@ -2735,42 +2758,45 @@ function ChangesSection({ version }: { version: number }) {
       <h2 id={headingId} className="setting-heading" tabIndex={-1} ref={heading}>
         Changes
       </h2>
-      <p className="muted">
-        Every change made here to a setting or a secret, newest first. It cannot be edited.
-      </p>
-      {state.status === 'loading' && <Loading>Loading changes</Loading>}
-      {state.status === 'failed' && (
-        <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
-      )}
-      {state.status === 'loaded' &&
-        (state.data.entries.length === 0 ? (
-          <p className="muted">Nothing has been changed in the app yet.</p>
-        ) : (
-          <TableRegion label="List of changes">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">When</th>
-                  <th scope="col">Who</th>
-                  <th scope="col">What</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.data.entries.map((entry) => (
-                  <tr key={entry.id}>
-                    <td className="key">
-                      <time dateTime={entry.at}>{when(entry.at)}</time>
-                    </td>
-                    <td>
-                      {entry.by.name} <span className="muted">({entry.by.email})</span>
-                    </td>
-                    <td>{whatChanged(entry)}</td>
+      <details className="fold-body">
+        <summary>Show</summary>
+        <p className="muted">
+          Every change made here to a setting or a secret, newest first. It cannot be edited.
+        </p>
+        {state.status === 'loading' && <Loading>Loading changes</Loading>}
+        {state.status === 'failed' && (
+          <LoadError error={state.error} onRetry={retry} focusAfterRetry={() => heading.current} />
+        )}
+        {state.status === 'loaded' &&
+          (state.data.entries.length === 0 ? (
+            <p className="muted">Nothing has been changed in the app yet.</p>
+          ) : (
+            <TableRegion label="List of changes">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">When</th>
+                    <th scope="col">Who</th>
+                    <th scope="col">What</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </TableRegion>
-        ))}
+                </thead>
+                <tbody>
+                  {state.data.entries.map((entry) => (
+                    <tr key={entry.id}>
+                      <td className="key">
+                        <time dateTime={entry.at}>{when(entry.at)}</time>
+                      </td>
+                      <td>
+                        {entry.by.name} <span className="muted">({entry.by.email})</span>
+                      </td>
+                      <td>{whatChanged(entry)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableRegion>
+          ))}
+      </details>
     </section>
   );
 }
@@ -2930,8 +2956,10 @@ export function SettingsPage({ part = 'all', bare = false }: { part?: SettingsPa
           <p className="muted">
             <a href="/api/settings/export" download="rangefinder-settings.yaml">
               Download the settings in use as YAML
-            </a>{' '}
-            to paste into the config file. It holds the settings below as they are now, and never a secret.
+            </a>
+            {tenantSettings
+              ? '. It holds the settings below as they are now, and never a secret.'
+              : ' to paste into the config file. It holds the settings below as they are now, and never a secret.'}
           </p>
         </>
       )}
@@ -2943,8 +2971,9 @@ export function SettingsPage({ part = 'all', bare = false }: { part?: SettingsPa
           </p>
         ) : (
           <p className="notice">
-            No store is configured, so nothing can be changed here and every value below is the config file's.
-            To turn this on, name a store and the admins in the config file: docs/settings.md says how.
+            {hostedWords(
+              "No store is configured, so nothing can be changed here and every value below is the config file's. To turn this on, name a store and the admins in the config file: docs/settings.md says how.",
+            )}
           </p>
         ))}
       {data.store.configured && !data.admin && (
@@ -2956,7 +2985,7 @@ export function SettingsPage({ part = 'all', bare = false }: { part?: SettingsPa
           <ul>
             {data.problems.map((problem) => (
               <li key={`${problem.key}:${problem.message}`}>
-                {problem.key} {problem.message}: the config file's value is in use.
+                {problem.key} {problem.message}: {hostedWords("the config file's value is in use.")}
                 {canEdit && (
                   <>
                     {' '}

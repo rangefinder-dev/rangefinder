@@ -1045,6 +1045,7 @@ describe('changes', () => {
       }),
     );
     const changes = await sectionOf('Changes');
+    changes.querySelector('details')?.setAttribute('open', '');
     const rows = await within(changes).findAllByRole('row');
     expect(rows.slice(1).map((row) => within(row).getAllByRole('cell')[2]?.textContent)).toEqual([
       'Deleted the secret MODEL_API_KEY',
@@ -1547,6 +1548,8 @@ describe('what a secret is for', () => {
     expect(rows[1]).toHaveTextContent('A token for cloning repos');
     // A secret from before purposes were is for nothing in particular.
     expect(rows[2]).toHaveTextContent('A connection (Jira, GitHub, Confluence, Slack)');
+    const history = await screen.findByRole('region', { name: 'Changes' });
+    history.querySelector('details')?.setAttribute('open', '');
     expect(await screen.findByText('Set the secret GIT_TOKEN, as: a token for cloning repos')).toBeVisible();
   });
 });

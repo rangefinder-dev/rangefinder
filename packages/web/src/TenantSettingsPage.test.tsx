@@ -1182,7 +1182,7 @@ describe('Settings, Connections', () => {
         <TenantSettingsPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/kept in a config file here/)).toBeInTheDocument();
+    expect(await screen.findByText(/not changed from the app on this server/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 

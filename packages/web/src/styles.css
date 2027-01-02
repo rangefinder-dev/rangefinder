@@ -1525,3 +1525,11 @@ td.key {
   border-top: 1px solid var(--border);
   background: none;
 }
+
+.fold-body > summary {
+  min-height: var(--control);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  color: var(--accent);
+}

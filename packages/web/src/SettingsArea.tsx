@@ -6,6 +6,7 @@ import { SettingsPage } from './SettingsPage';
 import { ConnectionsSummary, TenantSettingsPage } from './TenantSettingsPage';
 import { TenantSettingsContext } from './tenant-settings-context';
 import { PageHeader } from './ui/PageHeader';
+import { setHostedWording } from './wording';
 
 /**
  * One place for everything an admin sets: five tabs, so each page is short and a setting has one
@@ -74,6 +75,7 @@ export function tabOfHash(hash: string, tenant: boolean): SettingsTab | null {
 export function SettingsArea({ tab }: { tab: SettingsTab }) {
   const tenantSettings = useContext(TenantSettingsContext);
   const moves = useContext(MovesEnabledContext);
+  setHostedWording(tenantSettings);
   const { hash } = useLocation();
   const here = TABS.find((one) => one.tab === tab) ?? TABS[0] ?? FALLBACK;
   usePageTitle(here.title);
