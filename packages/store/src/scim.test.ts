@@ -77,7 +77,7 @@ test('active:false uses the existing deactivation, ends sessions at once and rea
     email: 'ann@example.com',
     name: 'Ann',
     at: now.toISOString(),
-    expiresAt: '2027-01-02T00:00:00.000Z',
+    expiresAt: '2099-01-01T00:00:00.000Z',
   });
   const limits = { absoluteMs: 0, idleMs: 0 };
   expect(store.sessions.check('cookie-value', limits, now)).toBe('ok');
