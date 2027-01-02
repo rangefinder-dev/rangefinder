@@ -20,7 +20,7 @@ test('before a tracker is connected, the pages say to finish setup and show no s
 });
 
 test('someone who is not an admin is told to ask one', async ({ page, platform }) => {
-  await platform.makeTenant({ id: 'acme', admins: [ADA], members: ['max@acme.example'] });
+  await platform.makeTenant({ id: 'acme', admins: [ADA] });
   await platform.signInAs(page.context(), 'max@acme.example');
   await page.goto(`${platform.origin(HOST)}/board`);
   await expect(page.getByRole('heading', { level: 1, name: 'Finish setup' })).toBeVisible();
