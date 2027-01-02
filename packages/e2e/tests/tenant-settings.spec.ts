@@ -61,6 +61,7 @@ test.describe('Jira, on a tenant that has it connected', () => {
     const part = panel(page, 'Tracker');
     // What the platform passed it is shown by name, as being passed by the platform.
     await expect(part.getByLabel('Jira address')).toHaveValue('https://acme.atlassian.net');
+    await panel(page, 'Secrets these settings use').getByText('Show', { exact: true }).click();
     const names = page.getByRole('table', { name: 'Secrets that settings name' });
     await expect(names.getByRole('row').filter({ hasText: 'TENANT_ACME_JIRA_TOKEN' })).toContainText(
       'Passed by the platform',

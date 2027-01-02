@@ -38,6 +38,7 @@ export async function openPanel(page: Page, title: string): Promise<void> {
 
 /** Unfolds the Secrets panel, which starts folded, if it is folded. */
 export async function openSecrets(page: Page): Promise<void> {
+  await expect(panel(page, 'Secrets')).toBeVisible();
   const folded = panel(page, 'Secrets').locator('details.fold-body:not([open]) > summary');
   if ((await folded.count()) > 0) await folded.first().click();
 }
